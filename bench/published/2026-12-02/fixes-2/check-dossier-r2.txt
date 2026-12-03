@@ -1,0 +1,9 @@
+C00000000000: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000001250: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000002500: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000003750: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000005000: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000006250: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000007500: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000008750: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+dossiers equal for 8 customers

@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! The formatter: the IR as `.olv` text in one layout (two-space indentation, one
+//! statement per line). Parsing the text gives the same IR back.
+
+use crate::canon::type_text;
+use crate::ir::*;
+use crate::lex::plain_name;
+use oliviadb_core::json::Json;
+
+fn n(s: &str) -> String {
+    if plain_name(s) { s.to_string() } else { format!("`{s}`") }
+}
+
+fn q(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\t' => o.push_str("\\t"),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+fn path(p: &str) -> String {
+    p.split('/')
+        .map(|c| match c {
+            "*" | "**" | ".." => c.to_string(),
+            c if c.starts_with('{') && c.ends_with('}') => format!("{{{}}}", n(&c[1..c.len() - 1])),
+            c => n(c),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn json(j: &Json) -> String {
+    j.canonical()
+}
+
+fn ty(t: &Type) -> String {
+    if let Some(x) = type_text(t) {
+        return x;
+    }
+    match t {
+        Type::Enum(v) => format!(
+            "enum {{ {} }}",
+            v.iter()
+                .map(|e| format!("{} = {}{}", n(&e.name), q(&e.value), e.label.as_ref().map(|l| format!(" {}", q(l))).unwrap_or_default()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Type::Ref { target, on_delete } => format!("ref {} on delete {}", path(target), on_delete.word()),
+        _ => unreachable!(),
+    }
+}
+
+fn key_part(k: &KeyPart) -> String {
+    format!("{}: {}{}", n(&k.name), ty(&k.ty), if k.desc { " desc" } else { "" })
+}
+
+fn field(f: &Field) -> String {
+    let mut s = format!("{} {}: {}", f.number, n(&f.name), ty(&f.ty));
+    match f.pii.as_deref() {
+        None => {}
+        Some("personal") => s.push_str(" pii"),
+        Some(c) => s.push_str(&format!(" pii({})", n(c))),
+    }
+    if let Some(l) = &f.label {
+        s.push_str(&format!(" {}", q(l)));
+    }
+    if let Some(d) = &f.description {
+        s.push_str(&format!(" description {}", q(d)));
+    }
+    if let Some(i) = &f.ims {
+        s.push_str(&format!(" ims {}", json(i)));
+    }
+    s
+}
+
+fn line(out: &mut String, depth: usize, s: &str) {
+    for _ in 0..depth {
+        out.push_str("  ");
+    }
+    out.push_str(s);
+    out.push('\n');
+}
+
+fn node_body(out: &mut String, d: usize, t: &NodeType) {
+    if let Some(i) = &t.ims {
+        line(out, d, &format!("ims {}", json(i)));
+    }
+    if let Some(c) = t.code {
+        line(out, d, &format!("code {c}"));
+    }
+    for f in &t.fields {
+        line(out, d, &field(f));
+    }
+    for v in &t.variants {
+        let df = t.fields.iter().find(|f| f.number == v.discriminator);
+        let members = match df.map(|f| &f.ty) {
+            Some(Type::Enum(m)) => m.clone(),
+            _ => vec![],
+        };
+        line(out, d, &format!("variant on {} {{", df.map(|f| n(&f.name)).unwrap_or_else(|| format!("`#{}`", v.discriminator))));
+        for c in &v.cases {
+            let head: Vec<String> = c.values.iter().map(|x| members.iter().find(|m| &m.value == x).map(|m| n(&m.name)).unwrap_or_else(|| q(x))).collect();
+            if c.fields.is_empty() {
+                line(out, d + 1, &format!("{} {{}}", head.join(", ")));
+            } else {
+                line(out, d + 1, &format!("{} {{", head.join(", ")));
+                for f in &c.fields {
+                    line(out, d + 2, &field(f));
+                }
+                line(out, d + 1, "}");
+            }
+        }
+        line(out, d, "}");
+    }
+    for r in &t.refs {
+        let mut s = format!("ref {} -> {} on delete {}", n(&r.name), path(&r.target), r.on_delete.word());
+        if let Some(i) = &r.ims {
+            s.push_str(&format!(" ims {}", json(i)));
+        }
+        line(out, d, &s);
+    }
+    if let Some(ti) = &t.tier {
+        line(out, d, &format!("tier {} after {}", n(&ti.level), ti.after));
+    }
+    if let Some(inc) = &t.listing_index {
+        if inc.is_empty() {
+            line(out, d, "listing index");
+        } else {
+            line(out, d, &format!("listing index include ({})", inc.iter().map(|x| n(x)).collect::<Vec<_>>().join(", ")));
+        }
+    }
+    for c in &t.children {
+        let mut h = format!("child {}", n(&c.name));
+        if !c.key.is_empty() {
+            h.push_str(&format!(" [{}]", c.key.iter().map(key_part).collect::<Vec<_>>().join(", ")));
+        }
+        h.push(' ');
+        h.push_str(c.twins.word());
+        if !c.key.is_empty() && c.key_format == 1 {
+            h.push_str(" format 1");
+        }
+        line(out, d, &format!("{h} {{"));
+        node_body(out, d + 1, c);
+        line(out, d, "}");
+    }
+}
+
+fn aggregate(out: &mut String, a: &Aggregate) {
+    let head = if a.root.name == a.name { format!("aggregate {} {{", n(&a.name)) } else { format!("aggregate {} root {} {{", n(&a.name), n(&a.root.name)) };
+    line(out, 0, &head);
+    let r = &a.root;
+    if let Some(i) = &a.ims {
+        line(out, 1, &format!("ims aggregate {}", json(i)));
+    }
+    if r.key.is_empty() {
+        line(out, 1, "ordered");
+    } else {
+        let mut s = format!("key {}", r.key.iter().map(key_part).collect::<Vec<_>>().join(", "));
+        if r.twins == Twins::Duplicate {
+            s.push_str(" duplicate");
+        }
+        if r.key_format == 1 {
+            s.push_str(" format 1");
+        }
+        line(out, 1, &s);
+    }
+    if let Some(p) = &a.placement {
+        line(out, 1, &format!("placement hash({}) buckets {}", p.on.iter().map(|x| n(x)).collect::<Vec<_>>().join(", "), p.buckets));
+    }
+    if let Some(p) = &a.partition {
+        line(out, 1, &format!("partition by range({})", p.on.iter().map(|x| n(x)).collect::<Vec<_>>().join(", ")));
+    }
+    if let Some(x) = &a.residency {
+        line(out, 1, &format!("residency {}", n(x)));
+    }
+    if let Some(x) = &a.history {
+        line(out, 1, &format!("history {x}"));
+    }
+    if let Some(x) = &a.subject {
+        line(out, 1, &format!("subject {}", n(x)));
+    }
+    node_body(out, 1, r);
+    line(out, 0, "}");
+}
+
+fn grant(g: &Grant) -> String {
+    let mut s = String::new();
+    if g.propose {
+        s.push_str("propose ");
+    }
+    s.push_str(g.verb.word());
+    s.push(' ');
+    match g.verb {
+        Verb::Lookup => s.push_str(&format!("{} -> {}", n(&g.path), n(g.target.as_deref().unwrap_or("")))),
+        _ => s.push_str(&path(&g.path)),
+    }
+    if let Some(b) = &g.by {
+        s.push_str(&format!(" by {}", n(b)));
+    }
+    if let Some(f) = &g.fields {
+        s.push_str(&format!(" fields({})", f.iter().map(|x| n(x)).collect::<Vec<_>>().join(", ")));
+    }
+    if !g.except.is_empty() {
+        let refs: Vec<String> = g
+            .except
+            .iter()
+            .map(|e| match e.rsplit_once('.') {
+                Some((p, f)) => format!("{}.{}", path(p), n(f)),
+                None => n(e),
+            })
+            .collect();
+        s.push_str(&format!(" except {}", refs.join(", ")));
+    }
+    if let Some(l) = g.limit {
+        s.push_str(&format!(" limit {l}"));
+    }
+    if let Some(b) = g.budget {
+        s.push_str(&format!(" budget {b} tokens"));
+    }
+    if g.scan {
+        s.push_str(" scan");
+    }
+    s
+}
+
+fn profile(out: &mut String, p: &Profile) {
+    line(out, 0, &format!("profile {} for {} {} {{", n(&p.name), p.kind.word(), q(&p.id)));
+    for i in &p.identities {
+        line(out, 1, &format!("identity {} {} {}", n(&i.kind), n(&i.attr), q(&i.value)));
+    }
+    if p.observe {
+        line(out, 1, "mode observe");
+    }
+    let c = &p.consistency;
+    let mut cs = match c.level {
+        Level::Strong => "consistency strong".to_string(),
+        Level::Follower { max_lag_ms: None } => "consistency follower".to_string(),
+        Level::Follower { max_lag_ms: Some(m) } => format!("consistency follower max_lag {}", duration_text(m)),
+    };
+    if c.as_of {
+        cs.push_str(", as_of allowed");
+    }
+    line(out, 1, &cs);
+    line(out, 1, &format!("txn scope {}", if p.cross_aggregate { "cross" } else { "aggregate" }));
+    if let Some(x) = &p.purpose {
+        line(out, 1, &format!("purpose {}", q(x)));
+    }
+    if let Some(i) = &p.ims {
+        line(out, 1, &format!("ims {}", json(i)));
+    }
+    for r in &p.rows {
+        match &r.cond {
+            None => line(out, 1, &format!("rows {} all", path(&r.on))),
+            Some(c) => {
+                let v = |x: &String| if x.starts_with("$user.") { x.clone() } else { q(x) };
+                let (op, vals) = match c.op {
+                    RowOp::Eq => ("=", v(&c.values[0])),
+                    RowOp::Ne if c.values.len() == 1 => ("!=", v(&c.values[0])),
+                    RowOp::Ne => ("!=", format!("({})", c.values.iter().map(v).collect::<Vec<_>>().join(", "))),
+                    RowOp::In => ("in", format!("({})", c.values.iter().map(v).collect::<Vec<_>>().join(", "))),
+                };
+                line(out, 1, &format!("rows {} where {} {op} {vals}", path(&r.on), n(&c.field)));
+            }
+        }
+    }
+    for m in &p.masks {
+        let how = match m.how {
+            MaskHow::Redact => "redact".to_string(),
+            MaskHow::Token => "token".to_string(),
+            MaskHow::Partial(k) => format!("partial({k})"),
+        };
+        line(out, 1, &format!("mask {}.{} {how}", path(&m.on), n(&m.field)));
+    }
+    if p.pii_masked == ["*"] {
+        line(out, 1, "pii masked");
+    } else if !p.pii_masked.is_empty() {
+        line(out, 1, &format!("pii masked on {}", p.pii_masked.iter().map(|x| n(x)).collect::<Vec<_>>().join(", ")));
+    }
+    for g in &p.grants {
+        line(out, 1, &grant(g));
+    }
+    if let Some(qu) = &p.quota {
+        line(out, 1, &format!("quota {} calls/{}", qu.calls, qu.per));
+    }
+    line(out, 0, "}");
+}
+
+/// The schema as `.olv` text.
+pub fn format(sc: &Schema) -> String {
+    let mut out = String::new();
+    if !sc.name.is_empty() {
+        out.push_str(&format!("schema {} version {}\n", n(&sc.name), sc.version));
+    }
+    for a in &sc.aggregates {
+        out.push('\n');
+        aggregate(&mut out, a);
+    }
+    if !sc.indexes.is_empty() {
+        out.push('\n');
+    }
+    for i in &sc.indexes {
+        let mut s = format!(
+            "index {} on {}({})",
+            n(&i.name),
+            path(&i.on),
+            i.parts.iter().map(|p| format!("{}{}", n(&p.field), if p.desc { " desc" } else { "" })).collect::<Vec<_>>().join(", ")
+        );
+        if i.unique {
+            s.push_str(" unique");
+        }
+        if i.asynchronous {
+            s.push_str(" async");
+        }
+        if let Some(x) = &i.ims {
+            s.push_str(&format!(" ims {}", json(x)));
+        }
+        line(&mut out, 0, &s);
+    }
+    for p in &sc.profiles {
+        out.push('\n');
+        profile(&mut out, p);
+    }
+    if out.starts_with('\n') {
+        out.remove(0);
+    }
+    out
+}

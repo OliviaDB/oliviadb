@@ -1,0 +1,13 @@
+[package]
+name = "oliviadb-raftlog"
+description = "OliviaDB: one log per node for all its Raft groups, one sync per batch, a per-group index"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+oliviadb-core = { path = "../oliviadb-core" }
+oliviadb-raft = { path = "../oliviadb-raft" }

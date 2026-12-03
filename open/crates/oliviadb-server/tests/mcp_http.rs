@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! MCP over HTTP (`POST /mcp`, Streamable HTTP of revision 2026-07-28) over a real
+//! socket. Expected statuses and error codes are the transport specification's
+//! (`basic/transports/streamable-http.mdx`: header validation 400 / -32020, unsupported
+//! version 400 / -32022, unknown method 404 / -32601, notifications 202, GET and DELETE
+//! 405, a foreign `Origin` 403); results equal the stdio server's answer to the same
+//! message for the same identity (one implementation, two transports); profiles hold
+//! over HTTP as on stdio.
+
+use oliviadb_mcp::{Core, Identity, Profile, Server};
+use oliviadb_memory::{Config, Memory};
+use oliviadb_server::auth::{ApiKey, AuthConfig, sha256};
+use oliviadb_server::{App, MemoryOnly};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const V: &str = "2026-07-28";
+
+fn key(k: &str, principal: &str, profiles: Vec<Profile>) -> ApiKey {
+    ApiKey {
+        sha256: sha256(k.as_bytes()),
+        identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles },
+        attrs: HashMap::new(),
+    }
+}
+
+/// A raw request: (status, body as JSON or Null).
+async fn req(a: std::net::SocketAddr, method: &str, headers: &[(&str, &str)], body: &str) -> (u16, Value) {
+    let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+    let mut h = format!(
+        "{method} /mcp HTTP/1.1\r\nhost: {a}\r\nconnection: close\r\ncontent-type: application/json\r\naccept: application/json, text/event-stream\r\n"
+    );
+    for (k, v) in headers {
+        h.push_str(&format!("{k}: {v}\r\n"));
+    }
+    h.push_str(&format!("content-length: {}\r\n\r\n{body}", body.len()));
+    s.write_all(h.as_bytes()).await.unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).await.unwrap();
+    let (head, b) = out.split_once("\r\n\r\n").unwrap();
+    (head.split(' ').nth(1).unwrap().parse().unwrap(), serde_json::from_str(b).unwrap_or(Value::Null))
+}
+
+fn msg(id: u64, method: &str, mut params: Value) -> Value {
+    params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion": V, "io.modelcontextprotocol/clientInfo": {"name": "t", "version": "1"}, "io.modelcontextprotocol/clientCapabilities": {}});
+    json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mcp_over_http() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-mcp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let core = Core::new(Arc::new(Memory::open(Config::new(&d, [9u8; 32])).unwrap()));
+    let auth =
+        AuthConfig { jwt: None, api_keys: vec![key("key-a", "agent-a", vec![Profile::Read, Profile::Memory]), key("key-ro", "agent-ro", vec![Profile::Read])] };
+    let app = App::new(core.clone(), auth, Arc::new(MemoryOnly));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
+    let std_headers = |m: &'static str, name: Option<&'static str>| {
+        let mut v = vec![("authorization", "Token key-a"), ("mcp-protocol-version", V), ("mcp-method", m)];
+        if let Some(n) = name {
+            v.push(("mcp-name", n));
+        }
+        v
+    };
+
+    // Discovery and the tool list: as the stdio server answers for the same identity.
+    let stdio = Server::session(
+        core.clone(),
+        Identity { tenant: "acme".into(), principal: "agent-a".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
+    );
+    for (i, m) in ["server/discover", "tools/list"].into_iter().enumerate() {
+        let body = msg(i as u64 + 1, m, json!({}));
+        let (st, r) = req(a, "POST", &std_headers(m, None), &body.to_string()).await;
+        assert_eq!(st, 200, "{r}");
+        assert_eq!(r, stdio.handle(&body)[0], "{m}");
+    }
+
+    // A tool call writes; a second call reads it back through memory.
+    let rem = msg(
+        3,
+        "tools/call",
+        json!({"name": "memory_remember", "arguments": {"step_id": "s1", "thread": "t1", "text": "Ann works at Acme.", "entities": ["Ann"], "facts": [{"entity": "Ann", "attr": "employer", "value": "Acme"}]}}),
+    );
+    let (st, r) = req(a, "POST", &std_headers("tools/call", Some("memory_remember")), &rem.to_string()).await;
+    assert_eq!(st, 200, "{r}");
+    assert!(r["result"]["isError"] != json!(true) && r["result"]["structuredContent"]["episode"].is_string(), "{r}");
+    let path = msg(4, "tools/call", json!({"name": "oliviadb_path", "arguments": {"path": "ENTITY=Ann"}}));
+    let (st, r) = req(a, "POST", &std_headers("tools/call", Some("=?base64?b2xpdmlhZGJfcGF0aA==?=")), &path.to_string()).await;
+    assert_eq!(st, 200, "{r}");
+    assert!(r["result"].to_string().contains("Acme"), "{r}");
+
+    // Profiles: the read-only key does not get the writing tool (as on stdio).
+    let mut ro = std_headers("tools/call", Some("memory_remember"));
+    ro[0] = ("authorization", "Token key-ro");
+    let (st, r) = req(a, "POST", &ro, &rem.to_string()).await;
+    assert_eq!((st, r["error"]["code"].as_i64()), (400, Some(-32602)), "{r}");
+
+    // Header validation: missing, mismatching.
+    let (st, r) = req(a, "POST", &[("authorization", "Token key-a"), ("mcp-method", "tools/list")], &msg(5, "tools/list", json!({})).to_string()).await;
+    assert_eq!((st, r["error"]["code"].as_i64()), (400, Some(-32020)), "{r}");
+    let (st, r) = req(a, "POST", &std_headers("tools/call", Some("memory_recall")), &path.to_string()).await;
+    assert_eq!((st, r["error"]["code"].as_i64()), (400, Some(-32020)), "{r}");
+    let (st, r) = req(a, "POST", &std_headers("tools/list", None), &msg(6, "prompts/list", json!({})).to_string()).await;
+    assert_eq!((st, r["error"]["code"].as_i64()), (400, Some(-32020)), "{r}");
+    let (st, r) = req(a, "POST", &std_headers("tools/call", None), &path.to_string()).await;
+    assert_eq!((st, r["error"]["code"].as_i64()), (400, Some(-32020)), "{r}");
+    // An unsupported version, an unknown method.
+    let mut old = msg(7, "tools/list", json!({}));
+    old["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2025-06-18");
+    let (st, r) =
+        req(a, "POST", &[("authorization", "Token key-a"), ("mcp-protocol-version", "2025-06-18"), ("mcp-method", "tools/list")], &old.to_string()).await;
+    assert_eq!((st, r["error"]["code"].as_i64()), (400, Some(-32022)), "{r}");
+    assert_eq!(r["error"]["data"]["supported"], json!([V]));
+    let (st, r) = req(a, "POST", &std_headers("no/such", None), &msg(8, "no/such", json!({})).to_string()).await;
+    assert_eq!((st, r["error"]["code"].as_i64()), (404, Some(-32601)), "{r}");
+    // A notification: 202, no body.
+    let (st, r) =
+        req(a, "POST", &[("authorization", "Token key-a")], &json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {}}).to_string()).await;
+    assert_eq!((st, r), (202, Value::Null));
+    // No standalone stream, no sessions; a foreign origin; no credentials.
+    assert_eq!(req(a, "GET", &[("authorization", "Token key-a")], "").await.0, 405);
+    assert_eq!(req(a, "DELETE", &[("authorization", "Token key-a")], "").await.0, 405);
+    let mut evil = std_headers("tools/list", None);
+    evil.push(("origin", "https://evil.example"));
+    assert_eq!(req(a, "POST", &evil, &msg(9, "tools/list", json!({})).to_string()).await.0, 403);
+    let same = format!("http://{a}");
+    let mut ok = std_headers("tools/list", None);
+    ok.push(("origin", &same));
+    assert_eq!(req(a, "POST", &ok, &msg(10, "tools/list", json!({})).to_string()).await.0, 200);
+    assert_eq!(req(a, "POST", &std_headers("tools/list", None)[1..], &msg(11, "tools/list", json!({})).to_string()).await.0, 401);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The console's files are served without credentials and hold no data; operator reports
+/// need the admin profile and a provider that has them (memory alone has none: 404).
+#[tokio::test(flavor = "multi_thread")]
+async fn console_and_reports() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-console-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let core = Core::new(Arc::new(Memory::open(Config::new(&d, [9u8; 32])).unwrap()));
+    let auth =
+        AuthConfig { jwt: None, api_keys: vec![key("key-adm", "op", vec![Profile::Read, Profile::Admin]), key("key-ro", "agent-ro", vec![Profile::Read])] };
+    let app = App::new(core, auth, Arc::new(MemoryOnly));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
+    let get = |path: &'static str, k: Option<&'static str>| async move {
+        let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+        let auth = k.map(|k| format!("authorization: Token {k}\r\n")).unwrap_or_default();
+        s.write_all(format!("GET {path} HTTP/1.1\r\nhost: {a}\r\nconnection: close\r\n{auth}\r\n").as_bytes()).await.unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.unwrap();
+        out
+    };
+    let page = get("/console", None).await;
+    assert!(page.starts_with("HTTP/1.1 200") && page.to_ascii_lowercase().contains("content-security-policy"), "{page}");
+    assert!(get("/console/app.js", None).await.starts_with("HTTP/1.1 200"));
+    assert!(get("/console/app.css", None).await.starts_with("HTTP/1.1 200"));
+    assert!(get("/v1/admin/stats", None).await.starts_with("HTTP/1.1 401"));
+    assert!(get("/v1/admin/stats", Some("key-ro")).await.starts_with("HTTP/1.1 403"));
+    // The open server's own report over its storage (no provider report here).
+    let c = get("/v1/admin/check", Some("key-adm")).await;
+    assert!(c.starts_with("HTTP/1.1 200") && c.contains("\"result\":\"clean\""), "{c}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// `state_update` over REST: concurrent increments of one tally are all counted.
+#[tokio::test(flavor = "multi_thread")]
+async fn state_update_counts_every_increment() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let core = Core::new(Arc::new(Memory::open(Config::new(&d, [9u8; 32])).unwrap()));
+    let auth = AuthConfig { jwt: None, api_keys: vec![key("key-a", "agent-a", vec![Profile::Read, Profile::Memory])] };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(App::new(core, auth, Arc::new(MemoryOnly))), l, None));
+    let body = json!({"namespace": ["stats"], "key": "calls", "ops": [{"op": "inc", "path": "/n", "by": 1}]}).to_string();
+    let tasks: Vec<_> = (0..4)
+        .map(|_| {
+            let body = body.clone();
+            tokio::spawn(async move {
+                for _ in 0..10 {
+                    let (st, r) = post_update(a, body.clone()).await;
+                    assert_eq!(st, 200, "{r}");
+                }
+            })
+        })
+        .collect();
+    for t in tasks {
+        t.await.unwrap();
+    }
+    let (st, r) = post_update(a, json!({"namespace": ["stats"], "key": "calls", "ops": [{"op": "inc", "path": "/n", "by": 0}]}).to_string()).await;
+    assert_eq!(st, 200, "{r}");
+    assert_eq!(r["value"]["n"], json!(40), "{r}");
+    // create: false on a missing document is refused.
+    let (st, _) =
+        post_update(a, json!({"namespace": ["stats"], "key": "none", "ops": [{"op": "inc", "path": "/n", "by": 1}], "create": false}).to_string()).await;
+    assert!(st >= 400);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+async fn post_update(a: std::net::SocketAddr, body: String) -> (u16, Value) {
+    let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+    s.write_all(
+        format!("POST /v1/state/update HTTP/1.1\r\nhost: {a}\r\nconnection: close\r\nauthorization: Token key-a\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).await.unwrap();
+    let (head, b) = out.split_once("\r\n\r\n").unwrap();
+    (head.split(' ').nth(1).unwrap().parse::<u16>().unwrap(), serde_json::from_str::<Value>(b).unwrap_or(Value::Null))
+}

@@ -1,0 +1,248 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://olivia-db.com/spec/schema/oliviadb-schema.schema.json",
+  "title": "OliviaDB schema (canonical JSON of the IR)",
+  "description": "SPDX-License-Identifier: Apache-2.0. Aggregates (the analogue of an IMS DBD), indexes (LCHILD/XDFLD) and access profiles (the analogue of a PSB), as described in spec/schema.md. Canonical text: object keys sorted, no white space; absent options, empty lists and false flags are left out. The ims members carry what an imported IMS definition holds that the IR has no field for, verbatim.",
+  "type": "object",
+  "required": ["name", "version"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {"type": "string", "minLength": 1},
+    "version": {"type": "integer"},
+    "aggregates": {"type": "array", "items": {"$ref": "#/$defs/aggregate"}},
+    "indexes": {"type": "array", "items": {"$ref": "#/$defs/index"}},
+    "profiles": {"type": "array", "items": {"$ref": "#/$defs/profile"}}
+  },
+  "$defs": {
+    "name": {"type": "string", "minLength": 1},
+    "duration": {"type": "string", "pattern": "^[0-9]+(ms|s|min|m|h|d|w|y)$"},
+    "ims": {"description": "The IMS definition's own attributes, verbatim (imported DBDGEN and PSBGEN).", "type": ["object", "array"]},
+    "typeText": {
+      "type": "string",
+      "pattern": "^(string\\([0-9]+(,[a-z]+(\\([0-9]+\\))?)?\\)|bytes\\([0-9]+\\)|u?int(8|16|32|64)|decimal\\([0-9]+(,[0-9]+)?\\)|date|timestamp|bool|float64|text)$"
+    },
+    "type": {
+      "oneOf": [
+        {"$ref": "#/$defs/typeText"},
+        {
+          "type": "object",
+          "required": ["enum"],
+          "additionalProperties": false,
+          "properties": {
+            "enum": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["name", "value"],
+                "additionalProperties": false,
+                "properties": {"name": {"$ref": "#/$defs/name"}, "value": {"type": "string"}, "label": {"type": "string"}}
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["ref", "on_delete"],
+          "additionalProperties": false,
+          "properties": {"ref": {"type": "string", "minLength": 1}, "on_delete": {"$ref": "#/$defs/onDelete"}}
+        }
+      ]
+    },
+    "onDelete": {"enum": ["restrict", "cascade", "keep"]},
+    "keyPart": {
+      "type": "object",
+      "required": ["name", "type"],
+      "additionalProperties": false,
+      "properties": {"name": {"$ref": "#/$defs/name"}, "type": {"$ref": "#/$defs/type"}, "desc": {"const": true}}
+    },
+    "field": {
+      "type": "object",
+      "required": ["number", "name", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "number": {"type": "integer", "minimum": 1},
+        "name": {"$ref": "#/$defs/name"},
+        "type": {"$ref": "#/$defs/type"},
+        "pii": {"type": "string"},
+        "label": {"type": "string"},
+        "description": {"type": "string"},
+        "ims": {"$ref": "#/$defs/ims"}
+      }
+    },
+    "variant": {
+      "type": "object",
+      "required": ["discriminator", "cases"],
+      "additionalProperties": false,
+      "properties": {
+        "discriminator": {"type": "integer", "minimum": 1},
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["values", "fields"],
+            "additionalProperties": false,
+            "properties": {"values": {"type": "array", "minItems": 1, "items": {"type": "string"}}, "fields": {"type": "array", "items": {"$ref": "#/$defs/field"}}}
+          }
+        }
+      }
+    },
+    "ref": {
+      "type": "object",
+      "required": ["name", "target", "on_delete"],
+      "additionalProperties": false,
+      "properties": {"name": {"$ref": "#/$defs/name"}, "target": {"type": "string", "minLength": 1}, "on_delete": {"$ref": "#/$defs/onDelete"}, "ims": {"$ref": "#/$defs/ims"}}
+    },
+    "node": {
+      "type": "object",
+      "required": ["name", "key_format", "twins"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "key_format": {"enum": [1, 2]},
+        "key": {"type": "array", "items": {"$ref": "#/$defs/keyPart"}},
+        "twins": {"enum": ["unique", "duplicate", "ordered"]},
+        "fields": {"type": "array", "items": {"$ref": "#/$defs/field"}},
+        "variants": {"type": "array", "items": {"$ref": "#/$defs/variant"}},
+        "children": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+        "refs": {"type": "array", "items": {"$ref": "#/$defs/ref"}},
+        "tier": {
+          "type": "object",
+          "required": ["level", "after"],
+          "additionalProperties": false,
+          "properties": {"level": {"$ref": "#/$defs/name"}, "after": {"$ref": "#/$defs/duration"}}
+        },
+        "code": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "listing_index": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"include": {"type": "array", "items": {"$ref": "#/$defs/name"}, "uniqueItems": true}}
+        },
+        "ims": {"$ref": "#/$defs/ims"}
+      }
+    },
+    "aggregate": {
+      "type": "object",
+      "required": ["name", "root"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "root": {"$ref": "#/$defs/node"},
+        "placement": {
+          "type": "object",
+          "required": ["hash", "buckets"],
+          "additionalProperties": false,
+          "properties": {"hash": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/name"}}, "buckets": {"type": "integer", "minimum": 1}}
+        },
+        "partition": {
+          "type": "object",
+          "required": ["range"],
+          "additionalProperties": false,
+          "properties": {"range": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/name"}}}
+        },
+        "residency": {"type": "string"},
+        "history": {"$ref": "#/$defs/duration"},
+        "subject": {"$ref": "#/$defs/name"},
+        "ims": {"$ref": "#/$defs/ims"}
+      }
+    },
+    "index": {
+      "type": "object",
+      "required": ["name", "on", "parts", "mode"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "on": {"type": "string", "minLength": 1},
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "object", "required": ["field"], "additionalProperties": false, "properties": {"field": {"$ref": "#/$defs/name"}, "desc": {"const": true}}}
+        },
+        "unique": {"const": true},
+        "mode": {"enum": ["sync", "async"]},
+        "ims": {"$ref": "#/$defs/ims"}
+      }
+    },
+    "grant": {
+      "type": "object",
+      "required": ["verb", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "verb": {"enum": ["get", "list", "range", "update", "insert", "delete", "lookup", "search", "watch"]},
+        "path": {"type": "string", "minLength": 1, "description": "Agg/{key}/Child/*/Child/** ; for lookup an index name, for search an aggregate"},
+        "fields": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "except": {"type": "array", "items": {"type": "string", "pattern": "^.+\\..+$"}},
+        "by": {"$ref": "#/$defs/name"},
+        "limit": {"type": "integer", "minimum": 0},
+        "target": {"$ref": "#/$defs/name"},
+        "budget": {"type": "integer", "minimum": 0},
+        "scan": {"const": true},
+        "propose": {"const": true}
+      }
+    },
+    "profile": {
+      "type": "object",
+      "required": ["name", "principal", "mode", "consistency", "txn_scope"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "principal": {
+          "type": "object",
+          "required": ["kind", "id"],
+          "additionalProperties": false,
+          "properties": {"kind": {"enum": ["service", "agent", "program"]}, "id": {"type": "string", "minLength": 1}}
+        },
+        "identities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "attr", "value"],
+            "additionalProperties": false,
+            "properties": {"kind": {"type": "string"}, "attr": {"type": "string"}, "value": {"type": "string"}}
+          }
+        },
+        "mode": {"enum": ["enforce", "observe"]},
+        "consistency": {
+          "type": "object",
+          "required": ["level"],
+          "additionalProperties": false,
+          "properties": {"level": {"enum": ["strong", "follower"]}, "max_lag_ms": {"type": "integer", "minimum": 0}, "as_of": {"const": true}}
+        },
+        "txn_scope": {"enum": ["aggregate", "cross"]},
+        "purpose": {"type": "string"},
+        "rows": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {"type": "object", "required": ["on", "all"], "additionalProperties": false, "properties": {"on": {"type": "string"}, "all": {"const": true}}},
+              {
+                "type": "object",
+                "required": ["on", "field", "op", "values"],
+                "additionalProperties": false,
+                "properties": {"on": {"type": "string"}, "field": {"$ref": "#/$defs/name"}, "op": {"enum": ["eq", "ne", "in"]}, "values": {"type": "array", "minItems": 1, "items": {"type": "string"}}}
+              }
+            ]
+          }
+        },
+        "masks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["on", "field", "how"],
+            "additionalProperties": false,
+            "properties": {"on": {"type": "string"}, "field": {"$ref": "#/$defs/name"}, "how": {"enum": ["redact", "token", "partial"]}, "keep": {"type": "integer", "minimum": 0}}
+          }
+        },
+        "pii_masked": {"type": "array", "items": {"type": "string"}},
+        "grants": {"type": "array", "items": {"$ref": "#/$defs/grant"}},
+        "quota": {
+          "type": "object",
+          "required": ["calls", "per"],
+          "additionalProperties": false,
+          "properties": {"calls": {"type": "integer", "minimum": 1}, "per": {"enum": ["s", "min", "h"]}}
+        },
+        "ims": {"$ref": "#/$defs/ims"}
+      }
+    }
+  }
+}

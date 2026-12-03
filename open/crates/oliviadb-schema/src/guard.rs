@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! Enforcement of an access profile on calls (`spec/schema.md` 6). A call by a path the
+//! profile does not grant is refused; a profile in observe mode lets it through and the
+//! caller records it. The consistency a profile asks for is checked against what the
+//! serving node can give; the transaction scope against the records a write touches;
+//! the quota per profile.
+
+use crate::ir::*;
+use crate::path::{DataStep, GrantPath, covers};
+use std::sync::Mutex;
+
+/// What a call does with data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Access {
+    /// Read one node (or the subtree under it).
+    Get,
+    /// List nodes of the path's last type, at most `limit`.
+    List { limit: Option<u64> },
+    /// Watch changes under the path.
+    Watch,
+    /// Search the aggregate's text with a token budget.
+    Search { budget: Option<u64> },
+    /// Insert the node the path names (a grant ending with its type covers it).
+    Insert,
+    /// Change the named fields of the node.
+    Update { fields: Vec<String> },
+    /// Delete the node and its subtree.
+    Delete,
+}
+
+/// The outcome of a check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    pub allowed: bool,
+    /// Allowed only because the profile is in observe mode: record it.
+    pub observed: bool,
+    /// Why (refused or observed), or the grant that allowed it.
+    pub reason: String,
+    /// The fields the grant shows of the node type (`None`: all) and those it takes out.
+    pub fields: Option<Vec<String>>,
+    pub except: Vec<String>,
+    /// HTTP-like class of a refusal: 403 (not granted), 503 (consistency the node cannot
+    /// give now; retryable), 429 (quota).
+    pub status: u16,
+}
+
+impl Decision {
+    fn ok(reason: String) -> Decision {
+        Decision { allowed: true, observed: false, reason, fields: None, except: vec![], status: 200 }
+    }
+}
+
+/// What the serving node can give.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Freshness {
+    /// The node is the leader (primary): its reads are strong.
+    pub leader: bool,
+    /// How far behind the leader a follower is, when known.
+    pub lag_ms: Option<u64>,
+}
+
+impl Freshness {
+    pub const LEADER: Freshness = Freshness { leader: true, lag_ms: Some(0) };
+}
+
+/// A concrete data path: `<aggregate>/<type>=<key>/<type>...` (keys percent-encoded; a
+/// type with `[n]` names one occurrence; a type alone at the end lists). Returns the
+/// aggregate and the steps.
+pub fn data_path(p: &str) -> Option<(String, Vec<DataStep>)> {
+    let p = p.trim_matches('/');
+    let p = p.split('?').next()?;
+    let mut it = p.split('/');
+    let agg = unesc(it.next()?)?;
+    let mut steps = vec![];
+    for e in it {
+        let (head, keyed) = match e.split_once('=') {
+            Some((t, _)) => (t, true),
+            None => match e.split_once('[') {
+                Some((t, _)) => (t, true),
+                None => (e, false),
+            },
+        };
+        steps.push(DataStep { ty: unesc(head)?, keyed });
+    }
+    Some((agg, steps))
+}
+
+fn unesc(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            out.push(u8::from_str_radix(s.get(i + 1..i + 3)?, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// A profile ready to check calls.
+pub struct Guard {
+    pub profile: Profile,
+    /// Root type name of each aggregate the schema has (a data path names the root type).
+    roots: Vec<(String, String)>,
+    /// Calls in the current quota window: (window start, ms; count).
+    window: Mutex<(u64, u64)>,
+}
+
+impl Guard {
+    pub fn new(sc: &Schema, profile: Profile) -> Guard {
+        Guard { profile, roots: sc.aggregates.iter().map(|a| (a.name.clone(), a.root.name.clone())).collect(), window: Mutex::new((0, 0)) }
+    }
+
+    fn refuse(&self, status: u16, why: String) -> Decision {
+        if self.profile.observe {
+            Decision { allowed: true, observed: true, reason: why, fields: None, except: vec![], status: 200 }
+        } else {
+            Decision { allowed: false, observed: false, reason: why, fields: None, except: vec![], status }
+        }
+    }
+
+    /// Check a call on a data path (`<aggregate>/<type>=<key>/...`).
+    pub fn check(&self, path: &str, access: &Access) -> Decision {
+        let name = &self.profile.name;
+        let Some((agg, steps)) = data_path(path) else { return self.refuse(403, format!("profile {name}: {path} is not a data path")) };
+        if let Access::Search { budget } = access {
+            let gs: Vec<&Grant> = self.profile.grants.iter().filter(|g| g.verb == Verb::Search && g.path == agg).collect();
+            if gs.iter().any(|g| budget.is_none() || g.budget.is_none_or(|m| budget.is_some_and(|b| b <= m))) {
+                return Decision::ok(format!("search {agg}"));
+            }
+            if let Some(m) = gs.iter().filter_map(|g| g.budget).max() {
+                return self.refuse(403, format!("profile {name}: search {agg} with a budget of {} tokens, {m} granted", budget.unwrap_or(0)));
+            }
+            return self.refuse(403, format!("profile {name} does not grant search {agg}"));
+        }
+        if steps.is_empty() {
+            // The aggregate's catalog: visible when anything in it is granted.
+            if self.profile.grants.iter().any(|g| g.path.split('/').next() == Some(agg.as_str()) || g.target.as_deref() == Some(agg.as_str())) {
+                return Decision::ok(format!("catalog of {agg}"));
+            }
+            return self.refuse(403, format!("profile {name} grants nothing in {agg}"));
+        }
+        if let Some((_, root)) = self.roots.iter().find(|(a, _)| *a == agg)
+            && steps[0].ty != *root
+        {
+            return self.refuse(403, format!("profile {name}: {} is not the root type of {agg}", steps[0].ty));
+        }
+        let listing = !steps.last().is_some_and(|s| s.keyed);
+        let verbs: &[Verb] = match access {
+            Access::Get => &[Verb::Get],
+            Access::List { .. } => &[Verb::List, Verb::Range, Verb::Get],
+            Access::Watch => &[Verb::Watch],
+            Access::Insert => &[Verb::Insert],
+            Access::Update { .. } => &[Verb::Update],
+            Access::Delete => &[Verb::Delete],
+            Access::Search { .. } => unreachable!(),
+        };
+        let mut over_limit = None;
+        let mut field_refusal = None;
+        for g in &self.profile.grants {
+            if !verbs.contains(&g.verb) || g.propose {
+                continue;
+            }
+            let Ok(gp) = GrantPath::parse(&g.path) else { continue };
+            // A get grant serves a listing only through `**` (a subtree); a watch covers
+            // the path and everything under it.
+            let ok = match (g.verb, access) {
+                (Verb::Watch, _) => {
+                    covers(&gp, &agg, &steps) || {
+                        let mut gp2 = gp.clone();
+                        gp2.steps.push(crate::path::Step::Rest);
+                        covers(&gp2, &agg, &steps)
+                    }
+                }
+                (Verb::Get, Access::List { .. }) => gp.subtree() && covers(&gp, &agg, &steps),
+                (Verb::List | Verb::Range, _) => listing && covers(&gp, &agg, &steps),
+                // `insert Customer/{id}/Note` grants inserting any Note under a customer.
+                (Verb::Insert, _) => {
+                    covers(&gp, &agg, &steps)
+                        || (!listing && !gp.ends_with_key() && !gp.subtree() && {
+                            let mut s2 = steps.clone();
+                            s2.last_mut().unwrap().keyed = false;
+                            covers(&gp, &agg, &s2)
+                        })
+                }
+                _ => covers(&gp, &agg, &steps),
+            };
+            if !ok {
+                continue;
+            }
+            if let (Access::List { limit }, Some(m)) = (access, g.limit)
+                && limit.is_none_or(|l| l > m)
+            {
+                over_limit = Some((g, m));
+                continue;
+            }
+            let mut d = Decision::ok(format!("{} {}", g.verb.word(), g.path));
+            d.fields = g.fields.clone();
+            // The request's type path: the aggregate, then the types under the root.
+            let tp = std::iter::once(agg.as_str()).chain(steps[1..].iter().map(|s| s.ty.as_str())).collect::<Vec<_>>().join("/");
+            // `except` names a type's field: it holds for every grant of the profile
+            // that reaches the type (a listing does not show what a get takes out).
+            d.except = self
+                .profile
+                .grants
+                .iter()
+                .flat_map(|g| g.except.iter())
+                .filter_map(|e| e.rsplit_once('.'))
+                .filter(|(p, _)| *p == tp)
+                .map(|(_, f)| f.to_string())
+                .collect();
+            d.except.dedup();
+            // A write may give only fields the grant has and no field it takes out.
+            if let Access::Update { fields } = access
+                && let Some(f) = fields.iter().find(|f| g.fields.as_ref().is_some_and(|gf| !gf.contains(f)) || d.except.contains(f))
+            {
+                field_refusal = Some(format!("profile {name}: {} {} does not grant changing {f}", g.verb.word(), g.path));
+                continue;
+            }
+            return d;
+        }
+        if let Some(why) = field_refusal {
+            return self.refuse(403, why);
+        }
+        if let Some((g, m)) = over_limit {
+            return self.refuse(403, format!("profile {name}: {} {} grants at most {m} nodes per call", g.verb.word(), g.path));
+        }
+        let what = match access {
+            Access::Get => "get",
+            Access::List { .. } => "list",
+            Access::Watch => "watch",
+            Access::Search { .. } => "search",
+            Access::Insert => "insert",
+            Access::Update { .. } => "update",
+            Access::Delete => "delete",
+        };
+        self.refuse(403, format!("profile {name} does not grant {what} {path}"))
+    }
+
+    /// Check an entry through a secondary index (`lookup <index> -> <aggregate>`).
+    pub fn lookup(&self, index: &str) -> Decision {
+        if let Some(g) = self.profile.grants.iter().find(|g| g.verb == Verb::Lookup && g.path == index && !g.propose) {
+            return Decision::ok(format!("lookup {index} -> {}", g.target.as_deref().unwrap_or("?")));
+        }
+        self.refuse(403, format!("profile {} does not grant lookup {index}", self.profile.name))
+    }
+
+    /// Check the consistency of a read: the node's freshness, and whether it is "as of"
+    /// an earlier time.
+    pub fn consistency(&self, f: Freshness, as_of: bool) -> Decision {
+        let c = self.profile.consistency;
+        let name = &self.profile.name;
+        if as_of && !c.as_of {
+            return self.refuse(403, format!("profile {name} does not allow reads as of a time (consistency ..., as_of allowed)"));
+        }
+        if as_of {
+            return Decision::ok("as of a time".into());
+        }
+        match c.level {
+            Level::Strong if !f.leader => self.refuse(503, format!("profile {name} reads with strong consistency; this node is a follower")),
+            Level::Follower { max_lag_ms: Some(m) } if !f.leader => match f.lag_ms {
+                Some(l) if l <= m => Decision::ok(format!("follower {l} ms behind")),
+                Some(l) => self.refuse(503, format!("profile {name} allows {m} ms of lag; this follower is {l} ms behind")),
+                None => self.refuse(503, format!("profile {name} allows {m} ms of lag; this follower cannot tell its lag")),
+            },
+            _ => Decision::ok("consistency".into()),
+        }
+    }
+
+    /// Check the records a transaction writes, each as (aggregate, root key): under the
+    /// default scope one transaction stays in one aggregate record.
+    pub fn txn(&self, records: &[(String, String)]) -> Decision {
+        let name = &self.profile.name;
+        if let Some(first) = records.first()
+            && !self.profile.cross_aggregate
+            && let Some(other) = records.iter().find(|r| *r != first)
+        {
+            return self.refuse(
+                403,
+                format!("profile {name}: one transaction writes {}/{} and {}/{}; its scope is one aggregate record", first.0, first.1, other.0, other.1),
+            );
+        }
+        Decision::ok("transaction scope".into())
+    }
+
+    /// Count a call against the quota at `now_ms`.
+    pub fn quota(&self, now_ms: u64) -> Decision {
+        let Some(q) = &self.profile.quota else { return Decision::ok("no quota".into()) };
+        let span = match q.per.as_str() {
+            "s" => 1000,
+            "h" => 3_600_000,
+            _ => 60_000,
+        };
+        let mut w = self.window.lock().unwrap();
+        if now_ms >= w.0 + span {
+            *w = (now_ms - now_ms % span, 0);
+        }
+        if w.1 >= q.calls {
+            drop(w);
+            return self.refuse(429, format!("profile {}: quota of {} calls/{} used", self.profile.name, q.calls, q.per));
+        }
+        w.1 += 1;
+        Decision::ok("quota".into())
+    }
+}
+
+/// The profiles of a schema, found by the principal they are for.
+pub struct Profiles {
+    pub schema: Schema,
+    guards: Vec<std::sync::Arc<Guard>>,
+}
+
+impl Profiles {
+    pub fn new(schema: Schema) -> Profiles {
+        let guards = schema.profiles.iter().map(|p| std::sync::Arc::new(Guard::new(&schema, p.clone()))).collect();
+        Profiles { schema, guards }
+    }
+
+    /// The profile for a principal: the one declared for it, or one whose identity
+    /// binding names it.
+    pub fn for_principal(&self, principal: &str) -> Option<std::sync::Arc<Guard>> {
+        self.guards.iter().find(|g| g.profile.id == principal || g.profile.identities.iter().any(|i| i.value == principal)).cloned()
+    }
+
+    pub fn observing(&self) -> Vec<&str> {
+        self.guards.iter().filter(|g| g.profile.observe).map(|g| g.profile.name.as_str()).collect()
+    }
+}

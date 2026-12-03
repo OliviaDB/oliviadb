@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Run the documentation's code examples (CI's docs-snippets job; see docs/http-examples.md).
+
+A fenced block right after a marker `<!-- test: GROUP/FILE -->` in docs/*.md is written to
+FILE in GROUP's directory; each group is then run:
+
+* http: a server built from this repository (`$OLIVIADB_TARGET/release/oliviadb-server`,
+  default target/) with the group's schema (`shelf.olv`) and an API key for its profile;
+  every `*.sh` in name order with `sh -eu` and OLIVIADB_URL, OLIVIADB_KEY,
+  OLIVIADB_NATIVE_HOST, OLIVIADB_NATIVE_PORT set.
+* dli: `capi.c` built with `cc` against liboliviadb_dli and run, its output compared with
+  `capi.out`; `PARTPGM.cbl` with `run.c` built with GnuCOBOL's `cobc` and run, compared with
+  `PARTPGM.out`.
+* dli-http: after dli, a second server serving the database `capi.c` wrote (a `dli` section
+  with the page's `view.psb`); each `*.sh` run, its JSON lines compared with the page's `.out`
+  without the members `version` and `layout`.
+* rust, java, js, python: the SDK examples, run against the same server when
+  OLIVIADB_SDK_RUST / _JAVA / _JS / _PYTHON name a checkout of that SDK; otherwise SKIPPED,
+  said loudly (they run against the registries' packages in the release smoke test).
+* dli-rust, dli-java, dli-python: the DL/I bindings' examples, on liboliviadb_dli
+  (liboliviadb_dli_jni) of the target directory and the dli group's `lib/`, with the binding of
+  the OLIVIADB_SDK_RUST / _JAVA / _PYTHON checkout (else SKIPPED, said loudly); the output compared with `capi.out`: the same
+  calls as `capi.c`.
+
+Exit status 0 only when every group that ran passed. `--only GROUP` runs one group.
+"""
+
+import json
+import os
+import pathlib
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+MARK = re.compile(r"^<!-- test: ([\w.-]+)/([\w./-]+) -->\s*$")
+
+
+def blocks():
+    out = {}
+    for md in sorted((ROOT / "docs").glob("*.md")):
+        lines = md.read_text().splitlines()
+        i = 0
+        while i < len(lines):
+            m = MARK.match(lines[i])
+            if m:
+                j = i + 1
+                if j >= len(lines) or not lines[j].startswith("```"):
+                    sys.exit(f"{md.name}:{i + 1}: a test marker not followed by a fenced block")
+                k = j + 1
+                while k < len(lines) and not lines[k].startswith("```"):
+                    k += 1
+                out.setdefault(m.group(1), {})[m.group(2)] = "\n".join(lines[j + 1 : k]) + "\n"
+                i = k
+            i += 1
+    return out
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def run(cmd, **kw):
+    print("$", " ".join(str(c) for c in cmd), flush=True)
+    return subprocess.run(cmd, check=True, **kw)
+
+
+def same_output(got, want):
+    norm = lambda t: [line.rstrip() for line in t.strip("\n").splitlines()]  # noqa: E731
+    return norm(got) == norm(want)
+
+
+def certs(d):
+    """A test CA (ca.pem) and the server certificate it signed for localhost (server.pem,
+    server.key): HTTP and the native protocol are served over TLS, as the image does."""
+    sh = lambda *a: subprocess.run(a, check=True, capture_output=True)  # noqa: E731
+    sh("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
+       "-subj", "/CN=docs test CA", "-addext", "basicConstraints=critical,CA:TRUE",
+       "-addext", "keyUsage=critical,keyCertSign", "-keyout", str(d / "ca.key"), "-out", str(d / "ca.pem"))
+    sh("openssl", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj", "/CN=localhost",
+       "-keyout", str(d / "server.key"), "-out", str(d / "server.csr"))
+    (d / "server.ext").write_text(
+        "basicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n"
+        "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n"
+    )
+    sh("openssl", "x509", "-req", "-in", str(d / "server.csr"), "-CA", str(d / "ca.pem"), "-CAkey", str(d / "ca.key"),
+       "-CAcreateserial", "-days", "2", "-extfile", str(d / "server.ext"), "-out", str(d / "server.pem"))
+    # Java's HTTP client trusts through a trust store.
+    sh("keytool", "-importcert", "-noprompt", "-alias", "docs", "-file", str(d / "ca.pem"),
+       "-keystore", str(d / "trust.jks"), "-storepass", "changeit")
+
+
+class Server:
+    def __init__(self, target, schema_text, work, name="server", extra=""):
+        import hashlib
+
+        self.dir = work / name
+        self.dir.mkdir()
+        certs(self.dir)
+        if schema_text:
+            (self.dir / "shelf.olv").write_text(schema_text)
+        self.port, self.nport = free_port(), free_port()
+        self.key = "docs-key"
+        sha = hashlib.sha256(self.key.encode()).hexdigest()
+        (self.dir / "config.json").write_text(
+            (
+                '{"listen": "127.0.0.1:%d", "dir": "data",' + (' "schema": "shelf.olv",' if schema_text else "")
+                + ' "native_listen": "127.0.0.1:%d", "tls": {"cert": "server.pem", "key": "server.key"},'
+                ' "api_keys": [{"sha256": "%s", "tenant": "docs", "principal": "app", "profiles": ["read", "memory"]}]%s}'
+            )
+            % (self.port, self.nport, sha, extra)
+        )
+        self.log = open(self.dir / "server.log", "w")
+        self.proc = subprocess.Popen(
+            [str(target / "release" / "oliviadb-server"), "--config", "config.json"],
+            cwd=self.dir,
+            stderr=self.log,
+        )
+        url = f"https://localhost:{self.port}/healthz"
+        import ssl
+
+        ctx = ssl.create_default_context(cafile=str(self.dir / "ca.pem"))
+        for _ in range(600):
+            try:
+                urllib.request.urlopen(url, timeout=1, context=ctx)
+                return
+            except OSError:
+                if self.proc.poll() is not None:
+                    break
+                time.sleep(0.1)
+        sys.exit("docs-snippets: the server did not start:\n" + (self.dir / "server.log").read_text())
+
+    def env(self):
+        e = dict(os.environ)
+        ca = str(self.dir / "ca.pem")
+        e.update(
+            OLIVIADB_URL=f"https://localhost:{self.port}",
+            OLIVIADB_KEY=self.key,
+            OLIVIADB_NATIVE_HOST="localhost",
+            OLIVIADB_NATIVE_PORT=str(self.nport),
+            # The examples' CA file; curl, Python, Node and Java trust it through their variables.
+            OLIVIADB_CA_FILE=ca,
+            CURL_CA_BUNDLE=ca,
+            SSL_CERT_FILE=ca,
+            NODE_EXTRA_CA_CERTS=ca,
+            JAVA_TOOL_OPTIONS=f"-Djavax.net.ssl.trustStore={self.dir / 'trust.jks'} -Djavax.net.ssl.trustStorePassword=changeit",
+        )
+        return e
+
+    def stop(self):
+        self.proc.terminate()
+        self.proc.wait()
+
+
+def group_http(files, d, server):
+    for name in sorted(f for f in files if f.endswith(".sh")):
+        run(["sh", "-eu", str(d / name)], env=server.env(), stdout=subprocess.DEVNULL)
+        print(f"docs-snippets: http/{name} passed")
+
+
+def group_dli(files, d, target):
+    inc = ROOT / "open/crates/oliviadb-dli-ffi/include"
+    lib = target / "release"
+    env = dict(os.environ)
+    env["LD_LIBRARY_PATH"] = env["DYLD_LIBRARY_PATH"] = str(lib)
+    run(["cc", "-o", "capi", "capi.c", f"-I{inc}", f"-L{lib}", "-loliviadb_dli"], cwd=d)
+    got = run(["./capi", "db-c", "lib"], cwd=d, env=env, capture_output=True, text=True).stdout
+    if not same_output(got, files["capi.out"]):
+        sys.exit(f"docs-snippets: dli/capi printed\n{got}\nthe page says\n{files['capi.out']}")
+    print("docs-snippets: dli/capi.c passed")
+    if not shutil.which("cobc"):
+        sys.exit("docs-snippets: dli/PARTPGM.cbl needs GnuCOBOL (cobc), which is not installed")
+    run(["cobc", "-x", "-o", "run", "run.c", "PARTPGM.cbl", f"-I{inc}", f"-L{lib}", "-loliviadb_dli"], cwd=d)
+    got = run(["./run", "db-cobol", "lib"], cwd=d, env=env, capture_output=True, text=True).stdout
+    if not same_output(got, files["PARTPGM.out"]):
+        sys.exit(f"docs-snippets: dli/PARTPGM printed\n{got}\nthe page says\n{files['PARTPGM.out']}")
+    print("docs-snippets: dli/PARTPGM.cbl passed")
+
+
+def without(v, keys):
+    """A JSON value with the members named `keys` left out, at every level."""
+    if isinstance(v, dict):
+        return {k: without(x, keys) for k, x in v.items() if k not in keys}
+    if isinstance(v, list):
+        return [without(x, keys) for x in v]
+    return v
+
+
+def group_dli_http(files, d, target, work, dli_dir):
+    """A server on the store the dli group's C example wrote: the curl examples' answers, each a
+    JSON line, as the page shows them (without `version` and `layout`, which vary)."""
+    view = dli_dir / "view.psb"
+    view.write_text(files["view.psb"])
+    extra = ', "dli": {"store": "%s", "library": "%s", "runtime": "ascii-le", "views": {"app": "%s"}}' % (
+        dli_dir / "db-c", dli_dir / "lib", view)
+    server = Server(target, "", work, "dli-server", extra)
+    try:
+        for name in sorted(f for f in files if f.endswith(".sh")):
+            got = run(["sh", "-eu", str(d / name)], env=server.env(), capture_output=True, text=True).stdout
+            want = files[name[:-3] + ".out"]
+            g = [without(json.loads(x), {"version", "layout"}) for x in got.splitlines() if x.strip()]
+            w = [json.loads(x) for x in want.splitlines() if x.strip()]
+            if g != w:
+                sys.exit(f"docs-snippets: dli-http/{name} printed\n{got}\nthe page says\n{want}")
+            print(f"docs-snippets: dli-http/{name} passed")
+    finally:
+        server.stop()
+
+
+def group_sdk(lang, files, d, server):
+    sdk = os.environ.get(f"OLIVIADB_SDK_{lang.upper()}")
+    if not sdk:
+        print(
+            f"docs-snippets: *** {lang} SKIPPED: OLIVIADB_SDK_{lang.upper()} is not set (the {lang} examples "
+            "run against a checkout of that SDK here, and against the registry's package in the release smoke test) ***"
+        )
+        return False
+    sdk = pathlib.Path(sdk).resolve()
+    env = server.env()
+    if lang == "rust":
+        (d / "src").mkdir(exist_ok=True)
+        shutil.copy(d / "main.rs", d / "src/main.rs")
+        (d / "Cargo.toml").write_text(
+            '[package]\nname = "docs-example"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n\n'
+            f'[dependencies]\noliviadb = {{ path = "{sdk}/oliviadb" }}\nserde_json = "1"\n\n[workspace]\n'
+        )
+        run(["cargo", "build", "-q"], cwd=d)  # fetching crates: not with the test CA only
+        run(["cargo", "run", "-q"], cwd=d, env=env)
+    elif lang == "python":
+        env["PYTHONPATH"] = str(sdk / "oliviadb-client/src")
+        run([sys.executable, "main.py"], cwd=d, env=env)
+    elif lang == "js":
+        run(["npm", "run", "-s", "build", "--workspace", "oliviadb-client"], cwd=sdk)
+        nm = d / "node_modules/@olivia-db"
+        nm.mkdir(parents=True, exist_ok=True)
+        (nm / "client").symlink_to(sdk / "oliviadb-client")
+        run(["node", "main.mjs"], cwd=d, env=env)
+    elif lang == "java":
+        pom = sdk / "oliviadb-client/pom.xml"
+        run(["mvn", "-B", "-q", "-f", str(pom), "-DskipTests", "package"])
+        cp_file = d / "cp.txt"
+        run(["mvn", "-B", "-q", "-f", str(pom), "dependency:build-classpath", f"-Dmdep.outputFile={cp_file}"])
+        jar = next((sdk / "oliviadb-client/target").glob("oliviadb-client-*[0-9].jar"))
+        cp = f"{jar}{os.pathsep}{cp_file.read_text().strip()}"
+        run(["java", "-cp", cp, "Main.java"], cwd=d, env=env)
+    print(f"docs-snippets: {lang} passed")
+    return True
+
+
+def group_dli_binding(lang, files, d, target, dli_dir, dli_files):
+    sdk = os.environ.get(f"OLIVIADB_SDK_{lang.upper()}")
+    if not sdk:
+        print(
+            f"docs-snippets: *** dli-{lang} SKIPPED: OLIVIADB_SDK_{lang.upper()} is not set (the DL/I binding's "
+            "example runs against a checkout of that SDK here, and against the registry's package in the release smoke test) ***"
+        )
+        return False
+    sdk = pathlib.Path(sdk).resolve()
+    name = "liboliviadb_dli_jni" if lang == "java" else "liboliviadb_dli"
+    libs = [p for p in (target / "release").glob(name + ".*") if p.suffix in (".so", ".dylib")]
+    if not libs:
+        sys.exit(f"docs-snippets: dli-{lang} needs {name} in {target / 'release'}")
+    env = dict(os.environ, OLIVIADB_DLI_LIB=str(libs[0]), OLIVIADB_JNI_LIB=str(libs[0]))
+    shutil.copytree(dli_dir / "lib", d / "lib")
+    if lang == "rust":
+        (d / "src").mkdir(exist_ok=True)
+        shutil.copy(d / "main.rs", d / "src/main.rs")
+        (d / "Cargo.toml").write_text(
+            '[package]\nname = "docs-dli-example"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n\n'
+            f'[dependencies]\noliviadb-dli = {{ path = "{sdk}/oliviadb-dli" }}\n\n[workspace]\n'
+        )
+        got = run(["cargo", "run", "-q", "--", "db", "lib"], cwd=d, env=env, capture_output=True, text=True).stdout
+    elif lang == "java":
+        pom = sdk / "dli/oliviadb-dli/pom.xml"
+        run(["mvn", "-B", "-q", "-f", str(pom), "-DskipTests", "package"])
+        jar = next((sdk / "dli/oliviadb-dli/target").glob("oliviadb-dli-[0-9]*[0-9].jar"))
+        got = run(["java", "-cp", str(jar), "Main.java", "db", "lib"], cwd=d, env=env, capture_output=True, text=True).stdout
+    elif lang == "python":
+        env["PYTHONPATH"] = str(sdk / "oliviadb-dli/src")
+        got = run([sys.executable, "main.py", "db", "lib"], cwd=d, env=env, capture_output=True, text=True).stdout
+    if not same_output(got, dli_files["capi.out"]):
+        sys.exit(f"docs-snippets: dli-{lang} printed\n{got}\nthe C example prints\n{dli_files['capi.out']}")
+    print(f"docs-snippets: dli-{lang} passed")
+    return True
+
+
+def main():
+    only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
+    target = pathlib.Path(os.environ.get("OLIVIADB_TARGET", ROOT / "target")).resolve()
+    groups = blocks()
+    work = pathlib.Path(tempfile.mkdtemp(prefix="docs-snippets-"))
+    dirs = {}
+    for g, files in groups.items():
+        for name, text in files.items():
+            p = work / g / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        dirs[g] = work / g
+    server = None
+    skipped = []
+    try:
+        if only in (None, "http", "rust", "java", "js", "python"):
+            server = Server(target, groups["http"]["shelf.olv"], work)
+        for g in ["http", "dli", "dli-http", "rust", "java", "js", "python", "dli-rust", "dli-java", "dli-python"]:
+            if only and g != only and not (only == "dli-http" and g == "dli"):
+                continue
+            if g not in groups:
+                sys.exit(f"docs-snippets: no examples of group {g} in docs/")
+            if g == "http":
+                group_http(groups[g], dirs[g], server)
+            elif g == "dli":
+                group_dli(groups[g], dirs[g], target)
+            elif g == "dli-http":
+                group_dli_http(groups[g], dirs[g], target, work, dirs["dli"])
+            elif g.startswith("dli-"):
+                if not group_dli_binding(g[4:], groups[g], dirs[g], target, dirs["dli"], groups["dli"]):
+                    skipped.append(g)
+            elif not group_sdk(g, groups[g], dirs[g], server):
+                skipped.append(g)
+    finally:
+        if server:
+            server.stop()
+    if skipped:
+        print(f"docs-snippets: passed, with the {', '.join(skipped)} examples SKIPPED (not run here)")
+    else:
+        print("docs-snippets: all examples passed")
+
+
+if __name__ == "__main__":
+    main()

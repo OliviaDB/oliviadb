@@ -1,0 +1,11 @@
+[package]
+name = "oliviadb-raft"
+description = "OliviaDB: one Raft group as a pure state machine, with a deterministic simulator and a linearizability checker"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]

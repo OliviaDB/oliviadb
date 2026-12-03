@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OliviaDB console</title>
+<link rel="stylesheet" href="/console/app.css">
+<script src="/console/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>OliviaDB <span>console</span></h1>
+  <form id="login" autocomplete="off">
+    <label for="key">API key</label>
+    <input id="key" type="password" placeholder="key or bearer token" spellcheck="false">
+    <button type="submit">Use</button>
+    <button type="button" id="logout" hidden>Forget</button>
+  </form>
+  <span id="who" class="muted"></span>
+</header>
+<main>
+  <nav id="side">
+    <h2>Catalog</h2>
+    <div id="catalog" class="muted">Enter a key to load the catalog.</div>
+    <h2>Memory</h2>
+    <ul class="links"><li><a href="#" data-path="ENTITY">Entities</a></li></ul>
+  </nav>
+  <section id="content">
+    <div id="tabs" role="tablist">
+      <button role="tab" data-tab="browse" aria-selected="true">Browse</button>
+      <button role="tab" data-tab="stats">Statistics</button>
+      <button role="tab" data-tab="check">Check</button>
+    </div>
+    <div id="browse" class="tab">
+      <form id="pathbar">
+        <input id="path" placeholder="BANKDB/CUST" spellcheck="false" aria-label="path">
+        <label class="asof"><input type="checkbox" id="latest" checked> latest</label>
+        <label class="asof">as of (UTC) <input type="datetime-local" id="asof" step="1" disabled></label>
+        <button type="submit">Read</button>
+      </form>
+      <div id="crumbs"></div>
+      <div id="result"></div>
+    </div>
+    <div id="stats" class="tab" hidden><button id="loadstats">Load statistics</button><div id="statsout"></div></div>
+    <div id="check" class="tab" hidden><button id="runcheck">Run the integrity check</button><div id="checkout"></div></div>
+    <p id="error" role="alert"></p>
+  </section>
+</main>
+</body>
+</html>

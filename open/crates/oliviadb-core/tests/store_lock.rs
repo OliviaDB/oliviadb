@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! The store lock (spec/storage-format.md, "Store lock"): a tree has one opener at a time.
+//! A second process that opens a held store fails at once, naming the holder's process id;
+//! a holder killed with SIGKILL leaves no lock behind; within one process a second open
+//! fails too, and closing the tree releases it. The holder is this test binary run again as
+//! a child (`OLIVIADB_LOCK_HOLDER=<dir>`): it opens the store, says so on standard output and
+//! waits on standard input, so the parent acts on what it observes, never on a delay.
+
+use oliviadb_core::clock::SystemClock;
+use oliviadb_core::vfs::OsVfs;
+use oliviadb_core::{Db, Error, Options};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+
+const HOLDER: &str = "OLIVIADB_LOCK_HOLDER";
+
+fn open(dir: &str) -> Result<Db, Error> {
+    Db::open(OsVfs::arc(), dir, Options::default(), Arc::new(SystemClock))
+}
+
+fn tmp(tag: &str) -> String {
+    let d = std::env::temp_dir().join(format!("oliviadb-store-lock-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d.to_str().unwrap().to_string()
+}
+
+/// The child's side: hold the store until standard input ends (or the process is killed).
+#[test]
+fn holder() {
+    let Ok(dir) = std::env::var(HOLDER) else { return };
+    let mut db = open(&dir).expect("the holder opens the store");
+    db.commit(&[(b"k".to_vec(), Some(b"held".to_vec()))]).unwrap();
+    println!("holding {}", std::process::id());
+    std::io::stdout().flush().unwrap();
+    let mut rest = vec![];
+    let _ = std::io::stdin().read_to_end(&mut rest);
+}
+
+/// Start a holder of `dir` and wait until it says it holds the store. The callers wait for the
+/// child; a holder that ends early fails the test.
+#[allow(clippy::zombie_processes)]
+fn hold(dir: &str) -> Child {
+    let mut c = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "holder", "--nocapture", "--test-threads=1"])
+        .env(HOLDER, dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(c.stdout.take().unwrap());
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert!(out.read_line(&mut line).unwrap() > 0, "the holder ended before it held the store");
+        // libtest writes "test holder ... " before the test's own output on that line.
+        if let Some(i) = line.find("holding ") {
+            assert_eq!(line[i + "holding ".len()..].trim(), c.id().to_string());
+            // The rest of the holder's output, read so that its writes never meet a closed pipe.
+            std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+            return c;
+        }
+    }
+}
+
+fn in_use(r: Result<Db, Error>) -> String {
+    match r {
+        Err(Error::InUse(m)) => m,
+        Err(e) => panic!("another error: {e}"),
+        Ok(_) => panic!("the store opened while another opener held it"),
+    }
+}
+
+#[test]
+fn a_second_process_is_refused_and_a_killed_holder_releases_the_store() {
+    if std::env::var(HOLDER).is_ok() {
+        return;
+    }
+    let dir = tmp("procs");
+    let mut child = hold(&dir);
+    let m = in_use(open(&dir));
+    assert!(m.contains(&format!("process {}", child.id())), "{m}");
+    assert!(m.contains(&dir), "{m}");
+    // SIGKILL: the holder cannot close anything; the operating system drops its lock.
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let db = open(&dir).expect("the store opens once its holder is gone");
+    assert_eq!(db.get(b"k", u64::MAX).unwrap().as_deref(), Some(&b"held"[..]), "the holder's commit is there");
+    let pid = std::fs::read_to_string(format!("{dir}/LOCK")).unwrap();
+    assert_eq!(pid.trim(), std::process::id().to_string(), "the lock file names the new holder");
+    drop(db);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_holder_that_closes_releases_the_store() {
+    if std::env::var(HOLDER).is_ok() {
+        return;
+    }
+    let dir = tmp("close");
+    let mut child = hold(&dir);
+    in_use(open(&dir));
+    drop(child.stdin.take()); // the holder's input ends: it closes the tree and exits
+    assert!(child.wait().unwrap().success());
+    open(&dir).expect("the store opens after its holder closed it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn one_opener_within_a_process_too() {
+    if std::env::var(HOLDER).is_ok() {
+        return;
+    }
+    let dir = tmp("same");
+    let mut db = open(&dir).unwrap();
+    let m = in_use(open(&dir));
+    assert!(m.contains("this process"), "{m}");
+    // Reopening the tree keeps the hold (no other opener can slip in, and the tree itself
+    // is not refused).
+    db.reopen().unwrap();
+    in_use(open(&dir));
+    drop(db);
+    open(&dir).expect("closing the tree releases the store");
+    let _ = std::fs::remove_dir_all(&dir);
+}

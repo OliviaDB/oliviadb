@@ -1,0 +1,6 @@
+{"workload":"page","target":"olivia-native","at":"02:22:07","host_load":"6.03 8.72 11.94","other_cpu_pct":60.2}
+{"workload":"page","target":"olivia","at":"02:24:23","host_load":"12.43 9.42 11.69","other_cpu_pct":70.9}
+{"workload":"page","target":"pg","at":"02:26:39","host_load":"11.78 9.79 11.48","other_cpu_pct":66.8}
+{"workload":"cdc","target":"olivia-native","at":"02:27:45","host_load":"11.65 10.09 11.46","other_cpu_pct":383.7}
+{"workload":"cdc","target":"olivia","at":"02:28:07","host_load":"9.41 9.69 11.28","other_cpu_pct":103.9}
+{"workload":"cdc","target":"pg","at":"02:28:30","host_load":"8.15 9.40 11.14","other_cpu_pct":64.3}

@@ -1,0 +1,18 @@
+[package]
+name = "oliviadb-dli"
+description = "OliviaDB: DL/I compatibility (DBD/PSB import, calls, PCB, SSA, status codes) over the OliviaDB engine"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+oliviadb-core = { path = "../oliviadb-core" }
+oliviadb-schema = { path = "../oliviadb-schema" }
+
+[[bench]]
+name = "dli"
+harness = false
+

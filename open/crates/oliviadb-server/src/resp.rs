@@ -1,0 +1,707 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! A Redis-protocol facade over native aggregates (`docs/facades.md`): RESP2 and RESP3
+//! (the Redis serialization protocol, redis.io/docs/latest/develop/reference/protocol-spec)
+//! on its own listener. A key is a path of the native API (`Customer/C1/Account/A1`), a
+//! node is a hash of its fields, `GET` gives the node as JSON and `JSON.GET` its subtree;
+//! `MULTI`/`EXEC` is one transaction (all or none), `WATCH` a precondition in it. Every
+//! command goes through the native data plane ([`crate::native::handle`]), so the
+//! caller's access profile, quota and consistency apply as over HTTP, and every command
+//! is audited.
+//!
+//! TLS 1.3 as for HTTP; plain connections only on a loopback address.
+
+use crate::auth::Caller;
+use crate::{App, Problem};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+
+/// Largest argument (as the HTTP body limit) and most arguments of one command.
+const MAX_ARG: usize = 1 << 20;
+const MAX_ARGS: usize = 10_000;
+/// Most keys `KEYS` returns.
+const MAX_KEYS: usize = 10_000;
+
+/// A reply.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reply {
+    Simple(String),
+    Error(String),
+    Int(i64),
+    Bulk(Vec<u8>),
+    /// A missing value (RESP2 `$-1`, RESP3 `_`).
+    Nil,
+    Array(Vec<Reply>),
+    /// A missing array (RESP2 `*-1`, RESP3 `_`): `EXEC` after a watched key changed.
+    NilArray,
+    /// RESP3 map; RESP2 sends it as a flat array.
+    Map(Vec<(Reply, Reply)>),
+}
+
+impl Reply {
+    fn ok() -> Reply {
+        Reply::Simple("OK".into())
+    }
+
+    fn err(s: impl Into<String>) -> Reply {
+        Reply::Error(s.into())
+    }
+
+    fn text(s: impl Into<String>) -> Reply {
+        Reply::Bulk(s.into().into_bytes())
+    }
+
+    /// The wire form under protocol 2 or 3.
+    pub fn encode(&self, proto: u8, out: &mut Vec<u8>) {
+        match self {
+            Reply::Simple(s) => out.extend_from_slice(format!("+{s}\r\n").as_bytes()),
+            Reply::Error(s) => out.extend_from_slice(format!("-{}\r\n", s.replace(['\r', '\n'], " ")).as_bytes()),
+            Reply::Int(i) => out.extend_from_slice(format!(":{i}\r\n").as_bytes()),
+            Reply::Bulk(b) => {
+                out.extend_from_slice(format!("${}\r\n", b.len()).as_bytes());
+                out.extend_from_slice(b);
+                out.extend_from_slice(b"\r\n");
+            }
+            Reply::Nil => out.extend_from_slice(if proto == 3 { b"_\r\n" } else { b"$-1\r\n" }),
+            Reply::NilArray => out.extend_from_slice(if proto == 3 { b"_\r\n" } else { b"*-1\r\n" }),
+            Reply::Array(a) => {
+                out.extend_from_slice(format!("*{}\r\n", a.len()).as_bytes());
+                for x in a {
+                    x.encode(proto, out);
+                }
+            }
+            Reply::Map(m) => {
+                if proto == 3 {
+                    out.extend_from_slice(format!("%{}\r\n", m.len()).as_bytes());
+                } else {
+                    out.extend_from_slice(format!("*{}\r\n", m.len() * 2).as_bytes());
+                }
+                for (k, v) in m {
+                    k.encode(proto, out);
+                    v.encode(proto, out);
+                }
+            }
+        }
+    }
+}
+
+/// Read one command: an array of bulk strings, or an inline command (words on a line).
+/// `None` at the end of the stream.
+pub async fn read_command<R: AsyncBufRead + Unpin>(r: &mut R) -> Result<Option<Vec<Vec<u8>>>, String> {
+    let mut line = vec![];
+    loop {
+        line.clear();
+        if r.read_until(b'\n', &mut line).await.map_err(|e| e.to_string())? == 0 {
+            return Ok(None);
+        }
+        while line.last().is_some_and(|c| *c == b'\n' || *c == b'\r') {
+            line.pop();
+        }
+        if !line.is_empty() {
+            break;
+        }
+    }
+    if line[0] != b'*' {
+        if line.len() > MAX_ARG {
+            return Err("inline command too long".into());
+        }
+        return Ok(Some(line.split(|c| c.is_ascii_whitespace()).filter(|w| !w.is_empty()).map(|w| w.to_vec()).collect()));
+    }
+    let n: usize = std::str::from_utf8(&line[1..]).ok().and_then(|s| s.parse().ok()).ok_or("invalid multibulk length")?;
+    if n > MAX_ARGS {
+        return Err("too many arguments".into());
+    }
+    let mut args = Vec::with_capacity(n);
+    for _ in 0..n {
+        line.clear();
+        r.read_until(b'\n', &mut line).await.map_err(|e| e.to_string())?;
+        if line.first() != Some(&b'$') || !line.ends_with(b"\r\n") {
+            return Err("expected '$'".into());
+        }
+        let len: usize = std::str::from_utf8(&line[1..line.len() - 2]).ok().and_then(|s| s.parse().ok()).ok_or("invalid bulk length")?;
+        if len > MAX_ARG {
+            return Err("invalid bulk length".into());
+        }
+        let mut b = vec![0u8; len + 2];
+        r.read_exact(&mut b).await.map_err(|e| e.to_string())?;
+        if !b.ends_with(b"\r\n") {
+            return Err("bulk string not terminated".into());
+        }
+        b.truncate(len);
+        args.push(b);
+    }
+    Ok(Some(args))
+}
+
+/// A queued write of `MULTI`.
+#[derive(Debug, Clone)]
+enum Queued {
+    Set { ops: Vec<Value>, nil_on: Option<u16> },
+    Hset { op: Value, fields: usize, hmset: bool },
+    Del { ops: Vec<Value> },
+}
+
+/// One connection's state.
+pub struct Conn {
+    app: Arc<App>,
+    caller: Option<Caller>,
+    proto: u8,
+    multi: Option<Vec<Queued>>,
+    multi_failed: bool,
+    /// `WATCH`ed keys and the version each was seen at.
+    watched: Vec<(String, u64)>,
+    /// `SCAN` cursors: number -> (listing path, the listing's `next`).
+    cursors: HashMap<u64, (String, String)>,
+    next_cursor: u64,
+    peer: String,
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+/// A field's value as a hash shows it.
+fn value_text(v: &Value) -> Reply {
+    match v {
+        Value::Null => Reply::Nil,
+        Value::String(s) => Reply::text(s.clone()),
+        v => Reply::text(v.to_string()),
+    }
+}
+
+/// The reply of a refusal or failure: Redis's error prefixes where one fits.
+fn problem_reply(p: &Problem) -> Reply {
+    let d = &p.detail;
+    match p.status {
+        401 => Reply::err(format!("NOAUTH {d}")),
+        403 => Reply::err(format!("NOPERM {d}")),
+        503 => Reply::err(format!("TRYAGAIN {d}")),
+        _ => Reply::err(format!("ERR {d}")),
+    }
+}
+
+fn key_path(k: &[u8]) -> String {
+    format!("/v1/aggregates/{}", text(k).trim_matches('/'))
+}
+
+impl Conn {
+    pub fn new(app: Arc<App>, peer: String) -> Conn {
+        Conn { app, caller: None, proto: 2, multi: None, multi_failed: false, watched: vec![], cursors: HashMap::new(), next_cursor: 1, peer }
+    }
+
+    pub fn proto(&self) -> u8 {
+        self.proto
+    }
+
+    /// A call of the native data plane.
+    async fn call(&self, method: &'static str, path: String, q: BTreeMap<String, String>, body: Value) -> Result<(u16, Value), Problem> {
+        let app = self.app.clone();
+        let caller = self.caller.clone().expect("authenticated");
+        let body = if body.is_null() { vec![] } else { body.to_string().into_bytes() };
+        let p2 = path.clone();
+        let r = tokio::task::spawn_blocking(move || {
+            crate::native::handle(&app, &caller, method, &p2, &q, &body).unwrap_or_else(|| Err(Problem::new(404, "not-found", "not a native aggregate path")))
+        })
+        .await
+        .unwrap_or_else(|e| Err(Problem::new(500, "internal", e.to_string())));
+        let st = match &r {
+            Ok((s, _)) => *s,
+            Err(p) => p.status,
+        };
+        crate::audit(&self.app, self.caller.as_ref(), &format!("RESP {method}"), &path, st, None);
+        r
+    }
+
+    async fn txn(&self, ops: Vec<Value>) -> Result<(u16, Value), Problem> {
+        self.call("POST", "/v1/txn".into(), BTreeMap::new(), json!({ "ops": ops })).await
+    }
+
+    fn authenticate(&mut self, token: &[u8]) -> Reply {
+        match self.app.auth.authenticate(Some(&format!("Bearer {}", text(token)))) {
+            Ok(c) => {
+                crate::audit(&self.app, Some(&c), "RESP AUTH", &self.peer, 200, None);
+                self.caller = Some(c);
+                Reply::ok()
+            }
+            Err(e) => {
+                crate::audit(&self.app, None, "RESP AUTH", &self.peer, 401, None);
+                Reply::err(format!("WRONGPASS invalid username-password pair or user is disabled ({})", e.0))
+            }
+        }
+    }
+
+    fn hello(&mut self, args: &[Vec<u8>]) -> Reply {
+        let mut i = 1;
+        let mut proto = self.proto;
+        if let Some(v) = args.get(1) {
+            match text(v).parse::<u8>() {
+                Ok(p @ (2 | 3)) => proto = p,
+                _ => return Reply::err("NOPROTO unsupported protocol version"),
+            }
+            i = 2;
+        }
+        while i < args.len() {
+            match text(&args[i]).to_ascii_uppercase().as_str() {
+                "AUTH" if i + 2 < args.len() => {
+                    if let Reply::Error(e) = self.authenticate(&args[i + 2]) {
+                        return Reply::Error(e);
+                    }
+                    i += 3;
+                }
+                "SETNAME" if i + 1 < args.len() => i += 2,
+                _ => return Reply::err("ERR syntax error in HELLO"),
+            }
+        }
+        if self.caller.is_none() {
+            return Reply::err("NOAUTH HELLO must be called with the client already authenticated, or with AUTH <user> <token>");
+        }
+        self.proto = proto;
+        Reply::Map(vec![
+            (Reply::text("server"), Reply::text("oliviadb")),
+            (Reply::text("version"), Reply::text(env!("CARGO_PKG_VERSION"))),
+            (Reply::text("proto"), Reply::Int(proto as i64)),
+            (Reply::text("id"), Reply::Int(0)),
+            (Reply::text("mode"), Reply::text("standalone")),
+            (Reply::text("role"), Reply::text("master")),
+            (Reply::text("modules"), Reply::Array(vec![])),
+        ])
+    }
+
+    /// Fields to write from `HSET` arguments: typed as the node type declares (numbers,
+    /// booleans), text otherwise.
+    fn hset_fields(&self, key: &[u8], pairs: &[Vec<u8>]) -> Result<serde_json::Map<String, Value>, Reply> {
+        let native = self.app.native.as_ref().ok_or_else(|| Reply::err("ERR this server serves no native aggregates"))?;
+        let path = text(key);
+        let (agg, steps, list) = native.parse(path.trim_matches('/'), false).map_err(|p| problem_reply(&p))?;
+        let ty = list.or_else(|| steps.last().map(|s| s.ty)).unwrap_or(0);
+        let node = &agg.types[ty].node;
+        let mut out = serde_json::Map::new();
+        for p in pairs.chunks(2) {
+            let (f, v) = (text(&p[0]), text(&p[1]));
+            use oliviadb_schema::ir::Type;
+            let x = match node.field(&f).map(|x| &x.ty) {
+                Some(Type::Bool) => match v.as_str() {
+                    "true" | "1" => json!(true),
+                    "false" | "0" => json!(false),
+                    _ => return Err(Reply::err(format!("ERR {f}: true or false (1 or 0)"))),
+                },
+                Some(Type::Float64) => {
+                    serde_json::from_str::<Value>(&v).ok().filter(|x| x.is_number()).ok_or_else(|| Reply::err(format!("ERR {f}: a number")))?
+                }
+                _ => Value::String(v),
+            };
+            out.insert(f, x);
+        }
+        Ok(out)
+    }
+
+    /// Parse a write command into a queued form, or a reply when it is malformed.
+    fn queue_write(&self, cmd: &str, args: &[Vec<u8>]) -> Result<Queued, Reply> {
+        let wrong = || Reply::err(format!("ERR wrong number of arguments for '{}' command", cmd.to_ascii_lowercase()));
+        match cmd {
+            "SET" => {
+                if args.len() < 3 {
+                    return Err(wrong());
+                }
+                let fields: Value = serde_json::from_slice(&args[2]).map_err(|_| Reply::err("ERR the value is the node's fields as a JSON object"))?;
+                if !fields.is_object() {
+                    return Err(Reply::err("ERR the value is the node's fields as a JSON object"));
+                }
+                let mut op = "put";
+                let mut nil_on = None;
+                for a in &args[3..] {
+                    match text(a).to_ascii_uppercase().as_str() {
+                        "NX" => (op, nil_on) = ("insert", Some(409)),
+                        "XX" => (op, nil_on) = ("update", Some(404)),
+                        o => return Err(Reply::err(format!("ERR SET option {o} is not supported (NX, XX)"))),
+                    }
+                }
+                Ok(Queued::Set { ops: vec![json!({"op": op, "path": text(&args[1]).trim_matches('/'), "fields": fields})], nil_on })
+            }
+            "HSET" | "HMSET" => {
+                if args.len() < 4 || !args.len().is_multiple_of(2) {
+                    return Err(wrong());
+                }
+                let f = self.hset_fields(&args[1], &args[2..])?;
+                let n = f.len();
+                Ok(Queued::Hset { op: json!({"op": "put", "path": text(&args[1]).trim_matches('/'), "fields": f}), fields: n, hmset: cmd == "HMSET" })
+            }
+            "DEL" | "UNLINK" => {
+                if args.len() < 2 {
+                    return Err(wrong());
+                }
+                Ok(Queued::Del { ops: args[1..].iter().map(|k| json!({"op": "delete", "path": text(k).trim_matches('/'), "if_exists": true})).collect() })
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// Replies of queued writes from a transaction's results (in order).
+    fn replies(&self, cmd: &[Queued], results: &[Value]) -> Vec<Reply> {
+        let mut i = 0;
+        let mut out = vec![];
+        for q in cmd {
+            match q {
+                Queued::Set { ops, .. } => {
+                    i += ops.len();
+                    out.push(Reply::ok());
+                }
+                Queued::Hset { fields, hmset, .. } => {
+                    let inserted = results.get(i).is_some_and(|r| r["op"] == "insert");
+                    i += 1;
+                    out.push(if *hmset { Reply::ok() } else { Reply::Int(if inserted { *fields as i64 } else { 0 }) });
+                }
+                Queued::Del { ops } => {
+                    let n = results[i..i + ops.len()].iter().filter(|r| r["deleted"].as_u64().unwrap_or(0) > 0).count();
+                    i += ops.len();
+                    out.push(Reply::Int(n as i64));
+                }
+            }
+        }
+        out
+    }
+
+    fn ops_of(q: &Queued) -> Vec<Value> {
+        match q {
+            Queued::Set { ops, .. } | Queued::Del { ops } => ops.clone(),
+            Queued::Hset { op, .. } => vec![op.clone()],
+        }
+    }
+
+    fn visible(&self) -> u64 {
+        self.app.core.memory().state.native_read(|_, v| v)
+    }
+
+    /// Handle one command; `true` when the connection is to close after the reply.
+    pub async fn command(&mut self, args: Vec<Vec<u8>>) -> (Reply, bool) {
+        if args.is_empty() {
+            return (Reply::err("ERR empty command"), false);
+        }
+        let cmd = text(&args[0]).to_ascii_uppercase();
+        let wrong = || Reply::err(format!("ERR wrong number of arguments for '{}' command", cmd.to_ascii_lowercase()));
+        match cmd.as_str() {
+            "QUIT" => return (Reply::ok(), true),
+            "AUTH" => {
+                return match args.len() {
+                    2 => (self.authenticate(&args[1]), false),
+                    3 => (self.authenticate(&args[2]), false),
+                    _ => (wrong(), false),
+                };
+            }
+            "HELLO" => return (self.hello(&args), false),
+            _ => {}
+        }
+        if self.caller.is_none() {
+            return (Reply::err("NOAUTH Authentication required."), false);
+        }
+        if let Some(q) = &mut self.multi
+            && !matches!(cmd.as_str(), "EXEC" | "DISCARD" | "MULTI" | "WATCH")
+        {
+            if matches!(cmd.as_str(), "SET" | "HSET" | "HMSET" | "DEL" | "UNLINK") {
+                let _ = q;
+                return match self.queue_write(&cmd, &args) {
+                    Ok(w) => {
+                        self.multi.as_mut().unwrap().push(w);
+                        (Reply::Simple("QUEUED".into()), false)
+                    }
+                    Err(r) => {
+                        self.multi_failed = true;
+                        (r, false)
+                    }
+                };
+            }
+            self.multi_failed = true;
+            return (Reply::err(format!("ERR {cmd} is not queued: a transaction holds writes only (SET, HSET, DEL)")), false);
+        }
+        let r = match cmd.as_str() {
+            "PING" => match args.len() {
+                1 => Reply::Simple("PONG".into()),
+                2 => Reply::Bulk(args[1].clone()),
+                _ => wrong(),
+            },
+            "ECHO" if args.len() == 2 => Reply::Bulk(args[1].clone()),
+            "SELECT" if args.len() == 2 => {
+                if text(&args[1]) == "0" {
+                    Reply::ok()
+                } else {
+                    Reply::err("ERR DB index is out of range")
+                }
+            }
+            "CLIENT" => match args.get(1).map(|a| text(a).to_ascii_uppercase()).as_deref() {
+                Some("ID") => Reply::Int(0),
+                Some("GETNAME") => Reply::Nil,
+                Some("SETNAME" | "SETINFO" | "NO-EVICT" | "NO-TOUCH") => Reply::ok(),
+                _ => Reply::err("ERR CLIENT: ID, GETNAME, SETNAME and SETINFO only"),
+            },
+            "COMMAND" => Reply::Array(vec![]),
+            "GET" if args.len() == 2 => match self.call("GET", key_path(&args[1]), BTreeMap::new(), Value::Null).await {
+                Ok((_, v)) => Reply::text(v.to_string()),
+                Err(p) if p.status == 404 => Reply::Nil,
+                Err(p) => problem_reply(&p),
+            },
+            "JSON.GET" if args.len() >= 2 => {
+                if args[2..].iter().any(|a| !matches!(text(a).as_str(), "$" | ".")) {
+                    Reply::err("ERR JSON.GET: the whole node ($ or .) only")
+                } else {
+                    let q = BTreeMap::from([("tree".to_string(), "true".to_string())]);
+                    match self.call("GET", key_path(&args[1]), q, Value::Null).await {
+                        Ok((_, v)) => Reply::text(v.to_string()),
+                        Err(p) if p.status == 404 => Reply::Nil,
+                        Err(p) => problem_reply(&p),
+                    }
+                }
+            }
+            "EXISTS" if args.len() >= 2 => {
+                let mut n = 0;
+                for k in &args[1..] {
+                    match self.call("GET", key_path(k), BTreeMap::new(), Value::Null).await {
+                        Ok(_) => n += 1,
+                        Err(p) if p.status == 404 => {}
+                        Err(p) => return (problem_reply(&p), false),
+                    }
+                }
+                Reply::Int(n)
+            }
+            "HGETALL" | "HGET" | "HMGET" | "HLEN" | "HEXISTS" | "HKEYS" | "HVALS" => {
+                let need = match cmd.as_str() {
+                    "HGETALL" | "HLEN" | "HKEYS" | "HVALS" => args.len() == 2,
+                    "HGET" | "HEXISTS" => args.len() == 3,
+                    _ => args.len() >= 3,
+                };
+                if !need {
+                    return (wrong(), false);
+                }
+                let fields = match self.call("GET", key_path(&args[1]), BTreeMap::new(), Value::Null).await {
+                    Ok((_, v)) => v["fields"].as_object().cloned().unwrap_or_default(),
+                    Err(p) if p.status == 404 => serde_json::Map::new(),
+                    Err(p) => return (problem_reply(&p), false),
+                };
+                match cmd.as_str() {
+                    "HGETALL" => Reply::Map(fields.iter().map(|(k, v)| (Reply::text(k.clone()), value_text(v))).collect()),
+                    "HLEN" => Reply::Int(fields.len() as i64),
+                    "HKEYS" => Reply::Array(fields.keys().map(|k| Reply::text(k.clone())).collect()),
+                    "HVALS" => Reply::Array(fields.values().map(value_text).collect()),
+                    "HGET" => fields.get(&text(&args[2])).map(value_text).unwrap_or(Reply::Nil),
+                    "HEXISTS" => Reply::Int(fields.contains_key(&text(&args[2])) as i64),
+                    _ => Reply::Array(args[2..].iter().map(|f| fields.get(&text(f)).map(value_text).unwrap_or(Reply::Nil)).collect()),
+                }
+            }
+            "SET" | "HSET" | "HMSET" | "DEL" | "UNLINK" => match self.queue_write(&cmd, &args) {
+                Err(r) => r,
+                Ok(q) => match self.txn(Self::ops_of(&q)).await {
+                    Ok((_, v)) => self.replies(std::slice::from_ref(&q), v["results"].as_array().map(|a| a.as_slice()).unwrap_or(&[])).remove(0),
+                    Err(p) if matches!(q, Queued::Set { nil_on: Some(s), .. } if s == p.status) => Reply::Nil,
+                    Err(p) => problem_reply(&p),
+                },
+            },
+            "SCAN" => self.scan(&args).await,
+            "KEYS" if args.len() == 2 => self.keys(&args[1]).await,
+            "MULTI" => {
+                if self.multi.is_some() {
+                    Reply::err("ERR MULTI calls can not be nested")
+                } else {
+                    self.multi = Some(vec![]);
+                    self.multi_failed = false;
+                    Reply::ok()
+                }
+            }
+            "DISCARD" => {
+                if self.multi.take().is_none() {
+                    Reply::err("ERR DISCARD without MULTI")
+                } else {
+                    self.watched.clear();
+                    Reply::ok()
+                }
+            }
+            "WATCH" if args.len() >= 2 => {
+                if self.multi.is_some() {
+                    Reply::err("ERR WATCH inside MULTI is not allowed")
+                } else {
+                    let v = self.visible();
+                    for k in &args[1..] {
+                        self.watched.push((text(k).trim_matches('/').to_string(), v));
+                    }
+                    Reply::ok()
+                }
+            }
+            "UNWATCH" => {
+                self.watched.clear();
+                Reply::ok()
+            }
+            "EXEC" => self.exec().await,
+            _ => Reply::err(format!("ERR unknown command '{}', or wrong number of arguments", text(&args[0]))),
+        };
+        (r, false)
+    }
+
+    async fn exec(&mut self) -> Reply {
+        let Some(queued) = self.multi.take() else { return Reply::err("ERR EXEC without MULTI") };
+        let watched = std::mem::take(&mut self.watched);
+        if std::mem::take(&mut self.multi_failed) {
+            return Reply::err("EXECABORT Transaction discarded because of previous errors.");
+        }
+        if queued.is_empty() && watched.is_empty() {
+            return Reply::Array(vec![]);
+        }
+        let mut ops: Vec<Value> = watched.iter().map(|(p, v)| json!({"op": "unchanged", "path": p, "since": v})).collect();
+        for q in &queued {
+            ops.extend(Self::ops_of(q));
+        }
+        match self.txn(ops).await {
+            Ok((_, v)) => {
+                let results = v["results"].as_array().cloned().unwrap_or_default();
+                Reply::Array(self.replies(&queued, &results[watched.len()..]))
+            }
+            Err(p) if p.status == 412 && p.kind == "precondition-failed" => Reply::NilArray,
+            Err(p) => match problem_reply(&p) {
+                Reply::Error(e) => Reply::err(format!("EXECABORT Transaction discarded: {e}")),
+                r => r,
+            },
+        }
+    }
+
+    /// The listing a `MATCH` pattern names: `<path of a listing>` or that with `/*`.
+    fn listing(pat: &str) -> Result<String, Reply> {
+        let p = pat.trim_matches('/');
+        let p = p.strip_suffix("/*").unwrap_or(p);
+        if p.is_empty() || p.contains(['*', '?', '[']) {
+            return Err(Reply::err(
+                "ERR MATCH names one listing: <aggregate>[/<key>/<type>...] or that with /*, e.g. Customer/C1/Account/* (keys are listed per type, in key order)",
+            ));
+        }
+        Ok(p.to_string())
+    }
+
+    async fn page(&self, listing: &str, after: Option<&str>, count: usize) -> Result<(Vec<Reply>, Option<String>), Reply> {
+        let mut q = BTreeMap::from([("limit".to_string(), count.to_string())]);
+        if let Some(a) = after {
+            q.insert("after".into(), a.to_string());
+        }
+        let (_, v) = self.call("GET", format!("/v1/aggregates/{listing}"), q, Value::Null).await.map_err(|p| problem_reply(&p))?;
+        let keys = v["nodes"].as_array().map(|a| a.iter().filter_map(|n| n["path"].as_str()).map(Reply::text).collect()).unwrap_or_default();
+        Ok((keys, v["next"].as_str().map(String::from)))
+    }
+
+    async fn scan(&mut self, args: &[Vec<u8>]) -> Reply {
+        if args.len() < 2 {
+            return Reply::err("ERR wrong number of arguments for 'scan' command");
+        }
+        let (mut pat, mut count) = (None, 10usize);
+        let mut i = 2;
+        while i < args.len() {
+            match (text(&args[i]).to_ascii_uppercase().as_str(), args.get(i + 1)) {
+                ("MATCH", Some(p)) => pat = Some(text(p)),
+                ("COUNT", Some(c)) => match text(c).parse::<usize>() {
+                    Ok(n) if n > 0 => count = n.min(1000),
+                    _ => return Reply::err("ERR value is not an integer or out of range"),
+                },
+                _ => return Reply::err("ERR syntax error"),
+            }
+            i += 2;
+        }
+        let cursor: u64 = match text(&args[1]).parse() {
+            Ok(c) => c,
+            Err(_) => return Reply::err("ERR invalid cursor"),
+        };
+        let (listing, after) = if cursor == 0 {
+            let Some(p) = pat else {
+                return Reply::err("ERR SCAN needs MATCH <listing>/* (keys are listed per type, e.g. Customer/* or Customer/C1/Account/*)");
+            };
+            match Self::listing(&p) {
+                Ok(l) => (l, None),
+                Err(r) => return r,
+            }
+        } else {
+            match self.cursors.remove(&cursor) {
+                Some((l, a)) => (l, Some(a)),
+                None => return Reply::err("ERR invalid cursor"),
+            }
+        };
+        match self.page(&listing, after.as_deref(), count).await {
+            Ok((keys, next)) => {
+                let c = match next {
+                    Some(n) => {
+                        let id = self.next_cursor;
+                        self.next_cursor += 1;
+                        if self.cursors.len() >= 1000 {
+                            self.cursors.clear();
+                        }
+                        self.cursors.insert(id, (listing, n));
+                        id
+                    }
+                    None => 0,
+                };
+                Reply::Array(vec![Reply::text(c.to_string()), Reply::Array(keys)])
+            }
+            Err(r) => r,
+        }
+    }
+
+    async fn keys(&self, pat: &[u8]) -> Reply {
+        let listing = match Self::listing(&text(pat)) {
+            Ok(l) => l,
+            Err(r) => return r,
+        };
+        let mut all = vec![];
+        let mut after = None;
+        loop {
+            match self.page(&listing, after.as_deref(), 1000).await {
+                Ok((keys, next)) => {
+                    all.extend(keys);
+                    if all.len() > MAX_KEYS {
+                        return Reply::err(format!("ERR more than {MAX_KEYS} keys: use SCAN"));
+                    }
+                    match next {
+                        Some(n) => after = Some(n),
+                        None => return Reply::Array(all),
+                    }
+                }
+                Err(r) => return r,
+            }
+        }
+    }
+}
+
+async fn session<S: AsyncRead + AsyncWrite + Unpin>(app: Arc<App>, s: S, peer: String) {
+    let (rd, mut wr) = tokio::io::split(s);
+    let mut rd = BufReader::new(rd);
+    let mut c = Conn::new(app, peer);
+    loop {
+        let (reply, close) = match read_command(&mut rd).await {
+            Ok(None) => return,
+            Ok(Some(args)) => c.command(args).await,
+            Err(e) => (Reply::err(format!("ERR Protocol error: {e}")), true),
+        };
+        let mut out = vec![];
+        reply.encode(c.proto(), &mut out);
+        if wr.write_all(&out).await.is_err() || wr.flush().await.is_err() || close {
+            return;
+        }
+    }
+}
+
+/// Serve the facade on `listener` (TLS when given; plain only on a loopback address).
+pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, tls: Option<Arc<rustls::ServerConfig>>) -> std::io::Result<()> {
+    let local: SocketAddr = listener.local_addr()?;
+    if tls.is_none() && !local.ip().is_loopback() {
+        return Err(std::io::Error::other("the Redis-protocol facade is served in plain text only on a loopback address; configure TLS"));
+    }
+    let acceptor = tls.map(tokio_rustls::TlsAcceptor::from);
+    loop {
+        let (sock, peer) = listener.accept().await?;
+        let app = app.clone();
+        let acceptor = acceptor.clone();
+        tokio::spawn(async move {
+            match acceptor {
+                Some(a) => {
+                    if let Ok(s) = a.accept(sock).await {
+                        session(app, s, peer.to_string()).await;
+                    }
+                }
+                None => session(app, sock, peer.to_string()).await,
+            }
+        });
+    }
+}

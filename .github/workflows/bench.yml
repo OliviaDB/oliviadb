@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Engine benchmarks per commit of main (commit latency, many trees on one node), kept as
+# artifacts. GitHub's hosted runners are shared machines: their numbers show trends and
+# large regressions only; comparable numbers come from a fixed runner
+# (vars.OLIVIADB_BENCH_RUNNER) and the published runs of docs/benchmarks.md.
+name: bench
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  engine:
+    runs-on: ${{ vars.OLIVIADB_BENCH_RUNNER || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Run
+        run: |
+          mkdir -p bench-out
+          cargo bench --locked -p oliviadb-core --bench commit_latency -- 400000 | tee bench-out/commit_latency.txt
+          OLIVIADB_RANGES=1000 cargo bench --locked -p oliviadb-core --bench lsm_memory | tee bench-out/lsm_memory.txt
+          { echo '```'; cat bench-out/*.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-${{ github.sha }}
+          path: bench-out/

@@ -1,0 +1,524 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! DL/I databases over the network API (spec/native-protocol.md 6.4, docs/network-api.md "DL/I
+//! databases"). A DL/I program writes a parts database; the server serves it read only under
+//! view PSBs. Expected answers come from the DBD, the segments written below and the spec's
+//! typing rules (FIELD TYPE= values as IMS 15 System Utilities, SC27-6798-00, chapter 2,
+//! FIELD statement, TYPE=, PDF p. 131, lists them: C characters, P packed decimal, H binary
+//! halfword, F binary fullword, X hexadecimal), never from an earlier answer of the server.
+//! The row form (route 0x07), decoded by the reference decoder, equals the JSON answer for every
+//! read; no hidden or masked field's stored bytes appear in any answer, over a randomized store
+//! too; the server holds the stores exclusively.
+
+use oliviadb_core::Options;
+use oliviadb_core::vfs::OsVfs;
+use oliviadb_dli::ebcdic::to_ebcdic as e;
+use oliviadb_dli::{PcbRef, Runtime, Status, System};
+use oliviadb_mcp::{Core, Identity, Profile};
+use oliviadb_memory::{Config, Memory};
+use oliviadb_server::auth::{ApiKey, AuthConfig, Caller, sha256};
+use oliviadb_server::dli::{Dli, DliConfig};
+use oliviadb_server::native::rows::{Descs, RowsOut, decode};
+use oliviadb_server::wire::{self, op, route};
+use oliviadb_server::{App, MemoryOnly};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const DBD: &str = "         DBD   NAME=PARTDB,ACCESS=(HIDAM,VSAM)
+         SEGM  NAME=PART,PARENT=0,BYTES=30
+         FIELD NAME=(PARTNO,SEQ,U),BYTES=8,START=1,TYPE=C
+         FIELD NAME=DESC,BYTES=12,START=9,TYPE=C
+         FIELD NAME=PRICE,BYTES=4,START=21,TYPE=P
+         FIELD NAME=QTY,BYTES=2,START=25,TYPE=H
+         FIELD NAME=FLAGS,BYTES=2,START=27,TYPE=X
+         FIELD NAME=BRANCH,BYTES=2,START=29,TYPE=C
+         SEGM  NAME=STOCK,PARENT=PART,BYTES=11
+         FIELD NAME=(LOC,SEQ,U),BYTES=4,START=1,TYPE=C
+         FIELD NAME=ONHAND,BYTES=3,START=5,TYPE=P
+         FIELD NAME=COST,BYTES=4,START=8,TYPE=F
+         SEGM  NAME=NOTE,PARENT=PART,BYTES=10
+         FIELD NAME=TEXT,BYTES=10,START=1,TYPE=C
+         DBDGEN
+         FINISH
+         END
+";
+
+const PSB: &str = "         PCB   TYPE=DB,DBDNAME=PARTDB,PROCOPT=A,KEYLEN=12
+         SENSEG NAME=PART,PARENT=0
+         SENSEG NAME=STOCK,PARENT=PART
+         SENSEG NAME=NOTE,PARENT=PART
+         PSBGEN LANG=COBOL,PSBNAME=PARTLOAD
+         END
+";
+
+/// Everything, every part.
+const FULL: &str = "         PCB   TYPE=DB,DBDNAME=PARTDB,PROCOPT=G,KEYLEN=12
+         SENSEG NAME=PART,PARENT=0
+         SENSEG NAME=STOCK,PARENT=PART
+         SENSEG NAME=NOTE,PARENT=PART
+         PSBGEN LANG=COBOL,PSBNAME=FULLVIEW
+         ROWS  DBDNAME=PARTDB,ALL=YES
+         END
+";
+
+/// A branch's parts, without quantities and flags, the description masked, no notes. The
+/// ROWS statement continues on a second line (X in column 72).
+fn teller() -> String {
+    format!(
+        "         PCB   TYPE=DB,DBDNAME=PARTDB,PROCOPT=G,KEYLEN=12
+         SENSEG NAME=PART,PARENT=0
+         SENFLD NAME=PARTNO,START=1
+         SENFLD NAME=DESC,START=9
+         SENFLD NAME=PRICE,START=21
+         SENFLD NAME=BRANCH,START=29
+         SENSEG NAME=STOCK,PARENT=PART
+         PSBGEN LANG=COBOL,PSBNAME=TELLVIEW
+{:<71}X
+               VALUE=$USER.BRANCH
+         MASK  DBDNAME=PARTDB,SEGMENT=PART,FIELD=DESC,HOW=(PARTIAL,2)
+         END
+",
+        "         ROWS  DBDNAME=PARTDB,SEGMENT=PART,FIELD=BRANCH,OP=EQ,"
+    )
+}
+
+fn tmp(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("oliviadb-dli-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// A PART segment: number, description (EBCDIC bytes), price as packed bytes, quantity,
+/// flags, branch.
+fn part(no: &str, desc: &[u8], price: [u8; 4], qty: i16, flags: [u8; 2], branch: &str) -> Vec<u8> {
+    let mut s = e(format!("{no:<8}").as_bytes());
+    let mut d = desc.to_vec();
+    d.resize(12, 0x40);
+    s.extend(d);
+    s.extend(price);
+    s.extend(qty.to_be_bytes());
+    s.extend(flags);
+    s.extend(e(format!("{branch:<2}").as_bytes()));
+    s
+}
+
+fn stock(loc: &str, onhand: [u8; 3], cost: i32) -> Vec<u8> {
+    let mut s = e(loc.as_bytes());
+    s.extend(onhand);
+    s.extend(cost.to_be_bytes());
+    s
+}
+
+/// Writes the database through a DL/I program, as a batch job would, and closes it.
+/// `parts`: each root with its STOCK and NOTE children.
+/// A PART segment with its STOCK segments and NOTE texts.
+type Part = (Vec<u8>, Vec<Vec<u8>>, Vec<&'static str>);
+
+fn load(dir: &Path, parts: &[Part]) {
+    let lib = dir.join("library");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("PARTDB.dbd"), DBD).unwrap();
+    std::fs::write(lib.join("PARTLOAD.psb"), PSB).unwrap();
+    std::fs::write(dir.join("full.psb"), FULL).unwrap();
+    std::fs::write(dir.join("teller.psb"), teller()).unwrap();
+    let mut sys = System::open(OsVfs::arc(), dir.join("system").to_str().unwrap(), Options::default()).unwrap();
+    sys.load_library(&lib).unwrap();
+    sys.map_database("PARTDB", dir.join("PARTDB").to_str().unwrap()).unwrap();
+    let mut p = sys.schedule("PARTLOAD", Runtime::EBCDIC).unwrap();
+    let mut isrt = |sys: &mut System, io: &[u8], ssas: &[&[u8]]| {
+        let mut m = vec![0u8; p.mask_len(PcbRef::Db(0))];
+        p.init_mask(PcbRef::Db(0), &mut m);
+        let mut io = io.to_vec();
+        assert_eq!(p.call(sys, &e(b"ISRT"), PcbRef::Db(0), &mut m, &mut io, ssas), Status::OK);
+    };
+    for (root, stocks, notes) in parts {
+        isrt(&mut sys, root, &[&e(b"PART     ")]);
+        let q = [&e(b"PART    (PARTNO  = ")[..], &root[..8], &e(b")")[..]].concat();
+        for s in stocks {
+            isrt(&mut sys, s, &[&q, &e(b"STOCK    ")]);
+        }
+        for n in notes {
+            isrt(&mut sys, &e(format!("{n:<10}").as_bytes()), &[&q, &e(b"NOTE     ")]);
+        }
+    }
+    p.terminate(&mut sys).unwrap();
+}
+
+fn sample() -> Vec<Part> {
+    vec![
+        (
+            part("P001", &e(b"WIDGET"), [0x00, 0x01, 0x25, 0x0C], 7, [0xAB, 0x01], "N"),
+            vec![stock("L001", [0x00, 0x04, 0x2C], 900), stock("L002", [0x00, 0x00, 0x3D], -12)],
+            vec!["FIRST", "SECOND"],
+        ),
+        // A price that is not packed decimal.
+        (part("P002", &e(b"GADGET"), [0xFF, 0xFF, 0xFF, 0xFF], -1, [0, 0], "S"), vec![], vec![]),
+        // A description with a control character (EBCDIC 0x05).
+        (part("P003", &[0xC1, 0x05, 0xC2], [0x00, 0x00, 0x00, 0x0C], 0, [0, 0xFF], "N"), vec![], vec![]),
+    ]
+}
+
+fn config(dir: &Path) -> DliConfig {
+    DliConfig {
+        store: dir.join("system"),
+        library: dir.join("library"),
+        databases: vec![("PARTDB".into(), dir.join("PARTDB"))],
+        runtime: Runtime::EBCDIC,
+        views: vec![("full".into(), dir.join("full.psb")), ("teller".into(), dir.join("teller.psb"))],
+    }
+}
+
+fn app(dir: &Path, dli: Dli) -> Arc<App> {
+    let mem = Arc::new(Memory::open(Config::new(dir.join("mem"), [4u8; 32])).unwrap());
+    let key = |k: &[u8], p: &str, attrs: &[(&str, &str)]| ApiKey {
+        sha256: sha256(k),
+        identity: Identity { tenant: "t".into(), principal: p.into(), teams: vec![], profiles: vec![Profile::Read] },
+        attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+    };
+    let keys = vec![key(b"k-full", "full", &[]), key(b"k-teller", "teller", &[("branch", "N")]), key(b"k-none", "nobody", &[])];
+    let mut a = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: keys }, Arc::new(MemoryOnly));
+    a.dli = Some(Arc::new(dli));
+    Arc::new(a)
+}
+
+fn caller(p: &str, attrs: &[(&str, &str)]) -> Caller {
+    Caller {
+        identity: Identity { tenant: "t".into(), principal: p.into(), teams: vec![], profiles: vec![Profile::Read] },
+        user: None,
+        attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+        method: "api-key",
+    }
+}
+
+fn http(app: &App, c: &Caller, path: &str, q: &[(&str, &str)]) -> Result<Value, (u16, String)> {
+    let q: BTreeMap<String, String> = q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    match oliviadb_server::dli::handle(app, c, "GET", &format!("/v1/dli/{path}"), &q).unwrap() {
+        Ok((200, v)) => Ok(v),
+        Ok((s, v)) => Err((s, v.to_string())),
+        Err(p) => Err((p.status, p.detail)),
+    }
+}
+
+/// The row form of a read, in process, decoded by the reference decoder.
+fn rows(app: &App, c: &Caller, path: &str, q: &[(&str, &str)], descs: &Mutex<Descs>, held: &mut HashMap<u64, decode::D>, max_frame: u32) -> Value {
+    let q: BTreeMap<String, String> = q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    let mut frames = vec![];
+    let mut emit = |f: Vec<u8>| {
+        frames.extend(f);
+        true
+    };
+    let mut out = RowsOut::new(1, descs, max_frame, &mut emit);
+    oliviadb_server::dli::rows(app, c, path, &q, &mut out).unwrap();
+    out.release();
+    drop(out);
+    let listing = path.split('/').count().is_multiple_of(2);
+    decode::answer(&frames, held, listing)
+}
+
+/// The layout id of a segment type by the spec's typing rules (`schema.md` 4.1 layout of
+/// these field types, numbered in DBD order).
+fn layout(seg: &str, fields: &[(&str, &str)]) -> String {
+    let mut nt = oliviadb_schema::ir::NodeType::new(seg);
+    for (i, (n, t)) in fields.iter().enumerate() {
+        nt.fields.push(oliviadb_schema::ir::Field {
+            number: i as u32 + 1,
+            name: n.to_string(),
+            ty: oliviadb_schema::canon::parse_type_text(t).unwrap(),
+            pii: None,
+            label: None,
+            description: None,
+            ims: None,
+        });
+    }
+    oliviadb_schema::codec::Codec::of(&nt).unwrap().id
+}
+
+fn part_layout() -> String {
+    layout(
+        "PART",
+        &[("PARTNO", "string(8)"), ("DESC", "string(12)"), ("PRICE", "decimal(7,0)"), ("QTY", "int16"), ("FLAGS", "bytes(2)"), ("BRANCH", "string(2)")],
+    )
+}
+
+fn without_version(mut v: Value) -> Value {
+    v.as_object_mut().unwrap().remove("version");
+    v
+}
+
+#[test]
+fn segments_listings_and_trees_as_the_dbd_types_them() {
+    let d = tmp("answers");
+    load(&d, &sample());
+    let app = app(&d, Dli::open(&config(&d)).unwrap());
+    let full = caller("full", &[]);
+    let pl = part_layout();
+    // C text without trailing blanks, P a decimal string, H an integer, X lower-case hex.
+    let p1 = json!({"path": "PARTDB/PART/P001", "type": "PART", "key": {"PARTNO": "P001"}, "layout": pl,
+        "fields": {"PARTNO": "P001", "DESC": "WIDGET", "PRICE": "1250", "QTY": 7, "FLAGS": "ab01", "BRANCH": "N"}});
+    assert_eq!(without_version(http(&app, &full, "PARTDB/PART/P001", &[]).unwrap()), p1);
+    // Bytes that are not a value of the type: x: and upper-case hexadecimal.
+    let p2 = http(&app, &full, "PARTDB/PART/P002", &[]).unwrap();
+    assert_eq!(p2["fields"]["PRICE"], "x:FFFFFFFF");
+    assert_eq!(p2["fields"]["QTY"], -1);
+    let p3 = http(&app, &full, "PARTDB/PART/P003", &[]).unwrap();
+    assert_eq!(p3["fields"]["DESC"], "x:C105C2404040404040404040");
+    assert_eq!(p3["fields"]["PRICE"], "0");
+    // A listing in pages: next is the last segment's text.
+    let l = http(&app, &full, "PARTDB/PART", &[("limit", "2")]).unwrap();
+    let paths = |v: &Value| v["nodes"].as_array().unwrap().iter().map(|n| n["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(paths(&l), ["PARTDB/PART/P001", "PARTDB/PART/P002"]);
+    assert_eq!(l["next"], "P002");
+    let l2 = http(&app, &full, "PARTDB/PART", &[("limit", "2"), ("after", "P002")]).unwrap();
+    assert_eq!((paths(&l2), &l2["next"]), (vec!["PARTDB/PART/P003".to_string()], &Value::Null));
+    // A tree: STOCK by its key, NOTE (no sequence field) by ordinal; F and P values.
+    let t = http(&app, &full, "PARTDB/PART/P001", &[("tree", "true")]).unwrap();
+    let sl = layout("STOCK", &[("LOC", "string(4)"), ("ONHAND", "decimal(5,0)"), ("COST", "int32")]);
+    let nl = layout("NOTE", &[("TEXT", "string(10)")]);
+    assert_eq!(
+        t["children"],
+        json!({
+            "STOCK": [
+                {"path": "PARTDB/PART/P001/STOCK/L001", "type": "STOCK", "key": {"LOC": "L001"}, "layout": sl, "fields": {"LOC": "L001", "ONHAND": "42", "COST": 900}},
+                {"path": "PARTDB/PART/P001/STOCK/L002", "type": "STOCK", "key": {"LOC": "L002"}, "layout": sl, "fields": {"LOC": "L002", "ONHAND": "-3", "COST": -12}}
+            ],
+            "NOTE": [
+                {"path": "PARTDB/PART/P001/NOTE/~01", "type": "NOTE", "key": {"~": "01"}, "layout": nl, "fields": {"TEXT": "FIRST"}},
+                {"path": "PARTDB/PART/P001/NOTE/~02", "type": "NOTE", "key": {"~": "02"}, "layout": nl, "fields": {"TEXT": "SECOND"}}
+            ]
+        })
+    );
+    // A twin by ordinal or by position, a child listing.
+    let n2 = http(&app, &full, "PARTDB/PART/P001/NOTE/~02", &[]).unwrap();
+    assert_eq!(n2["fields"]["TEXT"], "SECOND");
+    assert_eq!(http(&app, &full, "PARTDB/PART/P001/NOTE/[2]", &[]).unwrap(), n2);
+    assert_eq!(paths(&http(&app, &full, "PARTDB/PART/P001/STOCK", &[]).unwrap()), ["PARTDB/PART/P001/STOCK/L001", "PARTDB/PART/P001/STOCK/L002"]);
+    // Not found: a key, a type, a database; refused: no view, no read scope.
+    for p in ["PARTDB/PART/P009", "PARTDB/BIN", "OTHERDB/PART/P001", "PARTDB/PART/P001/NOTE/~03", "PARTDB/STOCK/L001"] {
+        assert_eq!(http(&app, &full, p, &[]).unwrap_err().0, 404, "{p}");
+    }
+    assert_eq!(http(&app, &caller("nobody", &[]), "PARTDB/PART/P001", &[]).unwrap_err().0, 403);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_view_shows_what_its_psb_grants() {
+    let d = tmp("view");
+    load(&d, &sample());
+    let app = app(&d, Dli::open(&config(&d)).unwrap());
+    let north = caller("teller", &[("branch", "N")]);
+    // ROWS: branch N only; SENFLD: no QTY or FLAGS; MASK (PARTIAL,2) of the description.
+    let l = http(&app, &north, "PARTDB/PART", &[]).unwrap();
+    let nodes = l["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2, "{l}");
+    assert_eq!(nodes[0]["fields"], json!({"PARTNO": "P001", "DESC": "****ET", "PRICE": "1250", "BRANCH": "N"}));
+    // A masked field that is not of its type: the mask of its x: text.
+    assert_eq!(nodes[1]["fields"]["DESC"], format!("{}40", "*".repeat(24)));
+    assert_eq!(http(&app, &north, "PARTDB/PART/P002", &[]).unwrap_err().0, 404, "another branch");
+    assert_eq!(http(&app, &north, "PARTDB/PART/P001/NOTE/~01", &[]).unwrap_err().0, 404, "NOTE is not sensitive");
+    let t = http(&app, &north, "PARTDB/PART/P001", &[("tree", "true")]).unwrap();
+    let kids: Vec<&String> = t["children"].as_object().unwrap().keys().collect();
+    assert_eq!(kids, ["STOCK"]);
+    let south = caller("teller", &[("branch", "S")]);
+    assert_eq!(http(&app, &south, "PARTDB/PART", &[]).unwrap()["nodes"].as_array().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Every read, under every view, in row form equals the JSON answer; small frames split
+/// results, a descriptor cap of 2 evicts and sends descriptors again.
+#[test]
+fn rows_are_the_json_answers() {
+    let d = tmp("rows");
+    load(&d, &sample());
+    let app = app(&d, Dli::open(&config(&d)).unwrap());
+    let reads: &[(&str, &[(&str, &str)])] = &[
+        ("PARTDB/PART/P001", &[]),
+        ("PARTDB/PART/P002", &[]),
+        ("PARTDB/PART/P003", &[]),
+        ("PARTDB/PART/P001", &[("tree", "true")]),
+        ("PARTDB/PART", &[]),
+        ("PARTDB/PART", &[("limit", "1")]),
+        ("PARTDB/PART", &[("limit", "1"), ("after", "P001")]),
+        ("PARTDB/PART/P001/STOCK", &[]),
+        ("PARTDB/PART/P001/NOTE", &[]),
+        ("PARTDB/PART/P001/NOTE/~02", &[]),
+    ];
+    for (c, max_frame, cap) in [
+        (caller("full", &[]), 1 << 20, 4096),
+        (caller("teller", &[("branch", "N")]), 1 << 20, 4096),
+        (caller("full", &[]), 4096, 2),
+        (caller("teller", &[("branch", "N")]), 4096, 2),
+    ] {
+        let descs = Mutex::new(Descs::new(cap));
+        let mut held = HashMap::new();
+        for (p, q) in reads {
+            let Ok(want) = http(&app, &c, p, q) else { continue };
+            assert_eq!(rows(&app, &c, p, q, &descs, &mut held, max_frame), want, "{} {p} {q:?}", c.identity.principal);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Never leak: over a randomized store, no field the teller's view hides or masks appears
+/// with its stored value in any answer, while every value shown is in them. Hidden: QTY and
+/// FLAGS (no JSON answer names them, and the reference decoder asserts that their bytes in
+/// the row values are zeros); masked: DESC (distinctive texts, searched in the JSON text and
+/// the frames' bytes); parts of branch S hidden whole (their numbers searched the same way).
+#[test]
+fn nothing_hidden_or_masked_leaks() {
+    let d = tmp("leak");
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut parts = vec![];
+    let mut secrets: Vec<String> = vec![];
+    for i in 0..60 {
+        let branch = if rnd() % 2 == 0 { "N" } else { "S" };
+        // Distinctive values: descriptions and quantities nobody would print by chance.
+        let desc = format!("Q{:010}", rnd() % 10_000_000_000);
+        let qty = (rnd() % 30000) as i16 + 1000;
+        let flags = [(rnd() % 200) as u8 + 16, (rnd() % 200) as u8 + 16];
+        secrets.push(desc.clone());
+        if branch == "S" {
+            secrets.push(format!("S{i:07}"));
+        }
+        let no = if branch == "S" { format!("S{i:07}") } else { format!("N{i:07}") };
+        parts.push((part(&no, &e(desc.as_bytes()), [0x00, 0x00, 0x12, 0x3C], qty, flags, branch), vec![stock("L001", [0, 0, 0x1C], 1)], vec!["NOTE"]));
+    }
+    load(&d, &parts);
+    let app = app(&d, Dli::open(&config(&d)).unwrap());
+    let c = caller("teller", &[("branch", "N")]);
+    let descs = Mutex::new(Descs::new(4096));
+    let mut held = HashMap::new();
+    let mut texts = vec![];
+    let mut after: Option<String> = None;
+    loop {
+        let mut q = vec![("limit", "7")];
+        if let Some(a) = &after {
+            q.push(("after", a.as_str()));
+        }
+        let v = http(&app, &c, "PARTDB/PART", &q).unwrap();
+        texts.push(v.to_string());
+        let qq: BTreeMap<String, String> = q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let mut frames = vec![];
+        let mut emit = |f: Vec<u8>| {
+            frames.extend(f);
+            true
+        };
+        let mut out = RowsOut::new(1, &descs, 1 << 20, &mut emit);
+        oliviadb_server::dli::rows(&app, &c, "PARTDB/PART", &qq, &mut out).unwrap();
+        out.release();
+        drop(out);
+        texts.push(String::from_utf8_lossy(&frames).into_owned());
+        assert_eq!(decode::answer(&frames, &mut held, true), v, "rows and JSON");
+        // Stored bytes of the hidden binary fields must not occur in the frames either.
+        for n in v["nodes"].as_array().unwrap() {
+            let p = n["path"].as_str().unwrap();
+            texts.push(http(&app, &c, p, &[("tree", "true")]).unwrap().to_string());
+        }
+        match v["next"].as_str() {
+            Some(n) => after = Some(n.to_string()),
+            None => break,
+        }
+    }
+    let all = texts.join("\n");
+    for t in texts.iter().filter(|t| t.starts_with('{')) {
+        assert!(!t.contains("\"QTY\"") && !t.contains("\"FLAGS\""), "a hidden field named: {t}");
+    }
+    for s in &secrets {
+        assert!(!all.contains(s.as_str()), "{s} leaked");
+    }
+    // What the view shows is there: the masks' visible tails and the north parts.
+    for (root, _, _) in &parts {
+        let no = String::from_utf8(oliviadb_dli::ebcdic::from_ebcdic(&root[..8])).unwrap();
+        if no.starts_with('N') {
+            assert!(all.contains(no.trim()), "{no} missing");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The server holds the stores: a DL/I program cannot open them while it runs, and a second
+/// server does not start on them; once it is gone, a program opens them again.
+#[test]
+fn the_server_holds_its_stores() {
+    let d = tmp("held");
+    load(&d, &sample());
+    let dli = Dli::open(&config(&d)).unwrap();
+    let r = System::open(OsVfs::arc(), d.join("system").to_str().unwrap(), Options::default());
+    assert!(matches!(r, Err(oliviadb_dli::Error::Engine(oliviadb_core::Error::InUse(_)))), "{:?}", r.err());
+    // The mapped database's own store is held too (opened at start, not at the first read).
+    let r = oliviadb_core::Db::open(OsVfs::arc(), d.join("PARTDB").to_str().unwrap(), Options::default(), Arc::new(oliviadb_core::clock::SystemClock));
+    let m = match r {
+        Err(oliviadb_core::Error::InUse(m)) => m,
+        o => panic!("{:?}", o.err()),
+    };
+    assert!(m.contains(&std::process::id().to_string()), "{m}");
+    let again = Dli::open(&config(&d)).err().unwrap();
+    assert!(again.contains("in use"), "{again}");
+    drop(dli);
+    System::open(OsVfs::arc(), d.join("system").to_str().unwrap(), Options::default()).expect("free once the server is gone");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Route 0x07 over a real connection: the row form of the HTTP answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn route_0x07_over_the_native_protocol() {
+    let d = tmp("wire");
+    load(&d, &sample());
+    let app = app(&d, Dli::open(&config(&d)).unwrap());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(wire::serve(app.clone(), l, None, wire::Limits::default(), false));
+    let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+    let mut buf = vec![];
+    async fn recv(s: &mut tokio::net::TcpStream, buf: &mut Vec<u8>) -> wire::Frame {
+        loop {
+            if let Some((f, n)) = wire::parse(buf, 1 << 24).unwrap() {
+                buf.drain(..n);
+                return f;
+            }
+            let mut c = [0u8; 8192];
+            let n = s.read(&mut c).await.unwrap();
+            assert!(n > 0, "closed");
+            buf.extend_from_slice(&c[..n]);
+        }
+    }
+    let mut b = 1u16.to_be_bytes().to_vec();
+    b.extend_from_slice(&1u16.to_be_bytes());
+    wire::put_map(&mut b, &BTreeMap::new());
+    s.write_all(&wire::frame(op::HELLO, 1, &b)).await.unwrap();
+    assert_eq!(recv(&mut s, &mut buf).await.op, op::READY);
+    let mut b = vec![];
+    wire::put_lp(&mut b, b"token");
+    wire::put_lp(&mut b, b"k-full");
+    s.write_all(&wire::frame(op::AUTH, 1, &b)).await.unwrap();
+    assert_eq!(recv(&mut s, &mut buf).await.op, op::AUTH_OK);
+    let mut held = HashMap::new();
+    for (stream, path, q) in [(3u32, "PARTDB/PART/P001", vec![("tree", "true")]), (5, "PARTDB/PART", vec![("limit", "2")])] {
+        let mut b = vec![route::DLI];
+        wire::put_lp(&mut b, path.as_bytes());
+        wire::put_map(&mut b, &q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect());
+        wire::put_lp(&mut b, b"");
+        s.write_all(&wire::frame(op::REQUEST, stream, &b)).await.unwrap();
+        let mut frames = vec![];
+        loop {
+            let f = recv(&mut s, &mut buf).await;
+            assert_eq!(f.stream, stream);
+            assert_ne!(f.op, op::ERROR, "{}", String::from_utf8_lossy(&f.body));
+            wire::encode(&mut frames, f.op, f.flags, f.stream, &f.body);
+            if f.op == op::ROWS && f.flags & wire::F_MORE == 0 {
+                break;
+            }
+        }
+        let got = decode::answer(&frames, &mut held, path.split('/').count().is_multiple_of(2));
+        assert_eq!(got, http(&app, &caller("full", &[]), path, &q).unwrap(), "{path}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}

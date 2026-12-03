@@ -1,0 +1,29 @@
+[package]
+name = "oliviadb-ops"
+description = "OliviaDB: operations utilities (integrity check, online backup and restore, text extract and load, the DL/I server with its statistics and write-freeze commands)"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "oliviadb"
+path = "src/bin/oliviadb.rs"
+
+[dependencies]
+oliviadb-core = { path = "../oliviadb-core" }
+oliviadb-dli = { path = "../oliviadb-dli" }
+oliviadb-schema = { path = "../oliviadb-schema" }
+oliviadb-shm = { path = "../oliviadb-shm" }
+libc = "0.2.191"
+
+[dev-dependencies]
+oliviadb-dli-view = { path = "../oliviadb-dli-view" }
+oliviadb-memory = { path = "../oliviadb-memory" }
+serde_json = "1.0.128"
+
+[[bench]]
+name = "call_paths"
+harness = false

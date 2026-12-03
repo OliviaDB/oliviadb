@@ -1,0 +1,1903 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! The native data plane: aggregates declared in the schema language (`spec/schema.md`)
+//! served over the network API under access profiles (`docs/network-api.md`, "Native
+//! aggregates").
+//!
+//! * Routes: `GET /v1/aggregates/<path>` reads a node (a path ending with a key) or lists
+//!   the nodes of a type (a path ending with the aggregate or a type name); `POST` inserts
+//!   a node, `PATCH` changes fields of one, `DELETE` deletes one with its subtree; `POST
+//!   /v1/txn` runs several writes as one transaction; `GET /v1/lookup/<index>` enters an
+//!   aggregate through a declared index; `POST /v1/search/<aggregate>` ranks its visible
+//!   text within a token budget; `POST /v1/admin/aggregates/erase` shreds a data subject.
+//!   Paths: [`keys`].
+//! * Storage: a tenant's nodes of one aggregate are path keys under `a <tenant> 0x00
+//!   <aggregate> 0x00` in the agent-state tree, so they replicate, sync and are admitted on
+//!   a high-availability pair as agent state is. Index and reference entries live under
+//!   `x <tenant> 0x00` in the same tree ([`index`]).
+//! * Every stored version carries the number of the layout it was written with
+//!   ([`oliviadb_core::meta`]), registered in the tree's layout registry by the first write
+//!   that uses it; every read decodes a version by its writer's layout
+//!   ([`oliviadb_schema::codec`]) and adds the defaults of fields a newer layout has.
+//! * An aggregate with `subject` seals every node's data under a key of its data subject
+//!   (the root key), held in the key store as agent memory's subject keys are; erasing
+//!   the subject destroys the key, so every copy of the data (history, logs, backups)
+//!   becomes unreadable.
+//! * Writes are optimistic transactions ([`oliviadb_core::otx`]) ([`write`]).
+//! * The change stream (`GET /v1/changes?path=<aggregate path>`) reads the tree's change
+//!   journal and decodes each version by its writer's layout.
+//! * [`maint`]: asynchronous indexes, the garbage collection of history per `history`.
+//!
+//! What a caller sees is what its profile grants: paths (403 otherwise), fields
+//! (`fields(...)`, `except`), rows (`rows ... where`, with the caller's attributes), masks
+//! (`mask`, `pii masked`), consistency, as-of reads and the quota.
+
+mod fast;
+pub mod index;
+pub mod keys;
+pub mod maint;
+#[cfg(test)]
+mod probe;
+#[doc(hidden)]
+pub mod rows;
+pub mod write;
+
+use crate::auth::Caller;
+use crate::{App, Problem};
+pub use keys::pct_encode;
+use keys::{PStep, Snap, Src, Step, internal, inv};
+use oliviadb_core::Txn;
+use oliviadb_core::json::Json;
+use oliviadb_core::layout::Layout;
+use oliviadb_core::meta::Meta;
+use oliviadb_core::otx::OTx;
+use oliviadb_memory::Memory;
+use oliviadb_memory::state::{NATIVE, NATIVE_JOURNAL, NATIVE_LAYOUTS};
+use oliviadb_schema::codec::{Codec, layout_json};
+use oliviadb_schema::guard::{Access, Decision, Guard};
+use oliviadb_schema::ir::{KeyPart, MaskHow, NodeType, OnDelete, RowCond, RowOp, Schema, Type};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+
+/// Largest listing of one call, and the default.
+pub const MAX_LIST: usize = 1000;
+pub const DEFAULT_LIST: usize = 100;
+/// Largest tree (`?tree=true`) one get returns.
+pub const MAX_TREE: usize = 1000;
+/// History kept at least, whatever the aggregates' `history` says: change-stream
+/// consumers resume within it.
+pub const MIN_HISTORY_MS: u64 = 86_400_000;
+
+/// A `ref` field: where its value points.
+pub(crate) struct RefInfo {
+    pub field: String,
+    /// The target's aggregate.
+    pub agg: String,
+    /// Relative targets (`../X`): how many levels up from the referring node the path
+    /// starts; `None`: from the target aggregate's root.
+    pub up: Option<usize>,
+    /// The type names below the start, each a level of the value.
+    pub types: Vec<String>,
+    pub on_delete: OnDelete,
+}
+
+pub(crate) struct TypeInfo {
+    pub name: String,
+    /// `Agg/Child/...`
+    pub tpath: String,
+    pub key: Vec<KeyPart>,
+    pub node: NodeType,
+    pub parent: Option<usize>,
+    pub children: Vec<usize>,
+    /// The current layout, its number in the registry (0 until a write registers it) and
+    /// its codec.
+    pub layout_def: Layout,
+    pub layout: AtomicU32,
+    pub codec: Arc<Codec>,
+    pub refs: Vec<RefInfo>,
+    /// The type's listing index (spec/schema.md 4.8), if it declares one.
+    pub listing: Option<Listing>,
+}
+
+/// A type's listing index: the fields its entries carry (empty: keys only), whether they are
+/// all of the type's fields, and where the others lie in a value of the current layout (they
+/// are cleared in the entry).
+pub(crate) struct Listing {
+    pub include: Vec<String>,
+    pub all: bool,
+    pub zero: Vec<oliviadb_schema::codec::FieldAt>,
+    /// The entries are complete for this declaration (the store's mark says so); until
+    /// then listings read the nodes.
+    pub built: std::sync::atomic::AtomicBool,
+}
+
+impl Listing {
+    /// What the store's mark of a complete index holds: the declaration it was built for.
+    pub(crate) fn mark(&self) -> Vec<u8> {
+        format!("listing v1 include({})", self.include.join(",")).into_bytes()
+    }
+}
+
+/// A part of an index entry: a key part of the indexed type, or one of its fields.
+pub(crate) enum IdxSrc {
+    Key(usize),
+    Field(String, Type),
+}
+
+pub(crate) struct IndexInfo {
+    pub name: String,
+    pub agg: String,
+    pub ty: usize,
+    pub parts: Vec<(IdxSrc, oliviadb_core::typedkey::KeyPart)>,
+    pub unique: bool,
+    pub asynchronous: bool,
+}
+
+pub(crate) struct Agg {
+    pub name: String,
+    pub core: oliviadb_core::schema::Schema,
+    pub types: Vec<TypeInfo>,
+    /// Nodes sealed under the data subject's key (the root key).
+    pub subject: bool,
+    pub history_ms: Option<u64>,
+}
+
+/// The aggregates a server serves natively, with their layouts and indexes.
+pub struct Native {
+    pub(crate) aggs: BTreeMap<String, Agg>,
+    pub(crate) indexes: Vec<IndexInfo>,
+    /// Aggregates of the schema that are not served here, and why.
+    refused: BTreeMap<String, String>,
+    codecs: RwLock<HashMap<u32, Arc<Codec>>>,
+    mem: Arc<Memory>,
+    /// History kept at least (ms; [`MIN_HISTORY_MS`] unless a test lowers it).
+    pub min_history_ms: AtomicU64,
+}
+
+/// The fields a node shows a caller, by name: masked text, or the value.
+type ShownPairs = Vec<(String, Result<String, Json>)>;
+
+/// What a stored version holds for a reader.
+pub(crate) enum Opened {
+    Fields(Vec<(String, Json)>, String),
+    /// The data subject was erased: its key is destroyed.
+    Erased,
+}
+
+impl From<oliviadb_core::Error> for Problem {
+    fn from(e: oliviadb_core::Error) -> Problem {
+        internal(e)
+    }
+}
+
+pub use oliviadb_schema::codec::unservable;
+
+// The layout registry of native data: `d/<digest>` -> number (4 bytes) and the canonical
+// JSON; `n/<number>` -> digest; `next` -> the next number; `s/<digest><source>`.
+fn rk(kind: &[u8], rest: &[u8]) -> Vec<u8> {
+    [NATIVE_LAYOUTS, kind, rest].concat()
+}
+
+fn register(tx: &mut OTx, l: &Layout, source: &oliviadb_core::layout::Source) -> oliviadb_core::Result<u32> {
+    let d = l.digest();
+    let n = match tx.get(&rk(b"d/", &d))? {
+        Some(v) => u32::from_be_bytes(v[..4].try_into().map_err(|_| oliviadb_core::Error::Corruption("layout registry entry".into()))?),
+        None => {
+            let n = match tx.get(&rk(b"next", b""))? {
+                Some(v) => u32::from_be_bytes(v[..4].try_into().map_err(|_| oliviadb_core::Error::Corruption("layout registry next".into()))?),
+                None => 1,
+            };
+            tx.put(&rk(b"d/", &d), &[&n.to_be_bytes()[..], l.canonical().as_bytes()].concat());
+            tx.put(&rk(b"n/", &n.to_be_bytes()), &d);
+            tx.put(&rk(b"next", b""), &(n + 1).to_be_bytes());
+            n
+        }
+    };
+    let sk = rk(b"s/", &[&d[..], source.to_json().canonical().as_bytes()].concat());
+    if tx.get(&sk)?.is_none() {
+        tx.put(&sk, b"");
+    }
+    Ok(n)
+}
+
+/// A JSON value of the codec as a serde value (numbers keep their text).
+pub(crate) fn sv(j: &Json) -> Value {
+    match j {
+        Json::Null => Value::Null,
+        Json::Bool(b) => json!(b),
+        Json::Int(i) => json!(i),
+        Json::Num(s) => serde_json::from_str(s).unwrap_or(Value::String(s.clone())),
+        Json::Str(s) => json!(s),
+        Json::Arr(a) => Value::Array(a.iter().map(sv).collect()),
+        Json::Obj(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), sv(v))).collect()),
+    }
+}
+
+/// A version or other integer above 2^53 - 1 as a string (`docs/network-api.md`).
+pub(crate) fn big(v: u64) -> Value {
+    if v < (1 << 53) { json!(v) } else { json!(v.to_string()) }
+}
+
+// ---- JSON written straight into the answer ----
+//
+// Reads write their answer as JSON text from the stored nodes, with no `serde_json::Value`
+// tree in between (building that tree and writing it out took 23-25 % of a large read's CPU:
+// docs/benchmarks.md, "Why reads are slower"). The text is the one the `Value` path wrote:
+// objects with their keys in sorted order (serde_json's default map), strings escaped by
+// serde_json.
+
+/// A JSON string.
+pub(crate) fn write_str(out: &mut Vec<u8>, s: &str) {
+    serde_json::to_writer(&mut *out, s).expect("writing to a vector");
+}
+
+/// [`big`], written.
+pub(crate) fn write_big(out: &mut Vec<u8>, v: u64) {
+    if v < (1 << 53) {
+        out.extend_from_slice(v.to_string().as_bytes());
+    } else {
+        write_str(out, &v.to_string());
+    }
+}
+
+/// [`sv`], written.
+pub(crate) fn write_sv(out: &mut Vec<u8>, j: &Json) {
+    match j {
+        Json::Null => out.extend_from_slice(b"null"),
+        Json::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
+        Json::Int(i) => out.extend_from_slice(i.to_string().as_bytes()),
+        Json::Num(_) => serde_json::to_writer(&mut *out, &sv(j)).expect("writing to a vector"),
+        Json::Str(s) => write_str(out, s),
+        Json::Arr(a) => {
+            out.push(b'[');
+            for (i, x) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_sv(out, x);
+            }
+            out.push(b']');
+        }
+        Json::Obj(o) => {
+            // In key order, a later duplicate replacing an earlier one, as `sv`'s map does.
+            let m: BTreeMap<&str, &Json> = o.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            out.push(b'{');
+            for (i, (k, v)) in m.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_str(out, k);
+                out.push(b':');
+                write_sv(out, v);
+            }
+            out.push(b'}');
+        }
+    }
+}
+
+/// An answer: a JSON value, or JSON text written straight from stored nodes (reads).
+pub enum Reply {
+    Json(Value),
+    Raw(Vec<u8>),
+}
+
+impl Reply {
+    /// The answer as a value (the text parsed: for callers inside the process and tests).
+    pub fn into_value(self) -> Value {
+        match self {
+            Reply::Json(v) => v,
+            Reply::Raw(b) => serde_json::from_slice(&b).expect("the server writes valid JSON"),
+        }
+    }
+}
+
+pub(crate) fn text_of(x: &Json) -> String {
+    match x {
+        Json::Str(s) | Json::Num(s) => s.clone(),
+        Json::Int(i) => i.to_string(),
+        Json::Bool(b) => b.to_string(),
+        o => o.canonical(),
+    }
+}
+
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// What one caller's call may see: its profile, attributes and the tenant's token key.
+pub(crate) struct View<'a> {
+    pub guard: Arc<Guard>,
+    pub caller: &'a Caller,
+    pub tkey: [u8; 32],
+}
+
+impl View<'_> {
+    pub fn tenant(&self) -> &str {
+        &self.caller.identity.tenant
+    }
+}
+
+/// A failed native transaction: refused before it was done (503, retryable), done but
+/// not confirmed (504, outcome unknown: not safe to resend blindly), or an internal error.
+pub(crate) fn state_problem(e: oliviadb_memory::state::StateError) -> Problem {
+    use oliviadb_memory::state::StateError;
+    match e {
+        StateError::Unavailable(m) => {
+            let mut p = Problem::new(503, "unavailable", format!("unavailable (retryable): {m}"));
+            p.retryable = true;
+            p
+        }
+        e @ StateError::Unconfirmed { version, .. } => Problem::outcome_unknown(Some(version), e.to_string()),
+        e => internal(e),
+    }
+}
+
+pub(crate) fn problem_of(d: &Decision) -> Problem {
+    let mut p = match d.status {
+        429 => Problem::new(429, "too-many-requests", format!("quota exceeded: {}", d.reason)),
+        503 => Problem::new(503, "unavailable", format!("unavailable (retryable): {}", d.reason)),
+        _ => Problem::new(403, "forbidden", format!("{}: {}", oliviadb_mcp::REFUSED_BY_PROFILE, d.reason)),
+    };
+    p.retryable = d.status == 429 || d.status == 503;
+    p
+}
+
+/// Whether a row condition holds for a field value (`None`: the node has no such field).
+/// `$user.<a>` is the caller's attribute `a`; with `in` an attribute holding a list
+/// separated by commas gives each element. Positive conditions fail on a missing value
+/// (fail closed), as agent policies do.
+fn row_holds(c: &RowCond, have: Option<&str>, user: &HashMap<String, String>) -> bool {
+    let vals: Vec<String> = c
+        .values
+        .iter()
+        .flat_map(|v| match v.strip_prefix("$user.") {
+            Some(a) => match user.get(&a.to_ascii_lowercase()) {
+                Some(x) if c.op == RowOp::In => x.split(',').map(|s| s.trim().to_string()).collect(),
+                Some(x) => vec![x.clone()],
+                None => vec![],
+            },
+            None => vec![v.clone()],
+        })
+        .collect();
+    match (c.op, have) {
+        (RowOp::Eq, Some(h)) => vals.len() == 1 && vals[0] == h,
+        (RowOp::In, Some(h)) => vals.iter().any(|v| v == h),
+        (RowOp::Ne, Some(h)) => !vals.iter().any(|v| v == h),
+        (RowOp::Ne, None) => true,
+        _ => false,
+    }
+}
+
+/// The relationship target of a `ref` type: (target aggregate, levels up or `None`, type
+/// names below).
+/// Moves the iterator past every key that starts with `prefix`.
+fn seek_past(it: &mut oliviadb_core::TxnIter, prefix: &[u8]) -> Result<(), Problem> {
+    let s = oliviadb_core::pathkey::prefix_successor(prefix).ok_or_else(|| internal("a key prefix without a successor"))?;
+    it.seek(&s).map_err(internal)
+}
+
+fn ref_target(agg: &str, target: &str) -> (String, Option<usize>, Vec<String>) {
+    let mut up = 0;
+    let mut rest = target;
+    while let Some(r) = rest.strip_prefix("../") {
+        up += 1;
+        rest = r;
+    }
+    if up > 0 {
+        return (agg.to_string(), Some(up), rest.split('/').filter(|s| !s.is_empty()).map(String::from).collect());
+    }
+    let mut it = rest.split('/');
+    let a = it.next().unwrap_or("").to_string();
+    (a, None, it.map(String::from).collect())
+}
+
+impl Native {
+    /// The aggregates of `schema` this server serves and their indexes. Opening writes
+    /// nothing (a node that has just become primary opens before it may write): layouts
+    /// are registered by the first write that uses them.
+    pub fn open(mem: &Arc<Memory>, schema: &Schema) -> Result<Option<Native>, String> {
+        let mut aggs = BTreeMap::new();
+        let mut refused = BTreeMap::new();
+        for a in &schema.aggregates {
+            if a.root.key_format != 2 {
+                continue;
+            }
+            if let Some(why) = unservable(a) {
+                refused.insert(a.name.clone(), why);
+                continue;
+            }
+            // Placement and partitioning are physical: on one node the record's keys are
+            // in key order (`docs/network-api.md`).
+            let core = oliviadb_schema::core::core_schema(a, 0)?;
+            let mut all = vec![];
+            a.root.walk(&a.name, &mut all);
+            let mut types = vec![];
+            for (i, (tpath, n)) in all.iter().enumerate() {
+                let parent = core.types[i].parent;
+                let codec = Arc::new(Codec::of(n)?);
+                let mut node = (*n).clone();
+                node.children = vec![];
+                let (layout_def, _) = Layout::from_json(&layout_json(n)?).map_err(|e| e.to_string())?;
+                let refs = n
+                    .all_fields()
+                    .filter_map(|f| match &f.ty {
+                        Type::Ref { target, on_delete } => {
+                            let (ta, up, ts) = ref_target(&a.name, target);
+                            Some(RefInfo { field: f.name.clone(), agg: ta, up, types: ts, on_delete: *on_delete })
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                types.push(TypeInfo {
+                    name: n.name.clone(),
+                    tpath: tpath.clone(),
+                    key: n.key.clone(),
+                    node,
+                    parent,
+                    children: vec![],
+                    layout_def,
+                    layout: Default::default(),
+                    listing: listing_of(&a.name, n, &codec)?,
+                    codec,
+                    refs,
+                });
+            }
+            for i in 0..types.len() {
+                if let Some(p) = types[i].parent {
+                    types[p].children.push(i);
+                }
+            }
+            let history_ms = a.history.as_deref().map(|h| oliviadb_schema::ir::duration_ms(h).ok_or_else(|| format!("{}: history {h}", a.name))).transpose()?;
+            aggs.insert(a.name.clone(), Agg { name: a.name.clone(), core, types, subject: a.subject.is_some(), history_ms });
+        }
+        // References into aggregates not served here cannot be checked.
+        let names: Vec<String> = aggs.keys().cloned().collect();
+        for n in names {
+            let bad = aggs[&n].types.iter().flat_map(|t| t.refs.iter().map(move |r| (t, r))).find_map(|(t, r)| {
+                let target = aggs.get(&r.agg)?;
+                // Resolve the type names below the start.
+                let start = match r.up {
+                    None => {
+                        let mut ty = 0;
+                        for name in r.types.iter() {
+                            ty = *target.types[ty].children.iter().find(|c| target.types[**c].name == *name)?;
+                        }
+                        Some(ty)
+                    }
+                    Some(up) => {
+                        let mut ty = target.types.iter().position(|x| x.tpath == t.tpath)?;
+                        for _ in 0..up {
+                            ty = target.types[ty].parent?;
+                        }
+                        for name in &r.types {
+                            ty = *target.types[ty].children.iter().find(|c| target.types[**c].name == *name)?;
+                        }
+                        Some(ty)
+                    }
+                };
+                start.is_none().then(|| format!("{}.{}: no target type", t.tpath, r.field))
+            });
+            let missing = aggs[&n].types.iter().flat_map(|t| t.refs.iter().map(move |r| (t, r))).find(|(_, r)| !aggs.contains_key(&r.agg));
+            if let Some((t, r)) = missing {
+                let why = format!("{}.{}: refers to {}, which is not served natively", t.tpath, r.field, r.agg);
+                aggs.remove(&n);
+                refused.insert(n, why);
+            } else if let Some(why) = bad {
+                aggs.remove(&n);
+                refused.insert(n, why);
+            }
+        }
+        let mut indexes = vec![];
+        for ix in &schema.indexes {
+            let agg_name = ix.on.split('/').next().unwrap_or("");
+            let Some(agg) = aggs.get(agg_name) else { continue };
+            let ty = agg.types.iter().position(|t| t.tpath == ix.on).ok_or_else(|| format!("index {}: no type {}", ix.name, ix.on))?;
+            let mut parts = vec![];
+            for p in &ix.parts {
+                let t = &agg.types[ty];
+                let (src, ity) = match t.key.iter().position(|k| k.name == p.field) {
+                    Some(i) => (IdxSrc::Key(i), t.key[i].ty.clone()),
+                    None => {
+                        let f = t.node.field(&p.field).ok_or_else(|| format!("index {}: no field {}", ix.name, p.field))?;
+                        (IdxSrc::Field(f.name.clone(), f.ty.clone()), f.ty.clone())
+                    }
+                };
+                let pt = match &ity {
+                    Type::Ref { .. } => oliviadb_core::typedkey::PartType::String(oliviadb_core::typedkey::Collation::Binary),
+                    t => oliviadb_schema::core::part_type(t)?,
+                };
+                parts.push((src, oliviadb_core::typedkey::KeyPart { ty: pt, desc: p.desc }));
+            }
+            indexes.push(IndexInfo { name: ix.name.clone(), agg: agg_name.into(), ty, parts, unique: ix.unique, asynchronous: ix.asynchronous });
+        }
+        if aggs.is_empty() && refused.is_empty() {
+            return Ok(None);
+        }
+        let mut codecs = HashMap::new();
+        mem.state.native_read(|db, _| -> Result<(), String> {
+            for a in aggs.values() {
+                for t in &a.types {
+                    if let Some(v) = db.get(&rk(b"d/", &t.layout_def.digest()), u64::MAX).map_err(|e| format!("layout registry: {e}"))? {
+                        let n = u32::from_be_bytes(v.get(..4).and_then(|x| x.try_into().ok()).ok_or("layout registry entry")?);
+                        t.layout.store(n, Ordering::Relaxed);
+                        codecs.insert(n, t.codec.clone());
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        Ok(Some(Native { aggs, indexes, refused, codecs: RwLock::new(codecs), mem: mem.clone(), min_history_ms: AtomicU64::new(MIN_HISTORY_MS) }))
+    }
+
+    /// Whether a path's first component is an aggregate of this data plane (served or not).
+    pub fn owns(&self, path: &str) -> bool {
+        let a = path.trim_matches('/').split('/').next().unwrap_or("");
+        self.aggs.contains_key(a) || self.refused.contains_key(a)
+    }
+
+    /// The aggregates served and those refused, with why (for the server's start line).
+    pub fn summary(&self) -> String {
+        let mut s = format!("native aggregates: {}", self.aggs.keys().cloned().collect::<Vec<_>>().join(", "));
+        for (a, why) in &self.refused {
+            s.push_str(&format!("; {a} not served: {why}"));
+        }
+        s
+    }
+
+    pub(crate) fn agg(&self, name: &str) -> Result<&Agg, Problem> {
+        if let Some(why) = self.refused.get(name) {
+            return Err(Problem::new(501, "not-implemented", format!("aggregate {name} is not served natively: {why}")));
+        }
+        self.aggs.get(name).ok_or_else(|| Problem::new(404, "not-found", format!("no aggregate {name}")))
+    }
+
+    /// Parse a request path (still percent-encoded): the aggregate, its levels, the type
+    /// listed. `*` keys are allowed when `wild`.
+    pub(crate) fn parse(&self, p: &str, wild: bool) -> Result<(&Agg, Vec<PStep>, Option<usize>), Problem> {
+        let segs: Vec<&str> = p.trim_matches('/').split('/').collect();
+        let agg = self.agg(&keys::unpct(segs[0])?)?;
+        let (steps, list) = agg.parse_rest(&segs[1..], wild)?;
+        Ok((agg, steps, list))
+    }
+
+    /// The codec of a registered layout number.
+    pub(crate) fn codec(&self, src: &mut dyn Src, n: u32) -> Result<Arc<Codec>, Problem> {
+        if let Some(c) = self.codecs.read().unwrap().get(&n) {
+            return Ok(c.clone());
+        }
+        let d = src.get(&rk(b"n/", &n.to_be_bytes()))?.ok_or_else(|| internal(format!("layout number {n} is not in the registry")))?;
+        let e = src.get(&rk(b"d/", &d))?.ok_or_else(|| internal(format!("layout number {n}: no registry entry")))?;
+        let text = std::str::from_utf8(&e[4..]).map_err(|_| internal("layout registry entry"))?;
+        let (l, _) = Layout::parse(text).map_err(internal)?;
+        let c = Arc::new(Codec::new(&l).map_err(internal)?);
+        self.codecs.write().unwrap().insert(n, c.clone());
+        Ok(c)
+    }
+
+    /// The key id of a record's data subject.
+    pub(crate) fn subject_kek(agg: &Agg, tenant: &str, root: &Step) -> String {
+        format!("n:{tenant}:{}:{}", agg.name, agg.seg_text(root))
+    }
+
+    /// The fields of a stored version of the node under `key`, decoded by its writer's
+    /// layout (with the defaults of fields the type's current layout adds when
+    /// `defaults`), and the layout id; or the erasure of its subject.
+    pub(crate) fn open_value(&self, src: &mut dyn Src, agg: &Agg, tenant: &str, key: &[u8], stored: &[u8], defaults: bool) -> Result<Opened, Problem> {
+        let (m, n) = Meta::decode(stored).ok_or_else(|| internal("a native node without a version header"))?;
+        if m.layout == 0 {
+            return Err(internal("a native node without a writer layout"));
+        }
+        let c = self.codec(src, m.layout)?;
+        let steps = agg.steps_of(&key[agg.ns(tenant).len()..])?;
+        let plain;
+        let data = if agg.subject {
+            let id = Self::subject_kek(agg, tenant, &steps[0]);
+            let Ok(k) = self.mem.keys.kek(&id, false) else { return Ok(Opened::Erased) };
+            plain = oliviadb_memory::crypto::open_raw(&k, &stored[n..], key).map_err(|e| internal(format!("sealed node: {e}")))?;
+            &plain[..]
+        } else {
+            &stored[n..]
+        };
+        let mut f = c.decode(data).map_err(internal)?;
+        if defaults {
+            let cur = &agg.types[steps.last().unwrap().ty].codec;
+            if cur.id != c.id {
+                f.extend(cur.defaults_since(&c));
+            }
+        }
+        Ok(Opened::Fields(f, c.id.clone()))
+    }
+
+    /// The stored value of a node's data (sealed for a subject's record).
+    pub(crate) fn seal(&self, agg: &Agg, tenant: &str, steps: &[Step], key: &[u8], layout: u32, data: &[u8]) -> Result<Vec<u8>, Problem> {
+        let m = Meta { layout, variant: None };
+        if !agg.subject {
+            return Ok(m.wrap(data));
+        }
+        let id = Self::subject_kek(agg, tenant, &steps[0]);
+        let k = self.mem.keys.kek(&id, true).map_err(|e| Problem::new(409, "conflict", format!("the data subject's key: {e}")))?;
+        Ok(m.wrap(&oliviadb_memory::crypto::seal_raw(&k, data, key)))
+    }
+
+    pub(crate) fn view<'a>(&self, app: &App, caller: &'a Caller) -> Result<View<'a>, Problem> {
+        let ap = app.access.as_ref().ok_or_else(|| Problem::new(403, "forbidden", "native data is served under access profiles only"))?;
+        if caller.identity.tenant.is_empty() || caller.identity.tenant.contains('\0') {
+            return Err(Problem::new(403, "forbidden", "no tenant"));
+        }
+        let tkey = self.mem.keys.kek(&format!("k:{}", caller.identity.tenant), true).map_err(|e| internal(format!("key store: {e}")))?;
+        Ok(View { guard: ap.guard(&caller.identity.principal), caller, tkey })
+    }
+
+    pub(crate) fn observe(app: &App, v: &View, path: &str, d: &Decision) {
+        if d.observed {
+            (app.observer())(&json!({
+                "observe": true, "profile": v.guard.profile.name, "purpose": v.guard.profile.purpose,
+                "tenant": v.caller.identity.tenant, "principal": v.caller.identity.principal, "path": path, "reason": d.reason,
+            }));
+        }
+    }
+
+    /// Check a call: the path, then consistency (reads), then the quota; calls let
+    /// through by observe mode are recorded.
+    pub(crate) fn admit(&self, app: &App, v: &View, path: &str, access: Access, read: Option<bool>) -> Result<Decision, Problem> {
+        let d = v.guard.check(path, &access);
+        let mut seen = vec![d.clone()];
+        if let Some(as_of) = read {
+            seen.push(v.guard.consistency(app.provider.freshness(), as_of));
+        }
+        seen.push(v.guard.quota(now_ms()));
+        for x in &seen {
+            if !x.allowed {
+                return Err(problem_of(x));
+            }
+            Self::observe(app, v, path, x);
+        }
+        Ok(d)
+    }
+
+    /// Whether the profile's row rules for a type admit a node's fields.
+    pub(crate) fn admits(&self, v: &View, ty: &TypeInfo, fields: &[(String, Json)]) -> bool {
+        v.guard.profile.rows.iter().filter(|r| r.on == ty.tpath).all(|r| {
+            let Some(c) = &r.cond else { return true };
+            let have = fields.iter().find(|(k, _)| *k == c.field).map(|(_, x)| text_of(x));
+            row_holds(c, have.as_deref(), &v.caller.attrs)
+        })
+    }
+
+    fn has_rows(v: &View, ty: &TypeInfo) -> bool {
+        v.guard.profile.rows.iter().any(|r| r.on == ty.tpath)
+    }
+
+    /// Whether the first `upto` levels of a path exist where rows apply, their subjects
+    /// are not erased, and the profile's rows admit them.
+    pub(crate) fn ancestors_visible(&self, v: &View, src: &mut dyn Src, agg: &Agg, steps: &[Step], upto: usize) -> Result<bool, Problem> {
+        for i in 0..upto {
+            let ty = &agg.types[steps[i].ty];
+            if !Self::has_rows(v, ty) {
+                continue;
+            }
+            let k = agg.key(v.tenant(), &steps[..i + 1])?;
+            let Some(stored) = src.get(&k)? else { return Ok(false) };
+            match self.open_value(src, agg, v.tenant(), &k, &stored, true)? {
+                Opened::Fields(f, _) if self.admits(v, ty, &f) => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+
+    /// A node as the caller sees it, or `None` when rows hide it or it is erased.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render(
+        &self,
+        v: &View,
+        src: &mut dyn Src,
+        agg: &Agg,
+        steps: &[Step],
+        key: &[u8],
+        stored: &[u8],
+        d: &Decision,
+    ) -> Result<Option<Value>, Problem> {
+        let ty = &agg.types[steps.last().unwrap().ty];
+        let Opened::Fields(fields, layout) = self.open_value(src, agg, v.tenant(), key, stored, true)? else { return Ok(None) };
+        if !self.admits(v, ty, &fields) {
+            return Ok(None);
+        }
+        Ok(Some(json!({
+            "path": agg.path_text(steps), "type": ty.name, "key": agg.key_obj(steps.last().unwrap()),
+            "fields": self.shown(v, agg, ty, &fields, d), "layout": layout,
+        })))
+    }
+
+    /// [`Native::render`] written straight into `out` (with `"version"` when given); false:
+    /// the node is hidden, nothing written.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render_into(
+        &self,
+        out: &mut Vec<u8>,
+        v: &View,
+        src: &mut dyn Src,
+        agg: &Agg,
+        steps: &[Step],
+        key: &[u8],
+        stored: &[u8],
+        d: &Decision,
+        version: Option<u64>,
+    ) -> Result<bool, Problem> {
+        let ty = &agg.types[steps.last().unwrap().ty];
+        let Opened::Fields(fields, layout) = self.open_value(src, agg, v.tenant(), key, stored, true)? else { return Ok(false) };
+        if !self.admits(v, ty, &fields) {
+            return Ok(false);
+        }
+        out.extend_from_slice(b"{\"fields\":");
+        self.write_shown(out, v, agg, ty, &fields, d);
+        out.extend_from_slice(b",\"key\":");
+        agg.write_key_obj(out, steps.last().unwrap());
+        out.extend_from_slice(b",\"layout\":");
+        write_str(out, &layout);
+        out.extend_from_slice(b",\"path\":");
+        write_str(out, &agg.path_text(steps));
+        out.extend_from_slice(b",\"type\":");
+        write_str(out, &ty.name);
+        if let Some(ts) = version {
+            out.extend_from_slice(b",\"version\":");
+            write_big(out, ts);
+        }
+        out.push(b'}');
+        Ok(true)
+    }
+
+    /// [`Native::shown`], written.
+    fn write_shown(&self, out: &mut Vec<u8>, v: &View, agg: &Agg, ty: &TypeInfo, fields: &[(String, Json)], d: &Decision) {
+        let mut m: BTreeMap<&str, Result<String, &Json>> = BTreeMap::new();
+        for (k, x) in fields {
+            if d.fields.as_ref().is_some_and(|f| !f.contains(k)) || d.except.contains(k) {
+                continue;
+            }
+            let val = match Self::mask_of(v, agg, ty, k) {
+                Some(h) => Ok(oliviadb_memory::policy::mask_value(&h, &text_of(x), &v.tkey)),
+                None => Err(x),
+            };
+            m.insert(k.as_str(), val);
+        }
+        out.push(b'{');
+        for (i, (k, val)) in m.into_iter().enumerate() {
+            if i > 0 {
+                out.push(b',');
+            }
+            write_str(out, k);
+            out.push(b':');
+            match val {
+                Ok(masked) => write_str(out, &masked),
+                Err(x) => write_sv(out, x),
+            }
+        }
+        out.push(b'}');
+    }
+
+    /// The fields a decision shows, masked as the profile says.
+    pub(crate) fn shown(&self, v: &View, agg: &Agg, ty: &TypeInfo, fields: &[(String, Json)], d: &Decision) -> Value {
+        let p = &v.guard.profile;
+        let pii = p.pii_masked.iter().any(|a| a == "*" || *a == agg.name);
+        let mut o = serde_json::Map::new();
+        for (k, x) in fields {
+            if d.fields.as_ref().is_some_and(|f| !f.contains(k)) || d.except.contains(k) {
+                continue;
+            }
+            let how = p.masks.iter().find(|m| m.on == ty.tpath && m.field == *k).map(|m| match m.how {
+                MaskHow::Redact => oliviadb_memory::policy::MaskHow::Redact,
+                MaskHow::Token => oliviadb_memory::policy::MaskHow::Token,
+                MaskHow::Partial(n) => oliviadb_memory::policy::MaskHow::Partial(n as usize),
+            });
+            let how = how.or_else(|| (pii && ty.node.field(k).is_some_and(|f| f.pii.is_some())).then_some(oliviadb_memory::policy::MaskHow::Redact));
+            let val = match how {
+                Some(h) => json!(oliviadb_memory::policy::mask_value(&h, &text_of(x), &v.tkey)),
+                None => sv(x),
+            };
+            o.insert(k.clone(), val);
+        }
+        Value::Object(o)
+    }
+
+    /// `GET /v1/aggregates/<path>`.
+    fn get(&self, app: &App, caller: &Caller, p: &str, q: &BTreeMap<String, String>) -> Result<Reply, Problem> {
+        self.get_as(app, caller, p, q, None)
+    }
+
+    /// [`Native::get`], or in row form into `rows` (the native protocol; the answer is then
+    /// in `rows`, the returned reply empty).
+    pub(crate) fn get_as(
+        &self,
+        app: &App,
+        caller: &Caller,
+        p: &str,
+        q: &BTreeMap<String, String>,
+        mut rows: Option<&mut rows::RowsOut>,
+    ) -> Result<Reply, Problem> {
+        let v = self.view(app, caller)?;
+        let (agg, psteps, list) = self.parse(p, false)?;
+        let tenant = caller.identity.tenant.clone();
+        let as_of = q.get("as_of").map(|x| x.parse::<u64>().map_err(|_| Problem::new(400, "invalid-request", "as_of: a version"))).transpose()?;
+        let limit = q
+            .get("limit")
+            .map(|x| x.parse::<usize>().map_err(|_| Problem::new(400, "invalid-request", "limit: a number")))
+            .transpose()?
+            .unwrap_or(DEFAULT_LIST);
+        if limit == 0 || limit > MAX_LIST {
+            return Err(Problem::new(400, "invalid-request", format!("limit: 1 to {MAX_LIST}")));
+        }
+        let each = q
+            .get("each")
+            .map(|x| {
+                x.parse::<usize>()
+                    .ok()
+                    .filter(|&n| (1..=MAX_LIST).contains(&n))
+                    .ok_or_else(|| Problem::new(400, "invalid-request", format!("each: 1 to {MAX_LIST}")))
+            })
+            .transpose()?;
+        let access = if list.is_some() { Access::List { limit: Some(limit as u64) } } else { Access::Get };
+        let d = self.admit(app, &v, &agg.guard_path(&psteps, list), access, Some(as_of.is_some()))?;
+        self.mem.state.native_read(|db, visible| -> Result<Reply, Problem> {
+            let ts = match as_of {
+                Some(a) if a > visible => {
+                    return Err(Problem::new(412, "not-yet-visible", format!("as_of {a} is newer than the newest version this node serves ({visible})")));
+                }
+                Some(a) if a < db.gc_watermark() => {
+                    return Err(Problem::new(410, "gone", format!("as_of {a} is older than the versions kept ({})", db.gc_watermark())));
+                }
+                Some(a) => a,
+                None => visible,
+            };
+            let mut src = Snap { db, txn: Txn::new(ts) };
+            let hidden = || Problem::new(404, "not-found", format!("{p}: not found"));
+            let (steps, _) = agg.resolve(&mut src, &tenant, &psteps, false)?;
+            match list {
+                None => {
+                    let mut steps = steps;
+                    if !self.ancestors_visible(&v, &mut src, agg, &steps, steps.len() - 1)? {
+                        return Err(hidden());
+                    }
+                    let k = agg.key(&tenant, &steps)?;
+                    let stored = src.get(&k)?.ok_or_else(hidden)?;
+                    let mut out = Vec::with_capacity(512);
+                    if let Some(r) = rows.as_deref_mut() {
+                        r.base(if steps.len() > 1 { agg.path_text(&steps[..steps.len() - 1]) } else { String::new() });
+                        let tree = q.get("tree").is_some_and(|x| x == "true");
+                        if each.is_some() && !tree {
+                            return Err(Problem::new(400, "invalid-request", "each: only with tree=true"));
+                        }
+                        let shown = if tree {
+                            let mut budget = MAX_TREE;
+                            self.rows_tree(r, &v, &mut src, agg, &mut steps, &k, &stored, &d, &mut budget, each)?
+                        } else {
+                            let own = k.len() - keys::own_len(agg, &tenant, &steps)?;
+                            r.node(self, &v, &mut src, agg, &steps, &k, &k[own..], &stored, &d, 0, None)?
+                        };
+                        if !shown {
+                            return Err(hidden());
+                        }
+                        r.finish(Some(ts), None);
+                        return Ok(Reply::Json(Value::Null));
+                    }
+                    let shown = if q.get("tree").is_some_and(|x| x == "true") {
+                        let mut budget = MAX_TREE;
+                        let path = agg.path_text(&steps);
+                        self.tree_into(
+                            &mut out,
+                            &v,
+                            &mut src,
+                            agg,
+                            &mut steps,
+                            &path,
+                            &k,
+                            &stored,
+                            &d,
+                            Some(ts),
+                            &mut budget,
+                            each,
+                            &mut fast::Plans::default(),
+                        )?
+                    } else {
+                        if each.is_some() {
+                            return Err(Problem::new(400, "invalid-request", "each: only with tree=true"));
+                        }
+                        self.render_planned(&mut fast::Plans::default(), &mut out, &v, &mut src, agg, &steps, None, &k, &stored, &d, Some(ts))?
+                    };
+                    if !shown {
+                        return Err(hidden());
+                    }
+                    Ok(Reply::Raw(out))
+                }
+                Some(ty) => {
+                    if !self.ancestors_visible(&v, &mut src, agg, &steps, steps.len())? {
+                        return Err(hidden());
+                    }
+                    let tinfo = &agg.types[ty];
+                    // Leading key parts given as text (`prefix`, `to`).
+                    let parts_of = |name: &str| -> Result<Vec<_>, Problem> {
+                        match q.get(name) {
+                            None => Ok(vec![]),
+                            Some(x) => {
+                                let parts: Vec<&str> = x.split(',').collect();
+                                if parts.len() > tinfo.key.len() {
+                                    return Err(inv(format!("{name}: at most {} key parts", tinfo.key.len())));
+                                }
+                                tinfo
+                                    .key
+                                    .iter()
+                                    .zip(parts)
+                                    .map(|(kp, x)| oliviadb_schema::codec::key_from_text(&kp.ty, &keys::unpct(x)?).map_err(|e| inv(format!("{name}: {e}"))))
+                                    .collect()
+                            }
+                        }
+                    };
+                    let prefix = parts_of("prefix")?;
+                    // `to`: the listing goes through the nodes whose first key parts equal these
+                    // and ends before the first that sorts after them (listing order).
+                    let to = parts_of("to")?;
+                    let to_end =
+                        if q.contains_key("to") { oliviadb_core::pathkey::prefix_successor(&agg.level_prefix(&tenant, &steps, ty, &to)?) } else { None };
+                    let mut after = match q.get("after") {
+                        None => None,
+                        Some(x) => {
+                            let ps = agg.parse_seg(ty, x, false)?;
+                            let mut s = steps.clone();
+                            let (r, _) = agg.resolve(&mut src, &tenant, &[ps], false).map_err(|_| inv("after: a key (and ~ordinal) of the type"))?;
+                            s.extend(r);
+                            Some(agg.key(&tenant, &s)?)
+                        }
+                    };
+                    let base = agg.level_prefix(&tenant, &steps, ty, &prefix)?;
+                    let ns = agg.ns(&tenant).len();
+                    // {"next": ..., "nodes": [...], "version": ...}, the nodes written as they
+                    // are read.
+                    let mut out = Vec::with_capacity(256 * limit.min(64) + 64);
+                    out.extend_from_slice(b"{\"nodes\":[");
+                    let mut count = 0;
+                    let mut last: Option<Step> = None;
+                    let mut plans = fast::Plans::default();
+                    let parent_len = if steps.is_empty() { 0 } else { agg.key(&tenant, &steps)?.len() - ns };
+                    let parent_path = (!steps.is_empty()).then(|| agg.path_text(&steps));
+                    if let Some(r) = rows.as_deref_mut() {
+                        r.base(parent_path.clone().unwrap_or_default());
+                    }
+                    let mut s = steps.clone();
+                    // The listing index (spec/schema.md 4.8) serves the read when it carries every
+                    // field the caller's profile shows of the type, masks or tests in a row rule.
+                    let listing_from = tinfo
+                        .listing
+                        .as_ref()
+                        .filter(|l| !l.include.is_empty() && listing_covers(&v, &d, tinfo, l))
+                        .filter(|_| !LISTING_INDEX_OFF.load(std::sync::atomic::Ordering::Relaxed))
+                        .filter(|l| self.listing_built(&mut src, agg, ty, l))
+                        .map(|_| index::listing_prefix(&tenant, &agg.name, agg.core.types[ty].code));
+                    if listing_from.is_some() {
+                        LISTING_INDEX_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    // Rows may hide nodes: read on until the page is full or the type ends.
+                    loop {
+                        let want = limit - count;
+                        let page = match &listing_from {
+                            // The type's listing index carries every field this read needs.
+                            Some(lp) => keys::listing_entries(db, &src.txn, lp, ns, &base, to_end.as_deref(), after.as_deref(), want)?,
+                            None => keys::children(
+                                db,
+                                &src.txn,
+                                agg,
+                                ns,
+                                &base,
+                                to_end.as_deref(),
+                                steps.len() + 1,
+                                after.as_deref(),
+                                want,
+                                tinfo.children.is_empty(),
+                            )?,
+                        };
+                        charge(page.len())?;
+                        let full = page.len() == want;
+                        for (k, val) in &page {
+                            // The parent's levels and path text are known: decode the child's
+                            // level only (in row form its type only; the subject key of a
+                            // sealed aggregate comes from the root's step, already decoded).
+                            let c = if rows.is_some() && !(agg.subject && steps.is_empty()) {
+                                agg.child_type(&k[ns..], parent_len, steps.last().map(|s| s.ty))?
+                            } else {
+                                agg.child_step(&k[ns..], parent_len, steps.last().map(|s| s.ty))?
+                            };
+                            // The path text only for JSON (rows carry the key parts).
+                            let cpath = if rows.is_none() { agg.child_path(parent_path.as_deref(), &c) } else { String::new() };
+                            s.push(c);
+                            let at = out.len();
+                            if count > 0 {
+                                out.push(b',');
+                            }
+                            let shown = match rows.as_deref_mut() {
+                                Some(r) => r.node(self, &v, &mut src, agg, &s, k, &k[ns + parent_len..], val, &d, 0, None),
+                                None => self.render_planned(&mut plans, &mut out, &v, &mut src, agg, &s, Some(&cpath), k, val, &d, None),
+                            };
+                            last = s.pop();
+                            if shown? {
+                                count += 1;
+                            } else {
+                                out.truncate(at);
+                            }
+                        }
+                        if let Some((k, _)) = page.last() {
+                            after = Some(k.clone());
+                        }
+                        if (!full || count == limit)
+                            && let Some(r) = rows.as_deref_mut()
+                        {
+                            // `next`: the last child's level, its key values decoded now.
+                            let next = match (full, page.last()) {
+                                (true, Some((k, _))) => Some(agg.seg_text(&agg.child_step(&k[ns..], parent_len, steps.last().map(|s| s.ty))?)),
+                                _ => None,
+                            };
+                            r.finish(Some(ts), next.as_deref());
+                            return Ok(Reply::Json(Value::Null));
+                        }
+                        if !full || count == limit {
+                            // "next" sorts before "nodes": the object is put together around them.
+                            let mut head = Vec::with_capacity(out.len() + 64);
+                            head.extend_from_slice(b"{\"next\":");
+                            match last.filter(|_| full) {
+                                Some(l) => write_str(&mut head, &agg.seg_text(&l)),
+                                None => head.extend_from_slice(b"null"),
+                            }
+                            head.push(b',');
+                            head.extend_from_slice(&out[1..]);
+                            head.extend_from_slice(b"],\"version\":");
+                            write_big(&mut head, ts);
+                            head.push(b'}');
+                            return Ok(Reply::Raw(head));
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    /// A node with its subtree (`children` by type, each a listing the profile must grant;
+    /// at most `each` children per listing, the first in key order; at most `budget` nodes
+    /// below the root), written into `out`: `{"children": {Type: [...]}, "fields", ...}`, keys
+    /// and types in sorted order. False: the node is hidden, nothing written.
+    ///
+    /// One pass over the subtree's keys in key order (a subtree is one range of keys in
+    /// pre-order, `oliviadb_core::pathkey`), keys and values borrowed from the iterator: a
+    /// listing that is not granted, a hidden node's subtree and the children of a listing
+    /// past `each` are skipped with one seek each. Each leaf is written once, straight into
+    /// `out`; a node with children keeps its own members aside until its children are written
+    /// (`children` sorts first). Listings come in key order, which is the order of the child
+    /// types' codes; where that is not the order of their names, that node's subtree is
+    /// written by [`Native::tree_into_nested`]. The text is the nested writer's, byte for byte.
+    #[allow(clippy::too_many_arguments)]
+    fn tree_into(
+        &self,
+        out: &mut Vec<u8>,
+        v: &View,
+        src: &mut Snap,
+        agg: &Agg,
+        steps: &mut Vec<Step>,
+        path: &str,
+        key: &[u8],
+        stored: &[u8],
+        d: &Decision,
+        version: Option<u64>,
+        budget: &mut usize,
+        each: Option<usize>,
+        plans: &mut fast::Plans,
+    ) -> Result<bool, Problem> {
+        /// A node whose children are being written.
+        struct Open {
+            key: Vec<u8>,
+            path: String,
+            /// The node's own members, from its `{` on.
+            own: Vec<u8>,
+            /// The granted child listings by type name: type, grant.
+            lists: Vec<(usize, Decision)>,
+            /// The first listing not yet begun.
+            next: usize,
+            /// The listing being written: its index, children read, children shown.
+            cur: Option<(usize, usize, usize)>,
+        }
+        let empty = |out: &mut Vec<u8>, o: &Open, upto: usize| {
+            for j in o.next..upto {
+                if j > 0 {
+                    out.push(b',');
+                }
+                write_str(out, &agg.types[o.lists[j].0].name);
+                out.extend_from_slice(b":[]");
+            }
+        };
+        let close = |out: &mut Vec<u8>, o: &Open| {
+            if o.cur.is_some() {
+                out.push(b']');
+            }
+            empty(out, o, o.lists.len());
+            out.extend_from_slice(b"},");
+            out.extend_from_slice(&o.own[1..]);
+        };
+        // The granted listings of a node by type name, and whether their key order (the
+        // order of the types' codes) is that of their names.
+        let lists = |steps: &[Step]| -> (Vec<(usize, Decision)>, bool) {
+            let ty = steps.last().unwrap().ty;
+            if agg.types[ty].children.is_empty() {
+                return (vec![], true);
+            }
+            let ps: Vec<PStep> = steps.iter().map(|s| PStep { ty: s.ty, key: Some(s.key.clone()), ord: None }).collect();
+            let mut l: Vec<(usize, Decision)> = agg.types[ty]
+                .children
+                .iter()
+                .filter_map(|&c| {
+                    let cd = v.guard.check(&agg.guard_path(&ps, Some(c)), &Access::List { limit: None });
+                    cd.allowed.then_some((c, cd))
+                })
+                .collect();
+            l.sort_by(|a, b| agg.types[a.0].name.cmp(&agg.types[b.0].name));
+            let in_order = l.windows(2).all(|w| agg.core.types[w[0].0].code < agg.core.types[w[1].0].code);
+            (l, in_order)
+        };
+        let tenant = v.tenant().to_string();
+        let ns = agg.ns(&tenant).len();
+        let (l, in_order) = lists(steps);
+        if !in_order {
+            return self.tree_into_nested(out, v, src, agg, steps, path, key, stored, d, version, budget, each, plans);
+        }
+        let mut own = Vec::with_capacity(256);
+        if !self.render_planned(plans, &mut own, v, src, agg, steps, Some(path), key, stored, d, version)? {
+            return Ok(false);
+        }
+        if l.is_empty() {
+            out.extend_from_slice(&own);
+            return Ok(true);
+        }
+        let root_at = out.len();
+        let depth0 = steps.len();
+        out.extend_from_slice(b"{\"children\":{");
+        let mut stack = vec![Open { key: key.to_vec(), path: path.to_string(), own, lists: l, next: 0, cur: None }];
+        let txn = Txn::new(src.txn.read_ts);
+        let db = src.db;
+        let mut it = txn.iter(db);
+        // The subtree's range only: sources with nothing in it leave the merge (plan step 4).
+        it.set_upper_bound(oliviadb_core::pathkey::prefix_successor(key));
+        it.seek(&oliviadb_core::pathkey::key_successor(key)).map_err(internal)?;
+        let res = (|| -> Result<(), Problem> {
+            while let Some(top) = stack.last_mut() {
+                if !it.valid() || !it.key().starts_with(&top.key) {
+                    // The node's subtree ends here.
+                    close(out, top);
+                    stack.pop();
+                    if !stack.is_empty() {
+                        steps.pop();
+                    }
+                    continue;
+                }
+                let k = it.key();
+                let body = &k[ns..];
+                let ptype = steps.last().unwrap().ty;
+                let c = oliviadb_core::pathkey::comp_at(&agg.core, body, top.key.len() - ns, Some(ptype)).map_err(internal)?;
+                if c.end != body.len() {
+                    // Below a node that is not stored: not in the tree, as the nested
+                    // writer's listings (by level) skip it.
+                    it.next().map_err(internal)?;
+                    continue;
+                }
+                // The child type's prefix, to skip its listing.
+                let type_end = ns + c.start + 2;
+                let Some(li) = top.lists.iter().position(|l| l.0 == c.ty) else {
+                    let p = k[..type_end].to_vec();
+                    seek_past(&mut it, &p)?;
+                    continue;
+                };
+                if top.cur.is_none_or(|x| x.0 != li) {
+                    if li < top.next {
+                        return Err(internal("a listing out of key order"));
+                    }
+                    if top.cur.is_some() {
+                        out.push(b']');
+                    }
+                    empty(out, top, li);
+                    if li > 0 {
+                        out.push(b',');
+                    }
+                    write_str(out, &agg.types[c.ty].name);
+                    out.extend_from_slice(b":[");
+                    top.next = li + 1;
+                    top.cur = Some((li, 0, 0));
+                }
+                let (_, read, shown) = top.cur.as_mut().unwrap();
+                if each.is_some_and(|e| *read >= e) {
+                    let p = k[..type_end].to_vec();
+                    seek_past(&mut it, &p)?;
+                    continue;
+                }
+                if *budget == 0 {
+                    return Err(inv(format!("the tree has more than {MAX_TREE} nodes: list its children instead")));
+                }
+                *budget -= 1;
+                *read += 1;
+                let s = agg.child_step(body, top.key.len() - ns, Some(ptype))?;
+                let cpath = agg.child_path(Some(&top.path), &s);
+                let comma = *shown > 0;
+                let pi = stack.len() - 1;
+                let cd = &stack[pi].lists[li].1;
+                steps.push(s);
+                if agg.types[c.ty].children.is_empty() {
+                    // A leaf: written once, in place.
+                    let at = out.len();
+                    if comma {
+                        out.push(b',');
+                    }
+                    if self.render_planned(plans, out, v, src, agg, steps, Some(&cpath), k, it.value(), cd, None)? {
+                        stack[pi].cur.as_mut().unwrap().2 += 1;
+                    } else {
+                        out.truncate(at);
+                    }
+                    steps.pop();
+                    it.next().map_err(internal)?;
+                    continue;
+                }
+                let (l, in_order) = lists(steps);
+                let at = out.len();
+                if comma {
+                    out.push(b',');
+                }
+                let shown_now = if !in_order {
+                    let (k, val) = (k.to_vec(), it.value().to_vec());
+                    let r = self.tree_into_nested(out, v, src, agg, steps, &cpath, &k, &val, cd, None, budget, each, plans)?;
+                    steps.pop();
+                    seek_past(&mut it, &k)?;
+                    r
+                } else {
+                    let mut own = Vec::with_capacity(256);
+                    if !self.render_planned(plans, &mut own, v, src, agg, steps, Some(&cpath), k, it.value(), cd, None)? {
+                        steps.pop();
+                        let p = k.to_vec();
+                        seek_past(&mut it, &p)?;
+                        false
+                    } else if l.is_empty() {
+                        out.extend_from_slice(&own);
+                        steps.pop();
+                        let p = k.to_vec();
+                        seek_past(&mut it, &p)?;
+                        true
+                    } else {
+                        out.extend_from_slice(b"{\"children\":{");
+                        let o = Open { key: k.to_vec(), path: cpath, own, lists: l, next: 0, cur: None };
+                        it.next().map_err(internal)?;
+                        stack.push(o);
+                        true
+                    }
+                };
+                if shown_now {
+                    stack[pi].cur.as_mut().unwrap().2 += 1;
+                } else {
+                    out.truncate(at);
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e) = res {
+            steps.truncate(depth0);
+            out.truncate(root_at);
+            return Err(e);
+        }
+        Ok(true)
+    }
+
+    /// The tree writer before plan step 3: a listing per child type per node, each node
+    /// buffered and copied. [`Native::tree_into`] writes with it the subtrees whose child
+    /// types' key order is not their names' order; the tests compare the two writers.
+    #[allow(clippy::too_many_arguments)]
+    fn tree_into_nested(
+        &self,
+        out: &mut Vec<u8>,
+        v: &View,
+        src: &mut Snap,
+        agg: &Agg,
+        steps: &mut Vec<Step>,
+        path: &str,
+        key: &[u8],
+        stored: &[u8],
+        d: &Decision,
+        version: Option<u64>,
+        budget: &mut usize,
+        each: Option<usize>,
+        plans: &mut fast::Plans,
+    ) -> Result<bool, Problem> {
+        let mut node = Vec::with_capacity(256);
+        if !self.render_planned(plans, &mut node, v, src, agg, steps, Some(path), key, stored, d, version)? {
+            return Ok(false);
+        }
+        let ty = steps.last().unwrap().ty;
+        let tenant = v.tenant().to_string();
+        let ns = agg.ns(&tenant).len();
+        let ps: Vec<PStep> = steps.iter().map(|s| PStep { ty: s.ty, key: Some(s.key.clone()), ord: None }).collect();
+        let mut types: Vec<usize> = agg.types[ty].children.clone();
+        types.sort_by(|a, b| agg.types[*a].name.cmp(&agg.types[*b].name));
+        let mut kids = Vec::new();
+        let mut any = false;
+        for c in types {
+            let cd = v.guard.check(&agg.guard_path(&ps, Some(c)), &Access::List { limit: None });
+            if !cd.allowed {
+                continue;
+            }
+            kids.push(if any { b',' } else { b'{' });
+            any = true;
+            write_str(&mut kids, &agg.types[c].name);
+            kids.extend_from_slice(b":[");
+            let base = agg.level_prefix(&tenant, steps, c, &[])?;
+            let want = each.map_or(*budget + 1, |e| e.min(*budget + 1));
+            let all = keys::children(src.db, &src.txn, agg, ns, &base, None, steps.len() + 1, None, want, agg.types[c].children.is_empty())?;
+            let mut n = 0;
+            for (k, val) in all {
+                if *budget == 0 {
+                    return Err(inv(format!("the tree has more than {MAX_TREE} nodes: list its children instead")));
+                }
+                *budget -= 1;
+                // The parent's levels and path text are known: decode the child's level only.
+                let s = agg.child_step(&k[ns..], key.len() - ns, Some(ty))?;
+                let cpath = agg.child_path(Some(path), &s);
+                let at = kids.len();
+                if n > 0 {
+                    kids.push(b',');
+                }
+                steps.push(s);
+                let shown = self.tree_into_nested(&mut kids, v, src, agg, steps, &cpath, &k, &val, &cd, None, budget, each, plans);
+                steps.pop();
+                if shown? {
+                    n += 1;
+                } else {
+                    kids.truncate(at);
+                }
+            }
+            kids.push(b']');
+        }
+        if any {
+            kids.push(b'}');
+            out.extend_from_slice(b"{\"children\":");
+            out.extend_from_slice(&kids);
+            out.push(b',');
+            out.extend_from_slice(&node[1..]);
+        } else {
+            out.extend_from_slice(&node);
+        }
+        Ok(true)
+    }
+
+    /// The change stream of native data under `paths` (patterns: `*` for any key), as the
+    /// caller sees it, after `from` (`start`, `now`, or a record's position).
+    pub fn changes(&self, app: &App, caller: &Caller, paths: &[String], from: &str, limit: usize) -> Result<(Vec<Value>, String), Problem> {
+        self.changes_with(app, caller, paths, from, limit, &mut |n, v, db, pats, k, ver, i| n.change_record(v, db, pats, k, ver, i))
+    }
+
+    /// The change records in binary form (spec/native-protocol.md 6.2): each a CHANGE body,
+    /// the descriptors its nodes need sent through `out` first.
+    pub(crate) fn changes_rows(
+        &self,
+        app: &App,
+        caller: &Caller,
+        paths: &[String],
+        from: &str,
+        limit: usize,
+        out: &mut rows::RowsOut,
+    ) -> Result<(Vec<Vec<u8>>, String), Problem> {
+        self.changes_with(app, caller, paths, from, limit, &mut |n, v, db, pats, k, ver, i| n.change_body(out, v, db, pats, k, ver, i))
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn changes_with<T>(
+        &self,
+        app: &App,
+        caller: &Caller,
+        paths: &[String],
+        from: &str,
+        limit: usize,
+        rec: &mut dyn FnMut(&Self, &View, &oliviadb_core::Db, &[(&Agg, Vec<PStep>, Option<usize>)], &[u8], u64, usize) -> Result<Option<T>, Problem>,
+    ) -> Result<(Vec<T>, String), Problem> {
+        let v = self.view(app, caller)?;
+        let mut pats = vec![];
+        for p in paths {
+            let (agg, steps, list) = self.parse(p, true)?;
+            self.admit(app, &v, &agg.guard_path(&steps, list), Access::Watch, None)?;
+            pats.push((agg, steps, list));
+        }
+        let bad_pos = || Problem::new(400, "invalid-request", format!("from: start, now or a position, not {from:?}"));
+        let tenant = caller.identity.tenant.clone();
+        let tp = [NATIVE, tenant.as_bytes(), &[0]].concat();
+        self.mem.state.native_read(|db, visible| -> Result<(Vec<T>, String), Problem> {
+            let wm = db.gc_watermark();
+            let (mut after, mut skip) = match from {
+                "start" => (wm, None),
+                "now" => return Ok((vec![], format!("agg_{visible}"))),
+                p => {
+                    let r = p.strip_prefix("agg_").ok_or_else(bad_pos)?;
+                    match r.split_once('_') {
+                        None => (r.parse::<u64>().map_err(|_| bad_pos())?, None),
+                        Some((ver, i)) => {
+                            let ver: u64 = ver.parse().map_err(|_| bad_pos())?;
+                            (ver.saturating_sub(1), Some((ver, i.parse::<usize>().map_err(|_| bad_pos())?)))
+                        }
+                    }
+                }
+            };
+            if after < wm {
+                return Err(Problem::new(410, "gone", format!("position {from} is older than the versions kept ({wm})")));
+            }
+            let mut out = vec![];
+            let mut pos = match skip {
+                Some((ver, i)) => format!("agg_{ver}_{i}"),
+                None => format!("agg_{after}"),
+            };
+            loop {
+                let es = oliviadb_core::journal::entries(db, NATIVE_JOURNAL, after, visible, 64).map_err(internal)?;
+                if es.is_empty() {
+                    return Ok((out, pos));
+                }
+                for e in es {
+                    let mine: Vec<&Vec<u8>> = e.keys.iter().filter(|k| k.starts_with(&tp)).collect();
+                    for (i, k) in mine.iter().enumerate() {
+                        if skip.is_some_and(|(sv, si)| sv == e.version && i <= si) {
+                            continue;
+                        }
+                        if let Some(r) = rec(self, &v, db, &pats, k, e.version, i)? {
+                            out.push(r);
+                            if out.len() >= limit {
+                                let p = if i + 1 == mine.len() { format!("agg_{}", e.version) } else { format!("agg_{}_{i}", e.version) };
+                                return Ok((out, p));
+                            }
+                        }
+                    }
+                    skip = None;
+                    after = e.version;
+                    pos = format!("agg_{}", e.version);
+                }
+            }
+        })
+    }
+
+    /// The fields a node shows the caller, for comparing a change's two sides without JSON
+    /// (the same decisions as [`Native::shown`]).
+    fn shown_pairs(&self, v: &View, agg: &Agg, ty: &TypeInfo, fields: &[(String, Json)], d: &Decision) -> ShownPairs {
+        let mut m: BTreeMap<String, Result<String, Json>> = BTreeMap::new();
+        for (k, x) in fields {
+            if d.fields.as_ref().is_some_and(|f| !f.contains(k)) || d.except.contains(k) {
+                continue;
+            }
+            let val = match Self::mask_of(v, agg, ty, k) {
+                Some(h) => Ok(oliviadb_memory::policy::mask_value(&h, &text_of(x), &v.tkey)),
+                None => Err(x.clone()),
+            };
+            m.insert(k.clone(), val);
+        }
+        m.into_iter().collect()
+    }
+
+    /// [`Native::change_record`] as a CHANGE body (spec/native-protocol.md 6.2).
+    #[allow(clippy::too_many_arguments)]
+    fn change_body(
+        &self,
+        out: &mut rows::RowsOut,
+        v: &View,
+        db: &oliviadb_core::Db,
+        pats: &[(&Agg, Vec<PStep>, Option<usize>)],
+        k: &[u8],
+        version: u64,
+        ordinal: usize,
+    ) -> Result<Option<Vec<u8>>, Problem> {
+        let tenant = v.tenant();
+        let rest = &k[NATIVE.len() + tenant.len() + 1..];
+        let Some(z) = rest.iter().position(|&b| b == 0) else { return Ok(None) };
+        let Ok(aname) = std::str::from_utf8(&rest[..z]) else { return Ok(None) };
+        let Some(agg) = self.aggs.get(aname) else { return Ok(None) };
+        let steps = agg.steps_of(&k[agg.ns(tenant).len()..])?;
+        let under = pats.iter().any(|(a, ps, list)| {
+            std::ptr::eq(*a, agg)
+                && steps.len() >= ps.len() + list.is_some() as usize
+                && ps.iter().zip(&steps).all(|(p, s)| {
+                    p.ty == s.ty
+                        && p.key.as_ref().is_none_or(|pk| *pk == s.key)
+                        && match &p.ord {
+                            Some(keys::Ord::Exact(o)) => s.ord.as_ref() == Some(o),
+                            _ => true,
+                        }
+                })
+                && list.is_none_or(|l| steps[ps.len()].ty == l)
+        });
+        if !under {
+            return Ok(None);
+        }
+        let ps: Vec<PStep> = steps.iter().map(|s| PStep { ty: s.ty, key: Some(s.key.clone()), ord: None }).collect();
+        let d = v.guard.check(&agg.guard_path(&ps, None), &Access::Watch);
+        if !d.allowed {
+            return Ok(None);
+        }
+        let (b, a) = oliviadb_core::journal::before_after(db, k, version).map_err(|e| Problem::new(410, "gone", e.to_string()))?;
+        let ty = &agg.types[steps.last().unwrap().ty];
+        let mut erased = false;
+        // Each side: what it shows the caller, as JSON's record decides it.
+        let mut side = |stored: &Option<Vec<u8>>, at: u64| -> Result<Option<ShownPairs>, Problem> {
+            let Some(s) = stored else { return Ok(None) };
+            let mut src = Snap { db, txn: Txn::new(at) };
+            if !self.ancestors_visible(v, &mut src, agg, &steps, steps.len() - 1)? {
+                return Ok(None);
+            }
+            match self.open_value(&mut src, agg, tenant, k, s, false)? {
+                Opened::Erased => {
+                    erased = true;
+                    Ok(None)
+                }
+                Opened::Fields(f, _) => {
+                    if !self.admits(v, ty, &f) {
+                        return Ok(None);
+                    }
+                    Ok(Some(self.shown_pairs(v, agg, ty, &f, &d)))
+                }
+            }
+        };
+        let before = side(&b, version - 1)?;
+        let after = side(&a, version)?;
+        let op: u8 = match (&before, &after) {
+            (None, None) if erased && b.is_some() && a.is_none() => 3,
+            (None, None) => return Ok(None),
+            (Some(x), Some(y)) if x == y => return Ok(None),
+            (None, Some(_)) => 1,
+            (Some(_), None) => 3,
+            _ => 2,
+        };
+        let id = oliviadb_core::sha256::digest(&[b"agg".as_slice(), &version.to_be_bytes(), k].concat());
+        let own = k.len() - keys::own_len(agg, tenant, &steps)?;
+        let n = steps.len();
+        let parent = if n > 1 { agg.path_text(&steps[..n - 1]) } else { String::new() };
+        let mut body = vec![u8::from(before.is_some()) | (u8::from(after.is_some()) << 1) | (u8::from(erased && before.is_none() && after.is_none()) << 2)];
+        crate::wire::put_lp(&mut body, format!("agg_{version}_{ordinal}").as_bytes());
+        body.extend_from_slice(&version.to_be_bytes());
+        body.push(op);
+        body.extend_from_slice(&id[..16]);
+        crate::wire::put_lp(&mut body, parent.as_bytes());
+        for (shown, stored, at) in [(before.is_some(), &b, version - 1), (after.is_some(), &a, version)] {
+            if let (true, Some(s)) = (shown, stored) {
+                let mut src = Snap { db, txn: Txn::new(at) };
+                out.node(self, v, &mut src, agg, &steps, k, &k[own..], s, &d, 0, None)?;
+                body.extend_from_slice(&out.take_nodes());
+            }
+        }
+        Ok(Some(body))
+    }
+
+    fn change_record(
+        &self,
+        v: &View,
+        db: &oliviadb_core::Db,
+        pats: &[(&Agg, Vec<PStep>, Option<usize>)],
+        k: &[u8],
+        version: u64,
+        ordinal: usize,
+    ) -> Result<Option<Value>, Problem> {
+        let tenant = v.tenant();
+        let rest = &k[NATIVE.len() + tenant.len() + 1..];
+        let Some(z) = rest.iter().position(|&b| b == 0) else { return Ok(None) };
+        let Ok(aname) = std::str::from_utf8(&rest[..z]) else { return Ok(None) };
+        let Some(agg) = self.aggs.get(aname) else { return Ok(None) };
+        let ns = agg.ns(tenant).len();
+        let steps = agg.steps_of(&k[ns..])?;
+        // Under one of the patterns (a twin type's pattern level matches its key)?
+        let under = pats.iter().any(|(a, ps, list)| {
+            std::ptr::eq(*a, agg)
+                && steps.len() >= ps.len() + list.is_some() as usize
+                && ps.iter().zip(&steps).all(|(p, s)| {
+                    p.ty == s.ty
+                        && p.key.as_ref().is_none_or(|pk| *pk == s.key)
+                        && match &p.ord {
+                            Some(keys::Ord::Exact(o)) => s.ord.as_ref() == Some(o),
+                            _ => true,
+                        }
+                })
+                && list.is_none_or(|l| steps[ps.len()].ty == l)
+        });
+        if !under {
+            return Ok(None);
+        }
+        let ps: Vec<PStep> = steps.iter().map(|s| PStep { ty: s.ty, key: Some(s.key.clone()), ord: None }).collect();
+        let d = v.guard.check(&agg.guard_path(&ps, None), &Access::Watch);
+        if !d.allowed {
+            return Ok(None);
+        }
+        let (b, a) = oliviadb_core::journal::before_after(db, k, version).map_err(|e| Problem::new(410, "gone", e.to_string()))?;
+        let ty = &agg.types[steps.last().unwrap().ty];
+        let mut layout = None;
+        let mut erased = false;
+        let mut side = |stored: Option<Vec<u8>>, at: u64| -> Result<Option<Value>, Problem> {
+            let Some(s) = stored else { return Ok(None) };
+            let mut src = Snap { db, txn: Txn::new(at) };
+            if !self.ancestors_visible(v, &mut src, agg, &steps, steps.len() - 1)? {
+                return Ok(None);
+            }
+            match self.open_value(&mut src, agg, tenant, k, &s, false)? {
+                Opened::Erased => {
+                    erased = true;
+                    Ok(None)
+                }
+                Opened::Fields(f, id) => {
+                    if !self.admits(v, ty, &f) {
+                        return Ok(None);
+                    }
+                    layout = Some(id);
+                    Ok(Some(self.shown(v, agg, ty, &f, &d)))
+                }
+            }
+        };
+        let before = side(b.clone(), version - 1)?;
+        let after = side(a.clone(), version)?;
+        let op = match (&before, &after) {
+            // A node of an erased subject deleted: reported without its data.
+            (None, None) if erased && b.is_some() && a.is_none() => "delete",
+            (None, None) => return Ok(None),
+            (Some(x), Some(y)) if x == y => return Ok(None),
+            (None, Some(_)) => "insert",
+            (Some(_), None) => "delete",
+            _ => "replace",
+        };
+        let id = oliviadb_core::sha256::digest(&[b"agg".as_slice(), &version.to_be_bytes(), k].concat());
+        let mut r = json!({
+            "key": oliviadb_core::sha256::hex(&id[..16]), "position": format!("agg_{version}_{ordinal}"), "collection": agg.name,
+            "path": agg.path_text(&steps), "type": ty.name, "node_key": agg.key_obj(steps.last().unwrap()), "op": op,
+            "version": big(version), "layout": layout,
+        });
+        if erased && before.is_none() && after.is_none() {
+            r["erased"] = json!(true);
+        }
+        if let Some(b) = before {
+            r["before"] = b;
+        }
+        if let Some(a) = after {
+            r["after"] = a;
+        }
+        Ok(Some(r))
+    }
+}
+
+pub(crate) fn body_obj(body: &[u8]) -> Result<BTreeMap<String, Json>, Problem> {
+    let text = std::str::from_utf8(body).map_err(|_| Problem::new(400, "malformed-json", "not UTF-8"))?;
+    match Json::parse_decimals(text) {
+        Ok(Json::Obj(o)) => Ok(o),
+        Ok(_) => Err(Problem::new(400, "malformed-json", "the body must be a JSON object")),
+        Err(e) => Err(Problem::new(400, "malformed-json", e.to_string())),
+    }
+}
+
+pub(crate) fn need(caller: &Caller, p: oliviadb_mcp::Profile, what: &str) -> Result<(), Problem> {
+    if caller.identity.profiles.contains(&p) { Ok(()) } else { Err(Problem::new(403, "forbidden", what.to_string())) }
+}
+
+/// Whether a request is a read that finishes in microseconds: one node without its
+/// subtree, a lookup of a full key of a unique index, or a listing with a limit of at most
+/// [`INLINE_LIMIT`] nodes (run under [`inline`]'s budget of nodes read, since nodes the
+/// profile hides do not count toward the limit). The server runs such reads on the task that
+/// received them instead of handing them to the blocking pool, whose hand-off cost about a
+/// fifth of a card lookup's CPU in the profile (docs/benchmarks.md, "Why reads are slower")
+/// and, measured on a local server with 16 clients, about 60 us of the 90 us of CPU of a
+/// week's range of transactions. The rule of thumb for code between two `.await`s is "no more
+/// than 10 to 100 microseconds" (Alice Ryhl, "Async: What is blocking?",
+/// https://ryhl.io/blog/async-what-is-blocking/; Tokio's documentation, "CPU-bound tasks and
+/// blocking code", https://docs.rs/tokio): a node read is a few microseconds, a listing of 64
+/// nodes tens; a subtree, a longer listing or a search is not bounded so.
+pub fn small_read(app: &App, method: &str, path: &str, q: &BTreeMap<String, String>) -> bool {
+    if method != "GET" {
+        return false;
+    }
+    let Some(n) = &app.native else { return false };
+    if let Some(ix) = path.strip_prefix("/v1/lookup/") {
+        // A full key of a unique index: at most one record.
+        let parts = q.get("key").map_or(0, |k| k.split(',').count());
+        return n.indexes.iter().any(|i| i.name == ix && i.unique && parts == i.parts.len());
+    }
+    // `Agg/key[/Type/key]...`: an even number of segments names a node, an odd one a listing.
+    let Some(p) = path.strip_prefix("/v1/aggregates/") else { return false };
+    if q.contains_key("tree") {
+        return false;
+    }
+    if p.split('/').count() % 2 == 0 {
+        return true;
+    }
+    // A listing with a small limit: tried on the task under a budget of nodes read
+    // ([`inline`]); one that reads past it (nodes the profile hides) goes to the pool.
+    q.get("limit").and_then(|l| l.parse::<usize>().ok()).is_some_and(|l| l <= INLINE_LIMIT)
+}
+
+impl Native {
+    /// Whether a type's listing index is complete: remembered once the store's mark for the
+    /// current declaration is seen ([`Native::build_listing`] writes it).
+    pub(crate) fn listing_built(&self, src: &mut dyn Src, agg: &Agg, ty: usize, l: &Listing) -> bool {
+        if l.built.load(std::sync::atomic::Ordering::Acquire) {
+            return true;
+        }
+        let ok = src.get(&index::listing_mark_key(&agg.name, agg.core.types[ty].code)).ok().flatten().is_some_and(|m| m == l.mark());
+        if ok {
+            l.built.store(true, std::sync::atomic::Ordering::Release);
+        }
+        ok
+    }
+}
+
+/// Test hook: listings read the nodes even where a listing index could serve them (a test
+/// compares the two answers).
+#[doc(hidden)]
+pub static LISTING_INDEX_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LISTING_INDEX_READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Listings answered from a listing index since the process started.
+pub fn listing_index_reads() -> u64 {
+    LISTING_INDEX_READS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether a listing index's entries carry every field a read under `d` needs of the type:
+/// the fields the grant shows (all but `except`, or its `fields(...)`; masked ones among
+/// them) and those the profile's `rows` rules on the type test.
+fn listing_covers(v: &View, d: &Decision, ty: &TypeInfo, l: &Listing) -> bool {
+    if l.all {
+        return true;
+    }
+    let has = |f: &str| l.include.iter().any(|x| x == f);
+    let shown_ok =
+        ty.node.all_fields().filter(|f| d.fields.as_ref().is_none_or(|fs| fs.contains(&f.name)) && !d.except.contains(&f.name)).all(|f| has(&f.name));
+    let rows_ok = v.guard.profile.rows.iter().filter(|r| r.on == ty.tpath).all(|r| r.cond.as_ref().is_none_or(|c| has(&c.field)));
+    shown_ok && rows_ok
+}
+
+/// The listing index a type declares, with the fields its entries clear.
+fn listing_of(agg: &str, n: &NodeType, codec: &Codec) -> Result<Option<Listing>, String> {
+    let Some(include) = &n.listing_index else { return Ok(None) };
+    let names: Vec<String> = n.all_fields().map(|f| f.name.clone()).collect();
+    let all = !include.is_empty() && names.iter().all(|f| include.contains(f));
+    let mut zero = vec![];
+    if !include.is_empty() && !all {
+        // Fields outside the list are cleared in the entry, located in the plain layout;
+        // a type with variants has no fixed place for them.
+        let at = codec
+            .fields_at()
+            .ok_or_else(|| format!("{agg}/{}: a listing index that includes some fields of a type with variants is not supported yet", n.name))?;
+        zero = at.into_iter().filter(|(f, _)| !include.contains(f)).map(|(_, a)| a).collect();
+    }
+    Ok(Some(Listing { include: include.clone(), all, zero, built: Default::default() }))
+}
+
+/// The largest listing limit [`small_read`] lets run on the receiving task.
+const INLINE_LIMIT: usize = 64;
+
+thread_local! {
+    /// Nodes a read run by [`inline`] may still read before it gives up (`None`: no bound),
+    /// and whether it gave up.
+    static INLINE_BUDGET: std::cell::Cell<(Option<usize>, bool)> = const { std::cell::Cell::new((None, false)) };
+}
+
+/// Runs `f` (a read [`small_read`] accepted) on this thread under a budget of nodes read:
+/// `Err` with what it returned when the read went past the budget and stopped with an error
+/// (it changed nothing: run it again on the blocking pool), else `Ok`. A listing reads nodes
+/// the caller's profile hides until its page is full, so its limit alone does not bound it.
+pub fn inline<T>(f: impl FnOnce() -> T) -> Result<T, T> {
+    INLINE_BUDGET.with(|b| b.set((Some(2 * INLINE_LIMIT + 64), false)));
+    let r = f();
+    let (_, spent) = INLINE_BUDGET.with(|b| b.replace((None, false)));
+    if spent {
+        INLINE_FALLBACKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Err(r)
+    } else {
+        Ok(r)
+    }
+}
+
+static INLINE_FALLBACKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Reads [`inline`] gave up on (they went past the budget and ran again on the pool), since
+/// the process started.
+pub fn inline_fallbacks() -> u64 {
+    INLINE_FALLBACKS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Charge `n` nodes read to the budget of an [`inline`] read: an error once it is spent.
+fn charge(n: usize) -> Result<(), Problem> {
+    INLINE_BUDGET.with(|b| match b.get() {
+        (None, _) => Ok(()),
+        (Some(left), _) if left >= n => {
+            b.set((Some(left - n), false));
+            Ok(())
+        }
+        (Some(_), _) => {
+            b.set((Some(0), true));
+            Err(Problem::new(503, "unavailable", "a read run on the receiving task went past its budget"))
+        }
+    })
+}
+
+/// `GET /v1/aggregates/<path>` in row form (the native protocol's GET route): the same checks
+/// as [`handle_reply`], the answer written into `rows`.
+pub(crate) fn get_rows(app: &App, caller: &Caller, path: &str, q: &BTreeMap<String, String>, rows: &mut rows::RowsOut) -> Result<(), Problem> {
+    let n =
+        app.native.as_ref().ok_or_else(|| Problem::new(404, "not-found", "this server serves no native aggregates (configure a schema that declares some)"))?;
+    need(caller, oliviadb_mcp::Profile::Read, "reads need the read scope (oliviadb.read)")?;
+    n.get_as(app, caller, path, q, Some(rows)).map(|_| ())
+}
+
+/// `GET /v1/lookup/<index>` in row form (the native protocol's LOOKUP route).
+pub(crate) fn lookup_rows(app: &App, caller: &Caller, index: &str, q: &BTreeMap<String, String>, rows: &mut rows::RowsOut) -> Result<(), Problem> {
+    let n =
+        app.native.as_ref().ok_or_else(|| Problem::new(404, "not-found", "this server serves no native aggregates (configure a schema that declares some)"))?;
+    need(caller, oliviadb_mcp::Profile::Read, "reads need the read scope (oliviadb.read)")?;
+    n.lookup_as(app, caller, index, q, Some(rows)).map(|_| ())
+}
+
+/// `POST /v1/search/<aggregate>` in row form (the native protocol's SEARCH route).
+pub(crate) fn search_rows(app: &App, caller: &Caller, aggregate: &str, body: &[u8], rows: &mut rows::RowsOut) -> Result<(), Problem> {
+    let n =
+        app.native.as_ref().ok_or_else(|| Problem::new(404, "not-found", "this server serves no native aggregates (configure a schema that declares some)"))?;
+    need(caller, oliviadb_mcp::Profile::Read, "reads need the read scope (oliviadb.read)")?;
+    n.search_as(app, caller, aggregate, &body_obj(body)?, Some(rows)).map(|_| ())
+}
+
+/// Serve a native route: `(status, body)`, or `None` when the route is not one.
+pub fn handle(app: &App, caller: &Caller, method: &str, path: &str, q: &BTreeMap<String, String>, body: &[u8]) -> Option<Result<(u16, Value), Problem>> {
+    handle_reply(app, caller, method, path, q, body).map(|r| r.map(|(st, rep)| (st, rep.into_value())))
+}
+
+/// [`handle`], with reads answered as JSON text written straight from the stored nodes.
+pub fn handle_reply(app: &App, caller: &Caller, method: &str, path: &str, q: &BTreeMap<String, String>, body: &[u8]) -> Option<Result<(u16, Reply), Problem>> {
+    let rest = path.strip_prefix("/v1/aggregates/");
+    let lookup = path.strip_prefix("/v1/lookup/");
+    let search = path.strip_prefix("/v1/search/");
+    if rest.is_none() && lookup.is_none() && search.is_none() && path != "/v1/txn" && path != "/v1/admin/aggregates/erase" {
+        return None;
+    }
+    let Some(n) = &app.native else {
+        return Some(Err(Problem::new(404, "not-found", "this server serves no native aggregates (configure a schema that declares some)")));
+    };
+    let read = "reads need the read scope (oliviadb.read)";
+    Some((|| {
+        if let Some(ix) = lookup {
+            need(caller, oliviadb_mcp::Profile::Read, read)?;
+            return Ok((200, Reply::Json(n.lookup(app, caller, ix, q)?)));
+        }
+        if let Some(a) = search {
+            need(caller, oliviadb_mcp::Profile::Read, read)?;
+            return Ok((200, Reply::Json(n.search(app, caller, a, &body_obj(body)?)?)));
+        }
+        if path == "/v1/admin/aggregates/erase" {
+            need(caller, oliviadb_mcp::Profile::Admin, "erasure needs the admin profile")?;
+            return Ok((200, Reply::Json(n.erase(app, caller, &body_obj(body)?)?)));
+        }
+        match (method, rest) {
+            ("GET", Some(p)) => {
+                need(caller, oliviadb_mcp::Profile::Read, read)?;
+                Ok((200, n.get(app, caller, p, q)?))
+            }
+            ("POST", Some(p)) => {
+                let o = body_obj(body)?;
+                let r = n.write(app, caller, &[write::WriteOp::from_body("insert", p, &o)?])?;
+                Ok((201, Reply::Json(json!({"path": r["results"][0]["path"], "version": r["version"]}))))
+            }
+            ("PATCH", Some(p)) => {
+                let o = body_obj(body)?;
+                let r = n.write(app, caller, &[write::WriteOp::from_body("update", p, &o)?])?;
+                Ok((200, Reply::Json(json!({"path": r["results"][0]["path"], "version": r["version"]}))))
+            }
+            ("DELETE", Some(p)) => {
+                let r = n.write(app, caller, &[write::WriteOp::from_body("delete", p, &BTreeMap::new())?])?;
+                Ok((200, Reply::Json(json!({"path": r["results"][0]["path"], "deleted": r["results"][0]["deleted"], "version": r["version"]}))))
+            }
+            ("POST", None) => {
+                let o = body_obj(body)?;
+                let Some(Json::Arr(ops)) = o.get("ops") else { return Err(inv("ops: an array")) };
+                let mut list = vec![];
+                for x in ops {
+                    let Json::Obj(x) = x else { return Err(inv("ops[]: objects")) };
+                    let op = x.get("op").and_then(|v| v.as_str()).ok_or_else(|| inv("ops[].op missing"))?;
+                    let p = x.get("path").and_then(|v| v.as_str()).ok_or_else(|| inv("ops[].path missing"))?;
+                    list.push(write::WriteOp::from_body(op, p, x)?);
+                }
+                Ok((200, Reply::Json(n.write(app, caller, &list)?)))
+            }
+            _ => Err(Problem::new(405, "method-not-allowed", format!("{method} {path}"))),
+        }
+    })())
+}

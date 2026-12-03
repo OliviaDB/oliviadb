@@ -1,0 +1,17 @@
+[package]
+name = "oliviadb-dli-jni"
+description = "OliviaDB: the JNI binding of the DL/I C ABI for the Java DL/I API (liboliviadb_dli_jni)"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "oliviadb_dli_jni"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+oliviadb-dli-ffi = { path = "../oliviadb-dli-ffi" }
+jni = { version = "0.22.4", default-features = false }

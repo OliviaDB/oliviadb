@@ -1,0 +1,24 @@
+[package]
+name = "oliviadb-bench"
+description = "Load generator comparing OliviaDB's network API with PostgreSQL on the same banking and agent-memory workloads (docs/benchmarks.md)"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "macros", "time", "sync"] }
+tokio-postgres = "0.7.18"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+serde_json = "1.0.128"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio-postgres-rustls = "0.14"
+
+[dev-dependencies]
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "macros", "time", "sync", "io-util"] }

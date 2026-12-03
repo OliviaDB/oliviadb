@@ -1,0 +1,17 @@
+C00000000000: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000000000: native 2 accounts, 200 transactions, 1 cards; 17711 bytes native, 65618 bytes JSON
+C00000001250: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000001250: native 2 accounts, 200 transactions, 1 cards; 17046 bytes native, 65959 bytes JSON
+C00000002500: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000002500: native 2 accounts, 200 transactions, 1 cards; 17046 bytes native, 65959 bytes JSON
+C00000003750: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000003750: native 2 accounts, 200 transactions, 1 cards; 17046 bytes native, 65959 bytes JSON
+C00000005000: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000005000: native 2 accounts, 200 transactions, 1 cards; 17046 bytes native, 65759 bytes JSON
+C00000006250: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000006250: native 2 accounts, 200 transactions, 1 cards; 17046 bytes native, 65959 bytes JSON
+C00000007500: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000007500: native 2 accounts, 200 transactions, 1 cards; 17046 bytes native, 65959 bytes JSON
+C00000008750: PostgreSQL 2 accounts, 200 transactions, 1 cards; OliviaDB 2 accounts, 200 transactions, 1 cards
+C00000008750: native 2 accounts, 200 transactions, 1 cards; 17046 bytes native, 65959 bytes JSON
+dossiers equal for 8 customers (HTTP and native)

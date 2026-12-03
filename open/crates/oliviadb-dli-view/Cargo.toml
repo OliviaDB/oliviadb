@@ -1,0 +1,16 @@
+[package]
+name = "oliviadb-dli-view"
+description = "OliviaDB: DL/I databases as operational data for agents and SQL (agent PSBs, field layouts, semantic catalog from COBOL sources, reads at a version)"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+oliviadb-core = { path = "../oliviadb-core" }
+oliviadb-dli = { path = "../oliviadb-dli" }
+oliviadb-memory = { path = "../oliviadb-memory" }
+oliviadb-schema = { path = "../oliviadb-schema" }
+serde_json = "1.0.128"

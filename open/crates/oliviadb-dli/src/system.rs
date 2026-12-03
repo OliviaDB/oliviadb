@@ -1,0 +1,977 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! A DL/I system: the catalog of database and program descriptions (the analogue of an
+//! ACB library, built from DBDGEN and PSBGEN source) and the databases themselves, kept
+//! in one OliviaDB key space (one LSM tree on this node), one namespace per database.
+
+use crate::dbd::{Dbd, GenError};
+use crate::pcb::Runtime;
+use crate::program::Program;
+use crate::psb::Psb;
+use crate::randomizer::Registry;
+use crate::store::Store;
+use oliviadb_core::clock::{Clock, SystemClock};
+use oliviadb_core::vfs::Vfs;
+use oliviadb_core::{Db, Options, Txn};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub enum Error {
+    Gen(GenError),
+    Engine(oliviadb_core::Error),
+    NotFound(String),
+    Invalid(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Gen(e) => write!(f, "{e}"),
+            Error::Engine(e) => write!(f, "{e}"),
+            Error::NotFound(s) => write!(f, "not found: {s}"),
+            Error::Invalid(s) => write!(f, "invalid: {s}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<GenError> for Error {
+    fn from(e: GenError) -> Error {
+        Error::Gen(e)
+    }
+}
+
+impl From<oliviadb_core::Error> for Error {
+    fn from(e: oliviadb_core::Error) -> Error {
+        Error::Engine(e)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Catalog entries live in namespace 0.
+pub const CATALOG_NS: [u8; 2] = [0, 0];
+
+/// What a resolver is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceKind {
+    Dbd,
+    Psb,
+}
+
+/// Supplies DBDGEN or PSBGEN source by name when the system needs a definition it has not
+/// been given (a PSB's databases, index databases, logically related databases).
+pub type Resolver = Box<dyn FnMut(SourceKind, &str) -> Option<String> + Send>;
+
+pub struct System {
+    /// The default store (the directory the system was opened on).
+    pub db: Db,
+    /// The system's own directory (store 0).
+    pub(crate) dir: String,
+    /// Stores of databases mapped to their own paths: (path, tree).
+    pub(crate) extra: Vec<(String, Db)>,
+    /// Database name -> store path, from [`System::map_database`].
+    mapping: HashMap<String, String>,
+    vfs: Arc<dyn Vfs>,
+    opts: Options,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) dbds: HashMap<String, Arc<Dbd>>,
+    psbs: HashMap<String, Arc<Psb>>,
+    /// Aggregates of the schema IR that DBDs were defined from ([`System::define_schema`]):
+    /// their stores' tree schemas are built from them.
+    aggregates: HashMap<String, Arc<oliviadb_schema::ir::Aggregate>>,
+    pub(crate) stores: HashMap<String, Arc<Store>>,
+    resolver: Option<Resolver>,
+    /// DD name -> data set (`None`: dummy), for GSAM and HSAM databases.
+    pub(crate) dds: HashMap<String, Option<String>>,
+    /// How each data set's records were last given or written (see [`crate::dataset::Form`]).
+    pub(crate) ds_form: HashMap<String, crate::dataset::Form>,
+    /// Sequence for multi-store transaction ids.
+    txn_seq: u64,
+    /// Tests: stop a multi-store commit after this many of its durable writes (a crash).
+    #[cfg(test)]
+    crash_after: Option<usize>,
+    pub randomizers: Registry,
+    /// Index maintenance exit routines (XDFLD EXTRTN=), by name.
+    pub index_exits: HashMap<String, Arc<dyn crate::index::IndexExit>>,
+    /// Segment edit/compression routines (SEGM COMPRTN=) the installation declares to only
+    /// compress: OliviaDB stores such segments as programs see them (expanded), which a
+    /// program cannot tell from the routine's work. A routine not declared refuses its
+    /// database (edit routines that change what programs see are not supported).
+    pub compression_only: std::collections::HashSet<String>,
+    pub locks: crate::lock::LockManager,
+    /// Lock granularity of program isolation (database record by default).
+    pub lock_level: LockLevel,
+    /// Online region (transactions): ROLB backs out and continues instead of AD.
+    pub online: bool,
+    /// The default of [`Program::set_dynamic_backout`] for programs scheduled from now on:
+    /// a batch step with BKO=Y and its log on disk. Off by default, as IMS's: "The default
+    /// is N" and "Y applies only if the log data set is assigned to DASD" (System
+    /// Definition, GC19-3660-04, "BKO= parameter for procedures", PDF p.548; the DLIBATCH
+    /// and DBBBATCH procedures code BKO=N, PDF p.629 and p.658).
+    pub dynamic_backout: bool,
+    /// Databases the host marked unavailable (stopped, data set not allocated).
+    pub unavailable: std::collections::HashSet<String>,
+    /// What INQY ENVIRON reports that only the host knows ([`crate::inqy`]).
+    pub environment: crate::inqy::Environment,
+    /// SNAP calls not yet taken by the host ([`System::take_snaps`]), at most [`SNAPS_KEPT`].
+    snaps: std::collections::VecDeque<Snap>,
+    notes: Vec<String>,
+    /// Fast Path and HALDB extensions ([`crate::ext`]).
+    pub(crate) ext: crate::ext::Extensions,
+    /// Whether this node may register layouts (see [`crate::registry`]).
+    pub layout_registration: crate::registry::Registration,
+    /// The opened stores that keep version headers (shared with the value codecs).
+    pub(crate) meta_stores: crate::meta::MetaStores,
+    /// The layout registry's own tree (an HA node), else the stores' catalogs.
+    pub(crate) layout_tree: Option<crate::registry::LayoutTree>,
+    /// Call statistics of the programs scheduled on this system.
+    pub stats: crate::stats::CallStats,
+}
+
+/// What a SNAP call asked for (see `Program`'s SNAP: the destination, the identification
+/// and the options of its I/O area, and OliviaDB's text of the PCB's state).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snap {
+    pub psb: String,
+    /// The PCB: `i + 1` for PCB `i` of the PSB.
+    pub pcb: usize,
+    pub destination: String,
+    pub id: String,
+    pub options: String,
+    pub text: String,
+}
+
+/// SNAP records a system keeps for its host.
+pub const SNAPS_KEPT: usize = 1000;
+
+impl System {
+    pub fn open(vfs: Arc<dyn Vfs>, dir: &str, opts: Options) -> Result<System> {
+        System::open_with_clock(vfs, dir, opts, Arc::new(SystemClock))
+    }
+
+    pub fn open_with_clock(vfs: Arc<dyn Vfs>, dir: &str, mut opts: Options, clock: Arc<dyn Clock>) -> Result<System> {
+        // All stores of a system share one node.
+        if opts.node.is_none() {
+            opts.node = Some(oliviadb_core::Node::new(opts.cache_bytes, 1024, usize::MAX));
+        }
+        let db = Db::open(vfs.clone(), dir, opts.clone(), clock.clone())?;
+        let mut sys = System {
+            db,
+            dir: dir.to_string(),
+            extra: vec![],
+            mapping: HashMap::new(),
+            vfs,
+            opts,
+            clock,
+            dbds: HashMap::new(),
+            psbs: HashMap::new(),
+            aggregates: HashMap::new(),
+            stores: HashMap::new(),
+            resolver: None,
+            dds: HashMap::new(),
+            ds_form: HashMap::new(),
+            randomizers: Registry::default(),
+            index_exits: HashMap::new(),
+            compression_only: Default::default(),
+            locks: Default::default(),
+            lock_level: LockLevel::Record,
+            online: false,
+            dynamic_backout: false,
+            unavailable: Default::default(),
+            environment: Default::default(),
+            snaps: Default::default(),
+            notes: vec![],
+            ext: crate::ext::Extensions::default(),
+            layout_registration: crate::registry::Registration::Allowed,
+            meta_stores: Default::default(),
+            layout_tree: None,
+            stats: crate::stats::CallStats::new(),
+            txn_seq: 0,
+            #[cfg(test)]
+            crash_after: None,
+        };
+        sys.recover_store(0)?;
+        Ok(sys)
+    }
+
+    /// Keep the data of database `dbd` (and of its secondary indexes) in the store at
+    /// `path` instead of the system's directory: the host maps a step's database data
+    /// sets this way. Must come before the database is first used.
+    pub fn map_database(&mut self, dbd: &str, path: &str) -> Result<()> {
+        if self.stores.contains_key(dbd) {
+            return Err(Error::Invalid(format!("database {dbd} is already open in its store")));
+        }
+        self.mapping.insert(dbd.to_string(), path.to_string());
+        Ok(())
+    }
+
+    /// The store index holding database `dbd` (opening its mapped store if needed).
+    pub fn db_index(&mut self, dbd: &str) -> Result<usize> {
+        let path = match self.mapping.get(dbd).cloned() {
+            Some(p) => p,
+            // Not mapped: a database related to a mapped one (logical relationship, logical
+            // DBD source, secondary index) goes with it, so related data share a store.
+            None => match self.related_mapping(dbd)? {
+                Some(p) => {
+                    self.mapping.insert(dbd.to_string(), p.clone());
+                    p
+                }
+                None => return Ok(0),
+            },
+        };
+        if let Some(i) = self.extra.iter().position(|(p, _)| *p == path) {
+            return Ok(i + 1);
+        }
+        let db = Db::open(self.vfs.clone(), &path, self.opts.clone(), self.clock.clone())?;
+        self.extra.push((path, db));
+        let ix = self.extra.len();
+        self.recover_store(ix)?;
+        Ok(ix)
+    }
+
+    /// Commit units of work in several stores atomically (single node): each store gets
+    /// its writes plus a marker holding the before-images of the keys it changes (synced),
+    /// then the decision is written to the system store (synced); markers and decision
+    /// are removed afterwards. A crash before the decision rolls every store back from its
+    /// marker when it is next opened; after it, the markers are just removed.
+    pub(crate) fn commit_multi(&mut self, parts: Vec<(usize, Ops)>) -> Result<()> {
+        if parts.len() == 1 {
+            let (ix, ops) = parts.into_iter().next().unwrap();
+            self.db_mut(ix).commit(&ops)?;
+            return Ok(());
+        }
+        self.txn_seq += 1;
+        let txid = format!("{:016x}{:08x}", self.clock.now_millis(), self.txn_seq);
+        // Tests: the durable writes so far, to stop at each step boundary.
+        let mut _writes = 0usize;
+        macro_rules! step {
+            () => {
+                _writes += 1;
+                #[cfg(test)]
+                if self.crash_after == Some(_writes) {
+                    return Err(Error::Invalid("test crash".into()));
+                }
+            };
+        }
+        let marker = [&CATALOG_NS[..], b"xtx:", txid.as_bytes()].concat();
+        let decision = [&CATALOG_NS[..], b"xdc:", txid.as_bytes()].concat();
+        let mut prepared: Vec<(usize, Vec<u8>)> = vec![];
+        for (ix, ops) in &parts {
+            let db = self.db_mut(*ix);
+            let mut undo = vec![];
+            for (k, _) in ops {
+                undo.push((k.clone(), db.get(k, u64::MAX)?));
+            }
+            let u = encode_undo(&undo);
+            let mut all = ops.clone();
+            all.push((marker.clone(), Some(u.clone())));
+            if let Err(e) = db.commit(&all) {
+                // Roll back the stores already prepared, then report.
+                for (pix, pu) in prepared {
+                    let _ = self.undo(pix, &marker, &pu);
+                }
+                return Err(e.into());
+            }
+            prepared.push((*ix, u));
+            step!();
+        }
+        self.db.commit(&[(decision.clone(), Some(b"c".to_vec()))])?;
+        step!();
+        for (ix, _) in &prepared {
+            self.db_mut(*ix).commit(&[(marker.clone(), None)])?;
+            step!();
+        }
+        self.db.commit(&[(decision, None)])?;
+        step!();
+        Ok(())
+    }
+
+    fn undo(&mut self, ix: usize, marker: &[u8], undo: &[u8]) -> Result<()> {
+        let mut ops: Vec<(Vec<u8>, Option<Vec<u8>>)> = decode_undo(undo).ok_or_else(|| Error::Invalid("damaged transaction marker".into()))?;
+        ops.push((marker.to_vec(), None));
+        self.db_mut(ix).commit(&ops)?;
+        Ok(())
+    }
+
+    /// Finish multi-store commits interrupted by a crash in store `ix` (see
+    /// [`System::commit_multi`]).
+    fn recover_store(&mut self, ix: usize) -> Result<()> {
+        let pre = [&CATALOG_NS[..], b"xtx:"].concat();
+        let mut found = vec![];
+        {
+            let db = self.db_at(ix);
+            let mut it = db.iter(u64::MAX);
+            it.seek(&pre)?;
+            while it.valid() && it.key().starts_with(&pre) {
+                found.push((it.key().to_vec(), it.value().to_vec()));
+                it.next()?;
+            }
+        }
+        for (k, u) in found {
+            let txid = &k[pre.len()..];
+            let decided = self.db.get(&[&CATALOG_NS[..], b"xdc:", txid].concat(), u64::MAX)?.is_some();
+            if decided {
+                self.db_mut(ix).commit(&[(k, None)])?;
+            } else {
+                self.undo(ix, &k, &u)?;
+                self.notes.push(format!("rolled back an interrupted multi-store unit of work in store {ix}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The mapping of the nearest mapped database related to `dbd` (breadth first over
+    /// logical parents and children, logical DBD sources and index databases).
+    fn related_mapping(&mut self, dbd: &str) -> Result<Option<String>> {
+        if self.mapping.is_empty() {
+            return Ok(None);
+        }
+        let mut seen = vec![dbd.to_string()];
+        let mut queue = std::collections::VecDeque::from([dbd.to_string()]);
+        while let Some(d) = queue.pop_front() {
+            let Ok(def) = self.need_dbd(&d) else { continue };
+            let mut rel: Vec<String> = vec![];
+            for g in &def.segments {
+                rel.extend(g.lparent.iter().map(|l| l.dbd.clone()));
+                rel.extend(g.lchilds.iter().map(|l| l.1.clone()));
+                rel.extend(g.source.iter().map(|x| x.dbd.clone()));
+                rel.extend(g.xdflds.iter().map(|x| x.index_dbd.clone()));
+            }
+            // Mapped databases that point at this one count too.
+            for (m, _) in self.mapping.clone() {
+                if let Ok(md) = self.need_dbd(&m)
+                    && md.segments.iter().any(|g| {
+                        g.lparent.as_ref().is_some_and(|l| l.dbd == d)
+                            || g.lchilds.iter().any(|l| l.1 == d)
+                            || g.source.iter().any(|x| x.dbd == d)
+                            || g.xdflds.iter().any(|x| x.index_dbd == d)
+                    })
+                {
+                    rel.push(m);
+                }
+            }
+            for r in rel {
+                if r.is_empty() || seen.contains(&r) {
+                    continue;
+                }
+                if let Some(p) = self.mapping.get(&r) {
+                    return Ok(Some(p.clone()));
+                }
+                seen.push(r.clone());
+                queue.push_back(r);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Number of stores open (the default one and mapped ones).
+    pub fn db_count(&self) -> usize {
+        1 + self.extra.len()
+    }
+
+    /// Keep a SNAP call's record (the oldest goes beyond [`SNAPS_KEPT`]).
+    pub fn record_snap(&mut self, s: Snap) {
+        if self.snaps.len() >= SNAPS_KEPT {
+            self.snaps.pop_front();
+        }
+        self.snaps.push_back(s);
+    }
+
+    /// The SNAP calls' records since the last time, oldest first.
+    pub fn take_snaps(&mut self) -> Vec<Snap> {
+        self.snaps.drain(..).collect()
+    }
+
+    pub fn db_at(&self, ix: usize) -> &Db {
+        if ix == 0 { &self.db } else { &self.extra[ix - 1].1 }
+    }
+
+    pub fn db_mut(&mut self, ix: usize) -> &mut Db {
+        if ix == 0 { &mut self.db } else { &mut self.extra[ix - 1].1 }
+    }
+
+    /// The system's wall clock now (milliseconds since the Unix epoch).
+    pub fn now_millis(&self) -> u64 {
+        self.clock.now_millis()
+    }
+
+    /// Supply definitions by name on demand (see [`Resolver`]).
+    pub fn set_resolver(&mut self, r: Resolver) {
+        self.resolver = Some(r);
+    }
+
+    /// Import a database description from DBDGEN source.
+    pub fn define_dbd(&mut self, src: &str) -> Result<Arc<Dbd>> {
+        let d = Arc::new(Dbd::parse(src)?);
+        self.stores.remove(&d.name);
+        self.aggregates.remove(&d.name);
+        self.dbds.insert(d.name.clone(), d.clone());
+        Ok(d)
+    }
+
+    /// Define the databases and programs of a schema in the IR (aggregates imported from
+    /// DBDGEN source, profiles from PSBGEN source; `crate::ir`): each aggregate's DBD is
+    /// taken back from the IR ([`crate::ir::to_dbd`]) and its store's tree schema is built
+    /// from the aggregate; each program profile gives its PSB ([`crate::ir::to_psb`]).
+    /// Returns the DBD and PSB names defined.
+    pub fn define_schema(&mut self, sc: &oliviadb_schema::Schema) -> Result<(Vec<String>, Vec<String>)> {
+        let (mut dn, mut pn) = (vec![], vec![]);
+        for a in &sc.aggregates {
+            let d = Arc::new(crate::ir::to_dbd(a, &sc.indexes).map_err(|e| Error::Invalid(format!("aggregate {}: {e}", a.name)))?);
+            self.stores.remove(&d.name);
+            self.aggregates.insert(d.name.clone(), Arc::new(a.clone()));
+            dn.push(d.name.clone());
+            self.dbds.insert(d.name.clone(), d);
+        }
+        for p in sc.profiles.iter().filter(|p| p.kind == oliviadb_schema::ir::PrincipalKind::Program) {
+            let psb = Arc::new(crate::ir::to_psb(p).map_err(|e| Error::Invalid(format!("profile {}: {e}", p.name)))?);
+            pn.push(psb.name.clone());
+            self.psbs.insert(psb.name.clone(), psb);
+        }
+        Ok((dn, pn))
+    }
+
+    /// [`System::load_library`] through the schema IR: the directory's DBDGEN and PSBGEN
+    /// sources are imported into the IR, written as `.olv` text, read back, and defined
+    /// from that ([`System::define_schema`]).
+    pub fn load_library_through_ir(&mut self, dir: &std::path::Path) -> Result<()> {
+        let mut names: Vec<std::path::PathBuf> =
+            std::fs::read_dir(dir).map_err(|e| Error::NotFound(format!("{}: {e}", dir.display())))?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        names.sort();
+        let (mut dbds, mut psbs) = (vec![], vec![]);
+        for p in names {
+            let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+            let read = || std::fs::read_to_string(&p).map_err(|e| Error::NotFound(format!("{}: {e}", p.display())));
+            match ext.as_deref() {
+                Some("dbd") => dbds.push(Arc::new(Dbd::parse(&read()?)?)),
+                Some("psb") => psbs.push(Arc::new(Psb::parse(&read()?)?)),
+                _ => {}
+            }
+        }
+        // A later definition of the same name replaces an earlier one, as load_library does.
+        let last = |n: &str, all: &[String]| all.iter().rposition(|x| x == n);
+        let dnames: Vec<String> = dbds.iter().map(|d| d.name.clone()).collect();
+        let dbds: Vec<Arc<Dbd>> = dbds.iter().enumerate().filter(|(i, d)| last(&d.name, &dnames) == Some(*i)).map(|(_, d)| d.clone()).collect();
+        let pnames: Vec<String> = psbs.iter().map(|p| p.name.clone()).collect();
+        let psbs: Vec<Arc<Psb>> = psbs.iter().enumerate().filter(|(i, p)| last(&p.name, &pnames) == Some(*i)).map(|(_, p)| p.clone()).collect();
+        let sc = crate::ir::library("library", 1, &dbds, &psbs);
+        let text = oliviadb_schema::fmt::format(&sc);
+        let back = oliviadb_schema::load(&text).map_err(|e| Error::Invalid(format!("{}: {}", dir.display(), oliviadb_schema::report("library.olv", &e))))?;
+        self.define_schema(&back)?;
+        Ok(())
+    }
+
+    /// Import a program specification from PSBGEN source.
+    pub fn define_psb(&mut self, src: &str) -> Result<Arc<Psb>> {
+        let p = Arc::new(Psb::parse(src)?);
+        self.psbs.insert(p.name.clone(), p.clone());
+        Ok(p)
+    }
+
+    /// Import every `*.dbd` and `*.psb` file of a directory (names are taken from the
+    /// sources, not the file names).
+    pub fn load_library(&mut self, dir: &std::path::Path) -> Result<()> {
+        let mut names: Vec<std::path::PathBuf> =
+            std::fs::read_dir(dir).map_err(|e| Error::NotFound(format!("{}: {e}", dir.display())))?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        names.sort();
+        for p in names {
+            let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+            let read = || std::fs::read_to_string(&p).map_err(|e| Error::NotFound(format!("{}: {e}", p.display())));
+            match ext.as_deref() {
+                Some("dbd") => {
+                    self.define_dbd(&read()?)?;
+                }
+                Some("psb") => {
+                    self.define_psb(&read()?)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// A database description already imported.
+    pub fn dbd(&self, name: &str) -> Option<Arc<Dbd>> {
+        self.dbds.get(name).cloned()
+    }
+
+    pub fn psb(&self, name: &str) -> Option<Arc<Psb>> {
+        self.psbs.get(name).cloned()
+    }
+
+    /// A database description, asking the resolver when it was not imported.
+    pub fn need_dbd(&mut self, name: &str) -> Result<Arc<Dbd>> {
+        if let Some(d) = self.dbds.get(name) {
+            return Ok(d.clone());
+        }
+        if let Some(src) = self.resolver.as_mut().and_then(|r| r(SourceKind::Dbd, name)) {
+            let d = self.define_dbd(&src)?;
+            if d.name == name {
+                return Ok(d);
+            }
+            return Err(Error::Invalid(format!("the resolver gave DBD {} for {name}", d.name)));
+        }
+        Err(Error::NotFound(format!("DBD {name}")))
+    }
+
+    /// A program specification, asking the resolver when it was not imported.
+    pub fn need_psb(&mut self, name: &str) -> Result<Arc<Psb>> {
+        if let Some(p) = self.psbs.get(name) {
+            return Ok(p.clone());
+        }
+        if let Some(src) = self.resolver.as_mut().and_then(|r| r(SourceKind::Psb, name)) {
+            let p = self.define_psb(&src)?;
+            if p.name == name {
+                return Ok(p);
+            }
+            return Err(Error::Invalid(format!("the resolver gave PSB {} for {name}", p.name)));
+        }
+        Err(Error::NotFound(format!("PSB {name}")))
+    }
+
+    /// The namespace registered under `name` in a store's catalog, assigned on first use.
+    pub(crate) fn catalog_namespace(&mut self, ix: usize, name: &str, hash: u64) -> Result<u16> {
+        self.namespace(ix, name, hash)
+    }
+
+    pub(crate) fn namespace(&mut self, ix: usize, name: &str, hash: u64) -> Result<u16> {
+        let db = self.db_mut(ix);
+        let mut ck = CATALOG_NS.to_vec();
+        ck.extend_from_slice(name.as_bytes());
+        if let Some(v) = db.get(&ck, u64::MAX)?
+            && v.len() >= 2
+        {
+            return Ok(u16::from_be_bytes([v[0], v[1]]));
+        }
+        let mut nk = CATALOG_NS.to_vec();
+        nk.extend_from_slice(b"next-ns");
+        let next = match db.get(&nk, u64::MAX)? {
+            Some(v) if v.len() >= 2 => u16::from_be_bytes([v[0], v[1]]),
+            _ => 1,
+        };
+        // Namespaces are u16 path-key prefixes and 0 is the catalog: numbers run from 1 to
+        // 65 534 (65 535 would leave no value for the counter), and the counter must never
+        // wrap to 0 (docs/limits.md).
+        if next == 0 || next == u16::MAX {
+            return Err(Error::Invalid(format!("cannot register database {name}: this store's namespaces are exhausted ({} at most)", u16::MAX - 1)));
+        }
+        let mut val = next.to_be_bytes().to_vec();
+        val.extend_from_slice(&hash.to_le_bytes());
+        let mut t = Txn::latest();
+        t.put(&ck, &val);
+        t.put(&nk, &(next + 1).to_be_bytes());
+        t.commit(db)?;
+        Ok(next)
+    }
+
+    /// The stored database for a DBD: assigns its namespace (and those of its secondary
+    /// indexes) on first use (persisted in the catalog of its store).
+    pub fn store(&mut self, dbd: &str) -> Result<Arc<Store>> {
+        self.store_as(dbd, dbd.to_string(), format!("dbd:{dbd}"))
+    }
+
+    /// The store of a sequential (HSAM, SHSAM) database held in data set `dataset`: each
+    /// data set is its own copy of the database.
+    pub fn sequential_store(&mut self, dbd: &str, dataset: &str) -> Result<Arc<Store>> {
+        self.store_as(dbd, format!("{dbd}@{dataset}"), format!("seq:{dataset}"))
+    }
+
+    fn store_as(&mut self, dbd: &str, cache: String, nsname: String) -> Result<Arc<Store>> {
+        if let Some(s) = self.stores.get(&cache) {
+            return Ok(s.clone());
+        }
+        let d = self.need_dbd(dbd)?;
+        self.require_extension(&d)?;
+        let ix = self.db_index(dbd)?;
+        // A store created from now on keeps version headers; one that exists keeps its format.
+        let mk = [&CATALOG_NS[..], b"meta:", nsname.as_bytes()].concat();
+        let nk = [&CATALOG_NS[..], nsname.as_bytes()].concat();
+        let fresh = self.db_at(ix).get(&nk, u64::MAX)?.is_none();
+        let ns = self.namespace(ix, &nsname, d.source_hash)?;
+        if fresh {
+            let mut t = Txn::latest();
+            t.put(&mk, &[1]);
+            t.commit(self.db_mut(ix))?;
+        }
+        let meta = self.db_at(ix).get(&mk, u64::MAX)?.is_some();
+        let part = if matches!(d.access, crate::dbd::Access::Phidam | crate::dbd::Access::Phdam) { self.partitions(dbd)? } else { None };
+        let ir = self.aggregates.get(dbd).cloned();
+        // Exit routines of segments, loaded when the database is opened (Exit Routines,
+        // SC19-4217-02, "Segment edit/compression exit routines", "Loading the routine",
+        // p.114; "Data Capture exit routine", p.60-61).
+        for g in &d.segments {
+            if let Some(c) = &g.comprtn
+                && !self.compression_only.contains(c)
+            {
+                return Err(Error::Invalid(format!(
+                    "DBD {dbd} SEGM {}: segment edit/compression routine {c} (COMPRTN=) is not supported; declare it compression-only if it only compresses (docs/limits.md)",
+                    g.name
+                )));
+            }
+            if let Some(x) = g.exits.iter().find(|x| *x != "*") {
+                return Err(Error::Invalid(format!(
+                    "DBD {dbd} SEGM {}: Data Capture exit routine {x} (EXIT=) is not supported; EXIT=* (logging only) is (docs/limits.md)",
+                    g.name
+                )));
+            }
+        }
+        let mut st = Store::new_from(d.clone(), ns, &self.randomizers, part, ir.as_deref()).map_err(Error::Invalid)?;
+        st.db_ix = ix;
+        st.meta = meta;
+        for (si, seg) in d.segments.iter().enumerate() {
+            for x in &seg.xdflds {
+                let ins = self.namespace(ix, &format!("idx:{}:{}:{}", dbd, x.index_dbd, x.name), d.source_hash)?;
+                let mut sx = crate::index::SecIndex::new(&d, si, x, ins).map_err(Error::Invalid)?;
+                sx.db_ix = ix;
+                // The routine is loaded when the database is opened (Exit Routines,
+                // SC19-4217-02, "Secondary Index Database Maintenance exit routine", "Loading
+                // the routine", p.108); without it the database is not opened.
+                if let Some(n) = &x.extrtn {
+                    let e = self
+                        .index_exits
+                        .get(&n.to_ascii_uppercase())
+                        .ok_or_else(|| Error::Invalid(format!("DBD {dbd} XDFLD {}: index maintenance exit routine {n} (EXTRTN=) is not registered", x.name)))?;
+                    sx.exit = Some(crate::index::ExitRef(n.to_ascii_uppercase(), e.clone()));
+                }
+                st.indexes.push(Arc::new(sx));
+            }
+        }
+        if d.segments.iter().any(|g| g.ssptr > 0) {
+            st.ssp_ns = Some(self.namespace(ix, &format!("ssp:{dbd}"), d.source_hash)?);
+        }
+        // Logical relationships: the parent-to-child entries live in the logical child's
+        // store; the logical parent may be in another store (a unit of work that changes both
+        // commits across stores: spec storage-format.md, "Units of work across trees").
+        let mut lp_dbds = vec![];
+        for (si, seg) in d.segments.iter().enumerate() {
+            if let Some(lp) = &seg.lparent {
+                let pd = self.need_dbd(&lp.dbd)?;
+                let ps = pd.segment(&lp.seg).ok_or_else(|| Error::Invalid(format!("{dbd}.{}: logical parent {} not in {}", seg.name, lp.seg, lp.dbd)))?;
+                let lpck_len = pd.path(ps).iter().map(|&x| pd.segments[x].key_len()).sum();
+                let lns = self.namespace(ix, &format!("lcx:{dbd}:{}", seg.name), d.source_hash)?;
+                let pair = pd.segments[ps].pairs.iter().find(|(c, cd, _)| *c == seg.name && *cd == dbd).and_then(|(_, _, p)| {
+                    let pi = pd.segment(p)?;
+                    Some(if pd.segments[pi].lparent.is_some() { crate::store::Pair::Physical { seg: pi } } else { crate::store::Pair::Virtual { seg: pi } })
+                });
+                st.lc_links[si] = Some(crate::store::LcLink { lp_dbd: lp.dbd.clone(), lp_seg: lp.seg.clone(), lpck_len, ns: lns, ns_ix: ix, pair });
+                if lp.dbd != dbd {
+                    lp_dbds.push(lp.dbd.clone());
+                }
+            }
+            for (lc, lcdbd, index) in &seg.lchilds {
+                if index.is_some() {
+                    continue;
+                }
+                let Ok(cd) = self.need_dbd(lcdbd) else { continue };
+                // A secondary index's LCHILD names an index DBD: not a logical child.
+                let Some(cs) = cd.segment(lc) else { continue };
+                let cseg = &cd.segments[cs];
+                if cseg.lparent.as_ref().is_none_or(|l| l.seg != seg.name || l.dbd != dbd) {
+                    continue;
+                }
+                let cix = self.db_index(lcdbd)?;
+                let lns = self.namespace(cix, &format!("lcx:{lcdbd}:{lc}"), cd.source_hash)?;
+                st.lp_links[si].push(crate::store::LpLink { lc_dbd: lcdbd.clone(), lc_seg: lc.clone(), ns: lns, ns_ix: cix, delete_rule: cseg.lrules[1] });
+            }
+        }
+        if st.lc_links.iter().any(|l| l.is_some()) || st.lp_links.iter().any(|l| !l.is_empty()) {
+            st.ghost_ns = Some(self.namespace(ix, &format!("ghost:{dbd}"), d.source_hash)?);
+        }
+        let s = Arc::new(st);
+        if s.substituted {
+            self.notes.push(format!(
+                "DBD {}: randomizing module {} is not registered; OliviaDB's OLVHASH1 is used, so unqualified GN visits roots in a different order",
+                s.dbd.name,
+                s.randomizer.as_ref().map(|r| r.1.module.as_str()).unwrap_or("")
+            ));
+        }
+        self.stores.insert(cache, s.clone());
+        if s.meta {
+            self.meta_stores.write().unwrap().insert((s.db_ix, s.prefix()), s.clone());
+        }
+        for o in lp_dbds {
+            self.store(&o)?;
+        }
+        Ok(s)
+    }
+
+    /// The value codec of store tree `ix` for a writer (a program name, for its layout
+    /// bindings): every store of `ix` that keeps version headers (also those opened later),
+    /// each segment type of those opened now with the layout this writer records (binding,
+    /// else default, else none).
+    pub(crate) fn meta_codec(&mut self, ix: usize, program: Option<&str>) -> Result<Option<Arc<crate::meta::MetaCodec>>> {
+        let stores: Vec<Arc<Store>> = self.stores.values().filter(|s| s.db_ix == ix && s.meta).cloned().collect();
+        let mut c = crate::meta::MetaCodec::new(program.map(String::from), ix, self.meta_stores.clone());
+        for st in stores {
+            let mut ls = vec![];
+            for seg in &st.dbd.segments {
+                ls.push(self.writer_layout(program, &st.dbd.name, &seg.name)?);
+            }
+            c.add(&st, ls);
+        }
+        Ok(Some(Arc::new(c)))
+    }
+
+    /// A transaction on store `ix` that reads and writes segment data (version headers
+    /// handled; written with the node types' default layouts).
+    pub(crate) fn data_txn(&mut self, ix: usize) -> Result<Txn> {
+        let c = self.meta_codec(ix, None)?;
+        Ok(Txn::latest().with_codec(c.map(|c| c as Arc<dyn oliviadb_core::meta::ValueCodec>)))
+    }
+
+    /// A store already opened (no catalog change).
+    pub fn cached_store(&self, dbd: &str) -> Option<Arc<Store>> {
+        self.stores.get(dbd).cloned()
+    }
+
+    /// The key of a logical parent from its concatenated key (its store must be open).
+    /// The store of a database already opened (logically related databases are opened
+    /// together).
+    pub(crate) fn opened(&self, dbd: &str) -> Option<Arc<Store>> {
+        self.stores.get(dbd).cloned()
+    }
+
+    pub fn lp_key(&self, dbd: &str, seg: &str, ckey: &[u8]) -> Option<Vec<u8>> {
+        let st = self.stores.get(dbd)?;
+        st.key_from_ckey(st.dbd.segment(seg)?, ckey).ok()
+    }
+
+    /// Schedule a program with a PSB (the analogue of a batch DL/I region start).
+    pub fn schedule(&mut self, psb: &str, rt: Runtime) -> Result<Program> {
+        let p = self.need_psb(psb)?;
+        *self.stats.scheduled.entry(p.name.clone()).or_default() += 1;
+        Program::new(self, p, rt)
+    }
+
+    /// Schedule a program under a PSB given here rather than one of the library (a PSB
+    /// narrowed by the program's access profile, [`crate::enforce`]); counted under its
+    /// name.
+    pub fn schedule_psb(&mut self, psb: Arc<Psb>, rt: Runtime) -> Result<Program> {
+        *self.stats.scheduled.entry(psb.name.clone()).or_default() += 1;
+        Program::new(self, psb, rt)
+    }
+
+    /// Schedule a read-only program that sees the databases as they were at `version`
+    /// (an OliviaDB commit version, for instance from [`System::version_at`]). Its calls take
+    /// no locks; updates get AM. The version must not be older than what the stores still
+    /// keep (their garbage collection watermark).
+    pub fn schedule_at(&mut self, psb: &str, rt: Runtime, version: u64) -> Result<Program> {
+        for ix in 0..self.db_count() {
+            let wm = self.db_at(ix).gc_watermark();
+            if version < wm {
+                return Err(Error::Invalid(format!("version {version} is older than the versions kept ({wm})")));
+            }
+        }
+        let p = self.need_psb(psb)?;
+        let mut prog = Program::new(self, p, rt)?;
+        prog.set_snapshot(version);
+        Ok(prog)
+    }
+
+    /// Keep the versions from `version` on for reads at a version (an "as of" window):
+    /// older versions may be dropped by compaction. Never moves back.
+    pub fn retain_versions_from(&mut self, version: u64) -> Result<()> {
+        for ix in 0..self.db_count() {
+            self.db_mut(ix).set_gc_watermark(version)?;
+        }
+        // The change journal goes with the versions: a change older than the window has
+        // no "before" to read any more.
+        self.trim_change_journal(version)
+    }
+
+    /// The write freeze of the system's node (all its stores share one): set after a
+    /// failed write or sync, or a block that failed its checksum (docs/operations.md).
+    pub fn frozen(&self) -> Option<oliviadb_core::Freeze> {
+        self.db.frozen()
+    }
+
+    /// The operator's command after checking the storage: reopen every store whose own
+    /// write failed (as after a restart: an interrupted commit's tail is recovered or
+    /// dropped like a crash's), then lift the node's freeze. Returns the freeze that was in
+    /// force. When a store cannot be reopened the freeze stays and the error is returned.
+    pub fn clear_freeze(&mut self) -> Result<Option<oliviadb_core::Freeze>> {
+        for ix in 0..self.db_count() {
+            if self.db_at(ix).write_failed() {
+                self.db_mut(ix).reopen()?;
+                self.recover_store(ix)?;
+            }
+        }
+        Ok(self.db.node().clear_freeze())
+    }
+
+    /// Things the system had to do differently from what the definitions asked for.
+    /// Register an index maintenance exit routine under the name XDFLD EXTRTN= uses.
+    pub fn register_index_exit(&mut self, name: &str, exit: Arc<dyn crate::index::IndexExit>) {
+        self.index_exits.insert(name.to_ascii_uppercase(), exit);
+    }
+
+    /// Declare a segment edit/compression routine (SEGM COMPRTN=) as compression only: its
+    /// segments are stored as programs see them.
+    pub fn declare_compression_only(&mut self, name: &str) {
+        self.compression_only.insert(name.to_ascii_uppercase());
+    }
+
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
+}
+
+/// Lock granularity of program isolation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockLevel {
+    /// The database record (root and all its dependents): IMS program isolation.
+    Record,
+    /// The segment, with share locks on its ancestors: readers and writers of different
+    /// dependents of one record run concurrently; deleting a segment waits for readers
+    /// below it.
+    Segment,
+}
+
+/// A batch of writes: (key, value or `None` for a delete).
+pub(crate) type Ops = Vec<(Vec<u8>, Option<Vec<u8>>)>;
+
+fn encode_undo(u: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<u8> {
+    let mut b = (u.len() as u32).to_be_bytes().to_vec();
+    for (k, v) in u {
+        b.extend_from_slice(&(k.len() as u32).to_be_bytes());
+        b.extend_from_slice(k);
+        match v {
+            Some(v) => {
+                b.push(1);
+                b.extend_from_slice(&(v.len() as u32).to_be_bytes());
+                b.extend_from_slice(v);
+            }
+            None => b.push(0),
+        }
+    }
+    b
+}
+
+fn decode_undo(b: &[u8]) -> Option<Ops> {
+    let mut p = 0;
+    let u32_at = |p: &mut usize| -> Option<usize> {
+        let v = u32::from_be_bytes(b.get(*p..*p + 4)?.try_into().ok()?) as usize;
+        *p += 4;
+        Some(v)
+    };
+    let n = u32_at(&mut p)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let kl = u32_at(&mut p)?;
+        let k = b.get(p..p + kl)?.to_vec();
+        p += kl;
+        let has = *b.get(p)?;
+        p += 1;
+        let v = if has == 1 {
+            let vl = u32_at(&mut p)?;
+            let v = b.get(p..p + vl)?.to_vec();
+            p += vl;
+            Some(v)
+        } else {
+            None
+        };
+        out.push((k, v));
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oliviadb_core::sim::SimVfs;
+
+    fn open(vfs: &Arc<SimVfs>) -> System {
+        let v: Arc<dyn Vfs> = vfs.clone();
+        System::open(v, "sys", Options::tiny()).unwrap()
+    }
+
+    #[test]
+    fn namespace_counter_refuses_when_exhausted() {
+        // Before: the counter was incremented unchecked and wrapped to 0, the catalog's
+        // own namespace.
+        let vfs = SimVfs::new(12);
+        let mut s = open(&vfs);
+        let next = [&CATALOG_NS[..], b"next-ns"].concat();
+        s.db.commit(&[(next, Some((u16::MAX - 1).to_be_bytes().to_vec()))]).unwrap();
+        assert_eq!(s.namespace(0, "LAST", 1).unwrap(), u16::MAX - 1);
+        let e = s.namespace(0, "ONEMORE", 2).unwrap_err().to_string();
+        assert!(e.contains("exhausted") && e.contains("ONEMORE"), "{e}");
+        // Nothing was registered for the refused name, and the existing one is kept.
+        assert_eq!(s.namespace(0, "LAST", 1).unwrap(), u16::MAX - 1);
+        assert!(s.namespace(0, "ONEMORE", 2).is_err());
+    }
+
+    /// A crash after each durable write of a multi-store commit (spec storage-format.md,
+    /// "Units of work across trees": steps 1-4), then the stores opened again: before the
+    /// decision every store has its old values, from the decision on every store has the
+    /// new ones, and no marker is left either way.
+    #[test]
+    fn multi_store_commit_crash_at_every_step() {
+        // Parts: the system store, A and B: 3 prepares, the decision, 3 marker removals, the
+        // decision's removal.
+        let total = 3 + 1 + 3 + 1;
+        // `total`: no crash (the commit completes).
+        for crash in 1..=total {
+            let vfs = SimVfs::new(40 + crash as u64);
+            let mut s = open(&vfs);
+            s.mapping.insert("A".into(), "storeA".into());
+            s.mapping.insert("B".into(), "storeB".into());
+            let (a, b) = (s.db_index("A").unwrap(), s.db_index("B").unwrap());
+            for ix in [0, a, b] {
+                s.db_mut(ix).commit(&[(b"k".to_vec(), Some(b"old".to_vec()))]).unwrap();
+            }
+            s.crash_after = (crash < total).then_some(crash);
+            let parts = [0, a, b].iter().map(|&ix| (ix, vec![(b"k".to_vec(), Some(b"new".to_vec())), (b"n".to_vec(), Some(b"1".to_vec()))])).collect();
+            let r = s.commit_multi(parts);
+            assert_eq!(r.is_err(), crash < total, "crash after write {crash}");
+            drop(s);
+            let mut s = open(&vfs);
+            s.mapping.insert("A".into(), "storeA".into());
+            s.mapping.insert("B".into(), "storeB".into());
+            let (a, b) = (s.db_index("A").unwrap(), s.db_index("B").unwrap());
+            let decided = crash >= 4;
+            for ix in [0, a, b] {
+                let db = s.db_at(ix);
+                let want: &[u8] = if decided { b"new" } else { b"old" };
+                assert_eq!(db.get(b"k", u64::MAX).unwrap().as_deref(), Some(want), "crash {crash}, store {ix}");
+                assert_eq!(db.get(b"n", u64::MAX).unwrap().is_some(), decided, "crash {crash}, store {ix}");
+                let pre = [&CATALOG_NS[..], b"xtx:"].concat();
+                let mut it = db.iter(u64::MAX);
+                it.seek(&pre).unwrap();
+                assert!(!(it.valid() && it.key().starts_with(&pre)), "crash {crash}: a marker left in store {ix}");
+            }
+        }
+    }
+
+    #[test]
+    fn multi_store_commit_and_recovery() {
+        let vfs = SimVfs::new(11);
+        let mut s = open(&vfs);
+        s.mapping.insert("A".into(), "storeA".into());
+        let a = s.db_index("A").unwrap();
+        assert_eq!(a, 1);
+        // Atomic commit across the system store and store A.
+        s.commit_multi(vec![(0, vec![(b"k0".to_vec(), Some(b"v0".to_vec()))]), (a, vec![(b"ka".to_vec(), Some(b"va".to_vec()))])]).unwrap();
+        assert_eq!(s.db_at(a).get(b"ka", u64::MAX).unwrap().as_deref(), Some(&b"va"[..]));
+        // A crash after store A was prepared but before the decision: simulate the marker.
+        let marker = [&CATALOG_NS[..], b"xtx:", b"t1"].concat();
+        let undo = encode_undo(&[(b"ka".to_vec(), Some(b"va".to_vec())), (b"kb".to_vec(), None)]);
+        s.db_mut(a).commit(&[(b"ka".to_vec(), Some(b"half".to_vec())), (b"kb".to_vec(), Some(b"new".to_vec())), (marker.clone(), Some(undo))]).unwrap();
+        // A decided one in the same store: kept.
+        let m2 = [&CATALOG_NS[..], b"xtx:", b"t2"].concat();
+        s.db_mut(a).commit(&[(b"kc".to_vec(), Some(b"kept".to_vec())), (m2, Some(encode_undo(&[(b"kc".to_vec(), None)])))]).unwrap();
+        s.db.commit(&[([&CATALOG_NS[..], b"xdc:", b"t2"].concat(), Some(b"c".to_vec()))]).unwrap();
+        drop(s);
+        let mut s = open(&vfs);
+        s.mapping.insert("A".into(), "storeA".into());
+        let a = s.db_index("A").unwrap();
+        let db = s.db_at(a);
+        assert_eq!(db.get(b"ka", u64::MAX).unwrap().as_deref(), Some(&b"va"[..]), "undecided: rolled back");
+        assert_eq!(db.get(b"kb", u64::MAX).unwrap(), None);
+        assert_eq!(db.get(b"kc", u64::MAX).unwrap().as_deref(), Some(&b"kept"[..]), "decided: kept");
+        assert!(db.get(&marker, u64::MAX).unwrap().is_none());
+        assert_eq!(s.notes().len(), 1);
+    }
+}

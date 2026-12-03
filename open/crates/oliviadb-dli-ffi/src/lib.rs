@@ -1,0 +1,1718 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! DL/I entry points with a C ABI (see `include/oliviadb_dli.h` for the contract).
+//!
+//! The Rust API of `oliviadb-dli` (`System`, `Program::call`) is the primary interface for
+//! in-process hosts written in Rust; this crate wraps it for hosts that call through C:
+//! `CBLTDLI`, `CEETDLI`, `ASMTDLI`, `PLITDLI` and `AIBTDLI`, plus explicit
+//! `oliviadb_dli_call`. A system and its programs are not thread-safe: a host that calls from
+//! several threads serializes its calls. The entry point names are IMS's call interfaces
+//! (CEETDLI, the language-specific xxxTDLI, AIBTDLI: Application Programming,
+//! SC19-3646-04, "Formatting DL/I calls for language interfaces", PDF p.229).
+//!
+//! Manuals cited (IMS 13, public):
+//! SC19-3647-04 https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Application_Programming_APIs.pdf
+//! SC19-3646-04 https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Application_Programming.pdf
+//! SC19-3662-04 https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_System_Utilities.pdf
+
+#![allow(clippy::missing_safety_doc)]
+
+use oliviadb_core::Options;
+use oliviadb_core::vfs::OsVfs;
+use oliviadb_dli::dbd::Rmname;
+use oliviadb_dli::ebcdic::{from_ebcdic, to_ebcdic};
+use oliviadb_dli::pcb::DB_MASK_FIXED;
+use oliviadb_dli::randomizer::FnRandomizer;
+use oliviadb_dli::{PcbRef, Program, Runtime, Status, System};
+
+pub mod ext;
+pub mod local;
+
+/// The directory of this crate's sources (its header `include/oliviadb_dli.h` and the C test
+/// programs in `tests/c`), for the tests of libraries built on it.
+pub const SOURCE_DIR: &str = env!("CARGO_MANIFEST_DIR");
+use std::cell::{Cell, RefCell};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::sync::Arc;
+
+/// A system shared by host threads: every call holds its lock for the call's duration
+/// (a call never waits inside: lock conflicts return -3 and the host retries).
+pub struct OliviaDbSystem {
+    sys: std::sync::Mutex<System>,
+}
+
+pub struct OliviaDbProgram {
+    sys: *mut OliviaDbSystem,
+    prog: Program,
+    /// PCB storage: [0] the I/O PCB, [1..] the PSB's PCBs. Boxes keep addresses stable.
+    pcbs: Vec<Box<[u8]>>,
+    /// Host-owned masks registered for the entry points: (address, length) per PCB.
+    host_masks: Vec<Option<(usize, usize)>>,
+}
+
+thread_local! {
+    static CURRENT: Cell<*mut OliviaDbProgram> = const { Cell::new(std::ptr::null_mut()) };
+    static ARGC: Cell<i32> = const { Cell::new(-1) };
+    static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default());
+    static ABEND: RefCell<CString> = RefCell::new(CString::default());
+}
+
+fn set_error(msg: impl Into<String>) {
+    let s = msg.into().replace('\0', " ");
+    LAST_ERROR.with(|e| *e.borrow_mut() = CString::new(s).unwrap_or_default());
+}
+
+fn status_code(s: Status) -> c_int {
+    if s.is_ok() { 0 } else { ((s.0[0] as c_int) << 8) | s.0[1] as c_int }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_last_error() -> *const c_char {
+    LAST_ERROR.with(|e| e.borrow().as_ptr())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_open(dir: *const c_char, sync: c_int) -> *mut OliviaDbSystem {
+    if dir.is_null() {
+        set_error("oliviadb_open: no directory");
+        return std::ptr::null_mut();
+    }
+    let dir = unsafe { CStr::from_ptr(dir) }.to_string_lossy().into_owned();
+    let opts = Options { sync: sync != 0, ..Options::default() };
+    match System::open(OsVfs::arc(), &dir, opts) {
+        Ok(mut sys) => {
+            if let Some(x) = ext::get() {
+                x.on_open(&mut sys);
+            }
+            Box::into_raw(Box::new(OliviaDbSystem { sys: std::sync::Mutex::new(sys) }))
+        }
+        Err(e) => {
+            set_error(e.to_string());
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_close(sys: *mut OliviaDbSystem) {
+    if !sys.is_null() {
+        drop(unsafe { Box::from_raw(sys) });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_define(sys: *mut OliviaDbSystem, src: *const c_char, len: usize) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else {
+        return -1;
+    };
+    if src.is_null() {
+        return -1;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(src as *const u8, len) };
+    let text = String::from_utf8_lossy(bytes);
+    let is_psb = text.lines().any(|l| l.split_whitespace().any(|w| w == "PSBGEN"));
+    let r = if is_psb { s.sys.lock().unwrap().define_psb(&text).map(|_| ()) } else { s.sys.lock().unwrap().define_dbd(&text).map(|_| ()) };
+    match r {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_load_library(sys: *mut OliviaDbSystem, dir: *const c_char) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else {
+        return -1;
+    };
+    if dir.is_null() {
+        return -1;
+    }
+    let dir = unsafe { CStr::from_ptr(dir) }.to_string_lossy().into_owned();
+    match s.sys.lock().unwrap().load_library(std::path::Path::new(&dir)) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+fn runtime(code: c_int) -> Option<Runtime> {
+    match code {
+        0 => Some(Runtime::EBCDIC),
+        1 => Some(Runtime::ASCII_BE),
+        2 => Some(Runtime::ASCII_LE),
+        _ => None,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_schedule(sys: *mut OliviaDbSystem, psb: *const c_char, rt: c_int) -> *mut OliviaDbProgram {
+    unsafe { schedule_with(sys, psb, rt, "oliviadb_schedule", |s, name, rt| s.schedule(name, rt)) }
+}
+
+/// ABI version 7: schedule a program of a DL/I batch step, saying whether the step has
+/// BKO=Y (`bko` nonzero) and its log on disk (`disk_log` nonzero). Dynamic backout needs
+/// both (System Definition, GC19-3660-04, "BKO= parameter for procedures", PDF p.548: "The
+/// default is N", "Y applies only if the log data set is assigned to DASD"): then a ROLB
+/// without an I/O area, SETS and ROLS back out; otherwise they get AL (Messages and Codes,
+/// Volume 4, GC19-4243-03, "AL", PDF p.134). `oliviadb_schedule` schedules as BKO=N.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_schedule_batch(sys: *mut OliviaDbSystem, psb: *const c_char, rt: c_int, bko: c_int, disk_log: c_int) -> *mut OliviaDbProgram {
+    unsafe {
+        schedule_with(sys, psb, rt, "oliviadb_schedule_batch", |s, name, rt| {
+            let mut p = s.schedule(name, rt)?;
+            p.set_dynamic_backout(bko != 0 && disk_log != 0);
+            Ok(p)
+        })
+    }
+}
+
+unsafe fn schedule_with(
+    sys: *mut OliviaDbSystem,
+    psb: *const c_char,
+    rt: c_int,
+    what: &str,
+    make: impl FnOnce(&mut oliviadb_dli::System, &str, Runtime) -> Result<oliviadb_dli::Program, oliviadb_dli::Error>,
+) -> *mut OliviaDbProgram {
+    let Some(s) = (unsafe { sys.as_ref() }) else {
+        return std::ptr::null_mut();
+    };
+    let Some(rt) = runtime(rt) else {
+        set_error(format!("{what}: unknown runtime"));
+        return std::ptr::null_mut();
+    };
+    if psb.is_null() {
+        return std::ptr::null_mut();
+    }
+    let name = unsafe { CStr::from_ptr(psb) }.to_string_lossy().into_owned();
+    let prog = match make(&mut s.sys.lock().unwrap(), &name, rt) {
+        Ok(p) => p,
+        Err(e) => {
+            set_error(e.to_string());
+            return std::ptr::null_mut();
+        }
+    };
+    let mut pcbs: Vec<Box<[u8]>> = vec![];
+    let mut io = vec![0u8; prog.mask_len(PcbRef::Io)].into_boxed_slice();
+    prog.init_mask(PcbRef::Io, &mut io);
+    pcbs.push(io);
+    for i in 0..prog.pcb_count() {
+        let mut m = vec![0u8; prog.mask_len(PcbRef::Db(i)).max(DB_MASK_FIXED)].into_boxed_slice();
+        prog.init_mask(PcbRef::Db(i), &mut m);
+        pcbs.push(m);
+    }
+    let n = pcbs.len();
+    Box::into_raw(Box::new(OliviaDbProgram { sys, prog, pcbs, host_masks: vec![None; n] }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_pcb_count(prog: *const OliviaDbProgram) -> c_int {
+    unsafe { prog.as_ref() }.map_or(0, |p| p.pcbs.len() as c_int)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_pcb_address(prog: *mut OliviaDbProgram, i: c_int) -> *mut c_void {
+    let Some(p) = (unsafe { prog.as_mut() }) else {
+        return std::ptr::null_mut();
+    };
+    match p.pcbs.get_mut(i.max(0) as usize) {
+        Some(b) => b.as_mut_ptr() as *mut c_void,
+        None => std::ptr::null_mut(),
+    }
+}
+
+fn pcb_ref(i: usize) -> PcbRef {
+    if i == 0 { PcbRef::Io } else { PcbRef::Db(i - 1) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_io_size(prog: *const OliviaDbProgram, i: c_int) -> usize {
+    unsafe { prog.as_ref() }.map_or(0, |p| p.prog.io_size(pcb_ref(i.max(0) as usize)))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_terminate(prog: *mut OliviaDbProgram) -> c_int {
+    if prog.is_null() {
+        return -1;
+    }
+    let p = unsafe { Box::from_raw(prog) };
+    CURRENT.with(|c| {
+        if c.get() == prog {
+            c.set(std::ptr::null_mut())
+        }
+    });
+    match p.prog.terminate(&mut unsafe { &*p.sys }.sys.lock().unwrap()) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_abort(prog: *mut OliviaDbProgram) {
+    if prog.is_null() {
+        return;
+    }
+    CURRENT.with(|c| {
+        if c.get() == prog {
+            c.set(std::ptr::null_mut())
+        }
+    });
+    let p = unsafe { Box::from_raw(prog) };
+    p.prog.abort();
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_current(prog: *mut OliviaDbProgram) {
+    CURRENT.with(|c| c.set(prog));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_argc(n: c_int) {
+    ARGC.with(|a| a.set(n));
+}
+
+/// Execute a call given as an argument list (function, PCB, I/O area, SSAs...).
+unsafe fn dispatch(p: &mut OliviaDbProgram, args: &[*mut c_void]) -> c_int {
+    if args.is_empty() || args[0].is_null() {
+        set_error("DL/I call without a function code");
+        return -1;
+    }
+    let func = unsafe { std::slice::from_raw_parts(args[0] as *const u8, 4) };
+    // The PCB, by address.
+    let (pi, mut scratch) = match args.get(1) {
+        None => (0usize, Some(vec![0u8; 64])),
+        Some(&a) => match p.pcbs.iter().position(|b| std::ptr::eq(b.as_ptr() as *const c_void, a as *const c_void)) {
+            Some(i) => (i, None),
+            None => match p.host_masks.iter().position(|m| m.is_some_and(|(ptr, _)| ptr == a as usize)) {
+                // A host-owned mask: run the call on it.
+                Some(i) => {
+                    let (ptr, len) = p.host_masks[i].unwrap();
+                    let mem = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, len) };
+                    let mut v: Vec<OliviaDbArg> = vec![];
+                    for &x in args.iter().skip(2) {
+                        if x.is_null() {
+                            break;
+                        }
+                        v.push(OliviaDbArg { ptr: x, len: 0 });
+                    }
+                    return unsafe { call_on(p, i, func, mem, &v, true) };
+                }
+                None => {
+                    set_error("DL/I call names an address that is not one of the program's PCBs");
+                    return -1;
+                }
+            },
+        },
+    };
+    let pcb = pcb_ref(pi);
+    if pi == 0 && scratch.is_none() {
+        return unsafe { dispatch_io(p, func, &args[2..]) };
+    }
+    let special = unsafe { stat_snap_lens(p, func, args.get(2).copied(), args.get(3).copied()) };
+    let io_len = special.map_or(p.prog.io_size(pcb), |x| x.0);
+    let mut empty: [u8; 0] = [];
+    let io: &mut [u8] = match args.get(2) {
+        Some(&a) if !a.is_null() && io_len > 0 => unsafe { std::slice::from_raw_parts_mut(a as *mut u8, io_len) },
+        _ => &mut empty,
+    };
+    let mut ssas: Vec<&[u8]> = Vec::with_capacity(args.len().saturating_sub(3));
+    for &a in args.iter().skip(3) {
+        if a.is_null() {
+            break;
+        }
+        let base = a as *const u8;
+        let n = match special {
+            Some((_, f)) if f > 0 => f,
+            _ => p.prog.ssa_extent(pcb, 4096, |i| unsafe { *base.add(i) }),
+        };
+        ssas.push(unsafe { std::slice::from_raw_parts(base, n) });
+    }
+    let st = match scratch.as_mut() {
+        Some(s) => p.prog.call(&mut unsafe { &*p.sys }.sys.lock().unwrap(), func, PcbRef::Io, s, io, &ssas),
+        None => {
+            let mem: &mut [u8] = &mut p.pcbs[pi];
+            p.prog.call(&mut unsafe { &*p.sys }.sys.lock().unwrap(), func, pcb, mem, io, &ssas)
+        }
+    };
+    if p.prog.abend_code().is_some() {
+        set_error(format!("program ended abnormally: {}", p.prog.abend_code().unwrap()));
+        return -2;
+    }
+    if st == Status::WAIT {
+        return -3;
+    }
+    if st == Status::AO
+        && let Some(e) = p.prog.last_error()
+    {
+        set_error(e.to_string());
+    }
+    status_code(st)
+}
+
+/// STAT and SNAP given by address only: the I/O area's length (STAT: the stat function's
+/// minimum, `oliviadb_dli::program::stat_io_len`; SNAP: the LL of its parameters, at most 22)
+/// and the stat function's (9 bytes). `None` for other calls.
+unsafe fn stat_snap_lens(p: &OliviaDbProgram, func: &[u8], io: Option<*mut c_void>, arg: Option<*mut c_void>) -> Option<(usize, usize)> {
+    let rt = p.prog.rt;
+    match &rt.charset.decode(func)[..] {
+        b"STAT" => {
+            let f = arg.filter(|a| !a.is_null())?;
+            let f = unsafe { std::slice::from_raw_parts(f as *const u8, 9) };
+            Some((oliviadb_dli::program::stat_io_len(rt, f), 9))
+        }
+        b"SNAP" => {
+            let n = match io.filter(|a| !a.is_null()) {
+                Some(a) => {
+                    let b = unsafe { std::slice::from_raw_parts(a as *const u8, 2) };
+                    (if rt.big_endian { u16::from_be_bytes([b[0], b[1]]) } else { u16::from_le_bytes([b[0], b[1]]) } as usize).clamp(2, 22)
+                }
+                None => 0,
+            };
+            Some((n, 0))
+        }
+        _ => None,
+    }
+}
+
+/// A system service call on the I/O PCB: the argument sizes come from the call's own
+/// length fields (symbolic CHKP/XRST: fullword lengths before each area; SETS, SETU,
+/// ROLS, LOG, INIT: the LL of the I/O area).
+unsafe fn dispatch_io(p: &mut OliviaDbProgram, func: &[u8], rest: &[*mut c_void]) -> c_int {
+    let args = unsafe { io_args(p.prog.rt, func, rest) };
+    let mut mem = std::mem::take(&mut p.pcbs[0]);
+    let r = unsafe { call_on(p, 0, func, &mut mem, &args, false) };
+    p.pcbs[0] = mem;
+    r
+}
+
+/// Argument areas of a system service call whose caller gave no lengths: from the
+/// call's own length fields (symbolic CHKP/XRST: fullword lengths before each area;
+/// SETS, SETU, ROLS, LOG, INIT: the LL of the I/O area).
+unsafe fn io_args(rt: Runtime, func: &[u8], rest: &[*mut c_void]) -> Vec<OliviaDbArg> {
+    let f = String::from_utf8_lossy(&rt.charset.decode(func)).trim_end().to_string();
+    let word = |a: *mut c_void| -> usize {
+        let b = unsafe { std::slice::from_raw_parts(a as *const u8, 4) };
+        rt.read_fullword(b).clamp(0, 1 << 20) as usize
+    };
+    let ll = |a: *mut c_void| -> usize {
+        let b = unsafe { std::slice::from_raw_parts(a as *const u8, 2) };
+        (if rt.big_endian { u16::from_be_bytes([b[0], b[1]]) } else { u16::from_le_bytes([b[0], b[1]]) }) as usize
+    };
+    let rest: Vec<*mut c_void> = rest.iter().copied().take_while(|a| !a.is_null()).collect();
+    let mut sizes: Vec<usize> = vec![];
+    match f.as_str() {
+        "CHKP" | "XRST" if rest.len() >= 4 => {
+            sizes.push(4);
+            sizes.push(word(rest[0]));
+            let mut k = 2;
+            while k + 1 < rest.len() {
+                sizes.push(4);
+                sizes.push(word(rest[k]));
+                k += 2;
+            }
+        }
+        "CHKP" | "XRST" => sizes.extend(rest.iter().take(1).map(|_| 14)),
+        "SETS" | "SETU" | "ROLS" | "LOG" | "INIT" => {
+            if let Some(&a) = rest.first() {
+                sizes.push(ll(a).clamp(2, 32767));
+            }
+            if rest.len() > 1 {
+                sizes.push(4);
+            }
+        }
+        "DEQ" => sizes.extend(rest.iter().take(1).map(|_| 1)),
+        _ => {}
+    }
+    sizes.iter().zip(rest.iter()).map(|(&n, &a)| OliviaDbArg { ptr: a, len: n }).collect()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_dli_call(prog: *mut OliviaDbProgram, argc: c_int, argv: *const *mut c_void) -> c_int {
+    let Some(p) = (unsafe { prog.as_mut() }) else {
+        return -1;
+    };
+    if argv.is_null() || argc <= 0 {
+        return -1;
+    }
+    let args = unsafe { std::slice::from_raw_parts(argv, argc as usize) };
+    unsafe { dispatch(p, args) }
+}
+
+const MAX_ARGS: usize = 19;
+
+fn current() -> Option<&'static mut OliviaDbProgram> {
+    let p = CURRENT.with(|c| c.get());
+    unsafe { p.as_mut() }
+}
+
+/// Whether `arg0` points at a parmcount (a fullword 1..=18) rather than a function code.
+unsafe fn parmcount(arg0: *mut c_void, rt: Runtime) -> Option<usize> {
+    if arg0.is_null() {
+        return None;
+    }
+    let b = unsafe { std::slice::from_raw_parts(arg0 as *const u8, 4) };
+    let v = rt.read_fullword(b);
+    (1..=18).contains(&v).then_some(v as usize)
+}
+
+/// The arguments of a DL/I entry by the rules of the header: `arg0`, then as many more as the
+/// parmcount, the count set with oliviadb_set_argc, or the first NULL says, each taken from
+/// `next`. Only slots below that count are ever taken: an argument slot past what a caller
+/// passed is never read, not even copied (a variadic caller with few arguments pushed nothing
+/// there).
+unsafe fn gather(arg0: *mut c_void, rt: Runtime, next: &mut dyn FnMut() -> *mut c_void) -> Vec<*mut c_void> {
+    let mut v: Vec<*mut c_void> = vec![];
+    let explicit = ARGC.with(|a| a.replace(-1));
+    match unsafe { parmcount(arg0, rt) } {
+        Some(n) => {
+            for _ in 0..n.min(MAX_ARGS) {
+                v.push(next());
+            }
+        }
+        None => {
+            v.push(arg0);
+            if explicit > 0 {
+                for _ in 1..(explicit as usize).min(MAX_ARGS) {
+                    v.push(next());
+                }
+            } else {
+                for _ in 1..MAX_ARGS {
+                    let p = next();
+                    if p.is_null() {
+                        break;
+                    }
+                    v.push(p);
+                }
+            }
+        }
+    }
+    v
+}
+
+/// The DL/I entry points (C ABI 13). Each has two forms:
+///
+/// * `NAME`, for callers of any kind. On Linux and on x86-64 a variadic function: there a
+///   caller that does not use the variadic convention (a GnuCOBOL `CALL`) passes its
+///   arguments where variadic ones go anyway. On Apple arm64, where variadic arguments go on
+///   the stack while fixed ones use x0-x7 first, `NAME` takes eight fixed (register)
+///   parameters and the rest variadically, which is where a fixed-arity caller puts them;
+///   registers past the count are not memory, and stack slots are taken one by one only
+///   below the count ([`gather`]).
+/// * `oliviadb_NAME_va`, plainly variadic everywhere: what a variadic C caller on Apple arm64
+///   must call. oliviadb_dli.h maps `NAME` to it there (`#define CBLTDLI oliviadb_CBLTDLI_va`),
+///   so C sources call `NAME` on every platform.
+macro_rules! dli_entry {
+    ($name:ident, $va:ident, $body:ident) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $va(arg0: *mut c_void, mut args: ...) -> c_int {
+            let mut next = || unsafe { args.next_arg::<*mut c_void>() };
+            unsafe { $body(arg0, &mut next) }
+        }
+
+        #[cfg(not(all(target_vendor = "apple", target_arch = "aarch64")))]
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(arg0: *mut c_void, mut args: ...) -> c_int {
+            let mut next = || unsafe { args.next_arg::<*mut c_void>() };
+            unsafe { $body(arg0, &mut next) }
+        }
+
+        #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+        #[unsafe(no_mangle)]
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe extern "C" fn $name(
+            a0: *mut c_void,
+            a1: *mut c_void,
+            a2: *mut c_void,
+            a3: *mut c_void,
+            a4: *mut c_void,
+            a5: *mut c_void,
+            a6: *mut c_void,
+            a7: *mut c_void,
+            mut args: ...
+        ) -> c_int {
+            let regs = [a1, a2, a3, a4, a5, a6, a7];
+            let mut i = 0;
+            let mut next = || {
+                i += 1;
+                if i <= regs.len() { regs[i - 1] } else { unsafe { args.next_arg::<*mut c_void>() } }
+            };
+            unsafe { $body(a0, &mut next) }
+        }
+    };
+}
+
+unsafe fn cbltdli_body(arg0: *mut c_void, next: &mut dyn FnMut() -> *mut c_void) -> c_int {
+    let Some(p) = current() else {
+        set_error("CBLTDLI: no current program (oliviadb_set_current)");
+        return -1;
+    };
+    let v = unsafe { gather(arg0, p.prog.rt, next) };
+    unsafe { dispatch(p, &v) }
+}
+dli_entry!(CBLTDLI, oliviadb_CBLTDLI_va, cbltdli_body);
+
+unsafe fn ceetdli_body(arg0: *mut c_void, next: &mut dyn FnMut() -> *mut c_void) -> c_int {
+    let Some(p) = current() else {
+        set_error("CEETDLI: no current program (oliviadb_set_current)");
+        return -1;
+    };
+    let v = unsafe { gather(arg0, p.prog.rt, next) };
+    unsafe { dispatch(p, &v) }
+}
+dli_entry!(CEETDLI, oliviadb_CEETDLI_va, ceetdli_body);
+
+unsafe fn asmtdli_body(arg0: *mut c_void, next: &mut dyn FnMut() -> *mut c_void) -> c_int {
+    let Some(p) = current() else {
+        set_error("ASMTDLI: no current program (oliviadb_set_current)");
+        return -1;
+    };
+    let v = unsafe { gather(arg0, p.prog.rt, next) };
+    unsafe { dispatch(p, &v) }
+}
+dli_entry!(ASMTDLI, oliviadb_ASMTDLI_va, asmtdli_body);
+
+/// PL/I: parmcount first (always: Application Programming APIs, SC19-3647-04, "Database
+/// management call summary", PDF p.15), then function, the address of a PCB pointer, the
+/// I/O area and SSAs. The PL/I db pcb argument is the PCB based on a pointer variable
+/// (Application Programming, SC19-3646-04, "Application programming for PL/I", PDF
+/// p.240-241); that a C host passes the address of that pointer, and the other arguments
+/// directly, is OliviaDB's interface.
+unsafe fn plitdli_body(parm: *mut c_void, next: &mut dyn FnMut() -> *mut c_void) -> c_int {
+    let Some(p) = current() else {
+        set_error("PLITDLI: no current program (oliviadb_set_current)");
+        return -1;
+    };
+    let Some(n) = (unsafe { parmcount(parm, p.prog.rt) }) else {
+        set_error("PLITDLI: the first argument must be the parmcount");
+        return -1;
+    };
+    let mut v: Vec<*mut c_void> = vec![];
+    for _ in 0..n.min(MAX_ARGS) {
+        v.push(next());
+    }
+    if v.len() >= 2 && !v[1].is_null() {
+        v[1] = unsafe { *(v[1] as *const *mut c_void) };
+    }
+    unsafe { dispatch(p, &v) }
+}
+dli_entry!(PLITDLI, oliviadb_PLITDLI_va, plitdli_body);
+
+// AIB fields (application interface block), offsets as documented for the AIB in the
+// IMS "Application Programming APIs" manual.
+const AIB_ID: usize = 0;
+const AIB_LEN: usize = 8;
+const AIB_SFUNC: usize = 12;
+const AIB_RSNM1: usize = 20;
+const AIB_OALEN: usize = 44;
+const AIB_OAUSE: usize = 48;
+const AIB_RSA1: usize = 76;
+const AIB_RSA2: usize = 80;
+const AIB_RETRN: usize = 64;
+const AIB_REASN: usize = 68;
+const AIB_MIN_LEN: usize = 128;
+
+/// AIBTDLI: function, AIB, I/O area, SSAs. The PCB is found by the name in AIBRSNM1
+/// (`IOPCB` names the I/O PCB). AIBRETRN/AIBREASN: 0/0 when the status code is blank;
+/// X'900' when it is not (look at the PCB), the reason code left as it was (Messages and
+/// Codes, Volume 4, GC19-4243-03, "AIB return and reason codes", 0900, PDF p.288);
+/// X'104'/X'208' when no PCB has the name (same section, 0104/0208, PDF p.273).
+/// AIBOAUSE and the resource address fields are not set in phase 0 (a 64-bit host
+/// address does not fit the AIB's fullword).
+unsafe fn aibtdli_body(arg0: *mut c_void, next: &mut dyn FnMut() -> *mut c_void) -> c_int {
+    let Some(p) = current() else {
+        set_error("AIBTDLI: no current program (oliviadb_set_current)");
+        return -1;
+    };
+    let rt = p.prog.rt;
+    let mut v = unsafe { gather(arg0, rt, next) };
+    if v.len() < 2 || v[1].is_null() || v[0].is_null() {
+        set_error("AIBTDLI: no function or no AIB");
+        return -1;
+    }
+    let aib_ptr = v[1] as *mut u8;
+    let put = move |off: usize, val: i32| unsafe { std::ptr::copy_nonoverlapping(rt.fullword(val).as_ptr(), aib_ptr.add(off), 4) };
+    let func = rt.charset.decode(unsafe { std::slice::from_raw_parts(v[0] as *const u8, 4) });
+    // The calls that return data in the I/O area (AIBOALEN must give its length).
+    let returns_data = matches!(&func[..], b"GU  " | b"GHU " | b"GN  " | b"GHN " | b"GNP " | b"GHNP");
+    let (pi, oalen) = {
+        // The AIB mask's fixed part is 128 bytes (Application Programming, IMS 15.5,
+        // "Specifying the AIB mask", Table 36); AIBLEN below it: AIBRETRN X'104', AIBREASN
+        // X'228', no call (Messages and Codes, Volume 4, IMS 15.5, chapter 19, PDF p.324).
+        let head = unsafe { std::slice::from_raw_parts(aib_ptr as *const u8, AIB_LEN + 4) };
+        let eye = rt.charset.decode(&head[AIB_ID..AIB_ID + 8]);
+        if &eye[..6] != b"DFSAIB" {
+            set_error("AIBTDLI: AIB eye-catcher missing");
+            return -1;
+        }
+        if (rt.read_fullword(&head[AIB_LEN..AIB_LEN + 4]) as usize) < AIB_MIN_LEN {
+            put(AIB_RETRN, 0x104);
+            put(AIB_REASN, 0x228);
+            set_error("AIBTDLI: AIBLEN below the AIB's 128 bytes");
+            return -1;
+        }
+        let aib = unsafe { std::slice::from_raw_parts(aib_ptr as *const u8, AIB_MIN_LEN) };
+        if &func[..] == b"INQY" {
+            return unsafe { aib_inqy(p, aib_ptr, &v) };
+        }
+        // GUR through the AIB: X'104'/X'248', "the correct PCB name specified to access the IMS
+        // catalog was not found" (Application Programming APIs, IMS 15.5, "GUR call", p.21-22):
+        // OliviaDB has no IMS catalog database.
+        if &func[..] == b"GUR " {
+            put(AIB_RETRN, 0x104);
+            put(AIB_REASN, 0x248);
+            set_error("AIBTDLI GUR: OliviaDB has no IMS catalog database");
+            return -1;
+        }
+        // A subfunction on a call that takes none: X'104'/X'218', no call (PDF p.323). Of the
+        // calls OliviaDB serves only INQY takes one (above).
+        if rt.charset.decode(&aib[AIB_SFUNC..AIB_SFUNC + 8]).iter().any(|&b| b != b' ' && b != 0) {
+            put(AIB_RETRN, 0x104);
+            put(AIB_REASN, 0x218);
+            set_error("AIBTDLI: AIBSFUNC given on a call without subfunctions");
+            return -1;
+        }
+        let name = String::from_utf8_lossy(&rt.charset.decode(&aib[AIB_RSNM1..AIB_RSNM1 + 8])).trim_end().to_string();
+        // IOPCB names the I/O PCB, other names are PCBNAME= of the PSB (Application
+        // Programming, SC19-3646-04, "AIB mask", Resource Name (AIBRSNM1), PDF p.250).
+        let pi = if name == "IOPCB" { Some(0) } else { p.prog.pcb_by_name(&name).map(|i| i + 1) };
+        (pi, rt.read_fullword(&aib[AIB_OALEN..AIB_OALEN + 4]))
+    };
+    let Some(pi) = pi else {
+        put(AIB_RETRN, 0x104);
+        put(AIB_REASN, 0x208);
+        set_error("AIBTDLI: no PCB has the resource name");
+        return -1;
+    };
+    // No I/O area length on a call that returns data: X'104'/X'210', no data (PDF p.323).
+    if returns_data && oalen <= 0 {
+        put(AIB_RETRN, 0x104);
+        put(AIB_REASN, 0x210);
+        set_error("AIBTDLI: AIBOALEN is not positive on a call that returns data");
+        return -1;
+    }
+    v[1] = p.pcbs[pi].as_mut_ptr() as *mut c_void;
+    let st = unsafe { dispatch(p, &v) };
+    // AIBRSA1: which PCB the call used, as a token (its number in the PSB's list plus 1; a
+    // 64-bit address does not fit the fullword: docs/integration.md, "C ABI version 12").
+    put(AIB_RSA1, pi as i32 + 1);
+    put(AIB_OAUSE, if returns_data && st == 0 { p.prog.io_used().min(oalen.max(0) as usize) as i32 } else { 0 });
+    if st == 0 {
+        put(AIB_RETRN, 0);
+        put(AIB_REASN, 0);
+    } else if st > 0 {
+        // A status code: X'900', the status in the PCB (Messages and Codes, Volume 4, IMS
+        // 15.5, "AIB return and reason codes", 0900, PDF p.338).
+        put(AIB_RETRN, 0x900);
+    }
+    st
+}
+dli_entry!(AIBTDLI, oliviadb_AIBTDLI_va, aibtdli_body);
+
+/// INQY through AIBTDLI ([`Program::inquire`]): the PCB AIBRSNM1 names, the I/O area of
+/// AIBOALEN bytes; then the status, AIBRETRN/AIBREASN, AIBOALEN/AIBOAUSE, AIBRSA1/AIBRSA2
+/// and, after DBQUERY, the DB PCBs' statuses (docs/integration.md, "INQY").
+unsafe fn aib_inqy(p: &mut OliviaDbProgram, aib_ptr: *mut u8, v: &[*mut c_void]) -> c_int {
+    let rt = p.prog.rt;
+    let put = move |off: usize, val: i32| unsafe { std::ptr::copy_nonoverlapping(rt.fullword(val).as_ptr(), aib_ptr.add(off), 4) };
+    let aib = unsafe { std::slice::from_raw_parts(aib_ptr as *const u8, AIB_MIN_LEN) };
+    let sfunc: [u8; 8] = aib[AIB_SFUNC..AIB_SFUNC + 8].try_into().unwrap();
+    let name = String::from_utf8_lossy(&rt.charset.decode(&aib[AIB_RSNM1..AIB_RSNM1 + 8])).trim_end().to_string();
+    let oalen = rt.read_fullword(&aib[AIB_OALEN..AIB_OALEN + 4]);
+    let Some(pi) = (if name == "IOPCB" { Some(0) } else { p.prog.pcb_by_name(&name).map(|i| i + 1) }) else {
+        put(AIB_RETRN, 0x104);
+        put(AIB_REASN, 0x208);
+        set_error("AIBTDLI: no PCB has the resource name");
+        return -1;
+    };
+    let mut empty: [u8; 0] = [];
+    let io: Option<&mut [u8]> = match v.get(2) {
+        Some(&a) if !a.is_null() => Some(if oalen > 0 { unsafe { std::slice::from_raw_parts_mut(a as *mut u8, oalen as usize) } } else { &mut empty }),
+        _ => None,
+    };
+    let r = p.prog.inquire(&mut unsafe { &*p.sys }.sys.lock().unwrap(), &sfunc, pi, io);
+    if let Some(e) = &r.error {
+        set_error(e.clone());
+    }
+    put(AIB_RETRN, r.retrn as i32);
+    if let Some(x) = r.reasn {
+        put(AIB_REASN, x as i32);
+    }
+    if r.retrn == 0x104 {
+        // No call (Messages and Codes, Volume 4, IMS 15.5, chapter 19).
+        return -1;
+    }
+    if r.status == Status::AG {
+        put(AIB_OALEN, r.returned as i32);
+        put(AIB_OAUSE, r.needed as i32);
+    } else {
+        put(AIB_OAUSE, r.returned as i32);
+    }
+    if let Some(x) = r.rsa1 {
+        put(AIB_RSA1, x as i32 + 1);
+    }
+    if let Some(x) = r.rsa2 {
+        put(AIB_RSA2, x);
+    }
+    if let Some(at) = r.status_pcb {
+        let mut mem = std::mem::take(&mut p.pcbs[at]);
+        p.prog.write_status(at, &mut mem, r.status, None);
+        p.pcbs[at] = mem;
+    }
+    apply_mask_updates(p);
+    status_code(r.status)
+}
+
+/// Write the statuses a call set in other PCBs' masks (INIT and INQY DBQUERY) into the
+/// masks: the host's mask where one is registered (`oliviadb_register_mask`), else the
+/// library's own.
+fn apply_mask_updates(p: &mut OliviaDbProgram) {
+    for u in p.prog.take_mask_updates() {
+        let Some(own) = p.pcbs.get_mut(u.pcb) else { continue };
+        match p.host_masks.get(u.pcb).copied().flatten() {
+            Some((ptr, len)) => {
+                let mem = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, len) };
+                p.prog.write_status(u.pcb, mem, u.status, u.segname);
+            }
+            None => p.prog.write_status(u.pcb, own, u.status, u.segname),
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_register_randomizer(
+    sys: *mut OliviaDbSystem,
+    name: *const c_char,
+    f: Option<unsafe extern "C" fn(*const u8, usize, u32, u32, *mut u32, *mut u32)>,
+) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else {
+        return -1;
+    };
+    let (Some(f), false) = (f, name.is_null()) else {
+        return -1;
+    };
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    let r = FnRandomizer(Box::new(move |key: &[u8], rm: &Rmname| {
+        let (mut b, mut a) = (1u32, 1u32);
+        unsafe { f(key.as_ptr(), key.len(), rm.anchors, rm.blocks, &mut b, &mut a) };
+        // As System Utilities, SC19-3662-04, "DBD statement", RMNAME= anch and rbn, PDF
+        // p.54-55 (zero becomes 1, above the limit the highest); see Store::bucket.
+        Ok((b.clamp(1, rm.blocks.max(1)), a.clamp(1, rm.anchors.max(1))))
+    }));
+    s.sys.lock().unwrap().randomizers.register(&name, Arc::new(r));
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_to_ebcdic(buf: *mut u8, len: usize) {
+    if buf.is_null() {
+        return;
+    }
+    let b = unsafe { std::slice::from_raw_parts_mut(buf, len) };
+    let e = to_ebcdic(b);
+    b.copy_from_slice(&e);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_from_ebcdic(buf: *mut u8, len: usize) {
+    if buf.is_null() {
+        return;
+    }
+    let b = unsafe { std::slice::from_raw_parts_mut(buf, len) };
+    let e = from_ebcdic(b);
+    b.copy_from_slice(&e);
+}
+
+// ---- ABI version 2 ----------------------------------------------------------------------
+
+/// An argument with its length (version 2 calls).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OliviaDbArg {
+    pub ptr: *mut c_void,
+    pub len: usize,
+}
+
+/// RMNAME parameters of a DBD (version 2 randomizers).
+#[repr(C)]
+pub struct OliviaDbRmname {
+    pub anchors: u32,
+    pub blocks: u32,
+    /// Maximum bytes of a database record in the root addressable area.
+    pub bytes: u32,
+}
+
+/// The C ABI version: 1 (phase 0 functions), 2 (adds `oliviadb_call`, host-owned masks,
+/// `oliviadb_register_randomizer2`, `oliviadb_set_resolver`, `oliviadb_map_database`, unload and
+/// reload). Version 1 functions keep working. Version 9 is version 8 under the product's
+/// name: every symbol `oliviadb_*` (was `hdb_*`), the header `oliviadb_dli.h`, the library
+/// `liboliviadb_dli` (docs/integration.md, "C ABI version 9"). Version 10 adds the client of
+/// the DL/I server's local call path, `oliviadb_local_*` ([`local`]); version 11 the index
+/// maintenance exit routines and compression-only edit routines; version 12 the AIB's
+/// fields (AIBLEN, AIBSFUNC, AIBOALEN, AIBOAUSE, AIBRSA1: docs/integration.md); version 13
+/// the DL/I entries for callers that do not use the variadic convention on Apple arm64 and
+/// their variadic twins `oliviadb_<NAME>_va` ([`dli_entry`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn oliviadb_abi_version() -> c_int {
+    13
+}
+
+/// ABI 8. The extensions this library has, as bits: 1 Fast Path (DEDB, MSDB), 2 HALDB,
+/// 4 IMS log data capture (`oliviadb_apply_capture_log`), 8 IMS unload formats
+/// (`oliviadb_load_msdbinit`, `oliviadb_load_hd_unload`). Without a bit the functions of that
+/// extension fail and such databases are refused when first used.
+#[unsafe(no_mangle)]
+pub extern "C" fn oliviadb_extensions() -> u32 {
+    ext::get().map_or(0, |x| x.flags())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_mask_len(prog: *const OliviaDbProgram, i: c_int) -> usize {
+    unsafe { prog.as_ref() }.map_or(0, |p| p.prog.mask_len(pcb_ref(i.max(0) as usize)))
+}
+
+/// Fill a host-owned PCB mask as at program start. 0, or -1 if `len` is too small.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_mask_init(prog: *const OliviaDbProgram, i: c_int, mask: *mut c_void, len: usize) -> c_int {
+    let Some(p) = (unsafe { prog.as_ref() }) else { return -1 };
+    let pcb = pcb_ref(i.max(0) as usize);
+    if mask.is_null() || len < p.prog.mask_len(pcb) || (i as usize) >= p.pcbs.len() {
+        set_error("oliviadb_mask_init: mask missing or shorter than oliviadb_mask_len");
+        return -1;
+    }
+    let mem = unsafe { std::slice::from_raw_parts_mut(mask as *mut u8, len) };
+    p.prog.init_mask(pcb, mem);
+    0
+}
+
+/// Let the IMS-style entry points accept a host-owned mask for PCB `i` (its address is
+/// what the program passes).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_register_mask(prog: *mut OliviaDbProgram, i: c_int, mask: *mut c_void, len: usize) -> c_int {
+    let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
+    let i = i.max(0) as usize;
+    if mask.is_null() || i >= p.pcbs.len() || len < p.prog.mask_len(pcb_ref(i)) {
+        set_error("oliviadb_register_mask: bad PCB index or mask");
+        return -1;
+    }
+    p.host_masks[i] = Some((mask as usize, len));
+    0
+}
+
+/// Run a call on PCB `pi` with mask storage `mem`; `args` after the PCB with lengths
+/// (a zero length means "as far as the call needs": the I/O area size or the SSA's own
+/// extent, for entry points that do not know lengths).
+unsafe fn call_on(p: &mut OliviaDbProgram, pi: usize, func: &[u8], mem: &mut [u8], args: &[OliviaDbArg], lengths_unknown: bool) -> c_int {
+    let rt = p.prog.rt;
+    let inferred;
+    let args: &[OliviaDbArg] = if pi == 0 && lengths_unknown {
+        let raw: Vec<*mut c_void> = args.iter().map(|a| a.ptr).collect();
+        inferred = unsafe { io_args(rt, func, &raw) };
+        &inferred
+    } else {
+        args
+    };
+    let st = if pi == 0 {
+        let mut slices: Vec<&mut [u8]> =
+            args.iter().filter(|a| !a.ptr.is_null()).map(|a| unsafe { std::slice::from_raw_parts_mut(a.ptr as *mut u8, a.len) }).collect();
+        let st = p.prog.call_io(&mut unsafe { &*p.sys }.sys.lock().unwrap(), func, mem, &mut slices);
+        apply_mask_updates(p);
+        st
+    } else {
+        let pcb = pcb_ref(pi);
+        let special = unsafe { stat_snap_lens(p, func, args.first().map(|a| a.ptr), args.get(1).map(|a| a.ptr)) };
+        let io_len = special.map_or(p.prog.io_size(pcb), |x| x.0);
+        let mut empty: [u8; 0] = [];
+        let io: &mut [u8] = match args.first() {
+            Some(a) if !a.ptr.is_null() => unsafe { std::slice::from_raw_parts_mut(a.ptr as *mut u8, if a.len == 0 { io_len } else { a.len }) },
+            _ => &mut empty,
+        };
+        let mut ssas: Vec<&[u8]> = vec![];
+        for a in args.iter().skip(1) {
+            if a.ptr.is_null() {
+                break;
+            }
+            let base = a.ptr as *const u8;
+            let n = match (a.len, special) {
+                (0, Some((_, f))) if f > 0 => f,
+                (0, _) => p.prog.ssa_extent(pcb, 4096, |k| unsafe { *base.add(k) }),
+                (n, _) => n,
+            };
+            ssas.push(unsafe { std::slice::from_raw_parts(base, n) });
+        }
+        p.prog.call(&mut unsafe { &*p.sys }.sys.lock().unwrap(), func, pcb, mem, io, &ssas)
+    };
+    if p.prog.abend_code().is_some() {
+        set_error(format!("program ended abnormally: {}", p.prog.abend_code().unwrap()));
+        return -2;
+    }
+    if st == Status::WAIT {
+        return -3;
+    }
+    if st == Status::AO
+        && let Some(e) = p.prog.last_error()
+    {
+        set_error(e.to_string());
+    }
+    status_code(st)
+}
+
+/// Version 2 call: PCB index `pcb` (0 = I/O PCB, 1.. = the PSB's PCBs), the 4-byte
+/// function code, the mask (host storage of `mask_len` bytes, or NULL for the library's
+/// own), and the arguments after the PCB with their lengths: the I/O area then the SSAs
+/// for database calls; the call's argument areas for system service calls.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_call(
+    prog: *mut OliviaDbProgram,
+    pcb: c_int,
+    func: *const c_void,
+    mask: *mut c_void,
+    mask_len: usize,
+    args: *const OliviaDbArg,
+    nargs: c_int,
+) -> c_int {
+    let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
+    let pi = pcb.max(0) as usize;
+    if func.is_null() || pi >= p.pcbs.len() {
+        set_error("oliviadb_call: no function code or bad PCB index");
+        return -1;
+    }
+    let func = unsafe { std::slice::from_raw_parts(func as *const u8, 4) };
+    let args: &[OliviaDbArg] = if args.is_null() || nargs <= 0 { &[] } else { unsafe { std::slice::from_raw_parts(args, nargs as usize) } };
+    let args = args.to_vec();
+    if mask.is_null() {
+        let mut mem = std::mem::take(&mut p.pcbs[pi]);
+        let r = unsafe { call_on(p, pi, func, &mut mem, &args, false) };
+        p.pcbs[pi] = mem;
+        r
+    } else {
+        if mask_len < p.prog.mask_len(pcb_ref(pi)) {
+            set_error("oliviadb_call: mask shorter than oliviadb_mask_len");
+            return -1;
+        }
+        let mem = unsafe { std::slice::from_raw_parts_mut(mask as *mut u8, mask_len) };
+        unsafe { call_on(p, pi, func, mem, &args, false) }
+    }
+}
+
+struct CtxPtr(*mut c_void);
+// The host promises its context can be used from the threads it calls OliviaDB on.
+unsafe impl Send for CtxPtr {}
+unsafe impl Sync for CtxPtr {}
+
+pub type Randomizer2 = unsafe extern "C" fn(*mut c_void, *const c_char, *const u8, usize, *const OliviaDbRmname, *mut u32, *mut u32) -> c_int;
+
+/// Register a randomizing module (version 2): called with the host's `ctx`, the module
+/// name the DBD uses, the key, all RMNAME parameters; returns 0 and sets block and anchor
+/// point (1-based), or non-zero for a failure (the call gets status AO). The name `*`
+/// registers a module for every name not registered on its own.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_register_randomizer2(sys: *mut OliviaDbSystem, name: *const c_char, f: Option<Randomizer2>, ctx: *mut c_void) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let (Some(f), false) = (f, name.is_null()) else { return -1 };
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    let ctx = CtxPtr(ctx);
+    let r = FnRandomizer(Box::new(move |key: &[u8], rm: &Rmname| {
+        let c = &ctx;
+        let module = CString::new(rm.module.clone()).unwrap_or_default();
+        let parms = OliviaDbRmname { anchors: rm.anchors, blocks: rm.blocks, bytes: rm.bytes };
+        let (mut b, mut a) = (0u32, 0u32);
+        let rc = unsafe { f(c.0, module.as_ptr(), key.as_ptr(), key.len(), &parms, &mut b, &mut a) };
+        if rc != 0 {
+            return Err(format!("randomizing module {} failed (return code {rc})", rm.module));
+        }
+        Ok((b, a))
+    }));
+    s.sys.lock().unwrap().randomizers.register(&name, Arc::new(r));
+    0
+}
+
+pub type IndexExitFn = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, *const c_char, *const u8, usize, *const u8, usize) -> c_int;
+
+/// ABI 11. Register an index maintenance exit routine (XDFLD EXTRTN=) before its database
+/// is first used: called with the host's `ctx`, the routine's name, the indexed segment's
+/// name, the XDFLD's name, the index entry (search then subsequence fields) and the index
+/// source segment; returns 0 to keep the entry, 4 to suppress it (Exit Routines,
+/// SC19-4217-02, "Secondary Index Database Maintenance exit routine", p.110), anything else
+/// fails the call that changed the source (status AO, the call has no effect).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_register_index_exit(sys: *mut OliviaDbSystem, name: *const c_char, f: Option<IndexExitFn>, ctx: *mut c_void) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let (Some(f), false) = (f, name.is_null()) else { return -1 };
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    let ctx = CtxPtr(ctx);
+    let x = oliviadb_dli::index::FnIndexExit(Box::new(move |c: &oliviadb_dli::index::IndexExitCall| {
+        let cx = &ctx;
+        let cs = |t: &str| CString::new(t).unwrap_or_default();
+        let (e, g, x) = (cs(c.exit), cs(c.segment), cs(c.xdfld));
+        let rc = unsafe { f(cx.0, e.as_ptr(), g.as_ptr(), x.as_ptr(), c.entry.as_ptr(), c.entry.len(), c.source.as_ptr(), c.source.len()) };
+        match rc {
+            0 => Ok(true),
+            4 => Ok(false),
+            rc => Err(format!("return code {rc}")),
+        }
+    }));
+    s.sys.lock().unwrap().register_index_exit(&name, Arc::new(x));
+    0
+}
+
+/// ABI 11. Declare a segment edit/compression routine (SEGM COMPRTN=) as compression only:
+/// its segments are stored as programs see them. A DBD naming a routine not declared is
+/// refused when the database is first used.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_declare_compression_only(sys: *mut OliviaDbSystem, name: *const c_char) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if name.is_null() {
+        return -1;
+    }
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    s.sys.lock().unwrap().declare_compression_only(&name);
+    0
+}
+
+pub type ResolverFn = unsafe extern "C" fn(*mut c_void, c_int, *const c_char, *mut *const c_char, *mut usize) -> c_int;
+
+/// Supply DBD (kind 0) and PSB (kind 1) source by name on demand: the callback returns
+/// 0 and points `text`/`len` at the source (valid until it returns), or non-zero if it
+/// has none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_resolver(sys: *mut OliviaDbSystem, f: Option<ResolverFn>, ctx: *mut c_void) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let Some(f) = f else { return -1 };
+    let ctx = CtxPtr(ctx);
+    s.sys.lock().unwrap().set_resolver(Box::new(move |kind, name| {
+        let c = &ctx;
+        let cname = CString::new(name).ok()?;
+        let mut text: *const c_char = std::ptr::null();
+        let mut len = 0usize;
+        let k = match kind {
+            oliviadb_dli::system::SourceKind::Dbd => 0,
+            oliviadb_dli::system::SourceKind::Psb => 1,
+        };
+        let rc = unsafe { f(c.0, k, cname.as_ptr(), &mut text, &mut len) };
+        if rc != 0 || text.is_null() {
+            return None;
+        }
+        let b = unsafe { std::slice::from_raw_parts(text as *const u8, len) };
+        Some(String::from_utf8_lossy(b).into_owned())
+    }));
+    0
+}
+
+/// Keep database `dbd` in the store at `path` (before its first use).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_map_database(sys: *mut OliviaDbSystem, dbd: *const c_char, path: *const c_char) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if dbd.is_null() || path.is_null() {
+        return -1;
+    }
+    let (d, p) = (unsafe { CStr::from_ptr(dbd) }.to_string_lossy().into_owned(), unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned());
+    match s.sys.lock().unwrap().map_database(&d, &p) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+/// Write database `dbd` to an unload file; returns the segment count or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_export(sys: *mut OliviaDbSystem, dbd: *const c_char, path: *const c_char) -> i64 {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if dbd.is_null() || path.is_null() {
+        return -1;
+    }
+    let (d, p) = (unsafe { CStr::from_ptr(dbd) }.to_string_lossy().into_owned(), unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned());
+    let r = std::fs::File::create(&p).map_err(|e| e.to_string()).and_then(|f| {
+        let mut w = std::io::BufWriter::new(f);
+        let n = s.sys.lock().unwrap().export_database(&d, &mut w).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        w.flush().map_err(|e| e.to_string())?;
+        Ok(n)
+    });
+    match r {
+        Ok(n) => n as i64,
+        Err(e) => {
+            set_error(e);
+            -1
+        }
+    }
+}
+
+/// Load an unload file into database `dbd`; returns the segment count or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_import(sys: *mut OliviaDbSystem, dbd: *const c_char, path: *const c_char, runtime: c_int) -> i64 {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let Some(rt) = super_runtime(runtime) else { return -1 };
+    if dbd.is_null() || path.is_null() {
+        return -1;
+    }
+    let (d, p) = (unsafe { CStr::from_ptr(dbd) }.to_string_lossy().into_owned(), unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned());
+    let r = std::fs::File::open(&p)
+        .map_err(|e| e.to_string())
+        .and_then(|f| s.sys.lock().unwrap().import_database(&d, &mut std::io::BufReader::new(f), rt).map_err(|e| e.to_string()));
+    match r {
+        Ok(n) => n as i64,
+        Err(e) => {
+            set_error(e);
+            -1
+        }
+    }
+}
+
+fn super_runtime(code: c_int) -> Option<Runtime> {
+    runtime(code)
+}
+
+// ---- Data sets for GSAM and HSAM (ABI version 2) ---------------------------------------
+
+/// What DD name `dd` refers to for programs scheduled afterwards: data set `dataset`, or
+/// a dummy when `dataset` is NULL. A DD never set refers to the data set of its own name.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_dd(sys: *mut OliviaDbSystem, dd: *const c_char, dataset: *const c_char) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if dd.is_null() {
+        return -1;
+    }
+    let dd = unsafe { CStr::from_ptr(dd) }.to_string_lossy().into_owned();
+    let ds = (!dataset.is_null()).then(|| unsafe { CStr::from_ptr(dataset) }.to_string_lossy().into_owned());
+    s.sys.lock().unwrap().set_dd(&dd, ds.as_deref());
+    0
+}
+
+/// Forget every DD setting (between job steps).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_clear_dds(sys: *mut OliviaDbSystem) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    s.sys.lock().unwrap().clear_dds();
+    0
+}
+
+/// Replace a data set's records with `count` fixed-length records of `reclen` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_dataset_write(sys: *mut OliviaDbSystem, name: *const c_char, data: *const c_void, reclen: usize, count: usize) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if name.is_null() || (data.is_null() && count > 0) || reclen == 0 {
+        return -1;
+    }
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    let all = if count == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(data as *const u8, reclen * count) } };
+    let recs: Vec<Vec<u8>> = all.chunks(reclen).map(|c| c.to_vec()).collect();
+    match s.sys.lock().unwrap().put_dataset_fixed(&name, &recs, reclen) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+/// Copy a data set's records into `buf` (each padded or cut to `reclen` bytes, as many as
+/// fit in `buflen`); returns the data set's record count, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_dataset_read(sys: *mut OliviaDbSystem, name: *const c_char, buf: *mut c_void, buflen: usize, reclen: usize) -> i64 {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if name.is_null() || reclen == 0 {
+        return -1;
+    }
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    match s.sys.lock().unwrap().dataset_fixed(&name, reclen) {
+        Ok(recs) => {
+            if !buf.is_null() {
+                let out = unsafe { std::slice::from_raw_parts_mut(buf as *mut u8, buflen) };
+                for (k, r) in recs.iter().enumerate().take(buflen / reclen) {
+                    let dst = &mut out[k * reclen..(k + 1) * reclen];
+                    let n = r.len().min(reclen);
+                    dst[..n].copy_from_slice(&r[..n]);
+                    dst[n..].fill(0);
+                }
+            }
+            recs.len() as i64
+        }
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+/// Abend code of a program that a call ended abnormally ("U0778"), or NULL. The string
+/// stays valid until the next call of this function on the same thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_abend_code(prog: *const OliviaDbProgram) -> *const c_char {
+    let Some(p) = (unsafe { prog.as_ref() }) else { return std::ptr::null() };
+    match p.prog.abend_code() {
+        Some(c) => ABEND.with(|a| {
+            *a.borrow_mut() = CString::new(c).unwrap_or_default();
+            a.borrow().as_ptr()
+        }),
+        None => std::ptr::null(),
+    }
+}
+
+/// Replace a data set with variable-length records in RDW form: each record is a 4-byte
+/// record descriptor word (2-byte big-endian length including the RDW, 2 zero bytes)
+/// followed by its data; `len` bytes in all.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_dataset_write_v(sys: *mut OliviaDbSystem, name: *const c_char, data: *const c_void, len: usize) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if name.is_null() || (data.is_null() && len > 0) {
+        return -1;
+    }
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    let all = if len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(data as *const u8, len) } };
+    let mut recs = vec![];
+    let mut p = 0;
+    while p < all.len() {
+        if p + 4 > all.len() {
+            set_error("oliviadb_dataset_write_v: truncated RDW");
+            return -1;
+        }
+        let l = u16::from_be_bytes([all[p], all[p + 1]]) as usize;
+        if l < 4 || p + l > all.len() {
+            set_error(format!("oliviadb_dataset_write_v: bad RDW length {l} at offset {p}"));
+            return -1;
+        }
+        recs.push(all[p + 4..p + l].to_vec());
+        p += l;
+    }
+    match s.sys.lock().unwrap().put_dataset(&name, &recs) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+/// Copy a data set's records into `buf` in RDW form (whole records, as many as fit);
+/// returns the number of bytes all records need, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_dataset_read_v(sys: *mut OliviaDbSystem, name: *const c_char, buf: *mut c_void, buflen: usize) -> i64 {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if name.is_null() {
+        return -1;
+    }
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    match s.sys.lock().unwrap().dataset(&name) {
+        Ok(recs) => {
+            let mut need = 0usize;
+            let out: &mut [u8] = if buf.is_null() { &mut [] } else { unsafe { std::slice::from_raw_parts_mut(buf as *mut u8, buflen) } };
+            let mut full = false;
+            for r in &recs {
+                let l = r.len() + 4;
+                if l > 0xFFFF {
+                    set_error("oliviadb_dataset_read_v: record longer than an RDW can describe");
+                    return -1;
+                }
+                if !full && need + l <= out.len() {
+                    out[need..need + 2].copy_from_slice(&(l as u16).to_be_bytes());
+                    out[need + 2..need + 4].fill(0);
+                    out[need + 4..need + l].copy_from_slice(r);
+                } else {
+                    full = true;
+                }
+                need += l;
+            }
+            need as i64
+        }
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+// ---- Online use (ABI version 3) ---------------------------------------------------------
+
+/// Sync point for a program that goes on: commit, release locks, keep it scheduled
+/// (positions reset, as after SYNC). 0, or -1 with oliviadb_last_error.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_sync(prog: *mut OliviaDbProgram) -> c_int {
+    let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
+    match p.prog.sync_point(&mut unsafe { &*p.sys }.sys.lock().unwrap()) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+/// Back out to the last sync point and keep the program scheduled.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_backout(prog: *mut OliviaDbProgram) -> c_int {
+    let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
+    p.prog.backout(&mut unsafe { &*p.sys }.sys.lock().unwrap());
+    0
+}
+
+/// Lock granularity: 0 = database record (default), 1 = segment (ancestors shared).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_lock_level(sys: *mut OliviaDbSystem, level: c_int) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    s.sys.lock().unwrap().lock_level = if level == 1 { oliviadb_dli::system::LockLevel::Segment } else { oliviadb_dli::system::LockLevel::Record };
+    0
+}
+
+/// Online region: ROLB backs out and goes on (batch: see `oliviadb_schedule_batch`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_online(sys: *mut OliviaDbSystem, online: c_int) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    s.sys.lock().unwrap().online = online != 0;
+    0
+}
+
+/// Mark a database unavailable (1) or available (0): calls on it get BA after INIT STATUS
+/// GROUPA/B, otherwise the program ends abnormally (U3303, backed out; Application
+/// Programming APIs, SC19-3647-04, "INIT call", PDF p.62-63).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_unavailable(sys: *mut OliviaDbSystem, dbd: *const c_char, unavailable: c_int) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if dbd.is_null() {
+        return -1;
+    }
+    let d = unsafe { CStr::from_ptr(dbd) }.to_string_lossy().into_owned();
+    let mut g = s.sys.lock().unwrap();
+    if unavailable != 0 {
+        g.unavailable.insert(d);
+    } else {
+        g.unavailable.remove(&d);
+    }
+    0
+}
+
+// ---- Replica: unloads, MSDB initial data, change capture, reads as of (ABI version 4) ----
+
+unsafe fn bytes<'a>(data: *const c_void, len: usize) -> Option<&'a [u8]> {
+    if data.is_null() && len > 0 {
+        return None;
+    }
+    Some(if len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data as *const u8, len) } })
+}
+
+fn count(r: Result<u64, oliviadb_dli::Error>) -> i64 {
+    match r {
+        Ok(n) => n as i64,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+/// Load main storage databases from MSDBINIT records (one after the other); the number of
+/// segments, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_load_msdbinit(sys: *mut OliviaDbSystem, data: *const c_void, len: usize, runtime: c_int) -> i64 {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let (Some(rt), Some(b)) = (super_runtime(runtime), unsafe { bytes(data, len) }) else { return -1 };
+    let Some(x) = ext::get() else {
+        set_error(ext::missing("oliviadb_load_msdbinit", "loading MSDBINIT records"));
+        return -1;
+    };
+    count(x.load_msdbinit(&mut s.sys.lock().unwrap(), b, rt))
+}
+
+/// Load database `dbd` from an HD Reorganization Unload data set (records with their
+/// RDWs); the number of segments, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_load_hd_unload(sys: *mut OliviaDbSystem, dbd: *const c_char, data: *const c_void, len: usize, runtime: c_int) -> i64 {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let (Some(rt), Some(b)) = (super_runtime(runtime), unsafe { bytes(data, len) }) else { return -1 };
+    if dbd.is_null() {
+        return -1;
+    }
+    let d = unsafe { CStr::from_ptr(dbd) }.to_string_lossy().into_owned();
+    let Some(x) = ext::get() else {
+        set_error(ext::missing("oliviadb_load_hd_unload", "loading HD unload data sets"));
+        return -1;
+    };
+    count(x.load_hd_unload(&mut s.sys.lock().unwrap(), &d, b, rt))
+}
+
+/// Apply the committed units of work in IMS log records with data capture records
+/// (records with their RDWs); the number of units applied, or -1. `pending`, when not
+/// NULL, receives the number of changes after the last commit point (not applied).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_apply_capture_log(sys: *mut OliviaDbSystem, data: *const c_void, len: usize, runtime: c_int, pending: *mut u64) -> i64 {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let (Some(rt), Some(b)) = (super_runtime(runtime), unsafe { bytes(data, len) }) else { return -1 };
+    let Some(x) = ext::get() else {
+        set_error(ext::missing("oliviadb_apply_capture_log", "reading IMS log data capture records"));
+        return -1;
+    };
+    let (r, p) = x.apply_capture_log(&mut s.sys.lock().unwrap(), b, rt);
+    if !pending.is_null() {
+        unsafe { *pending = p };
+    }
+    count(r)
+}
+
+/// The OliviaDB version holding database `dbd` as it was at source time `time` (store clock):
+/// 1 and `*version` set, 0 when no unit at or before that time was applied, -1 on error.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_version_at(sys: *mut OliviaDbSystem, dbd: *const c_char, time: u64, version: *mut u64) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if dbd.is_null() || version.is_null() {
+        return -1;
+    }
+    let d = unsafe { CStr::from_ptr(dbd) }.to_string_lossy().into_owned();
+    match s.sys.lock().unwrap().version_at(&d, time) {
+        Ok(Some(v)) => {
+            unsafe { *version = v };
+            1
+        }
+        Ok(None) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+fn text(p: *const c_char) -> Option<String> {
+    (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
+}
+
+/// ABI 6. Register a layout (JSON, `spec/schema.md` 4.1, with or without `source`) for a
+/// node type of database `dbd`: its local number (the same for the same layout), or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_register_layout(sys: *mut OliviaDbSystem, dbd: *const c_char, json: *const c_char, len: usize) -> i64 {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let Some(d) = text(dbd) else { return -1 };
+    if json.is_null() {
+        return -1;
+    }
+    let b = unsafe { std::slice::from_raw_parts(json as *const u8, len) };
+    let Ok(j) = std::str::from_utf8(b) else {
+        set_error("oliviadb_register_layout: the layout is not UTF-8");
+        return -1;
+    };
+    match s.sys.lock().unwrap().register_layout(&d, j) {
+        Ok(e) => e.number as i64,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+/// ABI 6. Write database `dbd` to file `path` in unload format version 2 (the writer
+/// layouts kept; `oliviadb_import` reads both versions): the segment count, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_export_layouts(sys: *mut OliviaDbSystem, dbd: *const c_char, path: *const c_char) -> i64 {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let (Some(d), Some(p)) = (text(dbd), text(path)) else { return -1 };
+    let r = std::fs::File::create(&p).map_err(|e| e.to_string()).and_then(|f| {
+        let mut w = std::io::BufWriter::new(f);
+        let n = s.sys.lock().unwrap().export_database_layouts(&d, &mut w).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        w.flush().map_err(|e| e.to_string())?;
+        Ok(n)
+    });
+    match r {
+        Ok(n) => n as i64,
+        Err(e) => {
+            set_error(e);
+            -1
+        }
+    }
+}
+
+/// ABI 6. Write database `dbd` as of `version` (`UINT64_MAX`: latest) to file `path` as
+/// JSON lines, each segment decoded by its writer's layout; the segment count, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_export_json(sys: *mut OliviaDbSystem, dbd: *const c_char, version: u64, path: *const c_char) -> i64 {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let (Some(d), Some(p)) = (text(dbd), text(path)) else { return -1 };
+    let r = std::fs::File::create(&p).map_err(|e| e.to_string()).and_then(|f| {
+        let mut w = std::io::BufWriter::new(f);
+        let n = s.sys.lock().unwrap().export_json(&d, version, &mut w).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        w.flush().map_err(|e| e.to_string())?;
+        Ok(n)
+    });
+    match r {
+        Ok(n) => n as i64,
+        Err(e) => {
+            set_error(e);
+            -1
+        }
+    }
+}
+
+/// ABI 6. Make layout `number` the default of a node type (0), or bind it to the writes of
+/// a program (`program` not NULL: `oliviadb_set_program_name`'s name, else the PSB name); -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_segment_layout(
+    sys: *mut OliviaDbSystem,
+    program: *const c_char,
+    dbd: *const c_char,
+    segment: *const c_char,
+    number: u32,
+) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let (Some(d), Some(g)) = (text(dbd), text(segment)) else { return -1 };
+    let mut sys = s.sys.lock().unwrap();
+    let r = match text(program) {
+        Some(p) => sys.bind_layout(&p, &d, &g, number),
+        None => sys.set_default_layout(&d, &g, number),
+    };
+    match r {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+/// ABI 6. Whether this node registers layouts: 1 (a primary, a single node) or 0 (a standby,
+/// a promoted standby: refused until registration is replicated). 0, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_layout_registration(sys: *mut OliviaDbSystem, allowed: c_int) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    s.sys.lock().unwrap().layout_registration = if allowed != 0 {
+        oliviadb_dli::registry::Registration::Allowed
+    } else {
+        oliviadb_dli::registry::Registration::Refused("set by the host (a standby, or a promoted standby)".into())
+    };
+    0
+}
+
+/// ABI 6. The program's name for its layout bindings (default: the PSB name); 0, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_program_name(prog: *mut OliviaDbProgram, name: *const c_char) -> c_int {
+    let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
+    let Some(n) = text(name) else { return -1 };
+    match p.prog.set_program_name(&mut unsafe { &*p.sys }.sys.lock().unwrap(), &n) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+/// ABI 6. The layout (local number, 0 none) and variant (-1 none) that the next call's
+/// writes of segment type `segment` record; 0, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_write_layout(prog: *mut OliviaDbProgram, segment: *const c_char, layout: u32, variant: i32) -> c_int {
+    let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
+    let Some(g) = text(segment) else { return -1 };
+    p.prog.set_write_layout(&g, layout, (variant >= 0).then_some(variant as u32));
+    0
+}
+
+/// Schedule a read-only program that sees the databases as they were at `version`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_schedule_at(sys: *mut OliviaDbSystem, psb: *const c_char, rt: c_int, version: u64) -> *mut OliviaDbProgram {
+    unsafe { schedule_with(sys, psb, rt, "oliviadb_schedule_at", |s, name, rt| s.schedule_at(name, rt, version)) }
+}
+
+/// Keep versions from `version` on for reads at a version; 0, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_retain_versions_from(sys: *mut OliviaDbSystem, version: u64) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    match s.sys.lock().unwrap().retain_versions_from(version) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+// ---- HALDB (ABI version 5) --------------------------------------------------------------
+
+/// Partition definitions of HALDB databases as DBRC command text (`INIT.DB ...
+/// TYPHALDB`, `INIT.PART ... KEYSTRNG(...)`); character high keys are converted to the
+/// runtime's character set. Number of databases defined, or -1 (oliviadb_last_error).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_define_partitions(sys: *mut OliviaDbSystem, text: *const c_char, rt: c_int) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let (false, Some(rt)) = (text.is_null(), runtime(rt)) else {
+        set_error("oliviadb_define_partitions: no text or unknown runtime");
+        return -1;
+    };
+    let t = unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned();
+    let Some(x) = ext::get() else {
+        set_error(ext::missing("oliviadb_define_partitions", "HALDB"));
+        return -1;
+    };
+    match x.define_partitions(&mut s.sys.lock().unwrap(), &t, rt) {
+        Ok(n) => n as c_int,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+/// HALDB control statements (`HALDB PCB=(nnn,partition)`, the DFSHALDB data set) for
+/// programs scheduled afterwards; NULL or "" clears them. 0, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_haldb_control(sys: *mut OliviaDbSystem, text: *const c_char) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let t = if text.is_null() { String::new() } else { unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned() };
+    let Some(x) = ext::get() else {
+        set_error(ext::missing("oliviadb_set_haldb_control", "HALDB"));
+        return -1;
+    };
+    match x.set_haldb_control(&mut s.sys.lock().unwrap(), &t) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+pub type PartSelectFn = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_int) -> c_int;
+
+/// Register a partition selection exit under the name RECON (PARTSEL) or the DBD
+/// (PSNAME) gives: called with `ctx` and the root key, it returns 0 and sets the
+/// partition ID (1, 2, ... in INIT.PART order), or 0 with ID 0 when no partition takes
+/// the key (the call gets FM); non-zero is a failure (status AO). Partitions are
+/// processed in ID order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_register_partition_selector(
+    sys: *mut OliviaDbSystem,
+    name: *const c_char,
+    f: Option<PartSelectFn>,
+    ctx: *mut c_void,
+) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    let (Some(f), false) = (f, name.is_null()) else { return -1 };
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    let ctx = CtxPtr(ctx);
+    let Some(x) = ext::get() else {
+        set_error(ext::missing("oliviadb_register_partition_selector", "HALDB"));
+        return -1;
+    };
+    let sel: ext::SelectById = Box::new(move |key: &[u8]| {
+        let c = &ctx;
+        let mut id: c_int = 0;
+        let rc = unsafe { f(c.0, key.as_ptr(), key.len(), &mut id) };
+        if rc != 0 {
+            return Err(format!("partition selection exit failed (return code {rc})"));
+        }
+        if id == 0 {
+            return Ok(None);
+        }
+        u16::try_from(id).map(Some).map_err(|_| format!("partition selection exit returned unknown partition ID {id}"))
+    });
+    match x.register_partition_selector(&mut s.sys.lock().unwrap(), &name, sel) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}

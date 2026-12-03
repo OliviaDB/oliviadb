@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! The change stream (CDC) of operational data over the network API and into files.
+//!
+//! * `GET /v1/changes?path=P[&path=Q...][&from=POS][&limit=N]`: the changes under the
+//!   paths after a position (`start`, `now` (the default), or a record's `position`) as
+//!   one JSON batch (`{"changes": [...], "position": POS}`), or, with `Accept:
+//!   text/event-stream`, as server-sent events that go on as changes are applied (each
+//!   event's `id:` its position: a client resumes with `Last-Event-ID`, on any copy of
+//!   the source).
+//! * [`FileSink`]: appends the records as JSON lines to a file and keeps the position in
+//!   a state file written after the lines are on disk, so a sink that dies resumes where
+//!   it was durable: at least once, the records' `key` telling repeats.
+//!
+//! Records are what the caller may see: the agent view's policy (rows, masks) and the
+//! caller's access profile (a `watch` grant on every path, field grants).
+
+use crate::auth::Caller;
+use crate::{App, Problem};
+use serde_json::{Value, json};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// Largest batch of one request or one poll.
+pub const MAX_BATCH: usize = 1000;
+
+/// The query of `/v1/changes`: paths (repeated `path`), `from`, `limit`.
+pub fn query(q: Option<&str>) -> (Vec<String>, Option<String>, usize) {
+    let mut paths = vec![];
+    let (mut from, mut limit) = (None, 100);
+    for kv in q.unwrap_or("").split('&').filter(|x| !x.is_empty()) {
+        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+        let v = crate::pct(v);
+        match k {
+            "path" => paths.push(v),
+            "from" => from = Some(v),
+            "limit" => limit = v.parse().unwrap_or(100),
+            _ => {}
+        }
+    }
+    (paths, from, limit.clamp(1, MAX_BATCH))
+}
+
+/// One batch for a caller.
+pub fn batch(app: &App, caller: &Caller, paths: &[String], from: &str, limit: usize) -> Result<(Vec<Value>, String), Problem> {
+    if let Some(n) = &app.native {
+        let native = paths.iter().filter(|p| n.owns(p)).count();
+        if native > 0 {
+            if native != paths.len() {
+                return Err(Problem::new(422, "invalid-request", "native aggregates and other data are streamed by separate requests"));
+            }
+            return n.changes(app, caller, paths, from, limit);
+        }
+    }
+    let srv = app.session(caller).map_err(|e| Problem::new(403, "forbidden", e))?;
+    srv.changes(paths, from, limit).map_err(Problem::from_tool)
+}
+
+/// A file sink: the change stream of `paths`, as `caller` sees it, appended to `file`
+/// (JSON lines); the position after the last line on disk in `state`.
+pub struct FileSink {
+    pub caller: Caller,
+    pub paths: Vec<String>,
+    pub file: PathBuf,
+    pub state: PathBuf,
+    /// Where a sink without a state file starts (`start` or `now`).
+    pub from: String,
+}
+
+impl FileSink {
+    /// The sink's state file: `<file>.position`.
+    pub fn new(caller: Caller, paths: Vec<String>, file: PathBuf, from: &str) -> FileSink {
+        let mut state = file.clone().into_os_string();
+        state.push(".position");
+        FileSink { caller, paths, file, state: state.into(), from: from.to_string() }
+    }
+
+    /// The position the sink resumes from.
+    pub fn position(&self) -> Result<String, String> {
+        match std::fs::read_to_string(&self.state) {
+            Ok(s) => Ok(s.trim().to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(self.from.clone()),
+            Err(e) => Err(format!("{}: {e}", self.state.display())),
+        }
+    }
+
+    /// Append what is new: the records after the saved position, synced to disk, then
+    /// the new position (written to a temporary file, synced, renamed). Returns how many
+    /// records were appended.
+    pub fn pump(&self, app: &App) -> Result<usize, String> {
+        let mut total = 0;
+        loop {
+            let pos = self.position()?;
+            let (recs, next) = batch(app, &self.caller, &self.paths, &pos, MAX_BATCH).map_err(|p| p.detail)?;
+            if !recs.is_empty() {
+                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&self.file).map_err(|e| format!("{}: {e}", self.file.display()))?;
+                let mut buf = String::new();
+                for r in &recs {
+                    buf.push_str(&r.to_string());
+                    buf.push('\n');
+                }
+                f.write_all(buf.as_bytes()).and_then(|_| f.sync_data()).map_err(|e| format!("{}: {e}", self.file.display()))?;
+            }
+            if next != pos {
+                let mut tmp = self.state.clone().into_os_string();
+                tmp.push(".tmp");
+                let tmp = PathBuf::from(tmp);
+                let mut t = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+                t.write_all(next.as_bytes()).and_then(|_| t.sync_all()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+                std::fs::rename(&tmp, &self.state).map_err(|e| format!("{}: {e}", self.state.display()))?;
+            }
+            total += recs.len();
+            if recs.len() < MAX_BATCH {
+                return Ok(total);
+            }
+        }
+    }
+
+    /// Pump every `interval` on a thread of its own; errors go to standard error and the
+    /// sink tries again.
+    pub fn spawn(self, app: Arc<App>, interval: std::time::Duration) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            loop {
+                if let Err(e) = self.pump(&app) {
+                    eprintln!("{}", json!({"cdc_sink": self.file.display().to_string(), "error": e}));
+                }
+                std::thread::sleep(interval);
+            }
+        })
+    }
+}

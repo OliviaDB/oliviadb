@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# The documentation site, versioned with mike: built on main ("dev") and on release tags
+# (the version, alias "latest"). It is published to the gh-pages branch and served by
+# GitHub Pages at docs.olivia-db.com only once the repository is public and the variable
+# OLIVIADB_DOCS_PUBLISH=true is set (pages are public); until then the site is an artifact.
+name: docs
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -r docs/requirements.txt
+      - run: mkdocs build --strict -d site
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-site
+          path: site/
+      - name: Publish with mike
+        if: ${{ !github.event.repository.private && vars.OLIVIADB_DOCS_PUBLISH == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if [ "$REF_TYPE" = tag ]; then
+            mike deploy --push --update-aliases "${REF#v}" latest
+            mike set-default --push latest
+          else
+            mike deploy --push dev
+          fi
+          # The custom domain at the root of the published branch (mike writes each version
+          # under its own directory; the site's own CNAME stays in it).
+          git fetch -q origin gh-pages
+          git worktree add -q "$RUNNER_TEMP/pages" origin/gh-pages
+          if [ "$(cat "$RUNNER_TEMP/pages/CNAME" 2>/dev/null)" != docs.olivia-db.com ]; then
+            echo docs.olivia-db.com > "$RUNNER_TEMP/pages/CNAME"
+            git -C "$RUNNER_TEMP/pages" add CNAME
+            git -C "$RUNNER_TEMP/pages" commit -q -m "Pages: custom domain docs.olivia-db.com"
+            git -C "$RUNNER_TEMP/pages" push -q origin HEAD:gh-pages
+          fi

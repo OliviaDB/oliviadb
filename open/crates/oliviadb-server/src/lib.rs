@@ -1,0 +1,900 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! OliviaDB network API: agent memory and layer-1 reads over HTTPS, REST/JSON with
+//! server-sent events for watches. The contract is `spec/oliviadb-api.openapi.json`.
+//!
+//! Every request is authenticated ([`auth`]), turned into a session of the caller's
+//! identity over the process's shared [`oliviadb_mcp::Core`], and served by the same tool code
+//! as the MCP server ([`oliviadb_mcp::Server::call_tool`]): policies, masks, sealed handles,
+//! the injection guard and the erasure confirmation are one implementation for both
+//! transports. A [`Provider`] decides what a session sees beyond memory (an agent policy,
+//! operational data through an agent view): the enterprise layer plugs the replica's
+//! agent PSBs in there.
+//!
+//! Errors are RFC 9457 problem documents (`application/problem+json`) with a
+//! `retryable` member. TLS is 1.3 only; plain HTTP is accepted only on a loopback
+//! address (development).
+
+pub mod auth;
+pub mod cdc;
+pub mod config;
+pub mod console;
+pub mod dli;
+pub mod mcp;
+pub mod mem0;
+pub mod native;
+pub mod openapi;
+pub mod reports;
+pub mod resp;
+pub mod wire;
+
+use auth::{AuthConfig, Caller};
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
+use hyper::body::{Frame, Incoming};
+use hyper::{Request, Response};
+use oliviadb_mcp::{Core, Server};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+pub type Body = BoxBody<Bytes, Infallible>;
+
+/// The OpenAPI document of this API.
+pub const OPENAPI: &str = include_str!("../../../../spec/oliviadb-api.openapi.json");
+
+/// Largest request body accepted.
+pub const MAX_BODY: usize = 1 << 20;
+
+/// What a session of a caller sees beyond memory.
+pub trait Provider: Send + Sync {
+    /// The session for an authenticated caller (attach an agent policy, operational data,
+    /// ...). The default: memory only, no restricting policy.
+    fn session(&self, core: &Arc<Core>, caller: &Caller) -> Result<Server, String> {
+        Ok(Server::session(core.clone(), caller.identity.clone()))
+    }
+
+    /// An operator report (`GET /v1/admin/stats`, `GET /v1/admin/check`; callers with the
+    /// admin profile): `None` when this provider has no report by that name.
+    fn report(&self, _name: &str) -> Option<Result<Value, String>> {
+        None
+    }
+
+    /// What this node's reads can give, for the consistency of access profiles: a
+    /// single node or a primary is the leader; a replica says it is a follower and its
+    /// lag when it knows it.
+    fn freshness(&self) -> oliviadb_schema::guard::Freshness {
+        oliviadb_schema::guard::Freshness::LEADER
+    }
+}
+
+/// The access profiles a server enforces (`spec/schema.md` 6).
+pub struct AccessProfiles {
+    pub profiles: oliviadb_schema::guard::Profiles,
+    /// A staging server: profiles in observe mode are honoured, and a caller without a
+    /// profile is let through and recorded. In production observe mode is refused and
+    /// a caller without a profile reads no data.
+    pub staging: bool,
+}
+
+impl AccessProfiles {
+    pub fn new(schema: oliviadb_schema::Schema, staging: bool) -> Result<AccessProfiles, String> {
+        let profiles = oliviadb_schema::guard::Profiles::new(schema);
+        if !staging && let Some(p) = profiles.observing().first() {
+            return Err(format!("profile {p} is in observe mode, which a production server refuses (set \"environment\": \"staging\")"));
+        }
+        Ok(AccessProfiles { profiles, staging })
+    }
+
+    /// The guard of a caller: its profile, or an empty one (nothing granted).
+    pub fn guard(&self, principal: &str) -> Arc<oliviadb_schema::guard::Guard> {
+        self.profiles.for_principal(principal).unwrap_or_else(|| {
+            let mut p = oliviadb_schema::ir::Profile::new("(no profile)", oliviadb_schema::ir::PrincipalKind::Service, principal);
+            p.observe = self.staging;
+            Arc::new(oliviadb_schema::guard::Guard::new(&self.profiles.schema, p))
+        })
+    }
+}
+
+/// Memory only.
+pub struct MemoryOnly;
+
+impl Provider for MemoryOnly {}
+
+#[derive(Default)]
+struct Metrics {
+    by_route: Mutex<BTreeMap<(String, u16), u64>>,
+    in_flight: AtomicU64,
+}
+
+pub struct App {
+    pub core: Arc<Core>,
+    pub auth: AuthConfig,
+    pub provider: Arc<dyn Provider>,
+    metrics: Metrics,
+    /// One JSON line per request (identity, route, status, trace).
+    audit: Option<Arc<Mutex<Box<dyn std::io::Write + Send>>>>,
+    /// Access profiles enforced on data calls.
+    pub access: Option<Arc<AccessProfiles>>,
+    /// How often watch streams look for changes.
+    pub watch_interval: std::time::Duration,
+    /// The native data plane: aggregates of the schema served under profiles.
+    pub native: Option<Arc<native::Native>>,
+    /// Waits before answering failed authentications, per address (both listeners).
+    pub backoff: wire::Backoff,
+    /// The DL/I databases served read only (`GET /v1/dli/...`), when configured.
+    pub dli: Option<Arc<dli::Dli>>,
+}
+
+impl App {
+    pub fn new(core: Arc<Core>, auth: AuthConfig, provider: Arc<dyn Provider>) -> App {
+        App {
+            core,
+            auth,
+            provider,
+            metrics: Metrics::default(),
+            audit: None,
+            access: None,
+            watch_interval: std::time::Duration::from_millis(250),
+            native: None,
+            backoff: wire::Backoff::default(),
+            dli: None,
+        }
+    }
+
+    pub fn with_audit(mut self, w: Box<dyn std::io::Write + Send>) -> App {
+        self.audit = Some(Arc::new(Mutex::new(w)));
+        self
+    }
+
+    /// Enforce access profiles on data calls.
+    pub fn with_profiles(mut self, p: AccessProfiles) -> App {
+        self.access = Some(Arc::new(p));
+        self
+    }
+
+    /// Serve the aggregates of the enforced schema natively (`native`): their layouts
+    /// are registered in memory's state tree. Without profiles, or when the schema
+    /// declares no aggregate with typed keys, nothing changes.
+    pub fn with_native_data(mut self) -> Result<App, String> {
+        let Some(ap) = &self.access else { return Ok(self) };
+        self.native = native::Native::open(self.core.memory(), &ap.profiles.schema)?.map(Arc::new);
+        Ok(self)
+    }
+
+    /// Where records of calls let through by observe mode go: the audit log, or standard
+    /// error without one.
+    pub fn observer(&self) -> Arc<dyn Fn(&Value) + Send + Sync> {
+        let audit = self.audit.clone();
+        Arc::new(move |v: &Value| match &audit {
+            Some(a) => {
+                let mut w = a.lock().unwrap();
+                let _ = writeln!(w, "{v}");
+                let _ = w.flush();
+            }
+            None => eprintln!("{v}"),
+        })
+    }
+
+    /// The session of a caller: the provider's, under the caller's access profile when
+    /// profiles are enforced. Calls let through by observe mode go to the audit log (or
+    /// standard error without one).
+    pub fn session(&self, caller: &Caller) -> Result<Server, String> {
+        let srv = self.provider.session(&self.core, caller)?;
+        let Some(ap) = &self.access else { return Ok(srv) };
+        Ok(srv.with_access(oliviadb_mcp::AccessCheck {
+            guard: ap.guard(&caller.identity.principal),
+            freshness: self.provider.freshness(),
+            observe: self.observer(),
+        }))
+    }
+}
+
+/// A problem document (RFC 9457).
+#[derive(Debug, Clone)]
+pub struct Problem {
+    pub status: u16,
+    pub kind: &'static str,
+    pub detail: String,
+    pub retryable: bool,
+    /// The version a write of unknown outcome is in (`outcome-unknown`, 504).
+    pub version: Option<u64>,
+}
+
+impl Problem {
+    pub(crate) fn new(status: u16, kind: &'static str, detail: impl Into<String>) -> Problem {
+        Problem { status, kind, detail: detail.into(), retryable: false, version: None }
+    }
+
+    /// A write committed on this node but not confirmed (by the local sync or the standby
+    /// in time): 504, not retryable, with the version to read it at. Sending it again
+    /// blindly could apply it twice (docs/network-api.md, "Errors").
+    pub(crate) fn outcome_unknown(version: Option<u64>, detail: impl Into<String>) -> Problem {
+        Problem { status: 504, kind: "outcome-unknown", detail: detail.into(), retryable: false, version }
+    }
+
+    pub(crate) fn json(&self) -> Value {
+        let mut v = json!({
+            "type": format!("https://olivia-db.com/problems/{}", self.kind),
+            "title": self.kind.replace('-', " "),
+            "status": self.status,
+            "detail": self.detail,
+            "retryable": self.retryable,
+        });
+        if let Some(n) = self.version {
+            v["version"] = crate::native::big(n);
+        }
+        v
+    }
+
+    /// A failed tool call to a status: the tool messages are those of the MCP server.
+    pub(crate) fn from_tool(msg: String) -> Problem {
+        let m = msg.to_ascii_lowercase();
+        if let Some(i) = m.find(oliviadb_memory::OUTCOME_UNKNOWN) {
+            // "outcome unknown: committed on this node (in version N) ..."
+            let version = m[i..].split("in version ").nth(1).and_then(|r| r.split(')').next()).and_then(|n| n.trim().parse().ok());
+            return Problem::outcome_unknown(version, msg);
+        }
+        let (status, kind) = if m.starts_with(oliviadb_mcp::REFUSED_BY_PROFILE) {
+            (403, "forbidden")
+        } else if m.starts_with("quota exceeded") {
+            (429, "too-many-requests")
+        } else if m.contains("retryable") || m.contains("standby") || m.contains("blocked") || m.contains("unavailable") || m.contains("not primary") {
+            (503, "unavailable")
+        } else if m.contains("expected_version") || m.contains("version conflict") || m.contains("conflict") {
+            (409, "conflict")
+        } else if m.contains("min_ts") || m.contains("not yet applied") || m.contains("newer than") {
+            (412, "not-yet-visible")
+        } else if m.contains("not found") || m.contains("not visible") || m.contains("no such") || m.contains("not in this pack") || m.contains("unknown path")
+        {
+            (404, "not-found")
+        } else if m.contains("not confirmed") || m.contains("confirmation") {
+            (403, "confirmation-required")
+        } else {
+            (422, "invalid-request")
+        };
+        Problem { status, kind, detail: msg, retryable: status == 503 || status == 429, version: None }
+    }
+}
+
+pub(crate) fn full(b: impl Into<Bytes>) -> Body {
+    Full::new(b.into()).map_err(|e: Infallible| match e {}).boxed()
+}
+
+pub(crate) fn json_response(status: u16, v: &Value, extra: &[(&str, String)]) -> Response<Body> {
+    let mut r = Response::builder()
+        .status(status)
+        .header("content-type", if status >= 400 { "application/problem+json" } else { "application/json" })
+        .header("cache-control", "private, no-store");
+    for (k, v) in extra {
+        r = r.header(*k, v);
+    }
+    r.body(full(v.to_string())).unwrap()
+}
+
+/// [`json_response`] for JSON text written by the handler.
+fn raw_json_response(status: u16, b: Vec<u8>, extra: &[(&str, String)]) -> Response<Body> {
+    let mut r = Response::builder()
+        .status(status)
+        .header("content-type", if status >= 400 { "application/problem+json" } else { "application/json" })
+        .header("cache-control", "private, no-store");
+    for (k, v) in extra {
+        r = r.header(*k, v);
+    }
+    r.body(full(b)).unwrap()
+}
+
+fn problem(p: &Problem) -> Response<Body> {
+    let mut extra = vec![];
+    if p.retryable {
+        extra.push(("retry-after", "1".to_string()));
+    }
+    if p.status == 401 {
+        extra.push(("www-authenticate", "Bearer".to_string()));
+    }
+    json_response(p.status, &p.json(), &extra)
+}
+
+/// Percent-decoding of a query component (`+` is a space).
+pub(crate) fn pct(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < b.len() => match u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
+                Ok(v) => {
+                    out.push(v);
+                    i += 2;
+                }
+                Err(_) => out.push(b'%'),
+            },
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn query(q: Option<&str>) -> BTreeMap<String, String> {
+    q.unwrap_or("").split('&').filter(|x| !x.is_empty()).map(|kv| kv.split_once('=').map_or((pct(kv), String::new()), |(k, v)| (pct(k), pct(v)))).collect()
+}
+
+/// Which tool a route calls.
+fn tool_of(method: &str, path: &str) -> Option<&'static str> {
+    Some(match (method, path) {
+        ("POST", "/v1/memory/remember") => "memory_remember",
+        ("POST", "/v1/memory/recall") => "memory_recall",
+        ("POST", "/v1/memory/expand") => "memory_expand",
+        ("POST", "/v1/memory/feedback") => "memory_feedback",
+        ("POST", "/v1/memory/facts") => "memory_assert",
+        ("POST", "/v1/memory/facts/retract") => "memory_retract",
+        ("POST", "/v1/memory/consolidate") => "memory_consolidate",
+        ("POST", "/v1/admin/subjects/export") => "memory_export_subject",
+        ("POST", "/v1/admin/subjects/erase") => "memory_erase_subject",
+        ("POST", "/v1/admin/memory/index/purge") => "memory_index_purge",
+        ("POST", "/v1/data/recall") => "data_recall",
+        ("POST", "/v1/state/put") => "state_put",
+        ("POST", "/v1/state/update") => "state_update",
+        ("POST", "/v1/state/append") => "state_append",
+        ("POST", "/v1/state/delete") => "state_delete",
+        ("POST", "/v1/state/get") => "state_get",
+        ("POST", "/v1/state/list") => "state_list",
+        ("POST", "/v1/state/namespaces") => "state_namespaces",
+        ("POST", "/v1/state/search") => "state_search",
+        _ => return None,
+    })
+}
+
+/// Serve one authenticated, non-streaming request (runs on a blocking thread: memory
+/// calls are synchronous).
+fn handle_sync(
+    app: &App,
+    caller: &Caller,
+    method: &str,
+    path: &str,
+    q: &BTreeMap<String, String>,
+    headers: &hyper::HeaderMap,
+    body: &[u8],
+) -> Result<(u16, native::Reply), Problem> {
+    if let Some(r) = native::handle_reply(app, caller, method, path, q, body) {
+        return r;
+    }
+    if let Some(r) = dli::handle(app, caller, method, path, q) {
+        return r.map(|(st, v)| (st, native::Reply::Json(v)));
+    }
+    handle_other(app, caller, method, path, q, headers, body).map(|(st, v)| (st, native::Reply::Json(v)))
+}
+
+/// [`handle_sync`] for everything but native aggregates.
+fn handle_other(
+    app: &App,
+    caller: &Caller,
+    method: &str,
+    path: &str,
+    q: &BTreeMap<String, String>,
+    headers: &hyper::HeaderMap,
+    body: &[u8],
+) -> Result<(u16, Value), Problem> {
+    let srv = app.session(caller).map_err(|e| Problem::new(403, "forbidden", e))?;
+    let parse = || -> Result<Value, Problem> {
+        if body.is_empty() {
+            return Ok(json!({}));
+        }
+        let v: Value = serde_json::from_slice(body).map_err(|e| Problem::new(400, "malformed-json", e.to_string()))?;
+        if !v.is_object() {
+            return Err(Problem::new(400, "malformed-json", "the body must be a JSON object"));
+        }
+        Ok(v)
+    };
+    let call = |tool: &str, args: &Value, rs: Option<&str>| -> Result<Value, Problem> {
+        srv.call_tool_state(tool, args, rs).map_err(|e| match e {
+            None => Problem::new(403, "forbidden", format!("{tool} is not granted to this caller")),
+            Some(m) => {
+                let mut p = Problem::from_tool(m);
+                // REMEMBER is idempotent per step id (the same step sent again replays the
+                // first call's result once its writes are confirmed): safe to resend.
+                if p.kind == "outcome-unknown" && tool == "memory_remember" {
+                    p.retryable = true;
+                }
+                p
+            }
+        })
+    };
+    if let Some(tool) = tool_of(method, path) {
+        let mut args = parse()?;
+        if tool == "memory_remember"
+            && args.get("step_id").is_none()
+            && let Some(k) = headers.get("idempotency-key").and_then(|v| v.to_str().ok())
+        {
+            args["step_id"] = json!(k);
+        }
+        let rs = args.as_object_mut().and_then(|o| o.remove("request_state")).and_then(|v| v.as_str().map(String::from));
+        let r = call(tool, &args, rs.as_deref())?;
+        if r.get("input_required").is_some() {
+            return Ok((202, r));
+        }
+        return Ok((200, r));
+    }
+    match (method, path) {
+        ("GET", "/v1/path") => {
+            let p = q.get("p").ok_or_else(|| Problem::new(400, "invalid-request", "query parameter p (the path) is required"))?;
+            Ok((200, call("oliviadb_path", &json!({"path": p}), None)?))
+        }
+        ("GET", "/v1/data/catalog") => Ok((200, call("oliviadb_path", &json!({"path": "CATALOG"}), None)?)),
+        ("GET", "/v1/admin/stats") | ("GET", "/v1/admin/check") => {
+            if !caller.identity.profiles.contains(&oliviadb_mcp::Profile::Admin) {
+                return Err(Problem::new(403, "forbidden", "operator reports need the admin profile"));
+            }
+            let name = &path["/v1/admin/".len()..];
+            // The provider's report when it has one (the enterprise agent server: its
+            // DL/I replica), else the open server's own over its storage.
+            let r = app.provider.report(name).or_else(|| reports::storage_report(app.core.memory(), name).map(Ok));
+            match r {
+                Some(Ok(mut v)) => {
+                    // The native aggregates' listing indexes against their nodes (entries
+                    // missing, in excess or different, per type; 0 when they agree).
+                    if name == "check"
+                        && let Some(n) = &app.native
+                        && let Value::Object(o) = &mut v
+                    {
+                        let c = n.check_listings().map_err(|e| Problem::new(500, "internal", e))?;
+                        o.insert("listing_indexes".into(), json!(c));
+                    }
+                    Ok((200, v))
+                }
+                Some(Err(e)) => Err(Problem::new(500, "internal", e)),
+                None => Err(Problem::new(404, "not-found", format!("this server has no {name} report"))),
+            }
+        }
+        ("POST", "/v1/watches") => {
+            let a = parse()?;
+            let (tool, args) =
+                if a.get("paths").is_some() { ("data_watch", json!({"paths": a["paths"]})) } else { ("watch_create", json!({"entities": a["entities"]})) };
+            let r = call(tool, &args, None)?;
+            let uri = r["uri"].as_str().unwrap_or("").to_string();
+            let id = uri.rsplit('/').next().unwrap_or("").to_string();
+            Ok((201, json!({"id": id, "uri": uri})))
+        }
+        ("GET", p) if p.starts_with("/v1/watches/") && !p.ends_with("/events") => {
+            let id = &p["/v1/watches/".len()..];
+            srv.poll();
+            srv.read_path(&format!("watch/{id}")).map(|v| (200, v)).map_err(|e| Problem::new(404, "not-found", e))
+        }
+        _ => match mem0::handle(&srv, method, path, q, body) {
+            Some(Ok(r)) => Ok(r),
+            Some(Err(mem0::Mem0Error(st, m))) => Ok((st, json!({"error": m, "detail": m}))),
+            None => Err(Problem::new(404, "not-found", format!("no route {method} {path}"))),
+        },
+    }
+}
+
+pub(crate) fn audit(app: &App, caller: Option<&Caller>, method: &str, path: &str, status: u16, trace: Option<&str>) {
+    if let Some(a) = &app.audit {
+        let line = json!({
+            "ts_ms": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
+            "tenant": caller.map(|c| c.identity.tenant.clone()),
+            "principal": caller.map(|c| c.identity.principal.clone()),
+            "user": caller.and_then(|c| c.user.clone()),
+            "auth": caller.map(|c| c.method),
+            "method": method, "path": path, "status": status, "traceparent": trace,
+        });
+        let mut w = a.lock().unwrap();
+        let _ = writeln!(w, "{line}");
+        let _ = w.flush();
+    }
+}
+
+use std::io::Write as _;
+
+fn metrics_text(app: &App) -> String {
+    let mut t = String::from("# TYPE oliviadb_http_requests_total counter\n");
+    for ((route, st), n) in app.metrics.by_route.lock().unwrap().iter() {
+        t.push_str(&format!("oliviadb_http_requests_total{{route=\"{route}\",status=\"{st}\"}} {n}\n"));
+    }
+    t.push_str(&format!("# TYPE oliviadb_http_in_flight gauge\noliviadb_http_in_flight {}\n", app.metrics.in_flight.load(Ordering::Relaxed)));
+    t
+}
+
+/// The route label for metrics: fixed paths as they are, watch ids folded.
+fn route_label(path: &str) -> String {
+    if path.starts_with("/console") {
+        return "/console".into();
+    }
+    if path.starts_with("/v1/aggregates/") {
+        return "/v1/aggregates/{path}".into();
+    }
+    if path.starts_with("/v1/lookup/") {
+        return "/v1/lookup/{index}".into();
+    }
+    if path.starts_with("/v1/search/") {
+        return "/v1/search/{aggregate}".into();
+    }
+    if path.starts_with("/v1/dli/") {
+        return "/v1/dli/{path}".into();
+    }
+    if let Some(rest) = path.strip_prefix("/v1/watches/") {
+        return if rest.ends_with("/events") { "/v1/watches/{id}/events".into() } else { "/v1/watches/{id}".into() };
+    }
+    if ["/v1/memories", "/v2/", "/v3/", "/v1/ping", "/v1/entities", "/v1/batch", "/v1/feedback", "/v1/event"].iter().any(|p| path.starts_with(p)) {
+        return "mem0".into();
+    }
+    if tool_of("POST", path).is_some()
+        || matches!(
+            path,
+            "/v1/path"
+                | "/v1/data/catalog"
+                | "/v1/watches"
+                | "/healthz"
+                | "/readyz"
+                | "/metrics"
+                | "/v1/openapi.json"
+                | "/mcp"
+                | "/v1/admin/stats"
+                | "/v1/admin/check"
+                | "/v1/changes"
+                | "/v1/txn"
+                | "/v1/admin/aggregates/erase"
+        )
+    {
+        path.to_string()
+    } else {
+        "other".into()
+    }
+}
+
+/// Serve one HTTP request.
+pub async fn handle(app: Arc<App>, req: Request<Incoming>) -> Result<Response<Body>, Infallible> {
+    app.metrics.in_flight.fetch_add(1, Ordering::Relaxed);
+    let method = req.method().as_str().to_string();
+    let path = req.uri().path().to_string();
+    let r = handle_inner(&app, req).await;
+    app.metrics.in_flight.fetch_sub(1, Ordering::Relaxed);
+    *app.metrics.by_route.lock().unwrap().entry((route_label(&path), r.status().as_u16())).or_insert(0) += 1;
+    let _ = method;
+    Ok(r)
+}
+
+async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> {
+    let method = req.method().as_str().to_string();
+    let path = req.uri().path().to_string();
+    match (method.as_str(), path.as_str()) {
+        ("GET", "/healthz") | ("GET", "/readyz") => return json_response(200, &json!({"status": "ok"}), &[]),
+        ("GET", "/v1/openapi.json") => {
+            return Response::builder().status(200).header("content-type", "application/json").body(full(OPENAPI)).unwrap();
+        }
+        ("GET", "/console") | ("GET", "/console/") | ("GET", "/console/app.js") | ("GET", "/console/app.css") => return console::asset(&path),
+        ("GET", "/metrics") => {
+            return Response::builder().status(200).header("content-type", "text/plain; version=0.0.4").body(full(metrics_text(app))).unwrap();
+        }
+        _ => {}
+    }
+    if path == "/mcp" {
+        if method != "POST" {
+            return Response::builder().status(405).header("allow", "POST").body(full(String::new())).unwrap();
+        }
+        let host = req.headers().get("host").and_then(|v| v.to_str().ok()).map(String::from).or_else(|| req.uri().authority().map(|a| a.to_string()));
+        if !mcp::origin_ok(req.headers().get("origin").and_then(|v| v.to_str().ok()), host.as_deref()) {
+            return json_response(403, &json!({"jsonrpc": "2.0", "error": {"code": -32600, "message": "Origin not allowed"}}), &[]);
+        }
+    }
+    let trace = req.headers().get("traceparent").and_then(|v| v.to_str().ok()).map(String::from);
+    let caller = match app.auth.authenticate(req.headers().get("authorization").and_then(|v| v.to_str().ok())) {
+        Ok(c) => c,
+        Err(e) => {
+            // A credential that did not authenticate: answered after the address's back-off
+            // (spec/native-protocol.md section 3; the native listener waits alike).
+            if req.headers().contains_key("authorization")
+                && let Some(PeerIp(ip)) = req.extensions().get::<PeerIp>()
+            {
+                tokio::time::sleep(app.backoff.failed(*ip)).await;
+            }
+            audit(app, None, &method, &path, 401, trace.as_deref());
+            return problem(&Problem::new(401, "unauthorized", e.0));
+        }
+    };
+    let q = query(req.uri().query());
+    if method == "GET"
+        && let Some(id) = path.strip_prefix("/v1/watches/").and_then(|r| r.strip_suffix("/events"))
+    {
+        let last = req.headers().get("last-event-id").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<usize>().ok());
+        let r = watch_stream(app.clone(), caller.clone(), id.to_string(), last).await;
+        audit(app, Some(&caller), &method, &path, r.status().as_u16(), trace.as_deref());
+        return r;
+    }
+    if method == "GET" && path == "/v1/changes" {
+        let (paths, from, limit) = cdc::query(req.uri().query());
+        let last = req.headers().get("last-event-id").and_then(|v| v.to_str().ok()).map(String::from);
+        let from = last.or(from).unwrap_or_else(|| "now".into());
+        let sse = req.headers().get("accept").and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("text/event-stream"));
+        let r = changes(app.clone(), caller.clone(), paths, from, limit, sse).await;
+        audit(app, Some(&caller), &method, &path, r.status().as_u16(), trace.as_deref());
+        return r;
+    }
+    let headers = req.headers().clone();
+    let body = match http_body_util::Limited::new(req.into_body(), MAX_BODY).collect().await {
+        Ok(b) => b.to_bytes(),
+        Err(_) => return problem(&Problem::new(413, "body-too-large", format!("request bodies are limited to {MAX_BODY} bytes"))),
+    };
+    if path == "/mcp" {
+        let (a, c) = (app.clone(), caller.clone());
+        let r = tokio::task::spawn_blocking(move || mcp::post(&a, &c, &headers, &body))
+            .await
+            .unwrap_or_else(|e| problem(&Problem::new(500, "internal", e.to_string())));
+        audit(app, Some(&caller), &method, &path, r.status().as_u16(), trace.as_deref());
+        return r;
+    }
+    let a = app.clone();
+    let c = caller.clone();
+    let (m2, p2) = (method.clone(), path.clone());
+    let first = if native::small_read(&a, &m2, &p2, &q) { native::inline(|| handle_sync(&a, &c, &m2, &p2, &q, &headers, &body)).ok() } else { None };
+    let out = match first {
+        Some(r) => Ok(r),
+        None => tokio::task::spawn_blocking(move || handle_sync(&a, &c, &m2, &p2, &q, &headers, &body)).await,
+    };
+    let mut extra = vec![];
+    if let Some(t) = &trace {
+        extra.push(("traceparent", t.clone()));
+    }
+    let resp = match out {
+        Ok(Ok((st, native::Reply::Json(v)))) => json_response(st, &v, &extra),
+        Ok(Ok((st, native::Reply::Raw(b)))) => raw_json_response(st, b, &extra),
+        Ok(Err(p)) => problem(&p),
+        Err(e) => problem(&Problem::new(500, "internal", e.to_string())),
+    };
+    audit(app, Some(&caller), &method, &path, resp.status().as_u16(), trace.as_deref());
+    resp
+}
+
+/// `GET /v1/watches/{id}/events`: server-sent events, one per change the watch saw
+/// (`id:` its position, so a client resumes with `Last-Event-ID`), a comment every 15 s.
+async fn watch_stream(app: Arc<App>, caller: Caller, id: String, last: Option<usize>) -> Response<Body> {
+    let a = app.clone();
+    let (c, i) = (caller.clone(), id.clone());
+    let first = tokio::task::spawn_blocking(move || -> Result<(), Problem> {
+        let srv = a.session(&c).map_err(|e| Problem::new(403, "forbidden", e))?;
+        srv.read_path(&format!("watch/{i}")).map(|_| ()).map_err(|e| Problem::new(404, "not-found", e))
+    })
+    .await;
+    match first {
+        Ok(Ok(())) => {}
+        Ok(Err(p)) => return problem(&p),
+        Err(e) => return problem(&Problem::new(500, "internal", e.to_string())),
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(64);
+    tokio::spawn(async move {
+        let mut sent = last.map_or(0, |l| l + 1);
+        let mut beat = tokio::time::Instant::now();
+        loop {
+            let (a, c, i) = (app.clone(), caller.clone(), id.clone());
+            let evs = tokio::task::spawn_blocking(move || -> Option<Vec<Value>> {
+                let srv = a.session(&c).ok()?;
+                srv.poll();
+                let w = srv.read_path(&format!("watch/{i}")).ok()?;
+                Some(w["events"].as_array().cloned().unwrap_or_default())
+            })
+            .await
+            .ok()
+            .flatten();
+            let Some(evs) = evs else { break };
+            for (n, e) in evs.iter().enumerate().skip(sent) {
+                let frame = format!("id: {n}\nevent: change\ndata: {e}\n\n");
+                if tx.send(Ok(Frame::data(Bytes::from(frame)))).await.is_err() {
+                    return;
+                }
+                sent = n + 1;
+            }
+            if beat.elapsed() > std::time::Duration::from_secs(15) {
+                if tx.send(Ok(Frame::data(Bytes::from_static(b": keep-alive\n\n")))).await.is_err() {
+                    return;
+                }
+                beat = tokio::time::Instant::now();
+            }
+            if tx.is_closed() {
+                return;
+            }
+            tokio::time::sleep(app.watch_interval).await;
+        }
+    });
+    let body = StreamBody::new(tokio_stream::wrappers::ReceiverStream::new(rx)).boxed();
+    Response::builder().status(200).header("content-type", "text/event-stream").header("cache-control", "no-store").body(body).unwrap()
+}
+
+/// `GET /v1/changes` ([`cdc`]): a JSON batch, or server-sent events that go on.
+async fn changes(app: Arc<App>, caller: Caller, paths: Vec<String>, from: String, limit: usize, sse: bool) -> Response<Body> {
+    let (a, c, p, f) = (app.clone(), caller.clone(), paths.clone(), from.clone());
+    let first = tokio::task::spawn_blocking(move || cdc::batch(&a, &c, &p, &f, limit)).await;
+    let (recs, mut pos) = match first {
+        Ok(Ok(x)) => x,
+        Ok(Err(p)) => return problem(&p),
+        Err(e) => return problem(&Problem::new(500, "internal", e.to_string())),
+    };
+    if !sse {
+        return json_response(200, &json!({"changes": recs, "position": pos}), &[]);
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(64);
+    tokio::spawn(async move {
+        let mut recs = recs;
+        let mut beat = tokio::time::Instant::now();
+        loop {
+            for r in &recs {
+                let frame = format!("id: {}\nevent: change\ndata: {r}\n\n", r["position"].as_str().unwrap_or(""));
+                if tx.send(Ok(Frame::data(Bytes::from(frame)))).await.is_err() {
+                    return;
+                }
+                beat = tokio::time::Instant::now();
+            }
+            if beat.elapsed() > std::time::Duration::from_secs(15) {
+                if tx.send(Ok(Frame::data(Bytes::from_static(b": keep-alive\n\n")))).await.is_err() {
+                    return;
+                }
+                beat = tokio::time::Instant::now();
+            }
+            if tx.is_closed() {
+                return;
+            }
+            tokio::time::sleep(app.watch_interval).await;
+            let (a, c, p, f) = (app.clone(), caller.clone(), paths.clone(), pos.clone());
+            match tokio::task::spawn_blocking(move || cdc::batch(&a, &c, &p, &f, limit)).await {
+                Ok(Ok((r, next))) => {
+                    recs = r;
+                    pos = next;
+                }
+                // The node can no longer serve (stopped, demoted): end the stream; the
+                // client resumes from its last event id elsewhere.
+                _ => return,
+            }
+        }
+    });
+    let body = StreamBody::new(tokio_stream::wrappers::ReceiverStream::new(rx)).boxed();
+    Response::builder().status(200).header("content-type", "text/event-stream").header("cache-control", "no-store").body(body).unwrap()
+}
+
+/// TLS 1.3 only, from PEM certificate chain and private key.
+pub fn tls_config(cert_pem: &[u8], key_pem: &[u8]) -> Result<Arc<rustls::ServerConfig>, String> {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(cert_pem).collect::<Result<_, _>>().map_err(|e| format!("certificate: {e:?}"))?;
+    let key = PrivateKeyDer::from_pem_slice(key_pem).map_err(|e| format!("private key: {e:?}"))?;
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| e.to_string())?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|e| e.to_string())?;
+    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(Arc::new(cfg))
+}
+
+/// Accept connections until the listener fails. Without TLS the listener must be on a
+/// loopback address.
+pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, tls: Option<Arc<rustls::ServerConfig>>) -> std::io::Result<()> {
+    serve_with(listener, tls, move |req| {
+        let app = app.clone();
+        Box::pin(async move { handle(app, req).await })
+    })
+    .await
+}
+
+/// The peer's address of an HTTP request (set by the listener).
+#[derive(Clone, Copy)]
+pub struct PeerIp(pub std::net::IpAddr);
+
+type Handler = Arc<dyn Fn(Request<Incoming>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response<Body>, Infallible>> + Send>> + Send + Sync>;
+
+async fn serve_with<F>(listener: tokio::net::TcpListener, tls: Option<Arc<rustls::ServerConfig>>, f: F) -> std::io::Result<()>
+where
+    F: Fn(Request<Incoming>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response<Body>, Infallible>> + Send>> + Send + Sync + 'static,
+{
+    let local: SocketAddr = listener.local_addr()?;
+    if tls.is_none() && !local.ip().is_loopback() {
+        return Err(std::io::Error::other("plain HTTP is only served on a loopback address; configure TLS"));
+    }
+    let acceptor = tls.map(tokio_rustls::TlsAcceptor::from);
+    let f: Handler = Arc::new(f);
+    loop {
+        let (sock, peer) = listener.accept().await?;
+        let f = f.clone();
+        let acceptor = acceptor.clone();
+        tokio::spawn(async move {
+            let svc = hyper::service::service_fn(move |mut req: Request<Incoming>| {
+                req.extensions_mut().insert(PeerIp(peer.ip()));
+                f(req)
+            });
+            let builder = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
+            match acceptor {
+                Some(acc) => {
+                    if let Ok(s) = acc.accept(sock).await {
+                        let _ = builder.serve_connection(hyper_util::rt::TokioIo::new(s), svc).await;
+                    }
+                }
+                None => {
+                    let _ = builder.serve_connection(hyper_util::rt::TokioIo::new(sock), svc).await;
+                }
+            }
+        });
+    }
+}
+
+/// The listener of a high-availability node: until the node is primary (and has opened
+/// memory) every request but `/healthz` is answered `503` with a retryable problem
+/// document and `Retry-After`, naming the primary when known (`oliviadb-primary` header and
+/// `primary` member), so that clients try their other endpoints; `/readyz` is 503 too.
+/// Once [`HaListener::activate`] hands over the application it serves as usual, except
+/// that `/readyz` answers 503 while [`HaListener::unready`] holds a reason (a primary
+/// whose storage froze: it is about to give up its role).
+#[derive(Default)]
+pub struct HaListener {
+    app: std::sync::RwLock<Option<Arc<App>>>,
+    /// The primary's URL as clients reach it, when this node knows it.
+    pub primary: std::sync::RwLock<Option<String>>,
+    /// Why this node is not ready although it serves (`/readyz` 503).
+    pub unready: std::sync::RwLock<Option<String>>,
+    /// Asked on every `/readyz` as well: a reason not to be ready that the application
+    /// knows at once (a write that froze the storage), before the node's loop has set
+    /// [`HaListener::unready`].
+    pub probe: std::sync::RwLock<Option<Probe>>,
+}
+
+/// A readiness check: why not ready, if not.
+pub type Probe = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
+impl HaListener {
+    pub fn new() -> Arc<HaListener> {
+        Arc::new(HaListener::default())
+    }
+
+    pub fn activate(&self, app: Arc<App>) {
+        *self.app.write().unwrap() = Some(app);
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.app.read().unwrap().is_some()
+    }
+
+    fn standby_response(&self, path: &str) -> Response<Body> {
+        if path == "/healthz" {
+            return json_response(200, &json!({"status": "standby"}), &[]);
+        }
+        let primary = self.primary.read().unwrap().clone();
+        let mut p = Problem::new(503, "unavailable", "this node is not the primary: retry, or use another endpoint");
+        p.retryable = true;
+        let mut v = p.json();
+        let mut extra = vec![("retry-after", "1".to_string())];
+        if let Some(u) = &primary {
+            v["primary"] = json!(u);
+            extra.push(("oliviadb-primary", u.clone()));
+        }
+        json_response(503, &v, &extra)
+    }
+}
+
+/// Serve an [`HaListener`].
+pub async fn serve_ha(ha: Arc<HaListener>, listener: tokio::net::TcpListener, tls: Option<Arc<rustls::ServerConfig>>) -> std::io::Result<()> {
+    serve_with(listener, tls, move |req| {
+        let ha = ha.clone();
+        Box::pin(async move {
+            let app = ha.app.read().unwrap().clone();
+            if app.is_some()
+                && req.uri().path() == "/readyz"
+                && let Some(why) = ha.unready.read().unwrap().clone().or_else(|| {
+                    let p = ha.probe.read().unwrap().clone();
+                    p.and_then(|p| p().map(|w| format!("storage frozen ({w}): the standby takes over")))
+                })
+            {
+                let mut p = Problem::new(503, "unavailable", format!("not ready: {why}"));
+                p.retryable = true;
+                return Ok(json_response(503, &p.json(), &[("retry-after", "1".to_string())]));
+            }
+            match app {
+                Some(app) => handle(app, req).await,
+                None => Ok(ha.standby_response(req.uri().path())),
+            }
+        })
+    })
+    .await
+}

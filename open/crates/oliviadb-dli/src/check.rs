@@ -1,0 +1,611 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! The integrity check of a DL/I system's stores (`oliviadb check`, docs/operations.md): read
+//! only, at one version (an MVCC snapshot, so it runs beside programs and on a standby).
+//!
+//! * Storage: every table of every store scrubbed from its file (block, index and filter
+//!   checksums, entry order, counts and key ranges against the manifest:
+//!   [`oliviadb_core::Db::check`]); the node's write freeze.
+//! * Catalog: every namespace that holds data is named in the store's catalog; a database
+//!   whose DBD source changed since its namespace was assigned.
+//! * Each physical database in key order: every path key parses by the DBD (each component
+//!   a child of the one before), no segment without its parent (orphans), the sequence
+//!   field in the data equal to the key in the path key, the data length allowed by the
+//!   DBD, every layout number a version names held by the registry.
+//! * Secondary indexes and logical relationships both ways: the entries every source
+//!   segment and logical child needs are there with the right target, and every stored
+//!   entry is needed by one; every logical child's logical parent exists; physically
+//!   paired logical children exist in pairs.
+//!
+//! Findings carry a severity, a stable code, the database and the key (hexadecimal).
+
+use crate::ebcdic::Charset;
+use crate::store::{LCX_LOGICALLY_DELETED, Pair, Store};
+use crate::system::{CATALOG_NS, Result, System};
+use oliviadb_core::json::Json;
+use oliviadb_core::table::hexs;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
+    Info,
+    Warning,
+    Error,
+}
+
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Info => "info",
+            Severity::Warning => "warning",
+            Severity::Error => "error",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Finding {
+    pub severity: Severity,
+    /// Stable identifier of the kind of finding (`orphan`, `index-missing`, ...).
+    pub code: &'static str,
+    /// The store (0: the system's own directory).
+    pub store: usize,
+    pub database: Option<String>,
+    /// The stored key concerned, in hexadecimal.
+    pub key: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DbSummary {
+    pub name: String,
+    pub segments: u64,
+    pub index_entries: u64,
+    pub link_entries: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StoreSummary {
+    pub path: String,
+    pub tables: u64,
+    pub blocks: u64,
+    pub entries: u64,
+    pub last_version: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CheckReport {
+    /// The version the databases were read at.
+    pub version: u64,
+    pub stores: Vec<StoreSummary>,
+    pub databases: Vec<DbSummary>,
+    pub findings: Vec<Finding>,
+    /// Findings left out after [`MAX_PER_KIND`] of one code in one database.
+    pub suppressed: u64,
+}
+
+/// Findings of one code in one database reported in full; the rest are counted.
+pub const MAX_PER_KIND: usize = 100;
+
+impl CheckReport {
+    pub fn worst(&self) -> Option<Severity> {
+        self.findings.iter().map(|f| f.severity).max()
+    }
+
+    /// The exit code of `oliviadb check`: 0 clean (or information only), 1 warnings, 2 errors.
+    pub fn exit_code(&self) -> i32 {
+        match self.worst() {
+            Some(Severity::Error) => 2,
+            Some(Severity::Warning) => 1,
+            _ => 0,
+        }
+    }
+
+    pub fn count(&self, code: &str) -> usize {
+        self.findings.iter().filter(|f| f.code == code).count()
+    }
+
+    pub fn to_json(&self) -> Json {
+        let mut o = BTreeMap::new();
+        o.insert("version".into(), Json::Str(self.version.to_string()));
+        o.insert("result".into(), Json::Str(self.worst().map_or("clean", |s| if s == Severity::Info { "clean" } else { s.as_str() }).into()));
+        o.insert("exit_code".into(), Json::Int(self.exit_code() as i64));
+        let stores = self
+            .stores
+            .iter()
+            .map(|s| {
+                let mut m = BTreeMap::new();
+                m.insert("path".into(), Json::Str(s.path.clone()));
+                m.insert("tables".into(), Json::Int(s.tables as i64));
+                m.insert("blocks".into(), Json::Int(s.blocks as i64));
+                m.insert("entries".into(), Json::Int(s.entries as i64));
+                m.insert("last_version".into(), Json::Str(s.last_version.to_string()));
+                Json::Obj(m)
+            })
+            .collect();
+        o.insert("stores".into(), Json::Arr(stores));
+        let dbs = self
+            .databases
+            .iter()
+            .map(|d| {
+                let mut m = BTreeMap::new();
+                m.insert("name".into(), Json::Str(d.name.clone()));
+                m.insert("segments".into(), Json::Int(d.segments as i64));
+                m.insert("index_entries".into(), Json::Int(d.index_entries as i64));
+                m.insert("link_entries".into(), Json::Int(d.link_entries as i64));
+                Json::Obj(m)
+            })
+            .collect();
+        o.insert("databases".into(), Json::Arr(dbs));
+        let fs = self
+            .findings
+            .iter()
+            .map(|f| {
+                let mut m = BTreeMap::new();
+                m.insert("severity".into(), Json::Str(f.severity.as_str().into()));
+                m.insert("code".into(), Json::Str(f.code.into()));
+                m.insert("store".into(), Json::Int(f.store as i64));
+                m.insert("database".into(), f.database.clone().map_or(Json::Null, Json::Str));
+                m.insert("key".into(), f.key.clone().map_or(Json::Null, Json::Str));
+                m.insert("message".into(), Json::Str(f.message.clone()));
+                Json::Obj(m)
+            })
+            .collect();
+        o.insert("findings".into(), Json::Arr(fs));
+        o.insert("suppressed".into(), Json::Int(self.suppressed as i64));
+        Json::Obj(o)
+    }
+
+    pub fn to_text(&self) -> String {
+        let mut s = format!("oliviadb check at version {}\n", self.version);
+        for (i, st) in self.stores.iter().enumerate() {
+            s += &format!("store {i} {}: {} tables, {} blocks, {} entries, last version {}\n", st.path, st.tables, st.blocks, st.entries, st.last_version);
+        }
+        for d in &self.databases {
+            s += &format!("database {}: {} segments, {} index entries, {} logical-link entries\n", d.name, d.segments, d.index_entries, d.link_entries);
+        }
+        for f in &self.findings {
+            s += &format!(
+                "{} {} store {}{}{}: {}\n",
+                f.severity.as_str().to_uppercase(),
+                f.code,
+                f.store,
+                f.database.as_ref().map_or(String::new(), |d| format!(" {d}")),
+                f.key.as_ref().map_or(String::new(), |k| format!(" key {k}")),
+                f.message
+            );
+        }
+        if self.suppressed > 0 {
+            s += &format!("{} more findings not listed\n", self.suppressed);
+        }
+        s += &format!(
+            "result: {} ({} errors, {} warnings)\n",
+            match self.exit_code() {
+                0 => "clean",
+                1 => "warnings",
+                _ => "errors",
+            },
+            self.findings.iter().filter(|f| f.severity == Severity::Error).count(),
+            self.findings.iter().filter(|f| f.severity == Severity::Warning).count()
+        );
+        s
+    }
+}
+
+struct Sink {
+    findings: Vec<Finding>,
+    per: HashMap<(String, &'static str), usize>,
+    suppressed: u64,
+}
+
+impl Sink {
+    fn add(&mut self, severity: Severity, code: &'static str, store: usize, db: Option<&str>, key: Option<&[u8]>, message: String) {
+        let n = self.per.entry((db.unwrap_or("").to_string(), code)).or_default();
+        *n += 1;
+        if *n > MAX_PER_KIND {
+            self.suppressed += 1;
+            return;
+        }
+        self.findings.push(Finding { severity, code, store, database: db.map(String::from), key: key.map(hexs), message });
+    }
+}
+
+/// A namespace entry of a store's catalog: `[0,0] name` -> namespace (2 bytes) and the
+/// DBD source hash (8 bytes).
+fn catalog(db: &oliviadb_core::Db, at: u64) -> Result<BTreeMap<u16, (String, u64)>> {
+    let mut out = BTreeMap::new();
+    let mut it = db.iter(at);
+    it.seek(&CATALOG_NS)?;
+    while it.valid() && it.key().starts_with(&CATALOG_NS) {
+        let name = String::from_utf8_lossy(&it.key()[2..]).to_string();
+        let v = it.value();
+        // Other catalog records: the layout registry (L/), multi-store commit markers and
+        // decisions, header flags, HALDB partitions, the namespace counter.
+        let other = ["L/", "xtx:", "xdc:", "meta:", "part:", "next-ns", "uow:"];
+        if v.len() == 10 && !other.iter().any(|k| name.starts_with(k)) {
+            let ns = u16::from_be_bytes([v[0], v[1]]);
+            out.insert(ns, (name, u64::from_le_bytes(v[2..10].try_into().unwrap())));
+        }
+        it.next()?;
+    }
+    Ok(out)
+}
+
+/// (physical parent key, logical parent key).
+type KeyPair = (Vec<u8>, Vec<u8>);
+
+/// What the segment pass of one database collected for the cross checks.
+#[derive(Default)]
+struct Pass {
+    /// Auxiliary entries the segments need: stored key -> value (index: target and
+    /// source key; logical child under its parent: empty).
+    expected: BTreeMap<Vec<u8>, Vec<u8>>,
+    /// Physically paired logical children: (segment index) -> (physical parent key,
+    /// logical parent key) of each occurrence.
+    paired: HashMap<usize, Vec<KeyPair>>,
+}
+
+impl System {
+    /// Check the databases of this system (those of the imported DBDs that have data in a
+    /// store) and the stores themselves, reading at version `at` (`u64::MAX`: the latest).
+    /// `cs` is the character set of NULLVAL in secondary indexes. Read-only: it assigns no
+    /// namespace and writes nothing.
+    pub fn check(&mut self, at: u64, cs: Charset) -> Result<CheckReport> {
+        let mut sink = Sink { findings: vec![], per: HashMap::new(), suppressed: 0 };
+        let mut rep = CheckReport::default();
+        // The physical databases with data: their store and catalog entry first.
+        let mut names: Vec<String> = self.dbds.keys().cloned().collect();
+        names.sort();
+        let mut stores: Vec<Arc<Store>> = vec![];
+        for n in &names {
+            let d = self.dbds[n].clone();
+            if matches!(
+                d.access,
+                crate::dbd::Access::Logical
+                    | crate::dbd::Access::Index
+                    | crate::dbd::Access::Psindex
+                    | crate::dbd::Access::Gsam
+                    | crate::dbd::Access::Hsam
+                    | crate::dbd::Access::Shsam
+            ) {
+                continue;
+            }
+            let ix = self.db_index(n)?;
+            let ck = [&CATALOG_NS[..], b"dbd:", n.as_bytes()].concat();
+            if self.db_at(ix).get(&ck, u64::MAX)?.is_none() {
+                continue;
+            }
+            match self.store(n) {
+                Ok(s) => stores.push(s),
+                Err(e) => sink.add(Severity::Error, "database-unusable", ix, Some(n), None, format!("cannot open the database by its DBD: {e}")),
+            }
+        }
+        // Storage and catalog of every store.
+        let mut version = 0;
+        for ix in 0..self.db_count() {
+            let db = self.db_at(ix);
+            let t = db.check();
+            rep.stores.push(StoreSummary {
+                path: self.store_path(ix),
+                tables: t.tables,
+                blocks: t.blocks,
+                entries: t.entries + t.memtable_entries,
+                last_version: t.last_ts,
+            });
+            version = version.max(t.last_ts);
+            for p in t.problems {
+                sink.add(Severity::Error, "storage", ix, None, None, p);
+            }
+            if let Some(f) = db.frozen() {
+                sink.add(Severity::Warning, "frozen", ix, None, None, format!("writes frozen since {} ({}): {}", f.at_millis, f.kind.as_str(), f.detail));
+            }
+            let cat = catalog(db, at)?;
+            for (ns, (name, hash)) in &cat {
+                if let Some(dbd) = name.strip_prefix("dbd:")
+                    && let Some(d) = self.dbds.get(dbd)
+                    && d.source_hash != *hash
+                {
+                    sink.add(Severity::Warning, "dbd-changed", ix, Some(dbd), None, format!("namespace {ns} was assigned for another source of DBD {dbd}"));
+                }
+            }
+            // Every namespace with data named in the catalog (one seek per namespace).
+            let mut it = db.iter(at);
+            let mut next: u32 = 1;
+            while next <= u16::MAX as u32 {
+                it.seek(&(next as u16).to_be_bytes())?;
+                if !it.valid() || it.key().len() < 2 {
+                    break;
+                }
+                let ns = u16::from_be_bytes([it.key()[0], it.key()[1]]);
+                if !cat.contains_key(&ns) {
+                    sink.add(
+                        Severity::Error,
+                        "unknown-namespace",
+                        ix,
+                        None,
+                        Some(it.key()),
+                        format!("data in namespace {ns}, which the catalog does not name"),
+                    );
+                }
+                next = ns as u32 + 1;
+            }
+        }
+        rep.version = if at == u64::MAX { version } else { at };
+        // Physical databases.
+        let mut passes: Vec<Pass> = vec![];
+        for st in &stores {
+            let (sum, pass) = self.check_segments(st, at, cs, &mut sink)?;
+            rep.databases.push(sum);
+            passes.push(pass);
+        }
+        for (i, st) in stores.iter().enumerate() {
+            let (ie, le) = self.check_aux(st, at, &passes[i].expected, &mut sink)?;
+            rep.databases[i].index_entries = ie;
+            rep.databases[i].link_entries = le;
+        }
+        // Physical pairing: A under X pointing to P needs B under P pointing to X.
+        for (i, st) in stores.iter().enumerate() {
+            for (si, l) in st.lc_links.iter().enumerate() {
+                let Some(l) = l else { continue };
+                let Some(Pair::Physical { seg: pi }) = l.pair else { continue };
+                let Some(j) = stores.iter().position(|s| s.dbd.name == l.lp_dbd) else { continue };
+                let mine: BTreeSet<KeyPair> = passes[i].paired.get(&si).cloned().unwrap_or_default().into_iter().collect();
+                let theirs: BTreeSet<KeyPair> = passes[j].paired.get(&pi).cloned().unwrap_or_default().into_iter().map(|(a, b)| (b, a)).collect();
+                // Delete rule L on the paired type deletes one side only (Database
+                // Administration, "Delete rules"): an unpaired child is then expected.
+                let one_sided = stores[j].dbd.segments[pi].lrules[1] == b'L';
+                for (parent, lp) in mine.difference(&theirs) {
+                    sink.add(
+                        if one_sided { Severity::Info } else { Severity::Error },
+                        if one_sided { "pair-one-sided" } else { "pair-missing" },
+                        st.db_ix,
+                        Some(&st.dbd.name),
+                        Some(parent),
+                        format!(
+                            "logical child {} under this parent points to {} {} key {}, which has no paired {} pointing back",
+                            st.dbd.segments[si].name,
+                            l.lp_dbd,
+                            l.lp_seg,
+                            hexs(lp),
+                            stores[j].dbd.segments[pi].name
+                        ),
+                    );
+                }
+            }
+        }
+        rep.findings = sink.findings;
+        rep.suppressed = sink.suppressed;
+        Ok(rep)
+    }
+
+    fn check_segments(&self, st: &Arc<Store>, at: u64, cs: Charset, sink: &mut Sink) -> Result<(DbSummary, Pass)> {
+        let ix = st.db_ix;
+        let dbn = st.dbd.name.clone();
+        let db = self.db_at(ix);
+        let pre = st.prefix();
+        let mut it = db.iter(at);
+        it.seek(&pre)?;
+        let mut comps = vec![];
+        let mut path: Vec<Option<Vec<u8>>> = vec![];
+        let mut sum = DbSummary { name: dbn.clone(), ..Default::default() };
+        let mut pass = Pass::default();
+        let mut known_layouts: HashMap<u32, bool> = HashMap::new();
+        let lp_key = |d: &str, s: &str, ck: &[u8]| self.lp_key(d, s, ck);
+        while it.valid() && it.key().starts_with(&pre) {
+            let key = it.key().to_vec();
+            sum.segments += 1;
+            if let Err(e) = oliviadb_core::pathkey::split(&st.schema, &key[pre.len()..], &mut comps) {
+                sink.add(Severity::Error, "bad-path-key", ix, Some(&dbn), Some(&key), format!("the path key does not parse by the DBD: {e}"));
+                it.next()?;
+                continue;
+            }
+            st.split(&key, &mut comps);
+            let depth = comps.len();
+            let ty = comps[depth - 1].ty;
+            let seg = &st.dbd.segments[ty];
+            // Parentage: every ancestor is the segment last seen at its level; every
+            // segment under a missing ancestor is reported.
+            if let Some((_, c)) = comps[..depth - 1].iter().enumerate().find(|(d, c)| path.get(*d).and_then(|p| p.as_deref()) != Some(&key[..c.end])) {
+                sink.add(
+                    Severity::Error,
+                    "orphan",
+                    ix,
+                    Some(&dbn),
+                    Some(&key),
+                    format!("segment {} has no parent {} (key {})", seg.name, st.dbd.segments[c.ty].name, hexs(&key[..c.end])),
+                );
+            }
+            path.resize(depth - 1, None);
+            path.push(Some(key.clone()));
+            let stored = it.value();
+            let data = st.data(stored);
+            // Data length by the DBD.
+            if seg.is_variable() {
+                // The minimum of BYTES= is the space a segment takes, not a bound on its
+                // length (Database Administration, SC19-3652-04, "How variable-length
+                // segments are stored and processed", PDF p.392): only the size field and
+                // the maximum are checked.
+                if data.len() < 2 || data.len() > seg.bytes {
+                    sink.add(
+                        Severity::Error,
+                        "bad-length",
+                        ix,
+                        Some(&dbn),
+                        Some(&key),
+                        format!("variable-length segment {} holds {} bytes, the DBD allows 2 to {}", seg.name, data.len(), seg.bytes),
+                    );
+                }
+            } else if data.len() != seg.bytes {
+                sink.add(
+                    Severity::Error,
+                    "bad-length",
+                    ix,
+                    Some(&dbn),
+                    Some(&key),
+                    format!("segment {} holds {} bytes, the DBD says {}", seg.name, data.len(), seg.bytes),
+                );
+            }
+            // The sequence field in the data is the key in the path key.
+            let c = comps[depth - 1];
+            if c.key_end > c.key_start && seg.seq_field().is_some() {
+                let k = &key[c.key_start..c.key_end];
+                let d = st.key_of(ty, data);
+                if d.len() == k.len() && d != k {
+                    sink.add(
+                        Severity::Error,
+                        "key-mismatch",
+                        ix,
+                        Some(&dbn),
+                        Some(&key),
+                        format!("segment {}: sequence field {} in the data, {} in the path key", seg.name, hexs(d), hexs(k)),
+                    );
+                }
+            }
+            // The writer's layout is held by the registry.
+            let meta = st.meta_of(stored);
+            if meta.layout != 0 {
+                let ok = match known_layouts.get(&meta.layout) {
+                    Some(&b) => b,
+                    None => {
+                        let b = self.layout_in(ix, meta.layout, u64::MAX)?.is_some();
+                        known_layouts.insert(meta.layout, b);
+                        b
+                    }
+                };
+                if !ok {
+                    sink.add(
+                        Severity::Error,
+                        "unknown-layout",
+                        ix,
+                        Some(&dbn),
+                        Some(&key),
+                        format!("segment {} names layout {}, which the registry does not hold", seg.name, meta.layout),
+                    );
+                }
+            }
+            // Auxiliary entries this segment needs.
+            for (k, v) in st.index_writes(&key, None, Some(data), cs, &lp_key).map_err(crate::system::Error::Invalid)? {
+                if let Some(v) = v {
+                    pass.expected.insert(k, v);
+                }
+            }
+            if let Some(l) = &st.lc_links[ty] {
+                let lpk = data.get(..l.lpck_len).and_then(|ck| self.lp_key(&l.lp_dbd, &l.lp_seg, ck));
+                match lpk {
+                    None => sink.add(
+                        Severity::Error,
+                        "logical-parent-missing",
+                        ix,
+                        Some(&dbn),
+                        Some(&key),
+                        format!("logical child {}: its logical parent's key does not resolve in {}", seg.name, l.lp_dbd),
+                    ),
+                    Some(lpk) => {
+                        // The logical parent is read in its own database's store.
+                        let lst = self.cached_store(&l.lp_dbd);
+                        let ldb = lst.as_ref().map_or(db, |s| self.db_at(s.db_ix));
+                        let exists = ldb.get(&lpk, at)?.is_some()
+                            || lst.as_ref().and_then(|s| s.ghost_key(&lpk)).map(|g| ldb.get(&g, at)).transpose()?.flatten().is_some();
+                        if !exists {
+                            sink.add(
+                                Severity::Error,
+                                "logical-parent-missing",
+                                ix,
+                                Some(&dbn),
+                                Some(&key),
+                                format!("logical child {}: logical parent {} {} key {} does not exist", seg.name, l.lp_dbd, l.lp_seg, hexs(&lpk)),
+                            );
+                        }
+                        if matches!(l.pair, Some(Pair::Physical { .. })) && depth > 1 {
+                            pass.paired.entry(ty).or_default().push((key[..comps[depth - 2].end].to_vec(), lpk));
+                        }
+                    }
+                }
+            }
+            it.next()?;
+        }
+        Ok((sum, pass))
+    }
+
+    /// Compare the stored secondary-index and logical-link entries of a database with the
+    /// ones its segments need; returns the stored counts (index, links).
+    fn check_aux(&self, st: &Arc<Store>, at: u64, expected: &BTreeMap<Vec<u8>, Vec<u8>>, sink: &mut Sink) -> Result<(u64, u64)> {
+        let ix = st.db_ix;
+        let dbn = st.dbd.name.clone();
+        let db = self.db_at(ix);
+        let mut spaces: Vec<(u16, bool, String)> = st.indexes.iter().map(|x| (x.ns, true, format!("secondary index {} ({})", x.name, x.xdfld))).collect();
+        for (si, l) in st.lc_links.iter().enumerate() {
+            if let Some(l) = l {
+                spaces.push((l.ns, false, format!("logical child {} under {} {}", st.dbd.segments[si].name, l.lp_dbd, l.lp_seg)));
+            }
+        }
+        let (mut ie, mut le) = (0, 0);
+        for (ns, is_index, what) in spaces {
+            let pre = ns.to_be_bytes();
+            let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
+            let mut it = db.iter(at);
+            it.seek(&pre)?;
+            while it.valid() && it.key().starts_with(&pre) {
+                let k = it.key().to_vec();
+                if is_index {
+                    ie += 1;
+                } else {
+                    le += 1;
+                }
+                seen.insert(k.clone());
+                match expected.get(&k) {
+                    Some(v) if is_index && v.as_slice() != it.value() => {
+                        sink.add(
+                            Severity::Error,
+                            "index-wrong-target",
+                            ix,
+                            Some(&dbn),
+                            Some(&k),
+                            format!("{what}: the entry points to {}, the source needs {}", hexs(it.value()), hexs(v)),
+                        );
+                    }
+                    Some(_) => {}
+                    None => {
+                        // A logical child kept aside after a physical delete (still reached
+                        // from its logical parent) needs its entry too.
+                        let ghost_ok = !is_index && {
+                            let lp_len = u16::from_be_bytes([k[2], k[3]]) as usize;
+                            let child = &k[4 + lp_len..];
+                            st.ghost_key(child).map(|g| db.get(&g, at)).transpose()?.flatten().is_some()
+                                || (it.value() == LCX_LOGICALLY_DELETED && db.get(child, at)?.is_some())
+                        };
+                        if !ghost_ok {
+                            sink.add(
+                                Severity::Error,
+                                if is_index { "index-extra" } else { "link-extra" },
+                                ix,
+                                Some(&dbn),
+                                Some(&k),
+                                format!("{what}: the entry is needed by no segment (its source is gone or its field value differs)"),
+                            );
+                        }
+                    }
+                }
+                it.next()?;
+            }
+            for k in expected.range(pre.to_vec()..).take_while(|(k, _)| k.starts_with(&pre)).map(|(k, _)| k) {
+                if !seen.contains(k) {
+                    sink.add(
+                        Severity::Error,
+                        if is_index { "index-missing" } else { "link-missing" },
+                        ix,
+                        Some(&dbn),
+                        Some(k),
+                        format!("{what}: the entry a segment needs is not stored"),
+                    );
+                }
+            }
+        }
+        Ok((ie, le))
+    }
+
+    /// The directory of store `ix`.
+    pub fn store_path(&self, ix: usize) -> String {
+        if ix == 0 { self.dir.clone() } else { self.extra[ix - 1].0.clone() }
+    }
+}

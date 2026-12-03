@@ -1,0 +1,37 @@
+[package]
+name = "oliviadb-server"
+description = "OliviaDB network API: agent memory and layer-1 reads over HTTPS (REST/JSON, server-sent events), OAuth 2.1 bearer tokens or API keys, the same tools and policies as the MCP server"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+oliviadb-core = { path = "../oliviadb-core" }
+oliviadb-dli = { path = "../oliviadb-dli" }
+oliviadb-dli-view = { path = "../oliviadb-dli-view" }
+oliviadb-mcp = { path = "../oliviadb-mcp" }
+oliviadb-memory = { path = "../oliviadb-memory" }
+oliviadb-schema = { path = "../oliviadb-schema" }
+serde_json = "1.0.128"
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "macros", "time", "sync", "io-util"] }
+tokio-stream = "0.1"
+hyper = { version = "1", features = ["server", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "service"] }
+http-body-util = "0.1"
+bytes = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+ring = "0.17"
+mimalloc = { version = "0.1.52", default-features = false }
+
+[dev-dependencies]
+rcgen = "0.14"
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "macros", "time", "io-util"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[[bench]]
+name = "native_read"
+harness = false

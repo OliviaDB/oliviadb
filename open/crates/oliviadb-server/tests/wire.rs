@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! The native protocol over real sockets (spec/native-protocol.md): the same requests answered
+//! as the HTTP routes answer them (the JSON text and the problem documents byte for byte),
+//! the handshake, many streams on one connection, CANCEL, and the limits (handshake and idle
+//! timeouts, the connection limit, the authentication back-off), each observed through the
+//! frames and the closed socket.
+
+use oliviadb_mcp::{Core, Identity, Profile};
+use oliviadb_memory::{Config, Memory};
+use oliviadb_server::auth::{ApiKey, AuthConfig, Caller, sha256};
+use oliviadb_server::wire::{self, Frame, Limits, op, route};
+use oliviadb_server::{AccessProfiles, App, MemoryOnly};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+const SCHEMA: &str = r#"schema w version 1
+aggregate Doc {
+  key id: string(4)
+  1 title: string(20)
+  child Line [n: int32] { 1 qty: int16 }
+}
+profile w for service "svc" {
+  get Doc/{id}/**
+  list Doc limit 100
+  list Doc/{id}/Line
+  insert Doc
+  insert Doc/{id}/Line
+  watch Doc/**
+}
+profile few for service "svc-few" {
+  rows Doc where title = $user.keep
+  get Doc/{id}/**
+  list Doc limit 100
+}
+"#;
+
+fn app(name: &str) -> Arc<App> {
+    let d = std::env::temp_dir().join(format!("oliviadb-wire-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(Memory::open(Config::new(&d, [4u8; 32])).unwrap());
+    let key = ApiKey {
+        sha256: sha256(b"k-good"),
+        identity: Identity { tenant: "t".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
+        attrs: HashMap::new(),
+    };
+    let few = ApiKey {
+        sha256: sha256(b"k-few"),
+        identity: Identity { tenant: "t".into(), principal: "svc-few".into(), teams: vec![], profiles: vec![Profile::Read] },
+        attrs: [("keep".to_string(), "keep".to_string())].into_iter().collect(),
+    };
+    Arc::new(
+        App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![key, few] }, Arc::new(MemoryOnly))
+            .with_profiles(AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap())
+            .with_native_data()
+            .unwrap(),
+    )
+}
+
+fn caller() -> Caller {
+    Caller {
+        identity: Identity { tenant: "t".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
+        user: None,
+        attrs: HashMap::new(),
+        method: "api-key",
+    }
+}
+
+async fn start(app: Arc<App>, limits: Limits) -> std::net::SocketAddr {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(wire::serve(app, l, None, limits, false));
+    a
+}
+
+struct Client {
+    s: TcpStream,
+    buf: Vec<u8>,
+}
+
+impl Client {
+    async fn connect(a: std::net::SocketAddr) -> Client {
+        Client { s: TcpStream::connect(a).await.unwrap(), buf: vec![] }
+    }
+    async fn send(&mut self, op: u8, stream: u32, body: &[u8]) {
+        self.s.write_all(&wire::frame(op, stream, body)).await.unwrap();
+    }
+    /// The next frame, or `None` when the server closed the connection.
+    async fn recv(&mut self) -> Option<Frame> {
+        loop {
+            if let Some((f, n)) = wire::parse(&self.buf, 1 << 24).unwrap() {
+                self.buf.drain(..n);
+                return Some(f);
+            }
+            let mut c = [0u8; 8192];
+            match self.s.read(&mut c).await {
+                Ok(0) | Err(_) => return None,
+                Ok(n) => self.buf.extend_from_slice(&c[..n]),
+            }
+        }
+    }
+    /// The frames of one result on `stream`, up to its last frame (ROWS without the more
+    /// bit, ERROR or END), as bytes; DESCRIBE and UNDESCRIBE frames on it included.
+    async fn result(&mut self, stream: u32) -> Vec<u8> {
+        let mut out = vec![];
+        loop {
+            let f = self.recv().await.unwrap();
+            assert_eq!(f.stream, stream, "one stream in flight");
+            wire::encode(&mut out, f.op, f.flags, f.stream, &f.body);
+            if matches!(f.op, op::ERROR | op::END) || (f.op == op::ROWS && f.flags & wire::F_MORE == 0) {
+                return out;
+            }
+        }
+    }
+
+    async fn hello(&mut self) -> Frame {
+        let mut b = 1u16.to_be_bytes().to_vec();
+        b.extend_from_slice(&1u16.to_be_bytes());
+        wire::put_map(&mut b, &BTreeMap::new());
+        self.send(op::HELLO, 1, &b).await;
+        self.recv().await.unwrap()
+    }
+    async fn auth(&mut self, key: &str) -> Frame {
+        let mut b = vec![];
+        wire::put_lp(&mut b, b"token");
+        wire::put_lp(&mut b, key.as_bytes());
+        self.send(op::AUTH, 1, &b).await;
+        self.recv().await.unwrap()
+    }
+    async fn ready(a: std::net::SocketAddr) -> Client {
+        let mut c = Client::connect(a).await;
+        assert_eq!(c.hello().await.op, op::READY);
+        assert_eq!(c.auth("k-good").await.op, op::AUTH_OK);
+        c
+    }
+    async fn request(&mut self, stream: u32, rt: u8, path: &str, q: &[(&str, &str)], body: &[u8]) {
+        let mut b = vec![rt];
+        wire::put_lp(&mut b, path.as_bytes());
+        wire::put_map(&mut b, &q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect());
+        wire::put_lp(&mut b, body);
+        self.send(op::REQUEST, stream, &b).await;
+    }
+}
+
+/// A JSON or ERROR body: status and the document's bytes.
+fn answer(f: &Frame) -> (u16, Vec<u8>) {
+    let mut r = wire::Rd::new(&f.body);
+    let st = r.u16().unwrap();
+    (st, r.lp().unwrap().to_vec())
+}
+
+/// The HTTP route's answer to the same request, as the HTTP front end writes it.
+fn http(app: &App, m: &str, p: &str, q: &[(&str, &str)], body: &[u8]) -> (u16, Vec<u8>) {
+    let q: BTreeMap<String, String> = q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    match oliviadb_server::native::handle_reply(app, &caller(), m, p, &q, body).unwrap() {
+        Ok((st, oliviadb_server::native::Reply::Raw(b))) => (st, b),
+        Ok((st, oliviadb_server::native::Reply::Json(v))) => (st, v.to_string().into_bytes()),
+        Err(p) => (p.status, serde_json::to_vec(&json!({"status": p.status, "detail": p.detail})).unwrap()),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requests_answer_as_the_http_routes() {
+    let app = app("routes");
+    let a = start(app.clone(), Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    // Writes: a TXN and a WRITE, answered with the HTTP routes' JSON.
+    let txn = json!({"ops": [{"op": "insert", "path": "Doc/D1", "fields": {"title": "first \"one\""}},
+                             {"op": "insert", "path": "Doc/D1/Line/2", "fields": {"qty": 5}}]})
+    .to_string();
+    c.request(1, route::TXN, "", &[], txn.as_bytes()).await;
+    let f = c.recv().await.unwrap();
+    assert_eq!((f.op, f.stream), (op::JSON, 1));
+    let (st, b) = answer(&f);
+    assert_eq!(st, 200, "{}", String::from_utf8_lossy(&b));
+    c.request(2, route::WRITE, "Doc/D1/Line/1", &[("method", "POST")], json!({"fields": {"qty": 3}}).to_string().as_bytes()).await;
+    let (st, _) = answer(&c.recv().await.unwrap());
+    assert_eq!(st, 201);
+    // Reads answer in row form (spec section 6): decoded by the reference decoder they are
+    // the HTTP route's answer (versions equal: nothing was written since).
+    let mut held = HashMap::new();
+    for (path, q) in [("Doc/D1", vec![]), ("Doc/D1", vec![("tree", "true")]), ("Doc/D1/Line", vec![("limit", "1")]), ("Doc", vec![]), ("Doc/D1/Line", vec![])] {
+        c.request(3, route::GET, path, &q, b"").await;
+        let frames = c.result(3).await;
+        let got = oliviadb_server::native::rows::decode::answer(&frames, &mut held, !path.split('/').count().is_multiple_of(2));
+        let (st, want) = http(&app, "GET", &format!("/v1/aggregates/{path}"), &q, b"");
+        assert_eq!(st, 200);
+        assert_eq!(got, serde_json::from_slice::<Value>(&want).unwrap(), "{path} {q:?}");
+    }
+    // Errors: the HTTP status and problem document.
+    c.request(4, route::GET, "Doc/D9", &[], b"").await;
+    let f = c.recv().await.unwrap();
+    assert_eq!(f.op, op::ERROR);
+    let (st, b) = answer(&f);
+    let v: Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!((st, v["status"].as_u64(), v["detail"].as_str()), (404, Some(404), Some("Doc/D9: not found")));
+    // Many streams in flight on one connection: every answer on its own stream.
+    for s in 10..40u32 {
+        c.request(s, route::GET, "Doc/D1", &[], b"").await;
+    }
+    let mut seen: Vec<u32> = vec![];
+    while seen.len() < 30 {
+        let f = c.recv().await.unwrap();
+        if f.op == op::ROWS && f.flags & wire::F_MORE == 0 {
+            seen.push(f.stream);
+        }
+    }
+    seen.sort();
+    assert_eq!(seen, (10..40).collect::<Vec<_>>());
+    // A stream id may be used again once its answer came.
+    c.request(10, route::GET, "Doc/D1", &[], b"").await;
+    assert!(c.result(10).await.len() > wire::HEADER);
+    // Also right after the last frame of a read run on the blocking pool (a listing): the
+    // stream is out of flight before that frame is sent. The hook releases streams 100 ms
+    // late; a last frame sent before the release would reach the client first, and the
+    // stream's reuse would be refused with P06.
+    oliviadb_server::wire::RELEASE_DELAY_MS.store(100, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..5 {
+        c.request(11, route::GET, "Doc", &[], b"").await;
+        let r = c.result(11).await;
+        assert!(!r.windows(3).any(|w| w == b"P06"), "the stream was still in flight");
+    }
+    oliviadb_server::wire::RELEASE_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..200 {
+        c.request(11, route::GET, "Doc", &[], b"").await;
+        let r = c.result(11).await;
+        assert!(!r.windows(3).any(|w| w == b"P06"), "the stream was still in flight");
+    }
+    // PING is answered with its data.
+    c.send(op::PING, 0, b"hi").await;
+    let f = c.recv().await.unwrap();
+    assert_eq!((f.op, f.body.as_slice()), (op::PONG, &b"hi"[..]));
+    // CHANGES: the HTTP change stream's records as CHANGE frames, until CANCEL ends it with
+    // END. A write made after the stream started arrives on it.
+    c.request(50, route::CHANGES, "", &[("path", "Doc/*"), ("from", "now")], b"").await;
+    c.request(51, route::WRITE, "Doc/D2", &[("method", "POST")], json!({"fields": {"title": "later"}}).to_string().as_bytes()).await;
+    let mut got = None;
+    while got.is_none() {
+        let f = c.recv().await.unwrap();
+        if f.stream == 50 && f.op == op::DESCRIBE {
+            let (id, d) = oliviadb_server::native::rows::decode::describe(&f.body);
+            held.insert(id, d);
+        } else if f.stream == 50 {
+            assert_eq!(f.op, op::CHANGE);
+            got = Some(oliviadb_server::native::rows::decode::change(&f.body, &held));
+        }
+    }
+    let rec = got.unwrap();
+    assert_eq!(rec["path"], "Doc/D2", "{rec}");
+    c.send(op::CANCEL, 0, &50u32.to_be_bytes()).await;
+    loop {
+        let f = c.recv().await.unwrap();
+        if f.stream == 50 && f.op == op::END {
+            break;
+        }
+        assert!(f.stream != 50 || f.op == op::CHANGE, "{f:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn protocol_errors_and_closing() {
+    let app = app("errors");
+    let a = start(app, Limits::default()).await;
+    // A request before AUTH_OK: P12, the connection stays.
+    let mut c = Client::connect(a).await;
+    assert_eq!(c.hello().await.op, op::READY);
+    c.request(5, route::GET, "Doc/D1", &[], b"").await;
+    let f = c.recv().await.unwrap();
+    let v: Value = serde_json::from_slice(&answer(&f).1).unwrap();
+    assert_eq!((f.op, f.stream, v["code"].as_str()), (op::ERROR, 5, Some("P12")));
+    assert_eq!(c.auth("k-good").await.op, op::AUTH_OK);
+    // A frame above max_frame: 413 and the connection closes without the body being read.
+    c.s.write_all(&[0, 0x20, 0, 0, op::REQUEST, 0, 0, 0, 0, 9]).await.unwrap();
+    let f = c.recv().await.unwrap();
+    assert_eq!(answer(&f).0, 413);
+    assert!(c.recv().await.is_none(), "closed");
+    // An unknown route: P04 on the stream, the connection stays.
+    let mut c = Client::ready(a).await;
+    c.request(7, 0x55, "x", &[], b"").await;
+    let f = c.recv().await.unwrap();
+    assert_eq!((f.stream, serde_json::from_slice::<Value>(&answer(&f).1).unwrap()["code"].as_str()), (7, Some("P04")));
+    c.send(op::PING, 0, b"").await;
+    assert_eq!(c.recv().await.unwrap().op, op::PONG);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn limits_of_slow_and_hostile_clients() {
+    let app = app("limits");
+    let limits = Limits { handshake_timeout: Duration::from_millis(1000), idle_timeout: Duration::from_millis(400), ..Limits::default() };
+    let a = start(app, limits).await;
+    // Handshake timeout: P11 on stream 0, then the socket closes.
+    let mut c = Client::connect(a).await;
+    let f = c.recv().await.unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&answer(&f).1).unwrap()["code"], "P11");
+    assert!(c.recv().await.is_none());
+    // Idle timeout: a ready connection with nothing in flight is closed; PING keeps it open
+    // meanwhile (the client pings until the deadline has passed twice over).
+    let mut c = Client::ready(a).await;
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(800) {
+        c.send(op::PING, 0, b"").await;
+        assert_eq!(c.recv().await.unwrap().op, op::PONG, "kept open by PING");
+    }
+    assert!(c.recv().await.is_none(), "closed once idle");
+    // Authentication back-off: the first failure is answered after 100 ms at least, the
+    // second after 200 ms; the third closes the connection. The waits count towards the
+    // handshake timeout, so this runs on a server with the default one (10 s).
+    let a = start(self::app("backoff"), Limits::default()).await;
+    let mut c = Client::connect(a).await;
+    c.hello().await;
+    for (i, at_least) in [(1, 100), (2, 200), (3, 400)] {
+        let t = Instant::now();
+        let f = c.auth("k-bad").await;
+        assert_eq!(answer(&f).0, 401);
+        assert!(t.elapsed() >= Duration::from_millis(at_least), "failure {i} after {:?}", t.elapsed());
+    }
+    assert!(c.recv().await.is_none(), "closed at the third failure");
+    // Connection limit 2 (a server of its own, so no earlier connection is still closing): a
+    // third connection gets READY and then 503, and is closed.
+    let a = start(self::app("limits2"), Limits { max_connections: 2, ..Limits::default() }).await;
+    let c1 = Client::ready(a).await;
+    let c2 = Client::ready(a).await;
+    let mut c3 = Client::connect(a).await;
+    assert_eq!(c3.hello().await.op, op::READY);
+    let f = c3.recv().await.unwrap();
+    assert_eq!((f.op, answer(&f).0), (op::ERROR, 503));
+    assert!(c3.recv().await.is_none());
+    drop((c1, c2));
+}
+
+/// A small listing runs on the connection's task under a budget of nodes read; one whose
+/// profile hides more nodes than the budget runs again on the blocking pool. Its answer is
+/// the HTTP route's, and the descriptors the first attempt issued reach the client (the
+/// next read on the connection decodes with them).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_listing_over_its_inline_budget_answers_from_the_pool() {
+    let app = app("budget");
+    let a = start(app.clone(), Limits::default()).await;
+    let mut w = Client::ready(a).await;
+    // 300 hidden documents (title "skip"), then 2 shown ("keep"), in key order.
+    let docs = (0..300).map(|i| (format!("A{i:03}"), "skip")).chain([("Z001".to_string(), "keep"), ("Z002".to_string(), "keep")]);
+    for (id, title) in docs {
+        w.request(2, route::WRITE, &format!("Doc/{id}"), &[("method", "POST")], json!({"fields": {"title": title}}).to_string().as_bytes()).await;
+        assert_eq!(answer(&w.recv().await.unwrap()).0, 201);
+    }
+    let mut c = Client::connect(a).await;
+    assert_eq!(c.hello().await.op, op::READY);
+    assert_eq!(c.auth("k-few").await.op, op::AUTH_OK);
+    let few = Caller {
+        identity: Identity { tenant: "t".into(), principal: "svc-few".into(), teams: vec![], profiles: vec![Profile::Read] },
+        user: None,
+        attrs: [("keep".to_string(), "keep".to_string())].into_iter().collect(),
+        method: "api-key",
+    };
+    let mut held = HashMap::new();
+    let before = oliviadb_server::native::inline_fallbacks();
+    for (path, q) in [("Doc", vec![("limit", "2")]), ("Doc/Z001", vec![])] {
+        c.request(3, route::GET, path, &q, b"").await;
+        let frames = c.result(3).await;
+        let got = oliviadb_server::native::rows::decode::answer(&frames, &mut held, !path.split('/').count().is_multiple_of(2));
+        let qm: BTreeMap<String, String> = q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let want = match oliviadb_server::native::handle_reply(&app, &few, "GET", &format!("/v1/aggregates/{path}"), &qm, b"").unwrap().unwrap() {
+            (_, oliviadb_server::native::Reply::Raw(b)) => serde_json::from_slice::<Value>(&b).unwrap(),
+            (_, oliviadb_server::native::Reply::Json(v)) => v,
+        };
+        assert_eq!(got, want, "{path} {q:?}");
+    }
+    let ids: Vec<String> = {
+        c.request(5, route::GET, "Doc", &[("limit", "2")], b"").await;
+        let frames = c.result(5).await;
+        let v = oliviadb_server::native::rows::decode::answer(&frames, &mut held, true);
+        v["nodes"].as_array().unwrap().iter().map(|n| n["key"]["id"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(ids, ["Z001", "Z002"]);
+    assert!(oliviadb_server::native::inline_fallbacks() >= before + 2, "the listings went to the pool");
+}

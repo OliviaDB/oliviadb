@@ -1,0 +1,1 @@
+ranges equal for 40 account weeks (311 transactions) (HTTP and native)

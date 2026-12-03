@@ -1,0 +1,485 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! Maintenance of native data, and the erasure of a data subject.
+//!
+//! * Asynchronous indexes: each pass applies the change journal after the version an
+//!   index has been applied through (`applied_through`), and records the new one in the
+//!   same transaction. An index whose recorded version is older than the history kept
+//!   (or that has none) is rebuilt from the data.
+//! * History: versions older than the longest `history` of the served aggregates (at least
+//!   [`super::MIN_HISTORY_MS`]) are given up to garbage collection (the tree's watermark),
+//!   and the change journal's entries before it are trimmed. Reads as of an earlier
+//!   version and change-stream positions before it are refused (410).
+//! * Erasure (`POST /v1/admin/aggregates/erase` with `{"aggregate", "subject"}`): the
+//!   record's nodes, index and reference entries are deleted in one transaction (no
+//!   reference stops it), then the subject's key is destroyed, so every copy of the
+//!   record's data in history, logs and backups is unreadable.
+
+use super::index::{applied_key, ix_prefix};
+use super::keys::{Kvs, Snap, Src, Step, internal, inv};
+use super::write::Batch;
+use super::{NATIVE, NATIVE_JOURNAL, Native, Opened, big};
+use crate::auth::Caller;
+use crate::{App, Problem};
+use oliviadb_core::Txn;
+use oliviadb_core::json::Json;
+use oliviadb_core::otx::TxPolicy;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+/// What one maintenance pass did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MaintReport {
+    /// Index entries written or deleted by asynchronous indexes.
+    pub index_ops: usize,
+    /// The history watermark after the pass.
+    pub gc_watermark: u64,
+}
+
+type Ops = Vec<(Vec<u8>, Option<Vec<u8>>)>;
+
+/// Test hook: run once, between a listing index build's snapshot and its writes (a test
+/// writes there what the snapshot misses).
+#[doc(hidden)]
+pub static LISTING_BUILD_HOOK: std::sync::Mutex<Option<Box<dyn Fn() + Send>>> = std::sync::Mutex::new(None);
+
+impl Native {
+    /// One maintenance pass (asynchronous indexes, then history).
+    pub fn maintain(&self) -> Result<MaintReport, String> {
+        let mut rep = MaintReport::default();
+        for (aname, agg) in &self.aggs {
+            for (ty, t) in agg.types.iter().enumerate() {
+                match &t.listing {
+                    Some(l) if !l.built.load(Ordering::Acquire) => rep.index_ops += self.build_listing(aname, ty).map_err(|p| p.detail)?,
+                    Some(_) => {}
+                    // A listing index the schema no longer declares: its entries go.
+                    None => rep.index_ops += self.drop_listing(aname, ty).map_err(|p| p.detail)?,
+                }
+            }
+        }
+        for ix in self.indexes.iter().filter(|i| i.asynchronous) {
+            rep.index_ops += self.apply_async(&ix.name).map_err(|p| p.detail)?;
+        }
+        rep.gc_watermark = self.collect_history().map_err(|p| p.detail)?;
+        Ok(rep)
+    }
+
+    /// The (tenant, aggregate) of a native node key.
+    fn owner(k: &[u8]) -> Option<(String, String)> {
+        let rest = k.strip_prefix(NATIVE)?;
+        let z = rest.iter().position(|&b| b == 0)?;
+        let tenant = std::str::from_utf8(&rest[..z]).ok()?.to_string();
+        let r2 = &rest[z + 1..];
+        let z2 = r2.iter().position(|&b| b == 0)?;
+        Some((tenant, std::str::from_utf8(&r2[..z2]).ok()?.to_string()))
+    }
+
+    /// The entries of one asynchronous index a stored version gives.
+    fn async_entries(&self, src: &mut dyn Src, name: &str, k: &[u8], stored: Option<Vec<u8>>) -> Result<Kvs, Problem> {
+        let Some(stored) = stored else { return Ok(vec![]) };
+        let Some((tenant, aname)) = Self::owner(k) else { return Ok(vec![]) };
+        let ix = self.indexes.iter().find(|i| i.name == name).unwrap();
+        if aname != ix.agg {
+            return Ok(vec![]);
+        }
+        let agg = &self.aggs[&aname];
+        let steps: Vec<Step> = agg.steps_of(&k[agg.ns(&tenant).len()..])?;
+        if steps.last().unwrap().ty != ix.ty {
+            return Ok(vec![]);
+        }
+        match self.open_value(src, agg, &tenant, k, &stored, true)? {
+            Opened::Fields(f, _) => {
+                Ok(self.index_entries(agg, &tenant, &steps, k, &f, Some(true))?.into_iter().filter(|(e, _)| e.starts_with(&ix_prefix(&tenant, name))).collect())
+            }
+            Opened::Erased => Ok(vec![]),
+        }
+    }
+
+    /// Bring one asynchronous index up to the newest version; the number of entry
+    /// changes.
+    fn apply_async(&self, name: &str) -> Result<usize, Problem> {
+        let (ops, upto) = self.mem.state.native_read(|db, visible| -> Result<(Ops, u64), Problem> {
+            let mut snap = Snap { db, txn: Txn::new(visible) };
+            let applied = snap.get(&applied_key(name))?.and_then(|b| b.get(..8).and_then(|x| x.try_into().ok()).map(u64::from_be_bytes));
+            let mut ops: Ops = vec![];
+            let wm = db.gc_watermark();
+            match applied {
+                Some(a) if a >= wm => {
+                    let mut after = a;
+                    let mut upto = a;
+                    loop {
+                        let es = oliviadb_core::journal::entries(db, NATIVE_JOURNAL, after, visible, 256).map_err(internal)?;
+                        if es.is_empty() {
+                            break;
+                        }
+                        for e in es {
+                            for k in e.keys.iter().filter(|k| k.starts_with(NATIVE)) {
+                                let (b, a) = oliviadb_core::journal::before_after(db, k, e.version).map_err(internal)?;
+                                let old = self.async_entries(&mut Snap { db, txn: Txn::new(e.version - 1) }, name, k, b)?;
+                                let new = self.async_entries(&mut Snap { db, txn: Txn::new(e.version) }, name, k, a)?;
+                                for (ek, _) in &old {
+                                    if !new.iter().any(|(nk, _)| nk == ek) {
+                                        ops.push((ek.clone(), None));
+                                    }
+                                }
+                                for (ek, ev) in new {
+                                    if !old.iter().any(|(ok, _)| *ok == ek) {
+                                        ops.push((ek, Some(ev)));
+                                    }
+                                }
+                            }
+                            after = e.version;
+                            upto = e.version;
+                        }
+                    }
+                    Ok((ops, upto))
+                }
+                // No record, or older than the history kept: rebuild from the data.
+                _ => {
+                    let x = super::index::X;
+                    let all = snap.scan(x, oliviadb_core::pathkey::prefix_successor(x).as_deref())?;
+                    for (ek, _) in all {
+                        if let Some(t) = ek.get(1..).and_then(|r| r.iter().position(|&b| b == 0).map(|z| &r[..z]))
+                            && let Ok(t) = std::str::from_utf8(t)
+                            && !t.is_empty()
+                            && ek.starts_with(&ix_prefix(t, name))
+                        {
+                            ops.push((ek, None));
+                        }
+                    }
+                    let nodes = snap.scan(NATIVE, oliviadb_core::pathkey::prefix_successor(NATIVE).as_deref())?;
+                    for (k, v) in nodes {
+                        for (ek, ev) in self.async_entries(&mut snap, name, &k, Some(v))? {
+                            ops.retain(|(o, _)| *o != ek);
+                            ops.push((ek, Some(ev)));
+                        }
+                    }
+                    Ok((ops, visible))
+                }
+            }
+        })?;
+        let n = ops.len();
+        let ak = applied_key(name);
+        let cur = self.mem.state.native_read(|db, _| db.get(&ak, u64::MAX).ok().flatten());
+        if n == 0 && cur.as_deref() == Some(&upto.to_be_bytes()[..]) {
+            return Ok(0);
+        }
+        self.mem
+            .state
+            .native_transact(TxPolicy::default(), |tx| {
+                for (k, v) in &ops {
+                    match v {
+                        Some(v) => tx.put(k, v),
+                        None => tx.delete(k),
+                    }
+                }
+                tx.put(&ak, &upto.to_be_bytes());
+                Ok(())
+            })
+            .map_err(internal)?;
+        Ok(n)
+    }
+
+    /// The listing index entry a node's stored value gives (`None`: the node is not of the
+    /// type, or not there).
+    fn listing_entry(&self, src: &mut dyn Src, aname: &str, ty: usize, k: &[u8], stored: Option<&[u8]>) -> Result<Option<super::keys::Kv>, Problem> {
+        let (Some(stored), Some((tenant, a))) = (stored, Self::owner(k)) else { return Ok(None) };
+        if a != aname {
+            return Ok(None);
+        }
+        let agg = &self.aggs[aname];
+        let steps: Vec<Step> = agg.steps_of(&k[agg.ns(&tenant).len()..])?;
+        if steps.last().unwrap().ty != ty {
+            return Ok(None);
+        }
+        let t = &agg.types[ty];
+        let l = t.listing.as_ref().unwrap();
+        let ek = self.listing_key(agg, &tenant, ty, k);
+        if l.include.is_empty() {
+            return Ok(Some((ek, vec![])));
+        }
+        if l.all {
+            return Ok(Some((ek, stored.to_vec())));
+        }
+        // The node's data with the fields outside the list cleared where its writer layout
+        // places them, sealed again for the node's key under that layout.
+        let (m, hl) = super::Meta::decode(stored).ok_or_else(|| internal("a native node without a version header"))?;
+        let codec = self.codec(src, m.layout)?;
+        let zero: Vec<_> = codec
+            .fields_at()
+            .ok_or_else(|| internal("a listing index that includes some fields of a type with variants"))?
+            .into_iter()
+            .filter(|(f, _)| !l.include.contains(f))
+            .map(|(_, a)| a)
+            .collect();
+        let plain = if agg.subject {
+            let id = Native::subject_kek(agg, &tenant, &steps[0]);
+            let Ok(key) = self.mem.keys.kek(&id, false) else { return Ok(None) };
+            oliviadb_memory::crypto::open_raw(&key, &stored[hl..], k).map_err(|e| internal(format!("sealed node: {e}")))?
+        } else {
+            stored[hl..].to_vec()
+        };
+        let part = super::rows::redact(&codec, &plain, &zero)?;
+        Ok(Some((ek, self.seal(agg, &tenant, &steps, k, m.layout, &part)?)))
+    }
+
+    /// What a type's listing index lacks or holds in excess at version `at`, as the writes
+    /// that would make it the nodes' (`None`: delete).
+    fn listing_diff(&self, db: &oliviadb_core::Db, at: u64, aname: &str, ty: usize) -> Result<Ops, Problem> {
+        let code = self.aggs[aname].core.types[ty].code;
+        let mut snap = Snap { db, txn: Txn::new(at) };
+        let mut want: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+        for (k, v) in snap.scan(NATIVE, oliviadb_core::pathkey::prefix_successor(NATIVE).as_deref())? {
+            if let Some((ek, ev)) = self.listing_entry(&mut Snap { db, txn: Txn::new(at) }, aname, ty, &k, Some(&v))? {
+                want.insert(ek, ev);
+            }
+        }
+        let mut ops: Ops = vec![];
+        let x = super::index::X;
+        for (ek, ev) in snap.scan(x, oliviadb_core::pathkey::prefix_successor(x).as_deref())? {
+            if let Some(t) = ek.get(1..).and_then(|r| r.iter().position(|&b| b == 0).map(|z| &r[..z]))
+                && let Ok(t) = std::str::from_utf8(t)
+                && !t.is_empty()
+                && ek.starts_with(&super::index::listing_prefix(t, aname, code))
+            {
+                match want.remove(&ek) {
+                    Some(w) if w == ev => {}
+                    Some(w) => ops.push((ek, Some(w))),
+                    None => ops.push((ek, None)),
+                }
+            }
+        }
+        ops.extend(want.into_iter().map(|(k, v)| (k, Some(v))));
+        Ok(ops)
+    }
+
+    /// Delete a type's listing index entries and mark when the schema no longer declares
+    /// one (spec/schema.md 4.8); the number of keys deleted. One read when there is none.
+    fn drop_listing(&self, aname: &str, ty: usize) -> Result<usize, Problem> {
+        let code = self.aggs[aname].core.types[ty].code;
+        let mark_key = super::index::listing_mark_key(aname, code);
+        let keys = self.mem.state.native_read(|db, visible| -> Result<Vec<Vec<u8>>, Problem> {
+            if db.get(&mark_key, visible).map_err(internal)?.is_none() {
+                return Ok(vec![]);
+            }
+            let mut snap = Snap { db, txn: Txn::new(visible) };
+            let x = super::index::X;
+            let mut keys = vec![];
+            for (ek, _) in snap.scan(x, oliviadb_core::pathkey::prefix_successor(x).as_deref())? {
+                if let Some(t) = ek.get(1..).and_then(|r| r.iter().position(|&b| b == 0).map(|z| &r[..z]))
+                    && let Ok(t) = std::str::from_utf8(t)
+                    && !t.is_empty()
+                    && ek.starts_with(&super::index::listing_prefix(t, aname, code))
+                {
+                    keys.push(ek);
+                }
+            }
+            // The mark last: a drop cut short is found and done again by the next pass.
+            keys.push(mark_key.clone());
+            Ok(keys)
+        })?;
+        for chunk in keys.chunks(1000) {
+            self.mem
+                .state
+                .native_transact(TxPolicy::default(), |tx| {
+                    for k in chunk {
+                        tx.delete(k);
+                    }
+                    Ok(())
+                })
+                .map_err(internal)?;
+        }
+        Ok(keys.len())
+    }
+
+    /// Listing index entries and marks the store holds (every aggregate, every tenant).
+    #[doc(hidden)]
+    pub fn listing_keys_held(&self) -> usize {
+        self.mem.state.native_read(|db, visible| {
+            let x = super::index::X;
+            let mut snap = Snap { db, txn: Txn::new(visible) };
+            snap.scan(x, oliviadb_core::pathkey::prefix_successor(x).as_deref())
+                .map(|v| {
+                    v.iter()
+                        .filter(|(k, _)| {
+                            k.starts_with(&[x, &[0, 5]].concat())
+                                || k.get(1..).and_then(|r| r.iter().position(|&b| b == 0).map(|z| r.get(z + 1) == Some(&4))).unwrap_or(false)
+                        })
+                        .count()
+                })
+                .unwrap_or(0)
+        })
+    }
+
+    /// The listing indexes marked complete, checked against the nodes: per type
+    /// (`Aggregate/Type`), the entries missing, in excess or different.
+    pub fn check_listings(&self) -> Result<BTreeMap<String, usize>, String> {
+        let mut out = BTreeMap::new();
+        for (aname, agg) in &self.aggs {
+            for (ty, t) in agg.types.iter().enumerate() {
+                let Some(l) = &t.listing else { continue };
+                let n = self.mem.state.native_read(|db, visible| -> Result<Option<usize>, Problem> {
+                    let marked = db.get(&super::index::listing_mark_key(aname, agg.core.types[ty].code), visible).map_err(internal)?;
+                    if marked.as_deref() != Some(&l.mark()[..]) {
+                        return Ok(None);
+                    }
+                    Ok(Some(self.listing_diff(db, visible, aname, ty)?.len()))
+                });
+                if let Some(n) = n.map_err(|p| p.detail)? {
+                    out.insert(t.tpath.clone(), n);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Build a type's listing index from the nodes (spec/schema.md 4.8: before it is read):
+    /// the entries a snapshot of the nodes gives, written in batches (writers keep the
+    /// entries of the nodes they write themselves meanwhile); then the nodes the change
+    /// journal shows changed since that snapshot, read again in the transaction that marks
+    /// the index complete, so a concurrent change of one of them makes it retry. The number
+    /// of entries written or deleted.
+    pub(crate) fn build_listing(&self, aname: &str, ty: usize) -> Result<usize, Problem> {
+        let agg = &self.aggs[aname];
+        let code = agg.core.types[ty].code;
+        let l = agg.types[ty].listing.as_ref().unwrap();
+        let mark_key = super::index::listing_mark_key(aname, code);
+        // 1. The entries of a snapshot.
+        let (ops, since) =
+            self.mem.state.native_read(|db, visible| -> Result<(Ops, u64), Problem> { Ok((self.listing_diff(db, visible, aname, ty)?, visible)) })?;
+        let n = ops.len();
+        let hook = LISTING_BUILD_HOOK.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(h) = hook {
+            h();
+        }
+        for chunk in ops.chunks(1000) {
+            self.mem
+                .state
+                .native_transact(TxPolicy::default(), |tx| {
+                    for (k, v) in chunk {
+                        match v {
+                            Some(v) => tx.put(k, v),
+                            None => tx.delete(k),
+                        }
+                    }
+                    Ok(())
+                })
+                .map_err(internal)?;
+        }
+        // 2. The nodes changed since the snapshot, read again where the mark is written.
+        let changed: Vec<Vec<u8>> = self.mem.state.native_read(|db, visible| -> Result<Vec<Vec<u8>>, Problem> {
+            let mut keys = vec![];
+            let mut after = since;
+            loop {
+                let es = oliviadb_core::journal::entries(db, NATIVE_JOURNAL, after, visible, 256).map_err(internal)?;
+                let Some(last) = es.last().map(|e| e.version) else { break };
+                for e in es {
+                    keys.extend(e.keys.into_iter().filter(|k| k.starts_with(NATIVE)));
+                }
+                after = last;
+            }
+            Ok(keys)
+        })?;
+        let mark = l.mark();
+        self.mem
+            .state
+            .native_transact(TxPolicy::default(), |tx| {
+                for k in &changed {
+                    let v = tx.get(k)?;
+                    let e = self.listing_entry(tx, aname, ty, k, v.as_deref()).map_err(|p| oliviadb_core::Error::Invalid(p.detail))?;
+                    match e {
+                        Some((ek, ev)) => tx.put(&ek, &ev),
+                        None => {
+                            // Gone, or not of the type: its entry (if it had one) goes.
+                            if let Some((tenant, a)) = Self::owner(k)
+                                && a == aname
+                                && let Ok(steps) = agg.steps_of(&k[agg.ns(&tenant).len()..])
+                                && steps.last().is_some_and(|s| s.ty == ty)
+                            {
+                                tx.delete(&self.listing_key(agg, &tenant, ty, k));
+                            }
+                        }
+                    }
+                }
+                tx.put(&mark_key, &mark);
+                Ok(())
+            })
+            .map_err(internal)?;
+        l.built.store(true, Ordering::Release);
+        Ok(n)
+    }
+
+    /// Give versions older than the history window up; the watermark.
+    fn collect_history(&self) -> Result<u64, Problem> {
+        let window = self.aggs.values().filter_map(|a| a.history_ms).max().unwrap_or(0).max(self.min_history_ms.load(Ordering::Relaxed));
+        let cutoff = super::now_ms().saturating_sub(window) << oliviadb_core::clock::LOGICAL_BITS;
+        self.mem.state.with_tree(|db| -> Result<u64, Problem> {
+            let target = cutoff.min(db.last_ts());
+            if target > db.gc_watermark() {
+                db.set_gc_watermark(target).map_err(internal)?;
+                oliviadb_core::journal::trim(db, NATIVE_JOURNAL, target).map_err(internal)?;
+            }
+            Ok(db.gc_watermark())
+        })
+    }
+
+    /// `POST /v1/admin/aggregates/erase`.
+    pub(crate) fn erase(&self, app: &App, caller: &Caller, body: &BTreeMap<String, Json>) -> Result<Value, Problem> {
+        let aname = body.get("aggregate").and_then(|x| x.as_str()).ok_or_else(|| inv("aggregate missing"))?;
+        let subject = body.get("subject").and_then(|x| x.as_str()).ok_or_else(|| inv("subject missing"))?;
+        let agg = self.agg(aname)?;
+        if !agg.subject {
+            return Err(inv(format!("{aname} declares no subject")));
+        }
+        let _ = app;
+        let tenant = caller.identity.tenant.clone();
+        let root = Step { ty: 0, key: vec![oliviadb_schema::codec::key_from_text(&agg.types[0].key[0].ty, subject).map_err(inv)?], ord: None };
+        let k = agg.key(&tenant, std::slice::from_ref(&root))?;
+        let mut failed = None;
+        let r = self.mem.state.native_transact(TxPolicy::default(), |tx| {
+            failed = None;
+            let mut b = Batch::default();
+            match tx.get(&k).map_err(|e| internal(e.to_string())) {
+                Ok(Some(_)) => {}
+                Ok(None) => return Ok(0),
+                Err(p) => {
+                    failed = Some(p);
+                    return Err(oliviadb_core::Error::Invalid("aborted".into()));
+                }
+            }
+            self.delete_tree(tx, &mut b, &tenant, agg, &k, true).map_err(|p| {
+                failed = Some(p);
+                oliviadb_core::Error::Invalid("aborted".into())
+            })
+        });
+        let (deleted, rep) = match r {
+            Ok(x) => x,
+            Err(e) => return Err(failed.take().unwrap_or_else(|| super::state_problem(e))),
+        };
+        let destroyed = self.mem.keys.destroy(&Native::subject_kek(agg, &tenant, &root)).map_err(|e| internal(format!("key store: {e}")))?;
+        Ok(json!({"aggregate": aname, "subject": subject, "nodes_deleted": deleted, "key_destroyed": destroyed, "version": big(rep.version)}))
+    }
+}
+
+impl App {
+    /// Run the native data plane's maintenance ([`Native::maintain`]) every `every` on a
+    /// thread of its own, while the application lives; errors go to standard error.
+    pub fn spawn_native_maintenance(self: &Arc<App>, every: std::time::Duration) {
+        if self.native.is_none() {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(every);
+                let Some(app) = weak.upgrade() else { return };
+                if let Some(n) = &app.native
+                    && let Err(e) = n.maintain()
+                {
+                    eprintln!("{}", json!({"native_maintenance": e}));
+                }
+            }
+        });
+    }
+}

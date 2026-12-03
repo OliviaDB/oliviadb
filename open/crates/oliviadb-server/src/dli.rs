@@ -1,0 +1,820 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! DL/I databases over the network API, read only (spec/native-protocol.md 6.4,
+//! docs/network-api.md "DL/I databases"): `GET /v1/dli/{path}` and native route `0x07 DLI`.
+//!
+//! The server opens a DL/I system (the store directory, the database data sets mapped to
+//! their own stores, the DBD and PSB library) at start and holds every store of the served
+//! databases exclusively while it runs (spec/storage-format.md, "Store lock"): DL/I programs
+//! in other processes cannot open them meanwhile, and the server does not start on a store a
+//! program holds.
+//!
+//! Each principal reads through a view PSB: PSBGEN source with SENSEG, SENFLD and OliviaDB's
+//! ROWS and MASK statements ([`oliviadb_dli_view::agentpsb`]). Segments are read by
+//! [`ReplicaSource`] at one committed version. Fields are the DBD's FIELD statements, typed by
+//! TYPE=, whose values are X, P, C, F and H (IMS 15 System Utilities, SC27-6798-00, chapter 2
+//! "Database Description (DBD) Generation utility", FIELD statement, TYPE=, PDF p. 131:
+//! <https://ibm.com/docs/SSEPH2_15.1.0/pdf/IMS_15_System_Utilities.pdf>): C characters, P
+//! packed decimal, H binary halfword, F binary fullword, X hexadecimal. Any other type, and H
+//! or F of another length than 2 or 4 bytes, is served as bytes. Both front ends are built
+//! from one list of nodes ([`Out`]), so the row form is the JSON answer in binary.
+
+use crate::Problem;
+use crate::auth::Caller;
+use crate::native::keys::{internal, inv, pct_encode};
+use crate::native::rows::RowsOut;
+use crate::native::{big, sv};
+use crate::wire::{put_lp, put_varint};
+use oliviadb_core::json::Json;
+use oliviadb_core::vfs::OsVfs;
+use oliviadb_dli::dbd::Dbd;
+use oliviadb_dli::{Runtime, System};
+use oliviadb_dli_view::agentpsb::AgentPsb;
+use oliviadb_dli_view::layout::{Enc, FieldLayout, SegLayout, decode};
+use oliviadb_dli_view::replica::{RawNode, ReplicaSource};
+use oliviadb_memory::Policy;
+use oliviadb_memory::operational::{OperationalSource, PathElem};
+use oliviadb_schema::codec::{Codec, decode_value, type_name};
+use oliviadb_schema::ir::{Field, NodeType, Type};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// Default and largest page of a listing.
+pub const DEFAULT_LIMIT: usize = 100;
+pub const MAX_LIMIT: usize = 1000;
+/// Largest subtree a `tree=true` read answers.
+pub const MAX_TREE: usize = crate::native::MAX_TREE;
+
+/// The `dli` section of the configuration:
+///
+/// ```json
+/// "dli": {"store": "dli/system", "library": "dli/library", "runtime": "ebcdic",
+///         "databases": {"PARTDB": "dli/PARTDB"},
+///         "views": {"parts-agent": "dli/PARTVIEW.psb"}}
+/// ```
+///
+/// `store`: the DL/I system's directory; `library`: the DBD and PSB sources
+/// (`System::load_library`); `databases` (optional): databases kept in stores of their own
+/// (a data set each), DBD name to directory; `runtime`: the data's representation, `ebcdic`
+/// (default), `ascii-be` or `ascii-le`; `views`: principal to its view PSB's source file.
+#[derive(Debug, Clone)]
+pub struct DliConfig {
+    pub store: PathBuf,
+    pub library: PathBuf,
+    pub databases: Vec<(String, PathBuf)>,
+    pub runtime: Runtime,
+    pub views: Vec<(String, PathBuf)>,
+}
+
+impl DliConfig {
+    /// The section from the configuration's JSON; `rel` resolves its paths.
+    pub fn from_json(v: &Value, rel: &dyn Fn(&str) -> PathBuf) -> Result<DliConfig, String> {
+        let s = |k: &str| v[k].as_str().map(String::from).ok_or_else(|| format!("dli.{k} missing"));
+        let runtime = match v["runtime"].as_str().unwrap_or("ebcdic") {
+            "ebcdic" => Runtime::EBCDIC,
+            "ascii-be" => Runtime::ASCII_BE,
+            "ascii-le" => Runtime::ASCII_LE,
+            o => return Err(format!("dli.runtime {o:?}: ebcdic, ascii-be or ascii-le")),
+        };
+        let pairs = |k: &str| -> Result<Vec<(String, PathBuf)>, String> {
+            match &v[k] {
+                Value::Null => Ok(vec![]),
+                Value::Object(o) => o.iter().map(|(n, p)| p.as_str().map(|p| (n.clone(), rel(p))).ok_or_else(|| format!("dli.{k}.{n}: a path"))).collect(),
+                _ => Err(format!("dli.{k}: an object")),
+            }
+        };
+        let views = pairs("views")?;
+        if views.is_empty() {
+            return Err("dli.views: at least one principal and its view PSB".into());
+        }
+        Ok(DliConfig { store: rel(&s("store")?), library: rel(&s("library")?), databases: pairs("databases")?, runtime, views })
+    }
+}
+
+/// A field of a segment as served: its place in the stored segment and how it is read
+/// there, its number and type in the layout of the schema language.
+struct FieldDef {
+    number: u32,
+    lay: FieldLayout,
+    ty: Type,
+}
+
+/// A segment type as served.
+struct SegDef {
+    name: String,
+    /// The type's path from the root segment type (`PART/STOCK`).
+    tpath: String,
+    /// Its number in the DBD (SEGM statements from 1).
+    code: u16,
+    fields: Vec<FieldDef>,
+    codec: Codec,
+    /// The sequence field's name and length, if any.
+    seq: Option<(String, usize)>,
+    /// Segments carry an ordinal: no sequence field, or one that is not unique.
+    ordinal: bool,
+    parent: Option<usize>,
+    children: Vec<usize>,
+}
+
+struct DbdDef {
+    segs: Vec<SegDef>,
+}
+
+/// What one principal's view PSB grants in one database.
+struct Grant {
+    policy: Policy,
+    /// Sensitive segment types (SENSEG).
+    segs: HashSet<String>,
+}
+
+/// The served DL/I databases.
+pub struct Dli {
+    src: Arc<ReplicaSource>,
+    /// Held for as long as the server runs: the system holds its stores.
+    _sys: Arc<Mutex<System>>,
+    dbds: HashMap<String, DbdDef>,
+    /// Principal to database to grant.
+    views: HashMap<String, HashMap<String, Grant>>,
+    rt: Runtime,
+}
+
+/// How a field of TYPE= `t` and `n` bytes is read in the segment and typed in the layout.
+fn typing(t: u8, n: usize) -> (Enc, Type) {
+    match t {
+        b'C' => (Enc::Char, Type::String { len: n as u32, collation: None }),
+        // Packed decimal of n bytes holds 2n-1 digits; i128 arithmetic holds 38.
+        b'P' if (1..=19).contains(&n) => (Enc::Packed { scale: 0, signed: true }, Type::Decimal { precision: (2 * n - 1) as u8, scale: 0 }),
+        b'H' if n == 2 => (Enc::Binary { scale: 0, signed: true }, Type::Int { bits: 16, signed: true }),
+        b'F' if n == 4 => (Enc::Binary { scale: 0, signed: true }, Type::Int { bits: 32, signed: true }),
+        _ => (Enc::Hex, Type::Bytes(n as u32)),
+    }
+}
+
+fn seg_def(dbd: &Dbd, i: usize) -> Result<SegDef, String> {
+    let s = &dbd.segments[i];
+    let mut fields = vec![];
+    let mut nt = NodeType::new(&s.name);
+    for f in s.fields.iter().filter(|f| !f.name.starts_with('/')) {
+        let (enc, ty) = typing(f.ftype, f.len);
+        let number = fields.len() as u32 + 1;
+        nt.fields.push(Field { number, name: f.name.clone(), ty: ty.clone(), pii: None, label: None, description: None, ims: None });
+        fields.push(FieldDef {
+            number,
+            lay: FieldLayout { name: f.name.clone(), offset: f.start, len: f.len, enc, description: None, labels: vec![], cond: None },
+            ty,
+        });
+    }
+    let codec = Codec::of(&nt).map_err(|e| format!("{}.{}: {e}", dbd.name, s.name))?;
+    let tpath = dbd.path(i).iter().map(|&j| dbd.segments[j].name.clone()).collect::<Vec<_>>().join("/");
+    let children = (0..dbd.segments.len()).filter(|&j| dbd.segments[j].parent == Some(i)).collect();
+    Ok(SegDef {
+        name: s.name.clone(),
+        tpath,
+        code: i as u16 + 1,
+        fields,
+        codec,
+        seq: s.seq_field().map(|f| (f.name.clone(), f.len)),
+        ordinal: !s.unique_key(),
+        parent: s.parent,
+        children,
+    })
+}
+
+/// The layout the replica reads a segment with: the FIELD statements as [`typing`] reads them.
+fn seg_layout(d: &SegDef) -> SegLayout {
+    SegLayout { fields: d.fields.iter().map(|f| f.lay.clone()).collect(), derived: vec![], description: None }
+}
+
+/// The ordinal of twin `n` (from 1) in bijective base-255 digits 0x01..=0xFF.
+fn ordinal(mut n: u32) -> Vec<u8> {
+    let mut v = vec![];
+    while n > 0 {
+        let r = (n - 1) % 255;
+        v.push(r as u8 + 1);
+        n = (n - 1) / 255;
+    }
+    v.reverse();
+    v
+}
+
+fn ordinal_of(digits: &[u8]) -> Option<u32> {
+    if digits.is_empty() || digits.len() > 4 || digits.contains(&0) {
+        return None;
+    }
+    digits.iter().try_fold(0u32, |n, &d| n.checked_mul(255)?.checked_add(d as u32))
+}
+
+fn hex_lower(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex(h: &str) -> Option<Vec<u8>> {
+    if !h.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..h.len()).step_by(2).map(|i| u8::from_str_radix(h.get(i..i + 2)?, 16).ok()).collect()
+}
+
+/// The `x:` text of bytes that are not a value of their field's type.
+fn x_text(b: &[u8]) -> String {
+    format!("x:{}", b.iter().map(|x| format!("{x:02X}")).collect::<String>())
+}
+
+/// A field's value from the segment's bytes, as the layout's type: `Err` with the `x:` text
+/// when the bytes are not a value of it (or are not all in the segment).
+fn typed(f: &FieldDef, data: &[u8], rt: Runtime) -> Result<Json, String> {
+    let Some(b) = data.get(f.lay.offset..f.lay.offset + f.lay.len) else {
+        return Err(x_text(data.get(f.lay.offset.min(data.len())..).unwrap_or(&[])));
+    };
+    match (&f.lay.enc, &f.ty) {
+        (Enc::Char, Type::String { len, .. }) => {
+            let s: String = rt.charset.decode(b).iter().map(|&c| c as char).collect();
+            let t = s.trim_end_matches(' ');
+            if t.chars().any(|c| (c as u32) < 0x20 || (0x7F..0xA0).contains(&(c as u32))) || t.len() > *len as usize {
+                return Err(x_text(b));
+            }
+            Ok(Json::Str(t.to_string()))
+        }
+        (Enc::Hex, _) => Ok(Json::Str(hex_lower(b))),
+        (_, Type::Int { .. }) => {
+            let t = decode(&f.lay, b, rt);
+            t.parse::<i64>().map(Json::Int).map_err(|_| x_text(b))
+        }
+        _ => {
+            let t = decode(&f.lay, b, rt);
+            if t.starts_with("x:") { Err(x_text(b)) } else { Ok(Json::Str(t)) }
+        }
+    }
+}
+
+/// A field of a node as the caller gets it.
+enum Val {
+    Shown(Json),
+    /// Masked by the view, or a value that is not of its type (its `x:` text), possibly masked.
+    Text(String),
+    Hidden,
+}
+
+/// One node of an answer, for both front ends.
+struct Out {
+    depth: usize,
+    seg: usize,
+    /// The node's path segment (`key`, `key~ord` or `~ord`) and the key object.
+    text: String,
+    key: Map<String, Value>,
+    comp: Vec<u8>,
+    vals: Vec<Val>,
+    /// The granted child listings (tree reads of a type with children).
+    lists: Option<Vec<usize>>,
+}
+
+/// A parsed path: the database, the segments named (type and text), and a trailing type
+/// (a listing).
+struct Req {
+    dbd: String,
+    elems: Vec<(String, String)>,
+    listing: Option<String>,
+}
+
+fn parse_path(p: &str) -> Result<Req, Problem> {
+    let parts: Vec<&str> = p.split('/').collect();
+    if parts.iter().any(|x| x.is_empty()) {
+        return Err(Problem::new(404, "not-found", format!("{p}: not a DL/I path (DBD/SEG/key/...)")));
+    }
+    let dbd = crate::pct(parts[0]);
+    let mut elems = vec![];
+    let mut i = 1;
+    while i + 1 < parts.len() {
+        elems.push((crate::pct(parts[i]), parts[i + 1].to_string()));
+        i += 2;
+    }
+    let listing = (i < parts.len()).then(|| crate::pct(parts[i]));
+    if elems.is_empty() && listing.is_none() {
+        return Err(Problem::new(404, "not-found", format!("{p}: name a segment type of {dbd}")));
+    }
+    Ok(Req { dbd, elems, listing })
+}
+
+/// Percent-decoding of a path segment (no `+` for space: keys keep their pluses).
+fn unpct(s: &str) -> String {
+    crate::pct(&s.replace('+', "%2B"))
+}
+
+impl Dli {
+    /// Open the DL/I system and every store of the databases the views name, holding them
+    /// exclusively; compile the view PSBs. Fails when a store is held by another process.
+    pub fn open(cfg: &DliConfig) -> Result<Dli, String> {
+        let store = cfg.store.to_str().ok_or("dli.store: not UTF-8")?;
+        let mut sys = System::open(OsVfs::arc(), store, oliviadb_core::Options::default()).map_err(|e| format!("dli.store {store}: {e}"))?;
+        sys.load_library(&cfg.library).map_err(|e| format!("dli.library {}: {e}", cfg.library.display()))?;
+        for (d, p) in &cfg.databases {
+            sys.map_database(d, p.to_str().ok_or("dli.databases: a path that is not UTF-8")?).map_err(|e| format!("dli.databases.{d}: {e}"))?;
+        }
+        let mut psbs = vec![];
+        let mut served: Vec<String> = vec![];
+        for (principal, file) in &cfg.views {
+            let text = std::fs::read_to_string(file).map_err(|e| format!("dli.views.{principal}: {}: {e}", file.display()))?;
+            let psb = AgentPsb::parse(&text).map_err(|e| format!("dli.views.{principal}: {e}"))?;
+            for pcb in &psb.psb.pcbs {
+                if !served.contains(&pcb.dbd) {
+                    served.push(pcb.dbd.clone());
+                }
+            }
+            psbs.push((principal.clone(), psb));
+        }
+        let mut dbds = HashMap::new();
+        let mut layouts = HashMap::new();
+        for d in &served {
+            let dbd = sys.need_dbd(d).map_err(|e| format!("dli: database {d}: {e}"))?;
+            let segs = (0..dbd.segments.len()).map(|i| seg_def(&dbd, i)).collect::<Result<Vec<_>, _>>()?;
+            for s in &segs {
+                layouts.insert((d.clone(), s.name.clone()), seg_layout(s));
+            }
+            dbds.insert(d.clone(), DbdDef { segs });
+        }
+        let sys = Arc::new(Mutex::new(sys));
+        let names: Vec<&str> = served.iter().map(String::as_str).collect();
+        // Opens every served database's store now: the hold starts at start-up.
+        let src = ReplicaSource::new(sys.clone(), &names, cfg.runtime).map_err(|e| format!("dli: {e}"))?.with_layouts(layouts.clone(), HashMap::new());
+        let mut views = HashMap::new();
+        for (principal, psb) in psbs {
+            let dbd_of = |n: &str| sys.lock().unwrap().need_dbd(n).ok();
+            let policies =
+                psb.compile(&dbd_of, &|d, s| layouts.get(&(d.to_string(), s.to_string())).cloned()).map_err(|e| format!("dli.views.{principal}: {e}"))?;
+            let mut grants = HashMap::new();
+            for (d, policy) in policies {
+                if policy.mask_personal_data {
+                    return Err(format!("dli.views.{principal}: PDATA (the personal-data masker) is not served over the network API"));
+                }
+                let segs = policy.attributes.as_ref().map(|a| a.iter().filter(|x| !x.contains('.')).cloned().collect()).unwrap_or_default();
+                grants.insert(d, Grant { policy, segs });
+            }
+            views.insert(principal, grants);
+        }
+        Ok(Dli { src: Arc::new(src), _sys: sys, dbds, views, rt: cfg.runtime })
+    }
+
+    /// The served databases' names.
+    pub fn databases(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.dbds.keys().cloned().collect();
+        v.sort();
+        v
+    }
+
+    /// A segment's text from the replica's path element: the key text, `~` and the ordinal.
+    fn text_of(&self, d: &SegDef, e: &PathElem) -> (String, Map<String, Value>, Vec<u8>) {
+        let mut key = Map::new();
+        let mut text = String::new();
+        let mut comp = d.code.to_be_bytes().to_vec();
+        if let (Some((name, len)), Some(k)) = (&d.seq, &e.key) {
+            text.push_str(&pct_encode(k));
+            key.insert(name.clone(), json!(k));
+            let part =
+                oliviadb_core::typedkey::KeyPart { ty: oliviadb_core::typedkey::PartType::String(oliviadb_core::typedkey::Collation::Binary), desc: false };
+            let _ = len;
+            // A string part encodes any text (path-keys.md format 2).
+            oliviadb_core::typedkey::encode(&mut comp, &part, &oliviadb_core::typedkey::KeyValue::Str(k.clone())).expect("a string key part");
+        }
+        if d.ordinal {
+            let o = ordinal(e.nth.max(1));
+            let h = hex_lower(&o);
+            text.push('~');
+            text.push_str(&h);
+            key.insert("~".into(), json!(h));
+            comp.extend_from_slice(&o);
+            comp.push(0);
+        }
+        (text, key, comp)
+    }
+
+    /// The replica's path element of a requested segment text of type `d`.
+    fn elem_of(&self, d: &SegDef, raw: &str) -> Option<PathElem> {
+        if let Some(n) = raw.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            // A position: only for a type without a sequence field.
+            let n: u32 = n.parse().ok().filter(|&n| n > 0)?;
+            return d.seq.is_none().then(|| PathElem { ty: d.name.clone(), key: None, nth: n });
+        }
+        let (k, nth) = match raw.rfind('~') {
+            Some(i) if d.ordinal => (&raw[..i], ordinal_of(&unhex(&raw[i + 1..])?)?),
+            Some(_) => return None,
+            None if d.ordinal => return None,
+            None => (raw, 1),
+        };
+        match &d.seq {
+            Some(_) => Some(PathElem { ty: d.name.clone(), key: Some(unpct(k)), nth }),
+            None if k.is_empty() => Some(PathElem { ty: d.name.clone(), key: None, nth }),
+            None => None,
+        }
+    }
+
+    /// The fields of a node as `g` grants them, and the `SEG.FIELD` texts its row predicates
+    /// read (unmasked).
+    fn values(&self, d: &SegDef, g: &Grant, data: &[u8], tkey: &[u8; 32]) -> (Vec<Val>, Vec<(String, String)>) {
+        let mut vals = vec![];
+        let mut attrs = vec![];
+        for f in &d.fields {
+            let attr = format!("{}.{}", d.name, f.lay.name);
+            let v = typed(f, data, self.rt);
+            let text = match &v {
+                Ok(j) => crate::native::text_of(j),
+                Err(x) => x.clone(),
+            };
+            attrs.push((attr.clone(), text.clone()));
+            vals.push(if !g.policy.sees_attr(&attr) {
+                Val::Hidden
+            } else if let Some(h) = g.policy.mask_of(&attr) {
+                Val::Text(oliviadb_memory::policy::mask_value(h, &text, tkey))
+            } else {
+                match v {
+                    Ok(j) => Val::Shown(j),
+                    Err(x) => Val::Text(x),
+                }
+            });
+        }
+        (vals, attrs)
+    }
+
+    fn grant<'a>(&'a self, caller: &Caller, dbd: &str) -> Result<(&'a DbdDef, &'a Grant), Problem> {
+        let v = self
+            .views
+            .get(&caller.identity.principal)
+            .ok_or_else(|| Problem::new(403, "forbidden", format!("no DL/I view (PSB) is configured for principal {}", caller.identity.principal)))?;
+        match (self.dbds.get(dbd), v.get(dbd)) {
+            (Some(d), Some(g)) => Ok((d, g)),
+            _ => Err(Problem::new(404, "not-found", format!("{dbd}: no such DL/I database"))),
+        }
+    }
+
+    /// The nodes of a read and its version, the base path of its depth-0 nodes, and the next
+    /// page of a listing.
+    fn read(&self, caller: &Caller, tkey: &[u8; 32], path: &str, q: &BTreeMap<String, String>) -> Result<Answer, Problem> {
+        let req = parse_path(path)?;
+        let (dd, g) = self.grant(caller, &req.dbd)?;
+        let nf = || Problem::new(404, "not-found", format!("{path}: not found"));
+        let seg_named = |name: &str, parent: Option<usize>| -> Result<usize, Problem> {
+            let i = dd.segs.iter().position(|s| s.name == name).ok_or_else(nf)?;
+            if dd.segs[i].parent != parent || !g.segs.contains(name) {
+                return Err(nf());
+            }
+            Ok(i)
+        };
+        let mut elems = vec![];
+        let mut parent = None;
+        for (ty, raw) in &req.elems {
+            let i = seg_named(ty, parent)?;
+            elems.push(self.elem_of(&dd.segs[i], raw).ok_or_else(nf)?);
+            parent = Some(i);
+        }
+        let at = self.src.version();
+        let user = &caller.attrs;
+        // The segments on the path, checked against the database's row predicates.
+        let mut base = req.dbd.clone();
+        let mut attrs: Vec<(String, String)> = vec![];
+        let mut line = vec![];
+        let nodes;
+        if !elems.is_empty() {
+            nodes = self.src.lineage_raw(&req.dbd, &elems, at).map_err(internal)?.ok_or_else(nf)?;
+            for n in &nodes {
+                let d = &dd.segs[n.seg];
+                let (vals, a) = self.values(d, g, &n.data, tkey);
+                attrs.extend(a);
+                line.push((n, vals));
+            }
+            if !g.policy.admits(&attrs, user) {
+                return Err(nf());
+            }
+            for (n, _) in &line[..line.len() - if req.listing.is_some() { 0 } else { 1 }] {
+                let d = &dd.segs[n.seg];
+                base = format!("{base}/{}/{}", d.name, self.text_of(d, n.path.last().unwrap()).0);
+            }
+        }
+        let tree = q.get("tree").is_some_and(|t| t == "true");
+        let mut out = vec![];
+        let mut next = None;
+        match &req.listing {
+            None => {
+                let (n, vals) = line.pop().unwrap();
+                let d = &dd.segs[n.seg];
+                if !tree {
+                    let (text, key, comp) = self.text_of(d, n.path.last().unwrap());
+                    out.push(Out { depth: 0, seg: n.seg, text, key, comp, vals, lists: None });
+                } else {
+                    let all = self.src.subtree_raw(&req.dbd, &elems, at).map_err(internal)?;
+                    self.tree(dd, g, user, tkey, &all, elems.len(), attrs, &mut out)?;
+                }
+            }
+            Some(ty) => {
+                let i = seg_named(ty, parent)?;
+                let limit = match q.get("limit") {
+                    None => DEFAULT_LIMIT,
+                    Some(l) => l.parse::<usize>().ok().filter(|n| (1..=MAX_LIMIT).contains(n)).ok_or_else(|| inv(format!("limit: 1 to {MAX_LIMIT}")))?,
+                };
+                let mut after = match q.get("after") {
+                    None => None,
+                    Some(a) => Some(self.elem_of(&dd.segs[i], a).ok_or_else(|| inv(format!("after {a:?}: not a segment text of {ty}")))?),
+                };
+                // Pages of the replica until `limit` nodes pass the row predicates.
+                'pages: loop {
+                    let page = self.src.children_raw(&req.dbd, &elems, ty, at, after.as_ref(), limit + 1).map_err(internal)?;
+                    let full = page.len() > limit;
+                    for n in &page {
+                        let d = &dd.segs[n.seg];
+                        let (vals, a) = self.values(d, g, &n.data, tkey);
+                        let mut all = attrs.clone();
+                        all.extend(a);
+                        after = n.path.last().cloned();
+                        if !g.policy.admits(&all, user) {
+                            continue;
+                        }
+                        if out.len() == limit {
+                            // One more passes: the page is full and has a next one.
+                            let last: &Out = out.last().unwrap();
+                            next = Some(last.text.clone());
+                            break 'pages;
+                        }
+                        let (text, key, comp) = self.text_of(d, n.path.last().unwrap());
+                        out.push(Out { depth: 0, seg: n.seg, text, key, comp, vals, lists: None });
+                    }
+                    if !full {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(Answer { dbd: req.dbd, base, out, next, version: at, listing: req.listing.is_some() })
+    }
+
+    /// A subtree (`all`: the node at depth `top` levels and everything under it, in
+    /// hierarchic sequence) as the grant shows it: insensitive types and segments that fail
+    /// the row predicates are left out with their subtrees.
+    #[allow(clippy::too_many_arguments)]
+    fn tree(
+        &self,
+        dd: &DbdDef,
+        g: &Grant,
+        user: &HashMap<String, String>,
+        tkey: &[u8; 32],
+        all: &[RawNode],
+        top: usize,
+        above: Vec<(String, String)>,
+        out: &mut Vec<Out>,
+    ) -> Result<(), Problem> {
+        // The row-predicate texts of the open nodes, by level below `top`.
+        let mut stack: Vec<Vec<(String, String)>> = vec![];
+        let mut skip_below: Option<usize> = None;
+        for n in all {
+            let level = n.path.len();
+            if skip_below.is_some_and(|l| level > l) {
+                continue;
+            }
+            skip_below = None;
+            let d = &dd.segs[n.seg];
+            if !g.segs.contains(&d.name) {
+                skip_below = Some(level);
+                continue;
+            }
+            stack.truncate(level - top);
+            let (vals, a) = self.values(d, g, &n.data, tkey);
+            // The lineage's texts (the subtree's top node last), then those of the open nodes
+            // below the top and this node's own.
+            let mut attrs = above.clone();
+            if level > top {
+                for s in stack.iter().skip(1) {
+                    attrs.extend(s.iter().cloned());
+                }
+                attrs.extend(a.iter().cloned());
+            }
+            if !g.policy.admits(&attrs, user) {
+                skip_below = Some(level);
+                continue;
+            }
+            stack.push(a);
+            if out.len() == MAX_TREE {
+                return Err(inv(format!("the tree has more than {MAX_TREE} segments: list its children instead")));
+            }
+            let (text, key, comp) = self.text_of(d, n.path.last().unwrap());
+            let lists = (!d.children.is_empty()).then(|| d.children.iter().copied().filter(|&c| g.segs.contains(&dd.segs[c].name)).collect());
+            out.push(Out { depth: level - top, seg: n.seg, text, key, comp, vals, lists });
+        }
+        Ok(())
+    }
+
+    /// `GET /v1/dli/{path}` as JSON.
+    pub fn get(&self, caller: &Caller, tkey: &[u8; 32], path: &str, q: &BTreeMap<String, String>) -> Result<Value, Problem> {
+        let a = self.read(caller, tkey, path, q)?;
+        let dd = &self.dbds[&a.dbd];
+        // Each node with its full path, then each into its parent's listing (pre-order).
+        let mut paths: Vec<String> = vec![];
+        let mut tops: Vec<Map<String, Value>> = vec![];
+        let mut stack: Vec<(Map<String, Value>, String)> = vec![];
+        let close = |stack: &mut Vec<(Map<String, Value>, String)>, tops: &mut Vec<Map<String, Value>>| {
+            let (m, ty) = stack.pop().unwrap();
+            match stack.last_mut() {
+                Some((p, _)) => p
+                    .entry("children")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .unwrap()
+                    .entry(ty)
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .unwrap()
+                    .push(Value::Object(m)),
+                None => tops.push(m),
+            }
+        };
+        for o in &a.out {
+            let d = &dd.segs[o.seg];
+            let p = if o.depth == 0 { format!("{}/{}/{}", a.base, d.name, o.text) } else { format!("{}/{}/{}", paths[o.depth - 1], d.name, o.text) };
+            paths.truncate(o.depth);
+            paths.push(p.clone());
+            let mut fields = Map::new();
+            for (f, v) in d.fields.iter().zip(&o.vals) {
+                match v {
+                    Val::Shown(j) => {
+                        fields.insert(f.lay.name.clone(), sv(&decode_value(&f.ty, 0, &encode_one(f, j)?).map_err(internal)?));
+                    }
+                    Val::Text(t) => {
+                        fields.insert(f.lay.name.clone(), json!(t));
+                    }
+                    Val::Hidden => {}
+                }
+            }
+            let mut m = Map::new();
+            m.insert("path".into(), json!(p));
+            m.insert("type".into(), json!(d.name));
+            m.insert("key".into(), Value::Object(o.key.clone()));
+            m.insert("fields".into(), Value::Object(fields));
+            m.insert("layout".into(), json!(d.codec.id));
+            if let Some(l) = o.lists.as_ref().filter(|l| !l.is_empty()) {
+                m.insert("children".into(), Value::Object(l.iter().map(|&c| (dd.segs[c].name.clone(), json!([]))).collect()));
+            }
+            while stack.len() > o.depth {
+                close(&mut stack, &mut tops);
+            }
+            stack.push((m, d.name.clone()));
+        }
+        while !stack.is_empty() {
+            close(&mut stack, &mut tops);
+        }
+        let version = big(a.version);
+        if a.listing {
+            Ok(json!({"nodes": tops, "next": a.next, "version": version}))
+        } else {
+            let mut m = tops.pop().ok_or_else(|| internal("a segment read without its segment"))?;
+            m.insert("version".into(), version);
+            Ok(Value::Object(m))
+        }
+    }
+
+    /// `GET /v1/dli/{path}` in row form (native route `0x07 DLI`).
+    pub fn rows(&self, caller: &Caller, tkey: &[u8; 32], path: &str, q: &BTreeMap<String, String>, out: &mut RowsOut) -> Result<(), Problem> {
+        let a = self.read(caller, tkey, path, q)?;
+        let dd = &self.dbds[&a.dbd];
+        out.base(a.base.clone());
+        let mut ids: HashMap<(usize, Vec<u8>), u64> = HashMap::new();
+        for o in &a.out {
+            if out.cancelled {
+                return Ok(());
+            }
+            let d = &dd.segs[o.seg];
+            let shown: Vec<u8> = o
+                .vals
+                .iter()
+                .map(|v| match v {
+                    Val::Shown(_) => 1,
+                    Val::Text(_) => 2,
+                    Val::Hidden => 0,
+                })
+                .collect();
+            let id = match ids.get(&(o.seg, shown.clone())) {
+                Some(&id) => id,
+                None => {
+                    let name = format!("\u{0}dli:{}:{}:{}", a.dbd, d.name, shown.iter().map(|b| (b'0' + b) as char).collect::<String>());
+                    let id = out.foreign_descriptor(name, |id| describe(id, &a.dbd, dd, d, &shown));
+                    ids.insert((o.seg, shown.clone()), id);
+                    id
+                }
+            };
+            let mut value = vec![0u8; d.codec.fixed_len()];
+            let (placed, _) = d.codec.placed();
+            let mut masks = vec![];
+            for (f, v) in d.fields.iter().zip(&o.vals) {
+                let p = placed.iter().find(|p| p.number == f.number).ok_or_else(|| internal("a field outside its layout"))?;
+                match v {
+                    Val::Shown(j) => value[p.offset..p.offset + p.length].copy_from_slice(&encode_one(f, j)?),
+                    Val::Text(t) => masks.push((f.number, t.clone())),
+                    Val::Hidden => {}
+                }
+            }
+            let strs: Vec<(usize, usize, bool)> = {
+                let mut v: Vec<(usize, usize, bool)> = d
+                    .fields
+                    .iter()
+                    .zip(&o.vals)
+                    .filter(|(f, _)| matches!(f.ty, Type::String { .. }))
+                    .map(|(f, v)| {
+                        let p = placed.iter().find(|p| p.number == f.number).unwrap();
+                        (p.offset, p.length, matches!(v, Val::Shown(_)))
+                    })
+                    .collect();
+                v.sort_unstable();
+                v
+            };
+            let lists: Option<Vec<u16>> = o.lists.as_ref().map(|l| l.iter().map(|&c| dd.segs[c].code).collect());
+            out.foreign_node(id, o.depth, &o.comp, &value, &strs, lists.as_deref(), &masks)?;
+        }
+        out.finish(Some(a.version), a.next.as_deref());
+        Ok(())
+    }
+}
+
+struct Answer {
+    dbd: String,
+    base: String,
+    out: Vec<Out>,
+    next: Option<String>,
+    version: u64,
+    listing: bool,
+}
+
+/// One field's bytes in the layout of the schema language.
+fn encode_one(f: &FieldDef, v: &Json) -> Result<Vec<u8>, Problem> {
+    let mut nt = NodeType::new("x");
+    nt.fields.push(Field { number: 1, name: "v".into(), ty: f.ty.clone(), pii: None, label: None, description: None, ims: None });
+    let c = Codec::of(&nt).map_err(internal)?;
+    c.encode(&BTreeMap::from([("v".to_string(), v.clone())])).map_err(|e| internal(format!("{}: {e}", f.lay.name)))
+}
+
+/// The DESCRIBE body of segment type `d` under `shown` (spec/native-protocol.md 5 and 6.4).
+fn describe(id: u64, dbd: &str, dd: &DbdDef, d: &SegDef, shown: &[u8]) -> Vec<u8> {
+    let mut b = vec![];
+    put_varint(&mut b, id);
+    let hex = d.codec.id.strip_prefix("sha256:").unwrap_or(&d.codec.id);
+    b.extend((0..32).map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2).unwrap_or("00"), 16).unwrap_or(0)));
+    put_lp(&mut b, dbd.as_bytes());
+    put_lp(&mut b, d.tpath.as_bytes());
+    b.extend_from_slice(&d.code.to_be_bytes());
+    b.push(0);
+    b.push(u8::from(d.ordinal));
+    match &d.seq {
+        Some((name, len)) => {
+            put_varint(&mut b, 1);
+            put_lp(&mut b, name.as_bytes());
+            put_lp(&mut b, type_name(&Type::String { len: (2 * len + 2) as u32, collation: None }).as_bytes());
+            b.push(0);
+            put_lp(&mut b, b"binary");
+        }
+        None => put_varint(&mut b, 0),
+    }
+    put_varint(&mut b, d.codec.fixed_len() as u64);
+    let (placed, _) = d.codec.placed();
+    put_varint(&mut b, placed.len() as u64);
+    for p in &placed {
+        let i = d.fields.iter().position(|f| f.number == p.number).unwrap_or(0);
+        put_varint(&mut b, p.number as u64);
+        put_lp(&mut b, p.name.as_bytes());
+        put_lp(&mut b, type_name(&p.ty).as_bytes());
+        b.push(u8::from(p.tail));
+        put_varint(&mut b, p.offset as u64);
+        put_varint(&mut b, p.length as u64);
+        b.push(p.scale as u8);
+        b.push(shown.get(i).copied().unwrap_or(0));
+    }
+    put_varint(&mut b, 0); // variants
+    put_varint(&mut b, 0); // defaults
+    put_varint(&mut b, d.children.len() as u64);
+    for &c in &d.children {
+        b.extend_from_slice(&dd.segs[c].code.to_be_bytes());
+        put_lp(&mut b, dd.segs[c].name.as_bytes());
+    }
+    b
+}
+
+/// The token key of a caller's tenant (TOKEN masks), as native aggregates use it.
+pub(crate) fn token_key(app: &crate::App, caller: &Caller) -> Result<[u8; 32], Problem> {
+    app.core.memory().keys.kek(&format!("k:{}", caller.identity.tenant), true).map_err(|e| internal(format!("key store: {e}")))
+}
+
+/// `GET /v1/dli/...` over HTTP: `None` for other paths.
+pub fn handle(app: &crate::App, caller: &Caller, method: &str, path: &str, q: &BTreeMap<String, String>) -> Option<Result<(u16, Value), Problem>> {
+    let p = path.strip_prefix("/v1/dli/")?;
+    Some((|| {
+        if method != "GET" {
+            return Err(Problem::new(405, "method-not-allowed", format!("{method} {path}: DL/I databases are read only")));
+        }
+        crate::native::need(caller, oliviadb_mcp::Profile::Read, "reads need the read scope (oliviadb.read)")?;
+        let d = app.dli.as_ref().ok_or_else(|| Problem::new(404, "not-found", "this server serves no DL/I databases (configure a dli section)"))?;
+        let tkey = token_key(app, caller)?;
+        Ok((200, d.get(caller, &tkey, p, q)?))
+    })())
+}
+
+/// `GET /v1/dli/...` in row form, for the native protocol.
+pub fn rows(app: &crate::App, caller: &Caller, p: &str, q: &BTreeMap<String, String>, out: &mut RowsOut) -> Result<(), Problem> {
+    crate::native::need(caller, oliviadb_mcp::Profile::Read, "reads need the read scope (oliviadb.read)")?;
+    let d = app.dli.as_ref().ok_or_else(|| Problem::new(404, "not-found", "this server serves no DL/I databases (configure a dli section)"))?;
+    let tkey = token_key(app, caller)?;
+    d.rows(caller, &tkey, p, q, out)
+}

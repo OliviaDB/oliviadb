@@ -1,0 +1,21 @@
+[package]
+name = "oliviadb-mcp"
+description = "OliviaDB MCP server (protocol revision 2026-07-28): agent memory tools, path navigation, watches"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+oliviadb-memory = { path = "../oliviadb-memory" }
+oliviadb-schema = { path = "../oliviadb-schema" }
+serde_json = "1.0.128"
+oliviadb-models = { path = "../oliviadb-models", optional = true }
+
+[features]
+models = ["dep:oliviadb-models"]
+
+[dev-dependencies]
+jsonschema = { version = "0.63.2", default-features = false }

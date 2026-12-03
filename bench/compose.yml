@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# The benchmark's two servers (docs/benchmarks.md, "OliviaDB and PostgreSQL"): the same CPU
+# and memory limits, data on named volumes, ports on 127.0.0.1 only, TLS on both (each
+# server's own self-signed certificate).
+#
+#   docker compose -f bench/compose.yml up -d --build
+#   bench/run.sh
+name: oliviadb-bench
+services:
+  postgres:
+    image: postgres:16.6
+    container_name: oliviadb-bench-pg
+    environment:
+      POSTGRES_USER: bench
+      POSTGRES_PASSWORD: bench
+      POSTGRES_DB: bench
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    volumes:
+      - ./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./postgres/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      - pg-data:/var/lib/postgresql/data
+    ports: ["127.0.0.1:55432:5432"]
+    cpus: 4
+    mem_limit: 2g
+    shm_size: 1g
+  oliviadb:
+    build: {context: .., dockerfile: docker/Dockerfile}
+    image: ${OLIVIADB_IMAGE:-oliviadb:bench}
+    container_name: oliviadb-bench-db
+    environment:
+      OLIVIADB_SCHEMA: /bench/bench.olv
+      OLIVIADB_API_KEY: bench-key
+      OLIVIADB_TENANT: bench
+      OLIVIADB_PRINCIPAL: bench
+      OLIVIADB_DEMO: "0"
+      OLIVIADB_SQL: "0"
+      OLIVIADB_CACHE_MB: "512"   # as PostgreSQL's shared_buffers
+      OLIVIADB_NATIVE: "1"       # the native protocol on 7655, TLS
+    volumes:
+      - ./${BENCH_OLV:-bench.olv}:/bench/bench.olv:ro   # bench-noindex.olv: page without the listing index
+      - olv-data:/data
+    ports: ["127.0.0.1:58443:8443", "127.0.0.1:57655:7655"]
+    healthcheck: {test: ["CMD", "curl", "-fsk", "https://127.0.0.1:8443/readyz"], interval: 5s}
+    cpus: 4
+    mem_limit: 2g
+volumes:
+  pg-data:
+  olv-data:

@@ -1,0 +1,717 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! The catalogs clients read: `information_schema` (SQL standard views, as PostgreSQL
+//! documents them in "The Information Schema") and the parts of `pg_catalog` that
+//! drivers and BI tools query for tables, columns and keys (PostgreSQL documentation,
+//! "System Catalogs"). Every catalog shows only what the session's profile lets it see.
+
+use crate::exec::{Session, Virtual};
+use crate::model::TableKind;
+use crate::value::{SqlType, Val};
+
+const NS_CATALOG: u32 = 11;
+const NS_INFO: u32 = 13000;
+const NS_BASE: u32 = 16000;
+
+fn t(s: &str) -> Val {
+    Val::Text(s.to_string())
+}
+
+fn i(n: i64) -> Val {
+    Val::Int(n)
+}
+
+fn cols(c: &[(&str, SqlType)]) -> Vec<(String, SqlType)> {
+    c.iter().map(|(n, t)| (n.to_string(), *t)).collect()
+}
+
+/// The schemas of the session: one per served database it sees.
+pub fn schemas(s: &Session) -> Vec<(u32, String)> {
+    let mut v: Vec<String> = s.tables.iter().map(|t| t.schema.clone()).collect();
+    v.sort();
+    v.dedup();
+    v.into_iter().enumerate().map(|(i, n)| (NS_BASE + i as u32, n)).collect()
+}
+
+fn ns_of(s: &Session, schema: &str) -> u32 {
+    schemas(s).into_iter().find(|(_, n)| n == schema).map_or(0, |x| x.0)
+}
+
+const TYPES: [SqlType; 7] = [SqlType::Bool, SqlType::Bytea, SqlType::Int8, SqlType::Int4, SqlType::Text, SqlType::Varchar(0), SqlType::Numeric(0, 0)];
+
+/// A catalog table by (schema, name); `None` when there is no such catalog.
+pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Virtual> {
+    const T: SqlType = SqlType::Text;
+    const I: SqlType = SqlType::Int4;
+    const O: SqlType = SqlType::Int8;
+    const B: SqlType = SqlType::Bool;
+    let db = s.database.clone();
+    match (schema, name) {
+        (Some("information_schema"), "schemata") => {
+            let mut rows: Vec<Vec<Val>> = schemas(s).into_iter().map(|(_, n)| vec![t(&db), t(&n), t(&s.user)]).collect();
+            rows.push(vec![t(&db), t("information_schema"), t("oliviadb")]);
+            rows.push(vec![t(&db), t("pg_catalog"), t("oliviadb")]);
+            Some((cols(&[("catalog_name", T), ("schema_name", T), ("schema_owner", T)]), rows))
+        }
+        (Some("information_schema"), "tables") => Some((
+            cols(&[("table_catalog", T), ("table_schema", T), ("table_name", T), ("table_type", T), ("is_insertable_into", T), ("is_typed", T)]),
+            s.tables
+                .iter()
+                .map(|x| vec![t(&db), t(&x.schema), t(&x.name), t(if x.kind == TableKind::Base { "BASE TABLE" } else { "VIEW" }), t("NO"), t("NO")])
+                .collect(),
+        )),
+        (Some("information_schema"), "views") => Some((
+            cols(&[("table_catalog", T), ("table_schema", T), ("table_name", T), ("view_definition", T), ("is_updatable", T)]),
+            s.tables
+                .iter()
+                .filter(|x| x.kind == TableKind::View)
+                .map(|x| {
+                    let v = x.variant.as_ref().unwrap();
+                    vec![
+                        t(&db),
+                        t(&x.schema),
+                        t(&x.name),
+                        t(&format!("rows of {} whose writer recorded this variant, else whose {} is one of ({})", x.segname, v.field, v.values.join(", "))),
+                        t("NO"),
+                    ]
+                })
+                .collect(),
+        )),
+        (Some("information_schema"), "columns") => {
+            let mut rows = vec![];
+            for x in &s.tables {
+                for (n, c) in x.columns.iter().enumerate() {
+                    let (len, prec, scale) = match c.ty {
+                        SqlType::Varchar(l) if l > 0 => (i(l as i64), Val::Null, Val::Null),
+                        SqlType::Numeric(p, sc) if p > 0 => (Val::Null, i(p as i64), i(sc as i64)),
+                        SqlType::Int4 => (Val::Null, i(32), i(0)),
+                        SqlType::Int8 => (Val::Null, i(64), i(0)),
+                        _ => (Val::Null, Val::Null, Val::Null),
+                    };
+                    rows.push(vec![
+                        t(&db),
+                        t(&x.schema),
+                        t(&x.name),
+                        t(&c.name),
+                        i(n as i64 + 1),
+                        Val::Null,
+                        t(if c.not_null { "NO" } else { "YES" }),
+                        t(c.ty.data_type()),
+                        len,
+                        prec,
+                        scale,
+                        t(c.ty.typname()),
+                        t("NO"),
+                    ]);
+                }
+            }
+            Some((
+                cols(&[
+                    ("table_catalog", T),
+                    ("table_schema", T),
+                    ("table_name", T),
+                    ("column_name", T),
+                    ("ordinal_position", I),
+                    ("column_default", T),
+                    ("is_nullable", T),
+                    ("data_type", T),
+                    ("character_maximum_length", I),
+                    ("numeric_precision", I),
+                    ("numeric_scale", I),
+                    ("udt_name", T),
+                    ("is_updatable", T),
+                ]),
+                rows,
+            ))
+        }
+        (Some("information_schema"), "table_constraints") => {
+            let mut rows = vec![];
+            for x in s.tables.iter().filter(|x| x.kind == TableKind::Base) {
+                if !x.pk.is_empty() {
+                    rows.push(vec![t(&db), t(&x.schema), t(&format!("{}_pkey", x.name)), t(&db), t(&x.schema), t(&x.name), t("PRIMARY KEY")]);
+                }
+                if x.fk.is_some() {
+                    rows.push(vec![t(&db), t(&x.schema), t(&format!("{}_parent_fkey", x.name)), t(&db), t(&x.schema), t(&x.name), t("FOREIGN KEY")]);
+                }
+            }
+            Some((
+                cols(&[
+                    ("constraint_catalog", T),
+                    ("constraint_schema", T),
+                    ("constraint_name", T),
+                    ("table_catalog", T),
+                    ("table_schema", T),
+                    ("table_name", T),
+                    ("constraint_type", T),
+                ]),
+                rows,
+            ))
+        }
+        (Some("information_schema"), "key_column_usage") => {
+            let mut rows = vec![];
+            for x in s.tables.iter().filter(|x| x.kind == TableKind::Base) {
+                for (n, &c) in x.pk.iter().enumerate() {
+                    rows.push(vec![
+                        t(&db),
+                        t(&x.schema),
+                        t(&format!("{}_pkey", x.name)),
+                        t(&db),
+                        t(&x.schema),
+                        t(&x.name),
+                        t(&x.columns[c].name),
+                        i(n as i64 + 1),
+                        Val::Null,
+                    ]);
+                }
+                if let Some(fk) = &x.fk {
+                    for (n, &c) in fk.cols.iter().enumerate() {
+                        rows.push(vec![
+                            t(&db),
+                            t(&x.schema),
+                            t(&format!("{}_parent_fkey", x.name)),
+                            t(&db),
+                            t(&x.schema),
+                            t(&x.name),
+                            t(&x.columns[c].name),
+                            i(n as i64 + 1),
+                            i(n as i64 + 1),
+                        ]);
+                    }
+                }
+            }
+            Some((
+                cols(&[
+                    ("constraint_catalog", T),
+                    ("constraint_schema", T),
+                    ("constraint_name", T),
+                    ("table_catalog", T),
+                    ("table_schema", T),
+                    ("table_name", T),
+                    ("column_name", T),
+                    ("ordinal_position", I),
+                    ("position_in_unique_constraint", I),
+                ]),
+                rows,
+            ))
+        }
+        (Some("information_schema"), "referential_constraints") => Some((
+            cols(&[
+                ("constraint_catalog", T),
+                ("constraint_schema", T),
+                ("constraint_name", T),
+                ("unique_constraint_catalog", T),
+                ("unique_constraint_schema", T),
+                ("unique_constraint_name", T),
+                ("match_option", T),
+                ("update_rule", T),
+                ("delete_rule", T),
+            ]),
+            s.tables
+                .iter()
+                .filter(|x| x.kind == TableKind::Base)
+                .filter_map(|x| {
+                    x.fk.as_ref().map(|fk| {
+                        vec![
+                            t(&db),
+                            t(&x.schema),
+                            t(&format!("{}_parent_fkey", x.name)),
+                            t(&db),
+                            t(&x.schema),
+                            t(&format!("{}_pkey", fk.parent)),
+                            t("NONE"),
+                            t("NO ACTION"),
+                            t("CASCADE"),
+                        ]
+                    })
+                })
+                .collect(),
+        )),
+        (Some("pg_catalog") | None, "pg_namespace") => {
+            let mut rows: Vec<Vec<Val>> = schemas(s).into_iter().map(|(o, n)| vec![i(o as i64), t(&n), i(10)]).collect();
+            rows.push(vec![i(NS_CATALOG as i64), t("pg_catalog"), i(10)]);
+            rows.push(vec![i(NS_INFO as i64), t("information_schema"), i(10)]);
+            Some((cols(&[("oid", O), ("nspname", T), ("nspowner", O)]), rows))
+        }
+        (Some("pg_catalog") | None, "pg_class") => {
+            let c = cols(&[
+                ("oid", O),
+                ("relname", T),
+                ("relnamespace", O),
+                ("relkind", T),
+                ("relowner", O),
+                ("reltuples", O),
+                ("relpages", I),
+                ("relhasindex", B),
+                ("relchecks", I),
+                ("relispartition", B),
+                ("relam", O),
+                ("relhasrules", B),
+                ("relhastriggers", B),
+                ("relrowsecurity", B),
+                ("relforcerowsecurity", B),
+                ("relpersistence", T),
+                ("reloptions", T),
+                ("reltablespace", O),
+                ("relreplident", T),
+                ("reloftype", O),
+                ("relpartbound", T),
+                ("relnatts", I),
+                ("reltoastrelid", O),
+            ]);
+            // psql shows foreign keys only of tables with triggers (as PostgreSQL's
+            // foreign keys are): set for tables with a parent or children.
+            let row = |oid: u32, name: &str, ns: u32, kind: &str, index: bool, am: i64, natts: usize, trig: bool| {
+                vec![
+                    i(oid as i64),
+                    t(name),
+                    i(ns as i64),
+                    t(kind),
+                    i(10),
+                    i(-1),
+                    i(0),
+                    Val::Bool(index),
+                    i(0),
+                    Val::Bool(false),
+                    i(am),
+                    Val::Bool(false),
+                    Val::Bool(trig),
+                    Val::Bool(false),
+                    Val::Bool(false),
+                    t("p"),
+                    Val::Null,
+                    i(0),
+                    t("d"),
+                    i(0),
+                    Val::Null,
+                    i(natts as i64),
+                    i(0),
+                ]
+            };
+            let mut rows = vec![];
+            for x in &s.tables {
+                let base = x.kind == TableKind::Base;
+                let trig = base
+                    && (x.fk.is_some()
+                        || s.tables.iter().any(|c| c.kind == TableKind::Base && c.schema == x.schema && c.fk.as_ref().is_some_and(|f| f.parent == x.name)));
+                rows.push(row(
+                    x.oid,
+                    &x.name,
+                    ns_of(s, &x.schema),
+                    if base { "r" } else { "v" },
+                    base && !x.pk.is_empty(),
+                    if base { 2 } else { 0 },
+                    x.columns.len(),
+                    trig,
+                ));
+                if base && !x.pk.is_empty() {
+                    rows.push(row(x.oid + 1, &format!("{}_pkey", x.name), ns_of(s, &x.schema), "i", false, 403, x.pk.len(), false));
+                }
+            }
+            Some((c, rows))
+        }
+        (Some("pg_catalog") | None, "pg_attribute") => {
+            let mut rows = vec![];
+            for x in &s.tables {
+                for (n, c) in x.columns.iter().enumerate() {
+                    let coll = if matches!(c.ty, SqlType::Varchar(_) | SqlType::Text) { 100 } else { 0 };
+                    rows.push(vec![
+                        i(x.oid as i64),
+                        t(&c.name),
+                        i(c.ty.oid() as i64),
+                        i(n as i64 + 1),
+                        i(c.ty.typmod() as i64),
+                        Val::Bool(c.not_null),
+                        Val::Bool(false),
+                        Val::Bool(false),
+                        i(c.ty.typlen() as i64),
+                        i(coll),
+                        t(""),
+                        t(""),
+                        t(""),
+                    ]);
+                }
+                if x.kind == TableKind::Base && !x.pk.is_empty() {
+                    for (n, &c) in x.pk.iter().enumerate() {
+                        let col = &x.columns[c];
+                        rows.push(vec![
+                            i(x.oid as i64 + 1),
+                            t(&col.name),
+                            i(col.ty.oid() as i64),
+                            i(n as i64 + 1),
+                            i(col.ty.typmod() as i64),
+                            Val::Bool(true),
+                            Val::Bool(false),
+                            Val::Bool(false),
+                            i(col.ty.typlen() as i64),
+                            i(0),
+                            t(""),
+                            t(""),
+                            t(""),
+                        ]);
+                    }
+                }
+            }
+            Some((
+                cols(&[
+                    ("attrelid", O),
+                    ("attname", T),
+                    ("atttypid", O),
+                    ("attnum", I),
+                    ("atttypmod", I),
+                    ("attnotnull", B),
+                    ("attisdropped", B),
+                    ("atthasdef", B),
+                    ("attlen", I),
+                    ("attcollation", O),
+                    ("attidentity", T),
+                    ("attgenerated", T),
+                    ("attstorage", T),
+                ]),
+                rows,
+            ))
+        }
+        (Some("pg_catalog") | None, "pg_index") => Some((
+            cols(&[
+                ("indexrelid", O),
+                ("indrelid", O),
+                ("indnatts", I),
+                ("indisprimary", B),
+                ("indisunique", B),
+                ("indisclustered", B),
+                ("indisvalid", B),
+                ("indisreplident", B),
+                ("indkey", T),
+            ]),
+            s.tables
+                .iter()
+                .filter(|x| x.kind == TableKind::Base && !x.pk.is_empty())
+                .map(|x| {
+                    let key = x.pk.iter().map(|c| (c + 1).to_string()).collect::<Vec<_>>().join(" ");
+                    vec![
+                        i(x.oid as i64 + 1),
+                        i(x.oid as i64),
+                        i(x.pk.len() as i64),
+                        Val::Bool(true),
+                        Val::Bool(true),
+                        Val::Bool(false),
+                        Val::Bool(true),
+                        Val::Bool(false),
+                        t(&key),
+                    ]
+                })
+                .collect(),
+        )),
+        (Some("pg_catalog") | None, "pg_constraint") => {
+            let mut rows = vec![];
+            for x in s.tables.iter().filter(|x| x.kind == TableKind::Base) {
+                let ns = ns_of(s, &x.schema) as i64;
+                let arr = |v: &[usize]| format!("{{{}}}", v.iter().map(|c| (c + 1).to_string()).collect::<Vec<_>>().join(","));
+                if !x.pk.is_empty() {
+                    rows.push(vec![
+                        i(pk_oid(x.oid) as i64),
+                        t(&format!("{}_pkey", x.name)),
+                        i(ns),
+                        t("p"),
+                        i(x.oid as i64),
+                        i(x.oid as i64 + 1),
+                        i(0),
+                        Val::Bool(false),
+                        Val::Bool(false),
+                        t(&arr(&x.pk)),
+                        Val::Null,
+                        i(0),
+                        Val::Bool(true),
+                    ]);
+                }
+                if let Some(fk) = &x.fk
+                    && let Some(p) = s.tables.iter().find(|p| p.kind == TableKind::Base && p.schema == x.schema && p.name == fk.parent)
+                {
+                    let pcols: Vec<usize> = fk.parent_cols.iter().filter_map(|n| p.col(n)).collect();
+                    rows.push(vec![
+                        i(pk_oid(x.oid) as i64 + 1),
+                        t(&format!("{}_parent_fkey", x.name)),
+                        i(ns),
+                        t("f"),
+                        i(x.oid as i64),
+                        i(p.oid as i64 + 1),
+                        i(p.oid as i64),
+                        Val::Bool(false),
+                        Val::Bool(false),
+                        t(&arr(&fk.cols)),
+                        t(&arr(&pcols)),
+                        i(0),
+                        Val::Bool(true),
+                    ]);
+                }
+            }
+            Some((
+                cols(&[
+                    ("oid", O),
+                    ("conname", T),
+                    ("connamespace", O),
+                    ("contype", T),
+                    ("conrelid", O),
+                    ("conindid", O),
+                    ("confrelid", O),
+                    ("condeferrable", B),
+                    ("condeferred", B),
+                    ("conkey", T),
+                    ("confkey", T),
+                    ("conparentid", O),
+                    ("convalidated", B),
+                ]),
+                rows,
+            ))
+        }
+        (Some("pg_catalog") | None, "pg_inherits") => Some((cols(&[("inhrelid", O), ("inhparent", O), ("inhseqno", I)]), vec![])),
+        (Some("pg_catalog") | None, "pg_trigger") => {
+            Some((cols(&[("oid", O), ("tgrelid", O), ("tgname", T), ("tgisinternal", B), ("tgenabled", T), ("tgparentid", O)]), vec![]))
+        }
+        (Some("pg_catalog") | None, "pg_rewrite") => Some((cols(&[("oid", O), ("ev_class", O), ("rulename", T), ("ev_type", T), ("ev_enabled", T)]), vec![])),
+        (Some("pg_catalog") | None, "pg_policy") => Some((
+            cols(&[("oid", O), ("polrelid", O), ("polname", T), ("polpermissive", B), ("polroles", T), ("polcmd", T), ("polqual", T), ("polwithcheck", T)]),
+            vec![],
+        )),
+        (Some("pg_catalog") | None, "pg_statistic_ext") => {
+            Some((cols(&[("oid", O), ("stxrelid", O), ("stxname", T), ("stxnamespace", O), ("stxkind", T), ("stxkeys", T), ("stxstattarget", I)]), vec![]))
+        }
+        (Some("pg_catalog") | None, "pg_publication") => Some((cols(&[("oid", O), ("pubname", T), ("puballtables", B), ("pubviaroot", B)]), vec![])),
+        (Some("pg_catalog") | None, "pg_publication_rel") => Some((cols(&[("oid", O), ("prpubid", O), ("prrelid", O), ("prqual", T), ("prattrs", T)]), vec![])),
+        (Some("pg_catalog") | None, "pg_publication_namespace") => Some((cols(&[("oid", O), ("pnpubid", O), ("pnnspid", O)]), vec![])),
+        (Some("pg_catalog") | None, "pg_foreign_table") => Some((cols(&[("ftrelid", O), ("ftserver", O), ("ftoptions", T)]), vec![])),
+        (Some("pg_catalog") | None, "pg_roles" | "pg_user") => {
+            Some((cols(&[("oid", O), ("rolname", T), ("rolsuper", B), ("usename", T)]), vec![vec![i(10), t("oliviadb"), Val::Bool(false), t("oliviadb")]]))
+        }
+        // Foreign keys one row per column, in the shape of JDBC's DatabaseMetaData
+        // getImportedKeys (pgJDBC's query is rewritten onto it, see `normalize`).
+        (Some("pg_catalog"), "oliviadb_foreign_keys") => {
+            let mut rows = vec![];
+            for x in s.tables.iter().filter(|x| x.kind == TableKind::Base) {
+                let Some(fk) = &x.fk else { continue };
+                for (n, (&c, pc)) in fk.cols.iter().zip(&fk.parent_cols).enumerate() {
+                    rows.push(vec![
+                        t(&db),
+                        t(&x.schema),
+                        t(&fk.parent),
+                        t(pc),
+                        t(&db),
+                        t(&x.schema),
+                        t(&x.name),
+                        t(&x.columns[c].name),
+                        i(n as i64 + 1),
+                        // No action on update; a parent's deletion deletes its children.
+                        i(3),
+                        i(0),
+                        t(&format!("{}_parent_fkey", x.name)),
+                        t(&format!("{}_pkey", fk.parent)),
+                        i(7),
+                    ]);
+                }
+            }
+            let names = [
+                "PKTABLE_CAT",
+                "PKTABLE_SCHEM",
+                "PKTABLE_NAME",
+                "PKCOLUMN_NAME",
+                "FKTABLE_CAT",
+                "FKTABLE_SCHEM",
+                "FKTABLE_NAME",
+                "FKCOLUMN_NAME",
+                "KEY_SEQ",
+                "UPDATE_RULE",
+                "DELETE_RULE",
+                "FK_NAME",
+                "PK_NAME",
+                "DEFERRABILITY",
+            ];
+            Some((names.iter().enumerate().map(|(k, n)| (n.to_string(), if [8, 9, 10, 13].contains(&k) { I } else { T })).collect(), rows))
+        }
+        (Some("pg_catalog") | None, "pg_attrdef") => Some((cols(&[("oid", O), ("adrelid", O), ("adnum", I), ("adbin", T)]), vec![])),
+        (Some("pg_catalog") | None, "pg_collation") => Some((cols(&[("oid", O), ("collname", T)]), vec![vec![i(100), t("default")]])),
+        (Some("pg_catalog") | None, "pg_type") => Some((
+            cols(&[
+                ("oid", O),
+                ("typname", T),
+                ("typnamespace", O),
+                ("typlen", I),
+                ("typtype", T),
+                ("typrelid", O),
+                ("typelem", O),
+                ("typbasetype", O),
+                ("typtypmod", I),
+                ("typcollation", O),
+                ("typnotnull", B),
+                ("typdelim", T),
+                ("typarray", O),
+            ]),
+            TYPES
+                .iter()
+                .map(|ty| {
+                    vec![
+                        i(ty.oid() as i64),
+                        t(ty.typname()),
+                        i(NS_CATALOG as i64),
+                        i(ty.typlen() as i64),
+                        t("b"),
+                        i(0),
+                        i(0),
+                        i(0),
+                        i(-1),
+                        i(if matches!(ty, SqlType::Varchar(_) | SqlType::Text) { 100 } else { 0 }),
+                    ]
+                })
+                .collect(),
+        )),
+        (Some("pg_catalog") | None, "pg_am") => Some((cols(&[("oid", O), ("amname", T)]), vec![vec![i(2), t("heap")], vec![i(403), t("btree")]])),
+        (Some("pg_catalog") | None, "pg_database") => {
+            Some((cols(&[("oid", O), ("datname", T), ("datallowconn", B), ("encoding", I)]), vec![vec![i(16300), t(&db), Val::Bool(true), i(6)]]))
+        }
+        (Some("pg_catalog") | None, "pg_description") => Some((cols(&[("objoid", O), ("classoid", O), ("objsubid", I), ("description", T)]), vec![])),
+        (Some("pg_catalog") | None, "pg_settings") => {
+            let names = [
+                "server_version",
+                "server_version_num",
+                "max_index_keys",
+                "max_identifier_length",
+                "client_encoding",
+                "standard_conforming_strings",
+                "transaction_read_only",
+                "search_path",
+                "statement_timeout",
+                "oliviadb.role",
+                "oliviadb.version",
+                "oliviadb.lag_ms",
+            ];
+            Some((cols(&[("name", T), ("setting", T)]), names.iter().filter_map(|n| s.show(n).ok().map(|v| vec![t(n), t(&v)])).collect()))
+        }
+        _ => None,
+    }
+}
+
+/// Catalog queries of known clients that use SQL outside the subset and ask about
+/// objects OliviaDB never has (publications, triggers): answered with no rows and the
+/// columns the client reads. `None`: not such a query.
+pub fn psql(_s: &Session, q: &str) -> Option<Result<crate::exec::ResultSet, String>> {
+    let empty = |n: usize| {
+        Some(Ok(crate::exec::ResultSet {
+            cols: (0..n).map(|i| (if i == 0 { "pubname".to_string() } else { "?column?".into() }, SqlType::Text)).collect(),
+            rows: vec![],
+            tag: "SELECT 0".into(),
+        }))
+    };
+    let flat: String = q.split_whitespace().collect::<Vec<_>>().join(" ");
+    // psql's \d: the publications a table is in (three columns from PostgreSQL 15 on).
+    if flat.starts_with("SELECT pubname , NULL , NULL FROM pg_catalog.pg_publication p") {
+        return empty(3);
+    }
+    if flat.starts_with("SELECT pubname FROM pg_catalog.pg_publication p") {
+        return empty(1);
+    }
+    // psql's \d: a table's triggers (OliviaDB has none).
+    if flat.starts_with("SELECT t.tgname, pg_catalog.pg_get_triggerdef(") {
+        return empty(5);
+    }
+    None
+}
+
+/// A query of a known client with constructs OliviaDB answers more simply: psql asks for the
+/// foreign keys that reference a table or its partition ancestors; OliviaDB tables have none,
+/// so `IN (SELECT pg_partition_ancestors(t) UNION ALL VALUES (t))` is `= t`.
+///
+/// pgJDBC's `DatabaseMetaData` key queries (generate_series, array subscripts) come
+/// from the projection's own key catalogs. `getPrimaryKeys` expands constraint key arrays with
+/// `information_schema._pg_expandarray`; the same rows come from
+/// `information_schema.key_column_usage`, keeping the driver's parameters.
+pub fn normalize(q: &str) -> String {
+    let flat: String = q.split_whitespace().collect::<Vec<_>>().join(" ");
+    let param_after = |pat: &str| -> Option<String> {
+        let a = flat.find(pat)? + pat.len();
+        Some(flat[a..].trim_start().chars().take_while(|c| *c == '$' || c.is_ascii_digit()).collect())
+    };
+    // pgJDBC's getImportedKeys, getExportedKeys and getCrossReference.
+    if flat.contains("pg_catalog.generate_series(1, ") && flat.contains("con.contype = 'f'") && flat.contains("AS \"PKTABLE_CAT\"") {
+        let mut w = "true".to_string();
+        for (pat, col) in [
+            ("pkn.nspname OPERATOR(pg_catalog.=)", "PKTABLE_SCHEM"),
+            ("pkc.relname OPERATOR(pg_catalog.=)", "PKTABLE_NAME"),
+            ("fkn.nspname OPERATOR(pg_catalog.=)", "FKTABLE_SCHEM"),
+            ("fkc.relname OPERATOR(pg_catalog.=)", "FKTABLE_NAME"),
+        ] {
+            if let Some(p) = param_after(pat) {
+                w += &format!(" AND \"{col}\" = {p}");
+            }
+        }
+        let order = if flat.contains("ORDER BY pkn.nspname") {
+            "\"PKTABLE_SCHEM\", \"PKTABLE_NAME\", \"FK_NAME\", \"KEY_SEQ\""
+        } else {
+            "\"FKTABLE_SCHEM\", \"FKTABLE_NAME\", \"FK_NAME\", \"KEY_SEQ\""
+        };
+        return format!("SELECT * FROM pg_catalog.oliviadb_foreign_keys WHERE {w} ORDER BY {order}");
+    }
+    if flat.contains("information_schema._pg_expandarray(con.conkey)") && flat.contains("con.contype = 'p'") {
+        let mut w = "constraint_name LIKE '%\\_pkey'".to_string();
+        if let Some(p) = param_after("n.nspname OPERATOR(pg_catalog.=)") {
+            w += &format!(" AND table_schema = {p}");
+        }
+        if let Some(p) = param_after("ct.relname OPERATOR(pg_catalog.=)") {
+            w += &format!(" AND table_name = {p}");
+        }
+        return format!(
+            "SELECT table_catalog AS \"TABLE_CAT\", table_schema AS \"TABLE_SCHEM\", table_name AS \"TABLE_NAME\", column_name AS \"COLUMN_NAME\", ordinal_position AS \"KEY_SEQ\", constraint_name AS \"PK_NAME\" FROM information_schema.key_column_usage WHERE {w} ORDER BY table_name, constraint_name, ordinal_position"
+        );
+    }
+    let pre = "IN (SELECT pg_catalog.pg_partition_ancestors('";
+    if let Some(a) = flat.find(pre) {
+        let rest = &flat[a + pre.len()..];
+        if let Some(e) = rest.find("'::pg_catalog.regclass))") {
+            let oid: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            let tail = &rest[e + "'::pg_catalog.regclass))".len()..];
+            return format!("{}= '{oid}'{tail}", &flat[..a]);
+        }
+    }
+    q.to_string()
+}
+
+/// `format_type(oid, typmod)` for the types the projection uses.
+pub fn format_type(oid: u32, typmod: i32) -> String {
+    let ty = match oid {
+        16 => SqlType::Bool,
+        17 => SqlType::Bytea,
+        20 => SqlType::Int8,
+        23 => SqlType::Int4,
+        25 => SqlType::Text,
+        1043 => SqlType::Varchar(if typmod > 4 { typmod as usize - 4 } else { 0 }),
+        1700 => {
+            let m = if typmod >= 4 { typmod - 4 } else { 0 };
+            SqlType::Numeric((m >> 16) as u32, (m & 0xFFFF) as u32)
+        }
+        _ => return "???".into(),
+    };
+    ty.display()
+}
+
+/// The object id of a base table's primary key constraint (its foreign key: one more).
+pub fn pk_oid(table: u32) -> u32 {
+    table + 200_000
+}
+
+/// `pg_get_indexdef(index oid)`.
+pub fn indexdef(s: &Session, oid: u32) -> Option<String> {
+    let x = s.tables.iter().find(|x| x.oid + 1 == oid && x.kind == TableKind::Base)?;
+    Some(format!(
+        "CREATE UNIQUE INDEX {}_pkey ON {} USING btree ({})",
+        x.name,
+        x.qualified(),
+        x.pk.iter().map(|&c| x.columns[c].name.clone()).collect::<Vec<_>>().join(", ")
+    ))
+}
+
+/// `pg_get_constraintdef(constraint oid)`.
+pub fn constraintdef(s: &Session, oid: u32) -> Option<String> {
+    let x = s.tables.iter().find(|x| x.kind == TableKind::Base && (pk_oid(x.oid) == oid || pk_oid(x.oid) + 1 == oid))?;
+    let names = |v: &[usize]| v.iter().map(|&c| x.columns[c].name.clone()).collect::<Vec<_>>().join(", ");
+    if pk_oid(x.oid) == oid {
+        return Some(format!("PRIMARY KEY ({})", names(&x.pk)));
+    }
+    let fk = x.fk.as_ref()?;
+    Some(format!("FOREIGN KEY ({}) REFERENCES {}.{}({})", names(&fk.cols), x.schema, fk.parent, fk.parent_cols.join(", ")))
+}

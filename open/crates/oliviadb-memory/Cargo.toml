@@ -1,0 +1,29 @@
+[package]
+name = "oliviadb-memory"
+description = "OliviaDB agent memory: remember, recall under a token budget, feedback, consolidate, forget with crypto-shredding"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+oliviadb-core = { path = "../oliviadb-core" }
+chacha20poly1305 = "0.11.0"
+hmac = "0.13.0"
+sha2 = "0.11.1"
+getrandom = "0.4.3"
+serde = { version = "1.0.210", features = ["derive"] }
+serde_json = "1.0.128"
+
+[dev-dependencies]
+oliviadb-memory-model = { path = "model" }
+
+[[bench]]
+name = "memory"
+harness = false
+
+[[bench]]
+name = "vector_search"
+harness = false

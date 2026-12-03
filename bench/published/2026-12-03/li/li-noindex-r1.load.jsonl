@@ -1,0 +1,4 @@
+{"workload":"page","target":"olivia","at":"03:44:57","host_load":"8.19 9.08 8.83","other_cpu_pct":47.5}
+{"workload":"page","target":"olivia-native","at":"03:47:13","host_load":"10.78 9.25 8.90","other_cpu_pct":90.8}
+{"workload":"cdc","target":"olivia","at":"03:49:29","host_load":"11.81 9.84 9.17","other_cpu_pct":55.2}
+{"workload":"cdc","target":"olivia-native","at":"03:49:51","host_load":"11.15 9.82 9.17","other_cpu_pct":75.6}

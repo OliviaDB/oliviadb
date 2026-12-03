@@ -1,0 +1,13 @@
+[package]
+name = "oliviadb-shm"
+description = "OliviaDB: the shared-memory call slot between a program and the local DL/I server"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+libc = "0.2.191"
+oliviadb-core = { path = "../oliviadb-core" }

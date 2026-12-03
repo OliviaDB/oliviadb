@@ -1,0 +1,15 @@
+engine:
+  - changed-files:
+      - any-glob-to-any-file: ["open/crates/oliviadb-core/**", "open/crates/oliviadb-sim/**"]
+dli:
+  - changed-files:
+      - any-glob-to-any-file: ["open/crates/oliviadb-dli*/**"]
+server:
+  - changed-files:
+      - any-glob-to-any-file: ["open/crates/oliviadb-server/**", "open/crates/oliviadb-mcp/**", "open/crates/oliviadb-memory/**"]
+docs:
+  - changed-files:
+      - any-glob-to-any-file: ["docs/**", "*.md"]
+ci:
+  - changed-files:
+      - any-glob-to-any-file: [".github/**"]

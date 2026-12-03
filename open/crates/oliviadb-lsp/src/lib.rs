@@ -1,0 +1,562 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! Language server of the OliviaDB schema language (`.olv`, `spec/schema.md` 7), over the
+//! Language Server Protocol 3.17 (JSON-RPC 2.0 with `Content-Length` framing on stdin and
+//! stdout; https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/).
+//!
+//! * diagnostics: the syntax error, or every check that fails, at the line and column
+//!   `oliviadb_schema::load` gives (`textDocument/publishDiagnostics` on open and change);
+//! * completion: the statements the enclosing block takes, the types after `:`, and the
+//!   names the text declares (aggregates, node types, indexes);
+//! * hover: what a keyword means with its IMS equivalent (the table of `spec/schema.md`
+//!   2), and what a declared name is;
+//! * go to definition: aggregates, node types, fields, indexes, profiles;
+//! * formatting: `oliviadb schema fmt`'s layout, refused for a text with comments (the
+//!   formatter writes the schema, not the comments).
+//!
+//! Positions: the protocol counts UTF-16 code units, the schema's diagnostics characters;
+//! both are converted with the line's text.
+
+use oliviadb_schema::Schema;
+use oliviadb_schema::parse::Spans;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+/// Keywords with what they declare and their IMS equivalent (`spec/schema.md` 2, "Terms
+/// and their IMS equivalents").
+pub const TERMS: &[(&str, &str, &str)] = &[
+    ("aggregate", "One tree of node types; the root type's key identifies a database record.", "DBD (physical database)"),
+    ("database", "Another word for `aggregate`.", "DBD (physical database)"),
+    ("child", "A node type under its parent.", "SEGM with PARENT="),
+    ("key", "The key parts of the root type.", "FIELD with SEQ (U or M)"),
+    ("unique", "At most one node per key under a parent.", "SEQ,U"),
+    ("duplicate", "Several nodes (twins) may have the same key.", "SEQ,M"),
+    ("ordered", "No key: twins in the order inserted.", "no SEQ field, RULES=(,FIRST|LAST|HERE)"),
+    ("variant", "Fields that depend on a declared discriminator field.", "REDEFINES in a copybook"),
+    ("enum", "A field whose values are named members with stored values.", "88-level condition names"),
+    ("ref", "A reference to another node, with what a delete of the target does.", "logical child; insert/replace/delete rules P, L, V"),
+    ("placement", "How records are placed: `hash(...) buckets n`; default key order.", "HDAM/PHDAM randomizing module"),
+    ("partition", "Range partitioning of the records.", "HALDB partitions"),
+    ("index", "An index on fields of a node type, in the same unit of work or `async`.", "LCHILD/XDFLD (secondary index)"),
+    ("async", "The index is maintained after the commit, with a freshness mark.", "LCHILD/XDFLD (secondary index)"),
+    ("profile", "An access profile bound to an identity (service, agent, program).", "PSB"),
+    ("psb", "Another word for `profile`.", "PSB"),
+    ("get", "Read a node (`/**`: and what is under it).", "PCB + SENSEG + PROCOPT G"),
+    ("list", "List the nodes under a path.", "PCB + SENSEG + PROCOPT G"),
+    ("range", "List a range by the first key part (`by`), within `limit`.", "PCB + SENSEG + PROCOPT G"),
+    ("insert", "Insert nodes of the type the path ends with.", "PCB + SENSEG + PROCOPT I"),
+    ("update", "Change the fields `fields(...)` names.", "PCB + SENSEG + PROCOPT R"),
+    ("delete", "Delete a node and its subtree.", "PCB + SENSEG + PROCOPT D"),
+    ("fields", "The fields a grant shows or may change.", "SENFLD"),
+    ("except", "Fields taken out of every grant of the profile.", "SENFLD"),
+    ("lookup", "Entry through an index to the aggregate's records.", "PROCSEQ"),
+    ("rows", "Hide nodes whose field does not match.", "none (OliviaDB's agent PSB statement ROWS)"),
+    ("mask", "Mask a field's value (redact, token, partial).", "none (OliviaDB's agent PSB statement MASK)"),
+    ("pii", "Personal data (a class), masked under `pii masked`.", "none (OliviaDB's agent PSB statement PDATA)"),
+];
+
+fn term(w: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    TERMS.iter().find(|t| t.0 == w)
+}
+
+const TOP: &[&str] = &["schema", "aggregate", "index", "profile"];
+const NODE: &[&str] = &["key", "child", "ordered", "placement", "partition", "residency", "history", "subject", "variant", "ref", "tier", "code", "ims"];
+const PROFILE: &[&str] = &[
+    "identity",
+    "mode",
+    "consistency",
+    "txn",
+    "purpose",
+    "rows",
+    "mask",
+    "pii",
+    "quota",
+    "propose",
+    "get",
+    "list",
+    "range",
+    "insert",
+    "update",
+    "delete",
+    "search",
+    "watch",
+    "lookup",
+];
+const TYPES: &[&str] = &[
+    "string(",
+    "bytes(",
+    "int8",
+    "int16",
+    "int32",
+    "int64",
+    "uint8",
+    "uint16",
+    "uint32",
+    "uint64",
+    "decimal(",
+    "date",
+    "timestamp",
+    "bool",
+    "float64",
+    "text",
+    "enum",
+    "ref",
+];
+
+/// A document's text, what it parses to (when it does) and where each name is declared.
+struct Doc {
+    text: String,
+    parsed: Option<(Schema, Spans)>,
+}
+
+/// The server's state: the open documents.
+#[derive(Default)]
+pub struct Server {
+    docs: HashMap<String, Doc>,
+    shutdown: bool,
+}
+
+/// What a message asks the main loop to do besides answering.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Next {
+    Go,
+    /// `exit`: with the process exit code (0 after `shutdown`).
+    Exit(i32),
+}
+
+fn line_of(text: &str, line: usize) -> &str {
+    text.split('\n').nth(line).map(|l| l.strip_suffix('\r').unwrap_or(l)).unwrap_or("")
+}
+
+/// UTF-16 offset of character column `col` (0-based) in `line`.
+fn utf16_of(line: &str, col: usize) -> usize {
+    line.chars().take(col).map(char::len_utf16).sum()
+}
+
+/// Character column of UTF-16 offset `u`.
+fn char_of(line: &str, u: usize) -> usize {
+    let mut n = 0;
+    let mut acc = 0;
+    for c in line.chars() {
+        if acc >= u {
+            break;
+        }
+        acc += c.len_utf16();
+        n += 1;
+    }
+    n
+}
+
+fn is_name(c: char) -> bool {
+    oliviadb_schema::lex::is_name_char(c)
+}
+
+/// The range of the token at 1-based (line, col) in characters: a name, or one character.
+fn token_range(text: &str, line: usize, col: usize) -> Value {
+    if line == 0 {
+        return json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}});
+    }
+    let l = line_of(text, line - 1);
+    let chars: Vec<char> = l.chars().collect();
+    let s = col.saturating_sub(1).min(chars.len());
+    let mut e = s;
+    while e < chars.len() && is_name(chars[e]) {
+        e += 1;
+    }
+    if e == s && s < chars.len() {
+        e = s + 1;
+    }
+    json!({"start": {"line": line - 1, "character": utf16_of(l, s)}, "end": {"line": line - 1, "character": utf16_of(l, e)}})
+}
+
+/// Diagnostics of a text, as `publishDiagnostics` items.
+pub fn diagnostics(text: &str) -> Vec<Value> {
+    match oliviadb_schema::load(text) {
+        Ok(_) => vec![],
+        Err(ds) => ds.iter().map(|d| json!({"range": token_range(text, d.line, d.col), "severity": 1, "source": "oliviadb", "message": d.msg})).collect(),
+    }
+}
+
+/// The word at an LSP position, with its character columns.
+fn word_at(text: &str, line: usize, character: usize) -> Option<(String, usize, usize)> {
+    let l = line_of(text, line);
+    let chars: Vec<char> = l.chars().collect();
+    let c = char_of(l, character).min(chars.len());
+    let mut s = c;
+    while s > 0 && is_name(chars[s - 1]) {
+        s -= 1;
+    }
+    let mut e = c;
+    while e < chars.len() && is_name(chars[e]) {
+        e += 1;
+    }
+    if s == e {
+        return None;
+    }
+    Some((chars[s..e].iter().collect(), s, e))
+}
+
+/// Where `name` is declared: the span's line, at the first occurrence of the name on it
+/// at or after the span's column.
+fn declared(text: &str, spans: &Spans, key: &str, name: &str) -> Option<Value> {
+    let &(line, col) = spans.get(key)?;
+    let l = line_of(text, line - 1);
+    let chars: Vec<char> = l.chars().collect();
+    let n: Vec<char> = name.chars().collect();
+    let mut at = col.saturating_sub(1);
+    let found = loop {
+        if at + n.len() > chars.len() {
+            break None;
+        }
+        let before = at == 0 || !is_name(chars[at - 1]);
+        let after = at + n.len() == chars.len() || !is_name(chars[at + n.len()]);
+        if chars[at..at + n.len()] == n[..] && before && after {
+            break Some(at);
+        }
+        at += 1;
+    };
+    let s = found.unwrap_or(col.saturating_sub(1));
+    let e = if found.is_some() { s + n.len() } else { s };
+    Some(json!({"start": {"line": line - 1, "character": utf16_of(l, s)}, "end": {"line": line - 1, "character": utf16_of(l, e)}}))
+}
+
+/// The declarations `name` may be, most specific kinds first.
+fn candidates<'a>(spans: &'a Spans, name: &str) -> Vec<&'a String> {
+    let mut v: Vec<&String> = spans
+        .keys()
+        .filter(|k| {
+            let mut it = k.splitn(2, '/');
+            let (kind, rest) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+            match kind {
+                "aggregate" | "index" | "profile" => rest == name,
+                "node" | "field" => rest.rsplit('/').next() == Some(name),
+                _ => false,
+            }
+        })
+        .collect();
+    let rank = |k: &str| match k.split('/').next() {
+        Some("aggregate") => 0,
+        Some("node") => 1,
+        Some("index") => 2,
+        Some("profile") => 3,
+        _ => 4,
+    };
+    v.sort_by(|a, b| rank(a).cmp(&rank(b)).then(a.cmp(b)));
+    v
+}
+
+/// What the enclosing blocks are at a byte offset: the first word of the statement that
+/// opened each `{` still open (comments, strings and backquoted names skipped).
+fn blocks(text: &str, upto: usize) -> Vec<String> {
+    let mut stack = vec![];
+    let mut stmt_first: Option<String> = None;
+    let mut word = String::new();
+    let b: Vec<char> = text[..upto].chars().collect();
+    let mut i = 0;
+    let flush = |word: &mut String, first: &mut Option<String>| {
+        if !word.is_empty() && first.is_none() {
+            *first = Some(word.clone());
+        }
+        word.clear();
+    };
+    while i < b.len() {
+        let c = b[i];
+        if c == '/' && b.get(i + 1) == Some(&'/') {
+            while i < b.len() && b[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '"' || c == '`' {
+            flush(&mut word, &mut stmt_first);
+            i += 1;
+            while i < b.len() && b[i] != c {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if is_name(c) {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut stmt_first);
+            match c {
+                '{' => {
+                    stack.push(stmt_first.take().unwrap_or_default());
+                }
+                '}' => {
+                    stack.pop();
+                    stmt_first = None;
+                }
+                '\n' => stmt_first = None,
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    stack
+}
+
+fn offset_of(text: &str, line: usize, character: usize) -> usize {
+    let mut off = 0;
+    for (n, l) in text.split('\n').enumerate() {
+        if n == line {
+            let c = char_of(l.strip_suffix('\r').unwrap_or(l), character);
+            return off + l.char_indices().nth(c).map(|(i, _)| i).unwrap_or(l.len());
+        }
+        off += l.len() + 1;
+    }
+    text.len()
+}
+
+fn names(sc: &Schema) -> Vec<(String, &'static str)> {
+    fn nodes(n: &oliviadb_schema::ir::NodeType, out: &mut Vec<(String, &'static str)>) {
+        for c in &n.children {
+            out.push((c.name.clone(), "node type"));
+            nodes(c, out);
+        }
+    }
+    let mut out = vec![];
+    for a in &sc.aggregates {
+        out.push((a.name.clone(), "aggregate"));
+        nodes(&a.root, &mut out);
+    }
+    for i in &sc.indexes {
+        out.push((i.name.clone(), "index"));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Completion items at a position.
+pub fn completion(text: &str, parsed: Option<&Schema>, line: usize, character: usize) -> Vec<Value> {
+    let off = offset_of(text, line, character);
+    let l = line_of(text, line);
+    let before: String = l.chars().take(char_of(l, character)).collect();
+    let typed = before.trim_end_matches(is_name).trim_end();
+    let mut items = vec![];
+    let kw = |w: &str, items: &mut Vec<Value>| {
+        let mut it = json!({"label": w, "kind": 14});
+        if let Some(t) = term(w) {
+            it["detail"] = json!(format!("IMS: {}", t.2));
+            it["documentation"] = json!(t.1);
+        }
+        items.push(it);
+    };
+    if typed.ends_with(':') {
+        for t in TYPES {
+            items.push(json!({"label": t, "kind": 25, "detail": "type"}));
+        }
+    } else {
+        let st = blocks(text, off);
+        let words: &[&str] = match st.last().map(String::as_str) {
+            None => TOP,
+            Some("profile" | "psb") => PROFILE,
+            Some("aggregate" | "database" | "child") => NODE,
+            Some(_) => &[],
+        };
+        for w in words {
+            kw(w, &mut items);
+        }
+    }
+    if let Some(sc) = parsed {
+        for (n, what) in names(sc) {
+            let kind = match what {
+                "aggregate" => 7,
+                "index" => 18,
+                _ => 22,
+            };
+            items.push(json!({"label": n, "kind": kind, "detail": what}));
+        }
+    }
+    items
+}
+
+/// Hover text (Markdown) at a position.
+pub fn hover(text: &str, parsed: Option<&(Schema, Spans)>, line: usize, character: usize) -> Option<Value> {
+    let (w, s, e) = word_at(text, line, character)?;
+    let l = line_of(text, line);
+    let range = json!({"start": {"line": line, "character": utf16_of(l, s)}, "end": {"line": line, "character": utf16_of(l, e)}});
+    // A declared name wins over a keyword spelled the same (names may be keywords).
+    if let Some((_, spans)) = parsed
+        && let Some(k) = candidates(spans, &w).first()
+    {
+        let &(dl, _) = &spans[k.as_str()];
+        let decl = line_of(text, dl - 1).trim();
+        let kind = k.split('/').next().unwrap_or("");
+        let ims = match kind {
+            "aggregate" => Some("DBD (physical database)"),
+            "node" => Some("SEGM"),
+            "index" => Some("LCHILD/XDFLD (secondary index)"),
+            "profile" => Some("PSB"),
+            _ => None,
+        };
+        let mut md = format!("**{w}**: {} `{}`\n\n```olv\n{decl}\n```", if kind == "node" { "node type" } else { kind }, &k[kind.len() + 1..]);
+        if let Some(i) = ims {
+            md.push_str(&format!("\n\nIMS equivalent: {i}"));
+        }
+        return Some(json!({"contents": {"kind": "markdown", "value": md}, "range": range}));
+    }
+    let t = term(&w)?;
+    Some(json!({"contents": {"kind": "markdown", "value": format!("**{}**: {}\n\nIMS equivalent: {}", t.0, t.1, t.2)}, "range": range}))
+}
+
+/// Where the name at a position is declared.
+pub fn definition(text: &str, parsed: Option<&(Schema, Spans)>, uri: &str, line: usize, character: usize) -> Option<Value> {
+    let (w, _, _) = word_at(text, line, character)?;
+    let (_, spans) = parsed?;
+    let k = candidates(spans, &w).into_iter().next()?;
+    Some(json!({"uri": uri, "range": declared(text, spans, k, &w)?}))
+}
+
+/// Whether the text holds a `//` comment (outside strings and backquoted names).
+fn has_comment(text: &str) -> bool {
+    let b: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            '/' if b.get(i + 1) == Some(&'/') => return true,
+            q @ ('"' | '`') => {
+                i += 1;
+                while i < b.len() && b[i] != q {
+                    i += 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The formatted text, or why not.
+pub fn format(text: &str) -> Result<String, String> {
+    if has_comment(text) {
+        return Err("not formatted: the formatter writes the schema without its // comments".into());
+    }
+    let sc = oliviadb_schema::load(text).map_err(|d| format!("not formatted: {}", d.first().map(|x| x.to_string()).unwrap_or_default()))?;
+    Ok(oliviadb_schema::fmt::format(&sc))
+}
+
+fn end_of(text: &str) -> Value {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let last = lines.len() - 1;
+    json!({"line": last, "character": lines[last].encode_utf16().count()})
+}
+
+fn response(id: &Value, result: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn error(id: &Value, code: i64, msg: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": msg}})
+}
+
+impl Server {
+    pub fn new() -> Server {
+        Server::default()
+    }
+
+    fn set(&mut self, uri: &str, text: String) -> Value {
+        let parsed = oliviadb_schema::parse::parse_spans(&text).ok();
+        let diags = diagnostics(&text);
+        // Keep the last text that parsed for names while the text is being edited.
+        let parsed = parsed.or_else(|| self.docs.remove(uri).and_then(|d| d.parsed));
+        self.docs.insert(uri.to_string(), Doc { text, parsed });
+        json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": diags}})
+    }
+
+    /// Handle one message; the messages to send back (responses and notifications).
+    pub fn handle(&mut self, msg: &Value) -> (Vec<Value>, Next) {
+        let method = msg["method"].as_str().unwrap_or("");
+        let id = &msg["id"];
+        let p = &msg["params"];
+        let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+        let pos = (p["position"]["line"].as_u64().unwrap_or(0) as usize, p["position"]["character"].as_u64().unwrap_or(0) as usize);
+        let doc = self.docs.get(&uri);
+        let out = match method {
+            "initialize" => vec![response(
+                id,
+                json!({"capabilities": {
+                    "textDocumentSync": {"openClose": true, "change": 1},
+                    "completionProvider": {"triggerCharacters": [":", " "]},
+                    "hoverProvider": true,
+                    "definitionProvider": true,
+                    "documentFormattingProvider": true,
+                    "positionEncoding": "utf-16"},
+                    "serverInfo": {"name": "oliviadb-lsp", "version": env!("CARGO_PKG_VERSION")}}),
+            )],
+            "initialized" | "$/cancelRequest" | "$/setTrace" | "workspace/didChangeConfiguration" => vec![],
+            "shutdown" => {
+                self.shutdown = true;
+                vec![response(id, Value::Null)]
+            }
+            "exit" => return (vec![], Next::Exit(if self.shutdown { 0 } else { 1 })),
+            "textDocument/didOpen" => vec![self.set(&uri, p["textDocument"]["text"].as_str().unwrap_or("").to_string())],
+            "textDocument/didChange" => match p["contentChanges"].as_array().and_then(|c| c.last()) {
+                Some(c) => vec![self.set(&uri, c["text"].as_str().unwrap_or("").to_string())],
+                None => vec![],
+            },
+            "textDocument/didClose" => {
+                self.docs.remove(&uri);
+                vec![json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": []}})]
+            }
+            "textDocument/completion" => match doc {
+                Some(d) => vec![response(id, json!(completion(&d.text, d.parsed.as_ref().map(|x| &x.0), pos.0, pos.1)))],
+                None => vec![response(id, json!([]))],
+            },
+            "textDocument/hover" => vec![response(id, doc.and_then(|d| hover(&d.text, d.parsed.as_ref(), pos.0, pos.1)).unwrap_or(Value::Null))],
+            "textDocument/definition" => {
+                vec![response(id, doc.and_then(|d| definition(&d.text, d.parsed.as_ref(), &uri, pos.0, pos.1)).unwrap_or(Value::Null))]
+            }
+            "textDocument/formatting" => match doc.map(|d| (format(&d.text), &d.text)) {
+                Some((Ok(f), t)) if &f == t => vec![response(id, json!([]))],
+                Some((Ok(f), t)) => {
+                    vec![response(id, json!([{"range": {"start": {"line": 0, "character": 0}, "end": end_of(t)}, "newText": f}]))]
+                }
+                // RequestFailed (LSP 3.17, "Response Message").
+                Some((Err(e), _)) => vec![error(id, -32803, &e)],
+                None => vec![error(id, -32803, "unknown document")],
+            },
+            _ if id.is_null() => vec![],
+            // A document feature this server does not have (code lens, symbols, ...): no
+            // result, which the protocol allows for each of them; clients that ask without
+            // checking the capabilities get null rather than an error.
+            m if m.starts_with("textDocument/") => vec![response(id, Value::Null)],
+            // MethodNotFound (JSON-RPC 2.0).
+            m => vec![error(id, -32601, &format!("{m}: not supported"))],
+        };
+        (out, Next::Go)
+    }
+}
+
+/// Read one framed message (`Content-Length: n` headers, a blank line, n bytes).
+pub fn read_message(r: &mut impl std::io::BufRead) -> std::io::Result<Option<Value>> {
+    let mut len = None;
+    loop {
+        let mut h = String::new();
+        if r.read_line(&mut h)? == 0 {
+            return Ok(None);
+        }
+        let h = h.trim_end();
+        if h.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = h.split_once(':')
+            && k.eq_ignore_ascii_case("content-length")
+        {
+            len = v.trim().parse::<usize>().ok();
+        }
+    }
+    let Some(n) = len else { return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "no Content-Length")) };
+    let mut b = vec![0; n];
+    r.read_exact(&mut b)?;
+    serde_json::from_slice(&b).map(Some).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+/// Write one framed message.
+pub fn write_message(w: &mut impl std::io::Write, v: &Value) -> std::io::Result<()> {
+    let b = v.to_string();
+    write!(w, "Content-Length: {}\r\n\r\n{b}", b.len())?;
+    w.flush()
+}

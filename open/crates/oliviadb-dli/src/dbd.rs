@@ -1,0 +1,622 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! Database descriptions (DBD) imported from DBDGEN macro source. The statements and
+//! their parameters follow the IMS "Database Utilities" manual (DBDGEN utility): DBD,
+//! DATASET, SEGM, FIELD, LCHILD, XDFLD, DBDGEN, FINISH, END.
+
+use crate::asm::{Statement, Value, statements};
+use std::fmt;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Access {
+    Hidam,
+    Hdam,
+    Hisam,
+    Shisam,
+    Hsam,
+    Shsam,
+    Index,
+    Phidam,
+    Phdam,
+    Psindex,
+    Gsam,
+    Logical,
+    Dedb,
+    Msdb,
+    Other(String),
+}
+
+impl Access {
+    fn parse(s: &str) -> Access {
+        match s.to_ascii_uppercase().as_str() {
+            "HIDAM" => Access::Hidam,
+            "HDAM" => Access::Hdam,
+            "HISAM" => Access::Hisam,
+            "SHISAM" => Access::Shisam,
+            "HSAM" => Access::Hsam,
+            "SHSAM" => Access::Shsam,
+            "INDEX" => Access::Index,
+            "PHIDAM" => Access::Phidam,
+            "PHDAM" => Access::Phdam,
+            "PSINDEX" => Access::Psindex,
+            "GSAM" => Access::Gsam,
+            "LOGICAL" => Access::Logical,
+            "DEDB" => Access::Dedb,
+            "MSDB" => Access::Msdb,
+            o => Access::Other(o.to_string()),
+        }
+    }
+
+    /// Whether OliviaDB stores databases of this kind as hierarchic trees in phase 0.
+    pub fn is_hierarchic(&self) -> bool {
+        matches!(
+            self,
+            Access::Hidam
+                | Access::Hdam
+                | Access::Hisam
+                | Access::Shisam
+                | Access::Phidam
+                | Access::Phdam
+                | Access::Hsam
+                | Access::Shsam
+                | Access::Dedb
+                | Access::Msdb
+        )
+    }
+
+    /// HSAM and SHSAM: the database is a sequential data set (read, or written by a load).
+    /// HALDB: partitioned databases and partitioned secondary indexes.
+    pub fn is_haldb(&self) -> bool {
+        matches!(self, Access::Phidam | Access::Phdam | Access::Psindex)
+    }
+
+    pub fn is_sequential(&self) -> bool {
+        matches!(self, Access::Hsam | Access::Shsam)
+    }
+}
+
+/// Randomizing module parameters (RMNAME=(module, anchors, blocks, bytes)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rmname {
+    pub module: String,
+    /// Root anchor points per block.
+    pub anchors: u32,
+    /// Relative blocks in the root addressable area.
+    pub blocks: u32,
+    /// Maximum bytes of a database record inserted in the root addressable area.
+    pub bytes: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InsertRule {
+    First,
+    Last,
+    Here,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+    pub name: String,
+    /// Offset in the segment (0-based; START= is 1-based).
+    pub start: usize,
+    pub len: usize,
+    /// TYPE= (C, X, P, Z, F, H, ...).
+    pub ftype: u8,
+    /// Sequence field: `Some(true)` unique (U), `Some(false)` multiple (M).
+    pub seq: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Segment {
+    pub name: String,
+    pub parent: Option<usize>,
+    pub level: u8,
+    /// BYTES= (maximum for variable-length segments).
+    pub bytes: usize,
+    /// Minimum length of a variable-length segment (BYTES=(max,min)).
+    pub min_bytes: Option<usize>,
+    pub fields: Vec<Field>,
+    /// Index of the sequence field in `fields`.
+    pub seq: Option<usize>,
+    pub insert_rule: InsertRule,
+    /// Indexed fields (XDFLD) defined on this segment (it is their index target).
+    pub xdflds: Vec<Xdfld>,
+    /// LCHILD statements: (index segment name, index DBD name, INDEX= field).
+    pub lchilds: Vec<(String, String, Option<String>)>,
+    /// LCHILD ...,PAIR= of a logical parent: (logical child, its DBD, the segment paired
+    /// with it, physically or virtually).
+    pub pairs: Vec<(String, String, String)>,
+    /// A logical child: its logical parent (PARENT=(..,(lparent,PHYSICAL|VIRTUAL,dbd))).
+    pub lparent: Option<LParent>,
+    /// Logical relationship rules (RULES=, first operand): insert, delete, replace, each
+    /// b'P' (physical), b'L' (logical) or b'V' (virtual); default L, L, L.
+    pub lrules: [u8; 3],
+    /// SOURCE= of a virtual logical child (in a physical DBD) or of a logical DBD's
+    /// segment: (segment, KEY only, DBD), one or two entries.
+    pub source: Vec<Source>,
+    /// DEDB: a sequential dependent (TYPE=SEQ) rather than a direct one.
+    pub sequential: bool,
+    /// DEDB: SSPTR=n, the number of subset pointers its parent keeps for this type.
+    pub ssptr: u8,
+    /// COMPRTN=: the segment edit/compression exit routine (System Utilities, SC19-4228-02,
+    /// SEGM statement, COMPRTN=).
+    pub comprtn: Option<String>,
+    /// EXIT=: the Data Capture exit routines of the segment (its own EXIT=, else the DBD
+    /// statement's); `*` is logging only (System Utilities, SC19-4228-02, DBD statement,
+    /// EXIT=, p.42).
+    pub exits: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LParent {
+    pub seg: String,
+    pub dbd: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub seg: String,
+    pub key_only: bool,
+    pub dbd: String,
+}
+
+/// An indexed field of a secondary index (XDFLD), defined under its target segment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Xdfld {
+    pub name: String,
+    /// The index database (from the LCHILD statement before the XDFLD).
+    pub index_dbd: String,
+    /// The source segment (SEGMENT=; the target itself when omitted).
+    pub source: String,
+    pub srch: Vec<String>,
+    pub subseq: Vec<String>,
+    /// NULLVAL: a source whose search fields are all this byte is not indexed
+    /// (`Some(b' ')` for BLANK, `Some(0)` for ZERO). The byte is ISO-8859-1 for
+    /// characters; the store converts it to the database's character set.
+    pub nullval: Option<NullVal>,
+    /// EXTRTN=: the index maintenance exit routine that may suppress entries (System
+    /// Utilities, SC19-4228-02, XDFLD statement, EXTRTN=, p.123; Exit Routines, SC19-4217-02,
+    /// "Secondary Index Database Maintenance exit routine", p.107-110).
+    pub extrtn: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NullVal {
+    /// A character (converted to the program's character set).
+    Char(u8),
+    /// A raw byte value.
+    Byte(u8),
+}
+
+impl Segment {
+    pub fn seq_field(&self) -> Option<&Field> {
+        self.seq.map(|i| &self.fields[i])
+    }
+
+    pub fn key_len(&self) -> usize {
+        self.seq_field().map_or(0, |f| f.len)
+    }
+
+    pub fn unique_key(&self) -> bool {
+        self.seq_field().is_some_and(|f| f.seq == Some(true))
+    }
+
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.fields.iter().find(|f| f.name == name)
+    }
+
+    pub fn is_variable(&self) -> bool {
+        self.min_bytes.is_some()
+    }
+}
+
+/// The four kinds of main storage database (DATASET REL= of an MSDB DBD; IMS Database
+/// Utilities, "MSDB database DATASET statement"; Database Administration, "Main storage
+/// databases (MSDBs)").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MsdbRel {
+    /// REL=NO: non-terminal-related, the key is the sequence field in the segment.
+    NonRelated,
+    /// REL=TERM: non-terminal-related with terminal keys (an LTERM name, not stored in
+    /// the segment).
+    TermKeys,
+    /// REL=(FIXED,..): terminal-related fixed.
+    Fixed,
+    /// REL=(DYNAMIC,..): terminal-related dynamic.
+    Dynamic,
+}
+
+impl MsdbRel {
+    /// Whether the key is an LTERM name kept outside the segment data.
+    pub fn lterm_key(self) -> bool {
+        self != MsdbRel::NonRelated
+    }
+
+    /// The MSDBINIT record type byte (Database Administration, "MSDBINIT record format").
+    pub fn init_type(self) -> u8 {
+        match self {
+            MsdbRel::NonRelated => 0x11,
+            MsdbRel::TermKeys => 0x31,
+            MsdbRel::Fixed => 0x33,
+            MsdbRel::Dynamic => 0x37,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dbd {
+    pub name: String,
+    pub access: Access,
+    pub rmname: Option<Rmname>,
+    pub segments: Vec<Segment>,
+    /// DATASET DD1= / DD2= (GSAM and HSAM: the input and the output DD names) and the
+    /// record length (RECORD=, first value).
+    pub dd1: Option<String>,
+    pub dd2: Option<String>,
+    pub record: Option<usize>,
+    /// GSAM: the record format (DATASET RECFM=, e.g. `F`, `FB`, `V`, `VB`, `U`).
+    pub recfm: Option<String>,
+    /// MSDB: the kind (DATASET REL=).
+    pub msdb: Option<MsdbRel>,
+    /// HALDB: the partition selection exit named on the DBD statement (PSNAME=), used
+    /// when the partition definitions name neither HIKEY nor PARTSEL.
+    pub psname: Option<String>,
+    /// The source text the definition was imported from (kept for the catalog hash).
+    pub source_hash: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenError {
+    pub what: String,
+    pub line: usize,
+    pub msg: String,
+}
+
+impl fmt::Display for GenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} line {}: {}", self.what, self.line, self.msg)
+    }
+}
+
+impl std::error::Error for GenError {}
+
+pub(crate) fn num(v: Option<&str>, line: usize, what: &str, name: &str) -> Result<usize, GenError> {
+    let s = v.ok_or_else(|| GenError { what: what.into(), line, msg: format!("{name}= missing") })?;
+    s.parse().map_err(|_| GenError { what: what.into(), line, msg: format!("{name}={s} is not a number") })
+}
+
+/// The routine names of an EXIT= operand: `EXIT=(name,options...)`, or a list of such
+/// lists for several routines; `NONE` names none (System Utilities, SC19-4228-02, DBD
+/// statement, EXIT=, p.42).
+fn exit_names(v: &Value) -> Vec<String> {
+    let one = |v: &Value| v.item_word(0).map(|w| w.to_ascii_uppercase());
+    let names: Vec<String> = match v {
+        Value::Word(w) => vec![w.to_ascii_uppercase()],
+        Value::List(items) if items.first().is_some_and(|x| matches!(x, Value::List(_))) => items.iter().filter_map(one).collect(),
+        l => one(l).into_iter().collect(),
+    };
+    names.into_iter().filter(|n| n != "NONE").collect()
+}
+
+pub(crate) fn fnv(s: &str) -> u64 {
+    let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h
+}
+
+impl Dbd {
+    pub fn parse(src: &str) -> Result<Dbd, GenError> {
+        let what = "DBD";
+        let st = statements(src).map_err(|e| GenError { what: what.into(), line: e.line, msg: e.msg })?;
+        let e = |s: &Statement, msg: String| GenError { what: what.into(), line: s.line, msg };
+        let mut dbd: Option<Dbd> = None;
+        // EXIT= of the DBD statement: the Data Capture exits of segments without their own.
+        let mut dbd_exits: Vec<String> = vec![];
+        for s in &st {
+            match s.op.as_str() {
+                "DBD" => {
+                    let name = s.word("NAME").ok_or_else(|| e(s, "DBD NAME= missing".into()))?.to_string();
+                    let access = s.get("ACCESS").and_then(|v| v.item_word(0)).map(Access::parse).unwrap_or(Access::Hdam);
+                    let rmname = s.get("RMNAME").map(|v| Rmname {
+                        module: v.item_word(0).unwrap_or("").to_string(),
+                        anchors: v.item_word(1).and_then(|x| x.parse().ok()).unwrap_or(1),
+                        blocks: v.item_word(2).and_then(|x| x.parse().ok()).unwrap_or(1),
+                        bytes: v.item_word(3).and_then(|x| x.parse().ok()).unwrap_or(0),
+                    });
+                    let psname = s.word("PSNAME").map(|w| w.to_ascii_uppercase());
+                    dbd_exits = s.get("EXIT").map(exit_names).unwrap_or_default();
+                    dbd = Some(Dbd {
+                        name,
+                        access,
+                        rmname,
+                        segments: vec![],
+                        dd1: None,
+                        dd2: None,
+                        record: None,
+                        recfm: None,
+                        msdb: None,
+                        psname,
+                        source_hash: fnv(src),
+                    });
+                }
+                "SEGM" => {
+                    let d = dbd.as_mut().ok_or_else(|| e(s, "SEGM before DBD".into()))?;
+                    let name = s.word("NAME").ok_or_else(|| e(s, "SEGM NAME= missing".into()))?.to_string();
+                    let parent_name = match s.get("PARENT") {
+                        None => None,
+                        Some(Value::Word(w)) => Some(w.clone()),
+                        // PARENT=((name,SNGL),(lparent,...)) or PARENT=(name,...)
+                        Some(v @ Value::List(_)) => match v.item(0) {
+                            Some(Value::List(inner)) => inner.first().and_then(|x| x.word()).map(String::from),
+                            Some(Value::Word(w)) => Some(w.clone()),
+                            None => None,
+                        },
+                    };
+                    // The logical parent of a logical child: the second PARENT item.
+                    let lparent = match s.get("PARENT") {
+                        Some(v @ Value::List(_)) => match v.item(1) {
+                            Some(Value::List(inner)) => {
+                                let w = |k: usize| inner.get(k).and_then(|x| x.word()).map(String::from);
+                                w(0).map(|seg| LParent { seg, dbd: w(2).unwrap_or_else(|| d.name.clone()) })
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let source: Vec<Source> = match s.get("SOURCE") {
+                        Some(Value::List(items)) => {
+                            let one = |v: &Value| -> Option<Source> {
+                                match v {
+                                    Value::List(x) => Some(Source {
+                                        seg: x.first()?.word()?.to_string(),
+                                        key_only: x.get(1).and_then(|y| y.word()).is_some_and(|w| w.eq_ignore_ascii_case("KEY")),
+                                        dbd: x.get(2).and_then(|y| y.word()).unwrap_or("").to_string(),
+                                    }),
+                                    _ => None,
+                                }
+                            };
+                            if items.iter().all(|x| matches!(x, Value::List(_))) {
+                                items.iter().filter_map(one).collect()
+                            } else {
+                                one(&Value::List(items.clone())).into_iter().collect()
+                            }
+                        }
+                        _ => vec![],
+                    };
+                    let parent = match parent_name.as_deref() {
+                        None | Some("0") | Some("") => None,
+                        Some(p) => Some(d.segments.iter().position(|x| x.name == p).ok_or_else(|| e(s, format!("parent {p} not defined before {name}")))?),
+                    };
+                    if parent.is_none() && !d.segments.is_empty() {
+                        return Err(e(s, format!("{name}: a second root segment")));
+                    }
+                    let level = parent.map_or(1, |p| d.segments[p].level + 1);
+                    let (bytes, min_bytes) = match s.get("BYTES") {
+                        Some(v @ Value::List(_)) => (num(v.item_word(0), s.line, what, "BYTES")?, Some(num(v.item_word(1), s.line, what, "BYTES min")?)),
+                        Some(v) => (num(v.word(), s.line, what, "BYTES")?, None),
+                        // Virtual and logical-DBD segments take their length from the source.
+                        None if !source.is_empty() || d.access == Access::Logical => (0, None),
+                        None => return Err(e(s, format!("{name}: BYTES= missing"))),
+                    };
+                    let mut lrules = *b"LLL";
+                    let mut insert_rule = InsertRule::Last;
+                    if let Some(Value::List(items)) = s.get("RULES") {
+                        for it in items {
+                            match it.word().map(|w| w.to_ascii_uppercase()).as_deref() {
+                                Some("FIRST") => insert_rule = InsertRule::First,
+                                Some("LAST") => insert_rule = InsertRule::Last,
+                                Some("HERE") => insert_rule = InsertRule::Here,
+                                Some(w) if !w.is_empty() && w.len() <= 3 && w.bytes().all(|c| matches!(c, b'P' | b'L' | b'V' | b'B')) => {
+                                    let b = w.as_bytes();
+                                    lrules = if b.len() == 1 { [b[0]; 3] } else { [b[0], b[1], *b.get(2).unwrap_or(&b[1])] };
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    d.segments.push(Segment {
+                        name,
+                        parent,
+                        level,
+                        bytes,
+                        min_bytes,
+                        fields: vec![],
+                        seq: None,
+                        insert_rule,
+                        xdflds: vec![],
+                        lchilds: vec![],
+                        pairs: vec![],
+                        sequential: s.word("TYPE").is_some_and(|t| t.eq_ignore_ascii_case("SEQ")),
+                        ssptr: s.word("SSPTR").and_then(|n| n.parse().ok()).unwrap_or(0),
+                        comprtn: s.get("COMPRTN").and_then(|v| v.item_word(0)).map(|w| w.to_ascii_uppercase()),
+                        exits: s.get("EXIT").map(exit_names).unwrap_or_else(|| dbd_exits.clone()),
+                        lparent,
+                        lrules,
+                        source,
+                    });
+                }
+                "FIELD" => {
+                    let d = dbd.as_mut().ok_or_else(|| e(s, "FIELD before DBD".into()))?;
+                    let seg = d.segments.last_mut().ok_or_else(|| e(s, "FIELD before SEGM".into()))?;
+                    let nv = s.get("NAME").ok_or_else(|| e(s, "FIELD NAME= missing".into()))?;
+                    let name = nv.item_word(0).ok_or_else(|| e(s, "FIELD NAME= empty".into()))?.to_string();
+                    let seq = match nv.item_word(1).map(|w| w.to_ascii_uppercase()).as_deref() {
+                        Some("SEQ") => Some(nv.item_word(2).map(|w| w.eq_ignore_ascii_case("U")).unwrap_or(true)),
+                        _ => None,
+                    };
+                    let len = num(s.word("BYTES"), s.line, what, "BYTES")?;
+                    let start = num(s.word("START"), s.line, what, "START")?;
+                    if start == 0 || (start - 1 + len > seg.bytes && seg.source.is_empty()) {
+                        return Err(e(s, format!("field {name} outside segment {}", seg.name)));
+                    }
+                    let ftype = s.word("TYPE").and_then(|t| t.bytes().next()).unwrap_or(b'C').to_ascii_uppercase();
+                    if seq.is_some() {
+                        // A sequence field becomes the key part of the segment's path-key
+                        // component, whose length is a u16 (spec/path-keys.md,
+                        // docs/limits.md); refuse a longer one here rather than store a
+                        // wrapped length.
+                        if len > u16::MAX as usize {
+                            return Err(e(
+                                s,
+                                format!("{}: sequence field {name} is {len} bytes, OliviaDB keys allow at most {} bytes per level", seg.name, u16::MAX),
+                            ));
+                        }
+                        if seg.seq.is_some() {
+                            return Err(e(s, format!("{}: a second sequence field", seg.name)));
+                        }
+                        seg.seq = Some(seg.fields.len());
+                    }
+                    seg.fields.push(Field { name, start: start - 1, len, ftype, seq });
+                }
+                "LCHILD" => {
+                    let d = dbd.as_mut().ok_or_else(|| e(s, "LCHILD before DBD".into()))?;
+                    let dname = d.name.clone();
+                    let seg = d.segments.last_mut().ok_or_else(|| e(s, "LCHILD before SEGM".into()))?;
+                    let nv = s.get("NAME").ok_or_else(|| e(s, "LCHILD NAME= missing".into()))?;
+                    let a = nv.item_word(0).unwrap_or("").to_string();
+                    let b = nv.item_word(1).unwrap_or("").to_string();
+                    if let Some(p) = s.word("PAIR") {
+                        seg.pairs.push((a.clone(), if b.is_empty() { dname } else { b.clone() }, p.to_string()));
+                    }
+                    seg.lchilds.push((a, b, s.word("INDEX").map(String::from)));
+                }
+                "XDFLD" => {
+                    let d = dbd.as_mut().ok_or_else(|| e(s, "XDFLD before DBD".into()))?;
+                    let seg = d.segments.last_mut().ok_or_else(|| e(s, "XDFLD before SEGM".into()))?;
+                    let name = s.word("NAME").ok_or_else(|| e(s, "XDFLD NAME= missing".into()))?.to_string();
+                    let index_dbd = seg.lchilds.last().map(|l| l.1.clone()).ok_or_else(|| e(s, format!("XDFLD {name} without an LCHILD")))?;
+                    let list = |kw: &str| -> Vec<String> {
+                        match s.get(kw) {
+                            Some(Value::List(v)) => v.iter().filter_map(|x| x.word()).map(String::from).collect(),
+                            Some(Value::Word(w)) => vec![w.clone()],
+                            None => vec![],
+                        }
+                    };
+                    let srch = list("SRCH");
+                    if srch.is_empty() {
+                        return Err(e(s, format!("XDFLD {name}: SRCH= missing")));
+                    }
+                    let nullval = s.word("NULLVAL").map(|v| match v.to_ascii_uppercase().as_str() {
+                        "BLANK" => NullVal::Char(b' '),
+                        "ZERO" => NullVal::Byte(0),
+                        o if o.starts_with("X'") && o.len() == 5 => NullVal::Byte(u8::from_str_radix(&o[2..4], 16).unwrap_or(0)),
+                        o if o.starts_with("C'") && o.len() == 4 => NullVal::Char(o.as_bytes()[2]),
+                        o => NullVal::Char(o.as_bytes()[0]),
+                    });
+                    let source = s.word("SEGMENT").map(String::from).unwrap_or_else(|| seg.name.clone());
+                    let extrtn = s.word("EXTRTN").map(String::from);
+                    seg.xdflds.push(Xdfld { name, index_dbd, source, srch, subseq: list("SUBSEQ"), nullval, extrtn });
+                }
+                "DATASET" => {
+                    let d = dbd.as_mut().ok_or_else(|| e(s, "DATASET before DBD".into()))?;
+                    if d.dd1.is_none() {
+                        d.dd1 = s.word("DD1").map(String::from);
+                        d.dd2 = s.word("DD2").map(String::from);
+                        d.record = s.get("RECORD").and_then(|v| v.word().or_else(|| v.item_word(0))).and_then(|x| x.parse().ok());
+                    }
+                    if d.recfm.is_none() {
+                        d.recfm = s.word("RECFM").map(|f| f.to_ascii_uppercase());
+                    }
+                    if d.access == Access::Msdb {
+                        let rel = s.get("REL").and_then(|v| v.word().or_else(|| v.item_word(0))).unwrap_or("NO").to_ascii_uppercase();
+                        d.msdb = Some(match rel.as_str() {
+                            "TERM" => MsdbRel::TermKeys,
+                            "FIXED" => MsdbRel::Fixed,
+                            "DYNAMIC" => MsdbRel::Dynamic,
+                            _ => MsdbRel::NonRelated,
+                        });
+                    }
+                }
+                "AREA" | "DBDGEN" | "FINISH" | "END" | "PRINT" | "TITLE" | "SPACE" | "EJECT" => {}
+                other => return Err(e(s, format!("unknown statement {other}"))),
+            }
+        }
+        let d = dbd.ok_or_else(|| GenError { what: what.into(), line: 0, msg: "no DBD statement".into() })?;
+        Ok(d)
+    }
+
+    pub fn segment(&self, name: &str) -> Option<usize> {
+        self.segments.iter().position(|s| s.name == name)
+    }
+
+    /// The chain of segment indexes from the root to `seg`.
+    pub fn path(&self, seg: usize) -> Vec<usize> {
+        let mut v = vec![seg];
+        let mut s = seg;
+        while let Some(p) = self.segments[s].parent {
+            v.push(p);
+            s = p;
+        }
+        v.reverse();
+        v
+    }
+
+    /// Length of the concatenated key down to `seg`.
+    pub fn concat_key_len(&self, seg: usize) -> usize {
+        self.path(seg).iter().map(|&s| self.segments[s].key_len()).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SRC: &str = "         DBD   NAME=BANKDB,ACCESS=(HIDAM,VSAM)
+         SEGM  NAME=CUST,PARENT=0,BYTES=40
+         FIELD NAME=(CUSTNO,SEQ,U),BYTES=8,START=1,TYPE=C
+         FIELD NAME=CNAME,BYTES=20,START=9
+         SEGM  NAME=ACCT,PARENT=CUST,BYTES=30
+         FIELD NAME=(ACCTNO,SEQ,U),BYTES=10,START=1
+         FIELD NAME=BAL,BYTES=6,START=11,TYPE=P
+         SEGM  NAME=TXN,PARENT=ACCT,BYTES=20,RULES=(,HERE)
+         FIELD NAME=(TDATE,SEQ,M),BYTES=8,START=1
+         SEGM  NAME=NOTE,PARENT=CUST,BYTES=(60,10)
+         DBDGEN
+         FINISH
+         END
+";
+
+    #[test]
+    fn parse_bank() {
+        let d = Dbd::parse(SRC).unwrap();
+        assert_eq!(d.name, "BANKDB");
+        assert_eq!(d.access, Access::Hidam);
+        assert_eq!(d.segments.len(), 4);
+        assert_eq!(d.segments[2].parent, Some(1));
+        assert_eq!(d.segments[2].level, 3);
+        assert_eq!(d.segments[2].insert_rule, InsertRule::Here);
+        assert!(!d.segments[2].unique_key());
+        assert_eq!(d.segments[3].min_bytes, Some(10));
+        assert_eq!(d.segments[1].field("BAL").unwrap().ftype, b'P');
+        assert_eq!(d.segments[1].field("BAL").unwrap().start, 10);
+        assert_eq!(d.concat_key_len(2), 26);
+    }
+
+    #[test]
+    fn errors_are_located() {
+        let bad = "         DBD   NAME=X,ACCESS=HIDAM\n         SEGM  NAME=A,PARENT=0,BYTES=10\n         FIELD NAME=F,BYTES=8,START=5\n";
+        let err = Dbd::parse(bad).unwrap_err();
+        assert_eq!(err.line, 3);
+    }
+
+    #[test]
+    fn sequence_field_longer_than_a_key_part_is_refused() {
+        // Before: accepted, and the store cut the key length to 16 bits.
+        let src = "         DBD   NAME=BIGKEY,ACCESS=HIDAM\n         SEGM  NAME=ROOT,PARENT=0,BYTES=70000\n         FIELD NAME=(LONGKEY,SEQ,U),BYTES=65536,START=1\n         DBDGEN\n         FINISH\n         END\n";
+        let err = Dbd::parse(src).unwrap_err().to_string();
+        assert!(err.contains("LONGKEY") && err.contains("65536"), "{err}");
+        let ok = src.replace("BYTES=65536", "BYTES=65535");
+        assert_eq!(Dbd::parse(&ok).unwrap().segments[0].key_len(), 65535);
+    }
+
+    #[test]
+    fn parse_dedb_segment_kinds() {
+        let src = "         DBD   NAME=FPDB,ACCESS=DEDB,RMNAME=OLVHASH1\n         AREA  DD1=FPAREA,SIZE=1024,ROOT=(10,5),UOW=(15,10)\n         SEGM  NAME=ROOT,PARENT=0,BYTES=(40,12)\n         FIELD NAME=(RKEY,SEQ,U),BYTES=8,START=3\n         SEGM  NAME=LOG,PARENT=ROOT,BYTES=20,TYPE=SEQ\n         SEGM  NAME=TRAN,PARENT=ROOT,BYTES=(30,10),TYPE=DIR,SSPTR=3\n         DBDGEN\n         FINISH\n         END\n";
+        let d = Dbd::parse(src).unwrap();
+        assert_eq!(d.access, Access::Dedb);
+        assert!(d.segments[1].sequential && !d.segments[2].sequential);
+        assert_eq!((d.segments[1].ssptr, d.segments[2].ssptr), (0, 3));
+    }
+}

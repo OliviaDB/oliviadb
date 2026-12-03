@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: Apache-2.0
+# The documentation site (docs.olivia-db.com once the repository is public): MkDocs
+# Material, versions kept with mike (.github/workflows/docs.yml).
+site_name: OliviaDB
+site_url: https://docs.olivia-db.com/
+repo_url: https://github.com/OliviaDB/oliviadb
+edit_uri: edit/main/docs/
+copyright: OliviaDB contributors
+theme:
+  name: material
+  logo: assets/logo.png
+  favicon: assets/logo.png
+  features:
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - content.code.copy
+  palette:
+    - scheme: default
+      toggle: {icon: material/weather-night, name: Dark mode}
+    - scheme: slate
+      toggle: {icon: material/weather-sunny, name: Light mode}
+extra:
+  version:
+    provider: mike
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.superfences
+  - pymdownx.highlight
+nav:
+  - Home: index.md
+  - Getting started:
+      - Install and quick start: install.md
+      - Client libraries and protocols: sdks.md
+      - HTTP API by example: http-examples.md
+      - DL/I from COBOL, C, Rust, Java, Python: dli-quickstart.md
+      - The container image: docker.md
+      - Embedding the DL/I layer: integration.md
+      - DL/I status code coverage: dli-coverage.md
+  - Concepts:
+      - Agent memory: agent-memory.md
+      - Memory model: memory-model.md
+      - Agent data: agent-data.md
+      - Semantic catalog: semantic-catalog.md
+  - Reference:
+      - Network API: network-api.md
+      - MCP: mcp.md
+      - SQL projection: sql.md
+      - Facades: facades.md
+      - Editors: editors.md
+      - Models: models.md
+      - Limits: limits.md
+  - Specifications:
+      - Native protocol: spec/native-protocol.md
+      - Schema language: spec/schema.md
+      - Path keys: spec/path-keys.md
+      - Storage format: spec/storage-format.md
+      - Unload format: spec/unload-format.md
+      - Memory index: spec/memory-index.md
+      - Compatibility: spec/COMPATIBILITY.md
+      - Changes: spec/CHANGELOG.md
+  - Operations:
+      - Operations: operations.md
+      - High availability: ha.md
+  - Evidence:
+      - Status: status.md
+      - "Phase 2 plan: multi-Raft": multi-raft.md
+      - Benchmarks: benchmarks.md
+      - End-to-end evaluation: e2e-eval.md
+# spec/ is a link to the pinned copy of the specification repository; its own files that are
+# not pages stay out of the site.
+exclude_docs: |
+  requirements.txt
+  spec/README.md
+  spec/RELEASING.md
+  spec/CONTRIBUTING.md
+  spec/CODE_OF_CONDUCT.md
+  spec/SECURITY.md
+  spec/LICENSE
+  spec/NOTICE
+  spec/check.sh
+  spec/_typos.toml
+  spec/docs/
+hooks:
+  - tools/mkdocs_hooks.py
+validation:
+  links:
+    not_found: warn
+    absolute_links: ignore
+    unrecognized_links: ignore

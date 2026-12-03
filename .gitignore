@@ -1,0 +1,9 @@
+/target
+/private/
+.DS_Store
+/target-*/
+node_modules/
+dist/
+__pycache__/
+*.egg-info/
+cp.txt

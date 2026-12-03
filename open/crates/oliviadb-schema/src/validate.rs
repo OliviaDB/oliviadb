@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! The checks a schema must pass whatever it was written in: names resolve, keys are
+//! well formed, field numbers are unique, grants name real paths and fields.
+
+use crate::ir::*;
+use crate::path::{GrantPath, Step};
+use std::collections::HashSet;
+
+/// A problem found, under the key of the element ([`crate::parse::Spans`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    pub at: String,
+    pub msg: String,
+}
+
+struct V<'a> {
+    sc: &'a Schema,
+    out: Vec<Problem>,
+}
+
+impl V<'_> {
+    fn bad(&mut self, at: impl Into<String>, msg: impl Into<String>) {
+        self.out.push(Problem { at: at.into(), msg: msg.into() });
+    }
+
+    fn key_type_ok(t: &Type) -> bool {
+        !matches!(t, Type::Ref { .. })
+    }
+
+    /// A type path or a relative one (`../X`) from `from`, resolved.
+    fn resolve_target(&self, from: &str, target: &str) -> bool {
+        let mut base: Vec<&str> = from.split('/').collect();
+        let mut t = target;
+        let relative = t.starts_with("../");
+        while let Some(r) = t.strip_prefix("../") {
+            base.pop();
+            t = r;
+        }
+        let full = if relative {
+            if base.is_empty() {
+                return false;
+            }
+            format!("{}/{t}", base.join("/"))
+        } else {
+            t.to_string()
+        };
+        self.sc.node(&full).is_some()
+    }
+
+    fn node(&mut self, agg: &str, path: &str, n: &NodeType, names: &mut HashSet<String>, codes: &mut HashSet<u16>) {
+        let at = format!("node/{path}");
+        if !names.insert(n.name.clone()) {
+            self.bad(&at, format!("{agg}: two node types named {}", n.name));
+        }
+        if let Some(c) = n.code
+            && !codes.insert(c)
+        {
+            self.bad(&at, format!("{agg}: code {c} used twice"));
+        }
+        match (n.key.is_empty(), n.twins) {
+            (true, Twins::Unique | Twins::Duplicate) => self.bad(&at, format!("{}: {} without a key", n.name, n.twins.word())),
+            (false, Twins::Ordered) => self.bad(&at, format!("{}: a keyed type is unique or duplicate, not ordered", n.name)),
+            _ => {}
+        }
+        if n.key.is_empty() && n.key_format != 1 {
+            self.bad(&at, format!("{}: an unkeyed type has key format 1", n.name));
+        }
+        if n.key_format == 1 && !n.key.is_empty() && (n.key.len() != 1 || !matches!(n.key[0].ty, Type::Bytes(_)) || n.key[0].desc) {
+            self.bad(&at, format!("{}: a format-1 key is one ascending part of type bytes(n)", n.name));
+        }
+        let mut kn = HashSet::new();
+        for k in &n.key {
+            if !kn.insert(k.name.as_str()) {
+                self.bad(&at, format!("{}: key part {} twice", n.name, k.name));
+            }
+            if !Self::key_type_ok(&k.ty) {
+                self.bad(&at, format!("{}: key part {} cannot be a ref", n.name, k.name));
+            }
+        }
+        let mut nums = HashSet::new();
+        let mut fnames = HashSet::new();
+        for f in n.all_fields() {
+            let fat = format!("field/{path}/{}", f.name);
+            if f.number == 0 {
+                self.bad(&fat, format!("{}.{}: field numbers start at 1", n.name, f.name));
+            }
+            if !nums.insert(f.number) {
+                self.bad(&fat, format!("{}: field number {} used twice", n.name, f.number));
+            }
+            if !fnames.insert(f.name.as_str()) {
+                self.bad(&fat, format!("{}: two fields named {}", n.name, f.name));
+            }
+            if let Type::Ref { target, .. } = &f.ty
+                && !self.resolve_target(path, target)
+            {
+                self.bad(&fat, format!("{}.{}: ref {target} names no node type", n.name, f.name));
+            }
+            if let Type::Enum(v) = &f.ty {
+                let mut seen = HashSet::new();
+                for m in v {
+                    if !seen.insert(m.name.as_str()) {
+                        self.bad(&fat, format!("{}.{}: enum member {} twice", n.name, f.name, m.name));
+                    }
+                }
+            }
+        }
+        for v in &n.variants {
+            if !n.fields.iter().any(|f| f.number == v.discriminator) {
+                self.bad(&at, format!("{}: variant on field number {}, which is not a field of the type", n.name, v.discriminator));
+            }
+            let mut seen = HashSet::new();
+            for c in &v.cases {
+                if c.values.is_empty() {
+                    self.bad(&at, format!("{}: a variant case without values", n.name));
+                }
+                for x in &c.values {
+                    if !seen.insert(x.as_str()) {
+                        self.bad(&at, format!("{}: discriminator value {x:?} in two cases", n.name));
+                    }
+                }
+            }
+        }
+        for r in &n.refs {
+            if !self.resolve_target(path, &r.target) {
+                self.bad(&at, format!("{}: ref {} -> {} names no node type", n.name, r.name, r.target));
+            }
+        }
+        if let Some(t) = &n.tier
+            && duration_ms(&t.after).is_none()
+        {
+            self.bad(&at, format!("{}: tier after {:?} is not a duration", n.name, t.after));
+        }
+        if let Some(inc) = &n.listing_index {
+            let mut seen = HashSet::new();
+            for f in inc {
+                if !n.all_fields().any(|x| &x.name == f) {
+                    self.bad(&at, format!("{}: listing index include ({f}): no such field", n.name));
+                } else if !seen.insert(f.as_str()) {
+                    self.bad(&at, format!("{}: listing index include ({f}) twice", n.name));
+                }
+            }
+        }
+        let mut cn = HashSet::new();
+        for c in &n.children {
+            if !cn.insert(c.name.as_str()) {
+                self.bad(&at, format!("{}: two child types named {}", n.name, c.name));
+            }
+            self.node(agg, &format!("{path}/{}", c.name), c, names, codes);
+        }
+    }
+
+    fn aggregate(&mut self, a: &Aggregate) {
+        let at = format!("aggregate/{}", a.name);
+        let mut names = HashSet::new();
+        let mut codes = HashSet::new();
+        self.node(&a.name, &a.name, &a.root, &mut names, &mut codes);
+        let key_part = |k: &str| a.root.key.iter().any(|p| p.name == k);
+        if let Some(p) = &a.placement {
+            if p.on.is_empty() || p.buckets == 0 {
+                self.bad(&at, format!("{}: placement hash needs key parts and at least one bucket", a.name));
+            }
+            for k in &p.on {
+                if !key_part(k) {
+                    self.bad(&at, format!("{}: placement on {k}, which is not a key part of the root", a.name));
+                }
+            }
+        }
+        if let Some(p) = &a.partition {
+            for k in &p.on {
+                if !key_part(k) {
+                    self.bad(&at, format!("{}: partition on {k}, which is not a key part of the root", a.name));
+                }
+            }
+        }
+        if let Some(h) = &a.history
+            && duration_ms(h).is_none()
+        {
+            self.bad(&at, format!("{}: history {h:?} is not a duration", a.name));
+        }
+        if let Some(s) = &a.subject
+            && !a.root.has_name(s)
+        {
+            self.bad(&at, format!("{}: subject {s} is not a key part or field of the root", a.name));
+        }
+    }
+
+    fn index(&mut self, i: &Index) {
+        let at = format!("index/{}", i.name);
+        let Some(n) = self.sc.node(&i.on) else {
+            self.bad(&at, format!("index {}: on {} names no node type", i.name, i.on));
+            return;
+        };
+        if i.parts.is_empty() {
+            self.bad(&at, format!("index {}: no indexed field", i.name));
+        }
+        // An indexed field is a field of the indexed type or of a type under it (the
+        // source of an imported secondary index).
+        let mut sub = vec![];
+        n.walk("", &mut sub);
+        for p in &i.parts {
+            if !sub.iter().any(|(_, t)| t.has_name(&p.field)) {
+                self.bad(&at, format!("index {}: {} is not a field of {} or of a type under it", i.name, p.field, i.on));
+            }
+        }
+    }
+
+    fn field_ref(&self, r: &str) -> Result<(), String> {
+        let (p, f) = r.rsplit_once('.').ok_or_else(|| format!("{r}: write Type/Path.field"))?;
+        let n = self.sc.node(p).ok_or_else(|| format!("{p} names no node type"))?;
+        if n.has_name(f) { Ok(()) } else { Err(format!("{} has no field {f}", n.name)) }
+    }
+
+    fn profile(&mut self, p: &Profile) {
+        let pat = format!("profile/{}", p.name);
+        if p.id.is_empty() {
+            self.bad(&pat, format!("profile {}: the {} it is for is empty", p.name, p.kind.word()));
+        }
+        // A DL/I program's sync point spans every record it changed: an imported PSB
+        // keeps that; services and agents wait for transactions across aggregates.
+        if p.cross_aggregate && p.kind != PrincipalKind::Program {
+            self.bad(&pat, format!("profile {}: txn scope cross is refused until transactions across aggregates (two-phase commit) exist", p.name));
+        }
+        if let Some(q) = &p.quota
+            && (q.calls == 0 || !["s", "min", "h"].contains(&q.per.as_str()))
+        {
+            self.bad(&pat, format!("profile {}: quota needs calls > 0 per s, min or h", p.name));
+        }
+        for a in &p.pii_masked {
+            if a != "*" && self.sc.aggregate(a).is_none() {
+                self.bad(&pat, format!("profile {}: pii masked on {a}, which is no aggregate", p.name));
+            }
+        }
+        for (i, r) in p.rows.iter().enumerate() {
+            let at = format!("rows/{}/{i}", p.name);
+            let Some(n) = self.sc.node(&r.on) else {
+                self.bad(&at, format!("profile {}: rows on {}, which names no node type", p.name, r.on));
+                continue;
+            };
+            if let Some(c) = &r.cond {
+                // Imported agent PSBs name the fields of the segments' layouts
+                // (copybooks), which their own compilation checks.
+                if !n.has_name(&c.field) && p.ims.is_none() {
+                    self.bad(&at, format!("profile {}: rows on {}: {} has no field {}", p.name, r.on, n.name, c.field));
+                }
+                if c.values.is_empty() || (c.op == RowOp::Eq && c.values.len() != 1) {
+                    self.bad(&at, format!("profile {}: rows on {}: = takes one value, in and != one or more", p.name, r.on));
+                }
+            }
+        }
+        for (i, m) in p.masks.iter().enumerate() {
+            if let Err(e) = self.field_ref(&format!("{}.{}", m.on, m.field))
+                && (p.ims.is_none() || self.sc.node(&m.on).is_none())
+            {
+                self.bad(format!("mask/{}/{i}", p.name), format!("profile {}: mask {}.{}: {e}", p.name, m.on, m.field));
+            }
+        }
+        for (i, g) in p.grants.iter().enumerate() {
+            let at = format!("grant/{}/{i}", p.name);
+            if let Err(e) = self.grant(g) {
+                self.bad(at, format!("profile {}: {} {}: {e}", p.name, g.verb.word(), g.path));
+            }
+        }
+    }
+
+    fn grant(&self, g: &Grant) -> Result<(), String> {
+        match g.verb {
+            Verb::Lookup => {
+                let ix = self.sc.index(&g.path).ok_or_else(|| format!("no index {}", g.path))?;
+                let t = g.target.as_deref().unwrap_or("");
+                if ix.on.split('/').next() != Some(t) {
+                    return Err(format!("index {} is on {}, not in {t}", ix.name, ix.on));
+                }
+                return Ok(());
+            }
+            Verb::Search => {
+                if self.sc.aggregate(&g.path).is_none() {
+                    return Err("search takes an aggregate".into());
+                }
+                if g.by.as_deref().is_some_and(|b| b != "text") {
+                    return Err("search is by text".into());
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        if g.propose && !g.verb.writes() {
+            return Err("only writes are proposed".into());
+        }
+        let gp = GrantPath::parse(&g.path)?;
+        let (_, n) = gp.resolve(self.sc)?;
+        let ends_key = gp.ends_with_key();
+        match g.verb {
+            Verb::Get | Verb::Update | Verb::Delete if !ends_key && !gp.subtree() => {
+                return Err(format!("{} names one node: end the path with a key ({{name}} or *)", g.verb.word()));
+            }
+            Verb::List | Verb::Range | Verb::Insert if ends_key || gp.subtree() => {
+                return Err(format!("{} names a type of nodes: end the path with a type", g.verb.word()));
+            }
+            _ => {}
+        }
+        if g.steps_any_rest_inside() {
+            return Err("** must be last".into());
+        }
+        if let Some(b) = &g.by
+            && !n.has_name(b)
+        {
+            return Err(format!("by {b}: {} has no field {b}", n.name));
+        }
+        if let Some(fs) = &g.fields {
+            for f in fs {
+                if !n.has_name(f) {
+                    return Err(format!("fields: {} has no field {f}", n.name));
+                }
+            }
+        }
+        for e in &g.except {
+            self.field_ref(e).map_err(|x| format!("except {e}: {x}"))?;
+        }
+        if gp.steps.iter().any(|s| matches!(s, Step::Rest)) && g.verb.writes() {
+            return Err("a write names nodes, not a subtree (**)".into());
+        }
+        Ok(())
+    }
+}
+
+trait GrantExt {
+    fn steps_any_rest_inside(&self) -> bool;
+}
+
+impl GrantExt for Grant {
+    fn steps_any_rest_inside(&self) -> bool {
+        let p: Vec<&str> = self.path.split('/').collect();
+        p.iter().take(p.len().saturating_sub(1)).any(|c| *c == "**")
+    }
+}
+
+/// Check a schema; an empty list means it passed.
+pub fn validate(sc: &Schema) -> Vec<Problem> {
+    let mut v = V { sc, out: vec![] };
+    if sc.name.is_empty() {
+        v.bad("schema", "the schema line (schema <name> version <n>) is missing");
+    }
+    for a in &sc.aggregates {
+        v.aggregate(a);
+    }
+    for i in &sc.indexes {
+        v.index(i);
+    }
+    for p in &sc.profiles {
+        v.profile(p);
+    }
+    v.out
+}

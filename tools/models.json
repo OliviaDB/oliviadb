@@ -1,0 +1,314 @@
+[
+ {
+  "name": "sentence-transformers/all-MiniLM-L6-v2",
+  "dir": "minilm",
+  "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+  "license": "Apache-2.0",
+  "parameters": "22.7M",
+  "role": "sentence embedder (384 dims)",
+  "source": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2",
+  "files": [
+   {
+    "name": "config.json",
+    "bytes": 612,
+    "sha256": "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41"
+   },
+   {
+    "name": "model.safetensors",
+    "bytes": 90868376,
+    "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+   },
+   {
+    "name": "tokenizer.json",
+    "bytes": 466247,
+    "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+   }
+  ]
+ },
+ {
+  "name": "dslim/bert-base-NER",
+  "dir": "bert-ner",
+  "revision": "d1a3e8f13f8c3566299d95fcfc9a8d2382a9affc",
+  "license": "MIT",
+  "parameters": "108M",
+  "role": "named entities for personal-data detection (PER, LOC, ORG, MISC)",
+  "source": "https://huggingface.co/dslim/bert-base-NER",
+  "files": [
+   {
+    "name": "config.json",
+    "bytes": 829,
+    "sha256": "a5dc77a0d60dadf5645103017f3c7b8ece4ef1b450bc1ea68e17da1d3ae7e515"
+   },
+   {
+    "name": "model.safetensors",
+    "bytes": 433292294,
+    "sha256": "b04492186cfb45a64908487a17a9f8d6ddec3a403ef39db5bca688f0fa702a34"
+   },
+   {
+    "name": "onnx/tokenizer.json",
+    "bytes": 668923,
+    "sha256": "343989712a36cd8b253efeaf8baf6a08b9d2583f78e395e83832e8ee9f8d8ee1"
+   }
+  ]
+ },
+ {
+  "name": "protectai/deberta-v3-base-prompt-injection-v2",
+  "dir": "pi-deberta",
+  "revision": "90c9989b1a342275dd0d1a95aad283c04e075671",
+  "license": "Apache-2.0",
+  "parameters": "184M",
+  "role": "prompt-injection classifier",
+  "source": "https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2",
+  "files": [
+   {
+    "name": "config.json",
+    "bytes": 994,
+    "sha256": "05079f4735092040b780d459027afab413faa6eeb66a548571a58832304b60bb"
+   },
+   {
+    "name": "model.safetensors",
+    "bytes": 737719272,
+    "sha256": "6521cb8d0ac08148c81464899c424e6148fcc62befa371089fa4061d8b6e0424"
+   },
+   {
+    "name": "tokenizer.json",
+    "bytes": 8656744,
+    "sha256": "f0a66ad0d735d8dca9ecac4ff50fcdef4bb6adbadd2941a926844844d2c2059b"
+   }
+  ]
+ },
+ {
+  "name": "deepset/deberta-v3-base-injection",
+  "dir": "pi-deepset",
+  "revision": "80dda00d0b0d9a03917a7685e2ddbcd28e04dbb1",
+  "license": "MIT",
+  "parameters": "184M",
+  "role": "prompt-injection classifier (second stage of the cascade)",
+  "source": "https://huggingface.co/deepset/deberta-v3-base-injection",
+  "files": [
+   {
+    "name": "config.json",
+    "bytes": 996,
+    "sha256": "56dde396fa4c30b1b427f17b153ca59b48eb01a62b4abde99319b7dbc17b76a1"
+   },
+   {
+    "name": "model.safetensors",
+    "bytes": 737723472,
+    "sha256": "16862b96671d118a79b8d3a1352a552913797f9fc3cc7db2e06a05002abfc084"
+   },
+   {
+    "name": "tokenizer.json",
+    "bytes": 8656551,
+    "sha256": "a86f883318afa11c8c10466f1bf4efaeb6ded28a52cbe57217a8fa0d0a2a87df"
+   }
+  ]
+ },
+ {
+  "name": "cross-encoder/ms-marco-MiniLM-L6-v2",
+  "dir": "ce-minilm-l6",
+  "revision": "233902d25c440f23af6f7d6e94d2946bac0bee0a",
+  "license": "Apache-2.0",
+  "parameters": "22.7M",
+  "role": "cross-encoder reranker (relevance score of a query-passage pair)",
+  "source": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2",
+  "files": [
+   {
+    "name": "config.json",
+    "bytes": 794,
+    "sha256": "380e02c93f431831be65d99a4e7e5f67c133985bf2e77d9d4eba46847190bacc"
+   },
+   {
+    "name": "model.safetensors",
+    "bytes": 90870598,
+    "sha256": "821d1aa69520101d6e0737f78a042ae25b19e5cb9160701909d10434f4aeb0ae"
+   },
+   {
+    "name": "tokenizer.json",
+    "bytes": 711396,
+    "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+   }
+  ]
+ },
+ {
+  "name": "cross-encoder/ms-marco-MiniLM-L12-v2",
+  "dir": "ce-minilm-l12",
+  "revision": "7b0235231ca2674cb8ca8f022859a6eba2b1c968",
+  "license": "Apache-2.0",
+  "parameters": "33.4M",
+  "role": "cross-encoder reranker (relevance score of a query-passage pair)",
+  "source": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L12-v2",
+  "files": [
+   {
+    "name": "config.json",
+    "bytes": 791,
+    "sha256": "69a745055b0307584d2903ea5cf4e1899254e511834f358be80d049918b144d8"
+   },
+   {
+    "name": "model.safetensors",
+    "bytes": 133469020,
+    "sha256": "1ed84b90cdf3518f76ec9bb93a16f97887eea7c4e7ee5dfb03cc297e394fbbc3"
+   },
+   {
+    "name": "tokenizer.json",
+    "bytes": 711396,
+    "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+   }
+  ]
+ },
+ {
+  "name": "BAAI/bge-small-en-v1.5",
+  "dir": "bge-small",
+  "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+  "license": "MIT",
+  "parameters": "33.4M",
+  "role": "sentence embedder (384 dims, CLS pooling, query instruction)",
+  "source": "https://huggingface.co/BAAI/bge-small-en-v1.5",
+  "files": [
+   {
+    "name": "config.json",
+    "bytes": 743,
+    "sha256": "094f8e891b932f2000c92cfc663bac4c62069f5d8af5b5278c4306aef3084750"
+   },
+   {
+    "name": "model.safetensors",
+    "bytes": 133466304,
+    "sha256": "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad"
+   },
+   {
+    "name": "tokenizer.json",
+    "bytes": 711396,
+    "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+   }
+  ]
+ },
+ {
+  "name": "BAAI/bge-base-en-v1.5",
+  "dir": "bge-base",
+  "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+  "license": "MIT",
+  "parameters": "109.5M",
+  "role": "sentence embedder (768 dims, CLS pooling, query instruction)",
+  "source": "https://huggingface.co/BAAI/bge-base-en-v1.5",
+  "files": [
+   {
+    "name": "config.json",
+    "bytes": 777,
+    "sha256": "bc00af31a4a31b74040d73370aa83b62da34c90b75eb77bfa7db039d90abd591"
+   },
+   {
+    "name": "model.safetensors",
+    "bytes": 437955512,
+    "sha256": "c7c1988aae201f80cf91a5dbbd5866409503b89dcaba877ca6dba7dd0a5167d7"
+   },
+   {
+    "name": "tokenizer.json",
+    "bytes": 711396,
+    "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+   }
+  ]
+ },
+ {
+  "name": "ibm-granite/granite-embedding-small-english-r2",
+  "dir": "granite-small",
+  "revision": "2ab6fa8ea2d674564defd37171ae19079b864b33",
+  "license": "Apache-2.0",
+  "parameters": "47.7M",
+  "role": "sentence embedder (384 dims, ModernBERT, CLS pooling, 8k context)",
+  "source": "https://huggingface.co/ibm-granite/granite-embedding-small-english-r2",
+  "files": [
+   {
+    "name": "config.json",
+    "bytes": 1315,
+    "sha256": "154518e6452854eb11123ce433d165f2773437aa0f36935d2204249b2c327198"
+   },
+   {
+    "name": "model.safetensors",
+    "bytes": 95332048,
+    "sha256": "dcbfaf2ee50d358763cbc0c08e5b045ecbf6aeb02dc0e86ffb910029bf9ebb5f"
+   },
+   {
+    "name": "tokenizer.json",
+    "bytes": 3583228,
+    "sha256": "6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30"
+   }
+  ]
+ },
+ {
+  "name": "ibm-granite/granite-embedding-english-r2",
+  "dir": "granite-base",
+  "revision": "47ea694b257b703fee9253d75c2b1f2985180498",
+  "license": "Apache-2.0",
+  "parameters": "149.0M",
+  "role": "sentence embedder (768 dims, ModernBERT, CLS pooling, 8k context)",
+  "source": "https://huggingface.co/ibm-granite/granite-embedding-english-r2",
+  "files": [
+   {
+    "name": "config.json",
+    "bytes": 1307,
+    "sha256": "bc4ad4e8cd50c0069292863117823f665da70bbbdea40fd4ea77d80609ade241"
+   },
+   {
+    "name": "model.safetensors",
+    "bytes": 298041696,
+    "sha256": "23bd9625b32680f180703408ed9d8d7b3a9c1efe4c950111e3ae9d9695b21b29"
+   },
+   {
+    "name": "tokenizer.json",
+    "bytes": 3583228,
+    "sha256": "6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30"
+   }
+  ]
+ },
+ {
+  "name": "microsoft/harrier-oss-v1-0.6b",
+  "dir": "harrier-0.6b",
+  "revision": "f9b9dc8d367d443f2479d27aa5d8d2850c0774ee",
+  "license": "MIT",
+  "parameters": "596.0M",
+  "role": "sentence embedder (1024 dims, Qwen3 decoder, last-token pooling, query instruction)",
+  "source": "https://huggingface.co/microsoft/harrier-oss-v1-0.6b",
+  "files": [
+   {
+    "name": "config.json",
+    "bytes": 1355,
+    "sha256": "eb15983a1c7f53ecf3d3f1880e676a56967650b0c3c4ed2387c3851133f2d7ef"
+   },
+   {
+    "name": "model.safetensors",
+    "bytes": 1192133232,
+    "sha256": "6bb124227f33c3dbf7fbbd38119b2afa8be959e93666d3c9be7142b66708b66c"
+   },
+   {
+    "name": "tokenizer.json",
+    "bytes": 11423705,
+    "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+   }
+  ]
+ },
+ {
+  "name": "Alibaba-NLP/gte-reranker-modernbert-base",
+  "dir": "ce-gte-modernbert",
+  "revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
+  "license": "Apache-2.0",
+  "parameters": "149.6M",
+  "role": "cross-encoder reranker (ModernBERT, relevance score of a query-passage pair)",
+  "source": "https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base",
+  "files": [
+   {
+    "name": "config.json",
+    "bytes": 1333,
+    "sha256": "c9316ff715158502dad782f35454eee18de984160618dc30afe7508feb46b7ce"
+   },
+   {
+    "name": "model.safetensors",
+    "bytes": 598436708,
+    "sha256": "13c533d902d6a48fa97375c6856c3e60854f9228ea760e3fc18ebde057e0cf31"
+   },
+   {
+    "name": "tokenizer.json",
+    "bytes": 3583499,
+    "sha256": "2aea6ff4701d063e7e029b6be695a1659f2caaa2ae4fb0e8b18285818271becd"
+   }
+  ]
+ }
+]

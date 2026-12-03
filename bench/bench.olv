@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+// The benchmark's schema (docs/benchmarks.md "OliviaDB and PostgreSQL"): the same
+// customers, accounts, transactions and cards as bench/postgres/schema.sql.
+schema bench version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)
+  2 branch: string(4)
+  // The page workload lists customers with these fields (as PostgreSQL's customer table
+  // with its primary key index serves it): docs/benchmarks.md, "Listing index".
+  listing index include (name, branch)
+
+  child Account [number: string(20)] unique {
+    1 currency: string(3)
+    2 balance:  decimal(18,2)
+
+    child Txn [posted: timestamp desc, seq: int32] {
+      1 amount:   decimal(18,2)
+      2 merchant: string(15)
+      3 note:     string(40)
+    }
+  }
+
+  child Card [pan: string(19)] unique {
+    1 account: ref ../Account
+  }
+}
+
+index card_by_pan on Customer/Card(pan) unique
+
+profile bench for service "bench" {
+  consistency strong
+  txn scope aggregate
+  get    Customer/{id}/**
+  list   Customer limit 100
+  list   Customer/{id}/Account
+  range  Customer/{id}/Account/{n}/Txn by posted limit 1000
+  insert Customer
+  insert Customer/{id}/Account
+  insert Customer/{id}/Account/{n}/Txn
+  insert Customer/{id}/Card
+  update Customer/{id}/Account/{n}           fields(balance)
+  lookup card_by_pan -> Customer
+  watch  Customer/**
+}

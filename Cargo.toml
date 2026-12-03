@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = [
+    "open/crates/oliviadb-core",
+    "open/crates/oliviadb-sim",
+    "open/crates/oliviadb-memory",
+    "open/crates/oliviadb-memory/model",
+    "open/crates/oliviadb-models",
+    "open/crates/oliviadb-mcp",
+    "open/crates/oliviadb-server",
+    "open/crates/oliviadb-schema",
+    "open/crates/oliviadb-lsp",
+    "open/crates/oliviadb-dli",
+    "open/crates/oliviadb-dli-ffi",
+    "open/crates/oliviadb-dli-lib",
+    "open/crates/oliviadb-dli-jni",
+    "open/crates/oliviadb-dli-view",
+    "open/crates/oliviadb-sql",
+    "open/crates/oliviadb-shm",
+    "open/crates/oliviadb-raft",
+    "open/crates/oliviadb-raftlog",
+    "open/crates/oliviadb-ops",
+    "open/crates/oliviadb-bench",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+repository = "https://github.com/OliviaDB/oliviadb"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+debug = 1
+
+[profile.bench]
+codegen-units = 1
+lto = "thin"
+debug = 1

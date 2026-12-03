@@ -1,0 +1,5 @@
+{"workload":"dossier","target":"olivia","at":"17:11:28","host_load":"7.98 9.01 9.11","other_cpu_pct":23.0}
+{"workload":"page","target":"olivia","at":"17:12:33","host_load":"7.03 8.79 9.04","other_cpu_pct":66.1}
+{"workload":"range","target":"olivia","at":"17:14:49","host_load":"10.12 8.98 9.05","other_cpu_pct":15.2}
+{"workload":"lookup","target":"olivia","at":"17:17:05","host_load":"10.45 9.09 9.06","other_cpu_pct":35.0}
+{"workload":"cdc","target":"olivia","at":"17:19:20","host_load":"8.95 8.70 8.89","other_cpu_pct":12.7}

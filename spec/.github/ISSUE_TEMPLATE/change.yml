@@ -1,0 +1,13 @@
+name: Specification change or error
+description: A format or interface that is wrong, unclear or missing
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Document and section, and what is wrong or missing
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why, and what reads or writes it

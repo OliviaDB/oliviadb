@@ -1,0 +1,21 @@
+[package]
+name = "oliviadb-memory-model"
+description = "Test fixture: agent memory as of core c111746, with its recall index held whole in process memory; the model the on-disk recall index is tested against (spec memory-index.md). Not built into any product."
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+oliviadb-core = { path = "../../oliviadb-core" }
+chacha20poly1305 = "0.11.0"
+hmac = "0.13.0"
+sha2 = "0.11.1"
+getrandom = "0.4.3"
+serde = { version = "1.0.210", features = ["derive"] }
+serde_json = "1.0.128"
+
+[lints.rust]
+dead_code = "allow"

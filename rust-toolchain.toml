@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# The toolchain CI and check.sh build with; the minimum supported version (MSRV) is
+# rust-version in Cargo.toml, checked by CI's msrv job.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

@@ -1,0 +1,5 @@
+{"workload":"dossier","target":"olivia","at":"12:14:45","host_load":"5.46 7.56 8.70"}
+{"workload":"page","target":"olivia","at":"12:16:35","host_load":"10.21 8.42 8.89"}
+{"workload":"range","target":"olivia","at":"12:18:51","host_load":"5.55 6.99 8.22"}
+{"workload":"lookup","target":"olivia","at":"12:21:07","host_load":"9.62 7.96 8.43"}
+{"workload":"cdc","target":"olivia","at":"12:23:24","host_load":"11.38 8.93 8.72"}

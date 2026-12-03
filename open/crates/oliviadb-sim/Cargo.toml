@@ -1,0 +1,12 @@
+[package]
+name = "oliviadb-sim"
+description = "OliviaDB deterministic simulator: seeded workloads with crashes and injected storage faults, checked against a model"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+oliviadb-core = { path = "../oliviadb-core" }

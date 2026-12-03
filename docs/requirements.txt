@@ -1,0 +1,4 @@
+# The documentation site's build (mkdocs.yml; CI's docs job and .github/workflows/docs.yml).
+mkdocs==1.6.1
+mkdocs-material==9.8.2
+mike==2.2.0

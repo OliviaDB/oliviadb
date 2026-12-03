@@ -1,0 +1,17 @@
+[package]
+name = "oliviadb-lsp"
+description = "Language server of the OliviaDB schema language (.olv): diagnostics, completion, hover with the IMS equivalent, go to definition, formatting"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+oliviadb-schema = { path = "../oliviadb-schema" }
+serde_json = "1.0.128"
+
+[[bin]]
+name = "oliviadb-lsp"
+path = "src/main.rs"

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.sst binary
+Cargo.lock linguist-generated=false
+spec/oliviadb-api.openapi.json linguist-generated=true

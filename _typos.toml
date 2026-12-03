@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# crate-ci/typos: spelling of identifiers, comments and documents. Words below are names
+# as the DL/I manuals, the PostgreSQL catalog or third-party APIs spell them, and short
+# identifiers of this code.
+[files]
+extend-exclude = ["spec/oliviadb-api.openapi.json", "bench/published/", "Cargo.lock", "THIRD_PARTY.md", "open/crates/oliviadb-core/src/cp037.rs"]
+
+[default]
+extend-ignore-re = [
+  "\\b[0-9a-fA-F]{8,}\\b",  # hexadecimal constants, digests, dumps
+  "X'[0-9A-Fa-f]+'",        # hexadecimal literals of the DL/I manuals
+]
+
+[default.extend-words]
+# DL/I status codes, call and macro names, PCB fields
+BA = "BA"
+ba = "ba"
+DED = "DED"
+INDX = "INDX"
+PARM = "PARM"
+parm = "parm"
+parms = "parms"
+RETRN = "RETRN"
+GIR = "GIR"
+SAV = "SAV"
+abd = "abd"
+ede = "ede"
+hald = "hald"
+registe = "registe"
+# PostgreSQL catalog (pg_namespace columns as clients query them)
+SCHEM = "SCHEM"
+# short identifiers
+anc = "anc"
+nd = "nd"
+nin = "nin"
+oint = "oint"
+ot = "ot"
+pn = "pn"
+lits = "lits"
+relm = "relm"
+strin = "strin"
+flate = "flate"
+# candle's API name
+mmaped = "mmaped"

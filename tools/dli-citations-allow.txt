@@ -1,0 +1,89 @@
+# DL/I rule comments without a manual citation, allowed until a decision (tools/dli-citations.py).
+# Columns: crate-relative path, fingerprint of the comment's words, class, provenance rows
+# (private provenance list), first words of the comment.
+#   no-source: no manual cited yet (an OliviaDB choice, or a manual that settles it is to be cited).
+# A line goes away when its comment cites the public manual, or when a decision removes the rule.
+oliviadb-dli/src/check.rs  3d6561ad9079  no-source  -  # Parentage: every ancestor is the segment last seen at its level; every segment u
+oliviadb-dli/src/dbd.rs  d9a2836bb4d1  no-source  D-083  # REL=NO: non-terminal-related, the key is the sequence field in the segment.
+oliviadb-dli/src/ebcdic.rs  dc65d187cbc9  no-source  -  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/enforce.rs  e9bfe95a1582  no-source  -  # PROCOPT letters taken away (`G`, `I`, `R`, `D`).
+oliviadb-dli/src/enforce.rs  b1278d9d73cd  no-source  -  # Letters (`I`, `R`, `D`) taken from some segments only, given as their SENSEG PRO
+oliviadb-dli/src/enforce.rs  51dee1cef74b  no-source  D-045  # The PROCOPT letter a verb belongs to.
+oliviadb-dli/src/enforce.rs  390b5a4f85a4  no-source  D-045  # A PROCOPT without `letters` (`A` written out as GIRD first; `K` goes with G).
+oliviadb-dli/src/enforce.rs  5b5a93b74740  no-source  -  # Options taken from some segments only: their own SENSEG PROCOPT.
+oliviadb-dli/src/index.rs  5ec8c7c56d5d  no-source  D-039  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/index.rs  e8cccd92e85f  no-source  D-044  # Bytes of the source segment's concatenated key (`/CK`).
+oliviadb-dli/src/index.rs  59666fd6e84e  no-source  D-039  # Bytes of the search fields (what key feedback and XDFLD qualifications see).
+oliviadb-dli/src/ir.rs  a1ff0d257f91  no-source  D-045,D-092  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/lib.rs  85d260ff37b5  no-source  -  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/lock.rs  8c2a7a5f45fc  no-source  D-055  # Programs that issued INIT STATUS GROUPB (they can take a BC).
+oliviadb-dli/src/lock.rs  6e72a8e9d453  no-source  D-052  # The victim: a waiting program of the cycle prepared for BC; without one, the req
+oliviadb-dli/src/lock.rs  6c7aecc51118  no-source  -  # Both changed a record and wait for each other: the waiting program prepared for 
+oliviadb-dli/src/meta.rs  95d133e4e0d3  no-source  -  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/pcb.rs  ee376629b5e8  no-source  D-134,D-136  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/pcb.rs  fbf4ac045585  no-source  D-136  # The key feedback length the mask shows now.
+oliviadb-dli/src/pcb.rs  9f6812278d7e  no-source  D-136  # Write `key` at `off` in the key feedback area, clipped to KEYLEN.
+oliviadb-dli/src/pcb.rs  3e0e1fdfc65c  no-source  D-136  # Set `len` bytes of the key feedback area from `off` to binary zeros.
+oliviadb-dli/src/program.rs  0cd6a40b927f  no-source  P-089  # Commit a load (PROCOPT=L) unit of work every this many inserts: load programs ha
+oliviadb-dli/src/program.rs  132a6a0fba36  no-source  -  # Processing options per view type ([`Program::segment_options`]): the SENSEG's PR
+oliviadb-dli/src/program.rs  24abf693f46a  no-source  P-009  # Parentage: the segment set by the last successful GU or GN (or command code P).
+oliviadb-dli/src/program.rs  74550be92254  no-source  P-041  # Why the last call failed with AO (engine or randomizing module), for the host.
+oliviadb-dli/src/program.rs  5b19be6c5310  no-source  P-034,P-041  # The key of the segment an ISRT that failed with IX was to insert (the PCB is pos
+oliviadb-dli/src/program.rs  ec33708d21b8  no-source  P-034  # The last sync point found an arithmetic overflow (status FA for the sync call).
+oliviadb-dli/src/program.rs  55b58906dc1a  no-source  -  # Command code R: start at subset pointer n of this level's chain.
+oliviadb-dli/src/program.rs  906ea7ab3df7  no-source  P-004,P-135  # SENSEGs with a PROCOPT of their own.
+oliviadb-dli/src/program.rs  0228a0625376  no-source  P-004,P-135  # Whether the PCB's segments may be retrieved, when a SENSEG PROCOPT decides it.
+oliviadb-dli/src/program.rs  628af2a9f09a  no-source  P-007  # Input (PROCOPT G) reads DD1, output (L or I) writes DD2.
+oliviadb-dli/src/program.rs  9e28aa20b3fe  no-source  P-013  # The indexed field named on a dependent: AK with the PCB left as it was.
+oliviadb-dli/src/program.rs  e222cb5f3461  no-source  P-016  # Why the last call failed with status AO (an engine error or a randomizing module
+oliviadb-dli/src/program.rs  0cef566edfcf  no-source  P-023  # Read everything at `version`, take no locks, refuse updates (AM).
+oliviadb-dli/src/program.rs  3cb8d6de3344  no-source  P-044  # The processing options of view type `vt` of PCB `i` (SENSEG PROCOPT, else the PC
+oliviadb-dli/src/program.rs  aaa6fb6d0fb3  no-source  P-045  # Report a segment type without an occurrence (SSA errors): level, name and the co
+oliviadb-dli/src/program.rs  6a5d56e1f6fb  no-source  P-046,P-047  # Command code C at more than one level.
+oliviadb-dli/src/program.rs  fea9e97e5d38  no-source  P-013  # Whether an SSA's qualification names the indexed field of the PCB's secondary pr
+oliviadb-dli/src/program.rs  d4bdba035aac  no-source  P-053  # Search forward from `start` for the first node of the last level's type whose pa
+oliviadb-dli/src/program.rs  5edf736df504  no-source  P-056  # Command code L: parents whose last qualifying twin was already found.
+oliviadb-dli/src/program.rs  e0700c2622eb  no-source  P-072  # Command codes U and V fix levels at the current position.
+oliviadb-dli/src/program.rs  56a0246d9065  no-source  P-076  # The D-marked levels of a partial path (after GE or GB) into the I/O area.
+oliviadb-dli/src/program.rs  f741e30c7dd8  no-source  P-086,P-087  # Command code R on a DEDB: in front of the first segment of the subset, at the en
+oliviadb-dli/src/program.rs  fd1d49b2a14d  no-source  P-102  # The key feedback shows the segment that was to be inserted.
+oliviadb-dli/src/program.rs  4c0a229c0338  no-source  P-144  # GSAM calls (from the GSAM sections of the DL/I application programming manuals):
+oliviadb-dli/src/program.rs  aa13afb7329c  no-source  P-164  # Logical parents with delete rule V.
+oliviadb-dli/src/randomizer.rs  4b29f868c609  no-source  D-095,D-096  # As [`Randomizer::randomize`], for modules that can fail (the call then fails wit
+oliviadb-dli/src/ssa.rs  dd9d8bfdd4fd  no-source  D-001  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/ssa.rs  f320db708a04  no-source  -  # Length of the concatenated key down to this type (for command code C).
+oliviadb-dli/src/ssa.rs  3b802ed52548  no-source  -  # Command codes (ISO-8859-1 letters, `-` for the null command code).
+oliviadb-dli/src/ssa.rs  be6ca84d6e4f  no-source  D-006  # With command code C: the concatenated key given instead of a qualification.
+oliviadb-dli/src/ssa.rs  fed1619c5f39  no-source  D-006  # DEDB subset pointer command codes with their pointer numbers (R, S, Z, W, M).
+oliviadb-dli/src/ssa.rs  cdb75d5fde48  no-source  D-001,D-009  # How many bytes of an SSA the parser will read when the segment's fields are not known: the 9th byte decides (blank: 9 by
+oliviadb-dli/src/stats.rs  c7c6bb1c2765  no-source  -  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/stats.rs  fe77620fec30  no-source  -  # Status code -> calls (`" "` for blank, `WAIT` for a lock wait).
+oliviadb-dli/src/status.rs  3effab5528ec  no-source  D-138,D-139  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/status.rs  fe6317980017  no-source  D-141,D-142,D-143  # GNP without parentage, or with an SSA at or above the parent's level.
+oliviadb-dli/src/status.rs  085975f2179f  no-source  D-145,D-146,D-147  # ISRT of a logical child whose logical parent does not exist (or violates the ins
+oliviadb-dli/src/status.rs  f9efd8d1300c  no-source  D-146,D-147,D-148  # DLET of a segment whose logical relationship delete rule forbids it.
+oliviadb-dli/src/status.rs  5e032f73f285  no-source  D-148,D-149,D-150  # REPL of a segment whose logical relationship replace rule forbids it.
+oliviadb-dli/src/status.rs  2515091dca18  no-source  D-151,D-152,D-153  # Invalid SSA format, operator or command code.
+oliviadb-dli/src/status.rs  1f74a96d629e  no-source  D-153,D-154,D-155  # Call not allowed by the processing options (PROCOPT).
+oliviadb-dli/src/store.rs  f68ce7fa31d7  no-source  D-036,D-069  # The child's delete rule (b'P', b'L', b'V').
+oliviadb-dli/src/store.rs  d600cd141671  no-source  D-065  # The partition (ordinal) of a root key: `Ok(None)` when no partition takes it (FM
+oliviadb-dli/src/store.rs  174f2ddae6f3  no-source  -  # Concatenated key (key feedback) of the segment at `key`, down to component `upto
+oliviadb-dli/src/system.rs  d00bc4d775ac  no-source  D-058  # Online region (transactions): ROLB backs out and continues instead of AD.
+oliviadb-dli/src/system.rs  70360dab7f5c  no-source  D-059  # Schedule a read-only program that sees the databases as they were at `
+oliviadb-dli/src/view.rs  e11c3bbc8d43  no-source  D-025  # A field defined with REPLACE=NO was changed by a REPL.
+oliviadb-dli/src/view.rs  b3a611b01592  no-source  -  # Bytes this type adds to the key feedback.
+oliviadb-dli-ffi/src/lib.rs  7576b9c341bd  no-source  D-096  # Register a randomizing module (version 2): called with the host's `ctx`, the mod
+oliviadb-dli-ffi/src/lib.rs  ba6939d37375  no-source  -  # Abend code of a program that a call ended abnormally ("U0778"), or NULL. The str
+oliviadb-dli-ffi/src/lib.rs  8b5ed411fe29  no-source  D-176  # Register a partition selection exit under the name RECON (PARTSEL) or the DBD (P
+oliviadb-dli/src/program.rs  fb40c91ce5fc  no-source  P-119  # A segment the get hold did not return: AJ (OliviaDB's choice; the manu
+oliviadb-dli/src/program.rs  f7214b286687  no-source  P-009  # The primary index of a HIDAM database read as a database: a GU ignores its quali
+oliviadb-dli/src/program.rs  3b9f1ce8f6cc  no-source  P-041,P-042  # OliviaDB's behaviour (no manual states it): level 00, the segment name and key f
+oliviadb-dli/src/program.rs  37d17b9f9558  no-source  P-044  # Nothing satisfied the call at the first level: no level, no name, no key, and th
+oliviadb-dli/src/program.rs  c5e3a6d6d945  no-source  P-052  # Evaluate a level's qualification on a node. Independent AND on the root of a sec
+oliviadb-dli/src/program.rs  cf612ea06f21  no-source  P-083  # A path insert through a logical database: not over a concatenated segment (Olivi
+oliviadb-dli/src/program.rs  c8aaecabf533  no-source  P-090  # After an ISRT that failed with IX the PCB is positioned where the segment would 
+oliviadb-dli/src/program.rs  58e70a14335b  no-source  P-095  # OliviaDB's behaviour (no manual states it): no level, no segment name, no key fe
+oliviadb-dli/src/program.rs  4e6e10ad2615  no-source  P-109,P-111  # DEDB sequential dependents are never replaced: AJ (no manual gives the status). 
+oliviadb-dli/src/program.rs  6702cbb2fa29  no-source  P-120,P-121  # Nor deleted by a program: AJ (no manual gives the status).
+oliviadb-dli/src/ssa.rs  cf55be897614  no-source  D-006  # An SSA that could not be used. `seg` is the segment when its name was recognized
+oliviadb-dli/src/ssa.rs  d88a13cf640b  no-source  D-019  # Whether the qualification bounds the ordering key (in any independent-AND term):

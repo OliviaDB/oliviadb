@@ -1,0 +1,12 @@
+{"workload":"dossier","target":"pg","at":"14:14:00","host_load":"8.77 9.20 9.37"}
+{"workload":"dossier","target":"olivia","at":"14:16:16","host_load":"9.47 9.27 9.36"}
+{"workload":"dossier-calls","target":"pg","at":"14:17:44","host_load":"7.64 8.89 9.22"}
+{"workload":"dossier-calls","target":"olivia","at":"14:20:00","host_load":"11.32 9.79 9.53"}
+{"workload":"page","target":"pg","at":"14:21:51","host_load":"9.47 9.50 9.44"}
+{"workload":"page","target":"olivia","at":"14:24:07","host_load":"12.90 10.40 9.78"}
+{"workload":"range","target":"pg","at":"14:26:23","host_load":"8.32 9.54 9.53"}
+{"workload":"range","target":"olivia","at":"14:28:40","host_load":"11.01 10.10 9.76"}
+{"workload":"lookup","target":"pg","at":"14:30:56","host_load":"12.36 10.47 9.93"}
+{"workload":"lookup","target":"olivia","at":"14:33:12","host_load":"16.34 11.67 10.42"}
+{"workload":"cdc","target":"pg","at":"14:35:29","host_load":"22.66 13.93 11.39"}
+{"workload":"cdc","target":"olivia","at":"14:35:51","host_load":"17.52 13.33 11.24"}

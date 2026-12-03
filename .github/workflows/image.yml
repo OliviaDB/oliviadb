@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# The core's images for the other repositories' CI, built from main and pushed to GHCR with
+# GITHUB_TOKEN, each after its outside test:
+#   ghcr.io/<owner>/oliviadb:main, :sha-<commit>                the server image (tools/docker-test.sh)
+#   ghcr.io/<owner>/oliviadb:main-native, :sha-<commit>-native  oliviadb, oliviadb-lsp, oliviadb-sql-server,
+#                                                               liboliviadb_dli(_jni).so, oliviadb_dli.h
+#                                                               (docker/native.Dockerfile, tools/native-test.sh)
+#   ghcr.io/<owner>/oliviadb:main-src, :sha-<commit>-src        a git bundle of main at /src/oliviadb.bundle,
+#                                                               for repositories that build on the core's
+#                                                               source at a pinned commit (oliviadb-enterprise)
+# One package (oliviadb), so one grant gives a repository all three.
+name: image
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  push:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: sh tools/docker-test.sh
+      - run: OLIVIADB_NATIVE_IMAGE=oliviadb-native:test sh tools/native-test.sh
+      - name: Source bundle
+        run: |
+          mkdir -p "$RUNNER_TEMP/bundle/src"
+          git bundle create "$RUNNER_TEMP/bundle/src/oliviadb.bundle" HEAD
+          git bundle verify "$RUNNER_TEMP/bundle/src/oliviadb.bundle"
+          tar -C "$RUNNER_TEMP/bundle" -cf - src | docker import - oliviadb-src:test
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag and push
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ github.sha }}
+        run: |
+          repo="ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/oliviadb"
+          for t in main "sha-${SHA::12}"; do
+            docker tag oliviadb-allinone:test "$repo:$t"
+            docker tag oliviadb-native:test "$repo:$t-native"
+            docker tag oliviadb-src:test "$repo:$t-src"
+            docker push "$repo:$t"
+            docker push "$repo:$t-native"
+            docker push "$repo:$t-src"
+          done

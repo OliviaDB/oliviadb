@@ -1,0 +1,23 @@
+[package]
+name = "oliviadb-dli-lib"
+description = "OliviaDB: the DL/I C library liboliviadb_dli (shared and static): the C ABI of oliviadb-dli-ffi, header oliviadb-dli-ffi/include/oliviadb_dli.h"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "oliviadb_dli"
+crate-type = ["cdylib", "staticlib"]
+# The C library re-exports oliviadb-dli, whose rustdoc has the same crate name and is the one
+# documented (cargo doc --workspace refuses two outputs of one name).
+doc = false
+
+[dependencies]
+oliviadb-dli-ffi = { path = "../oliviadb-dli-ffi" }
+
+[dev-dependencies]
+oliviadb-dli = { path = "../oliviadb-dli" }
+oliviadb-ops = { path = "../oliviadb-ops" }

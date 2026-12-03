@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! Program specification blocks (PSB) imported from PSBGEN macro source (statements PCB,
+//! SENSEG, SENFLD, PSBGEN, END as described in the IMS "System Utilities" manual).
+
+use crate::asm::statements;
+use crate::dbd::{GenError, fnv, num};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PcbKind {
+    Db,
+    Tp,
+    Gsam,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Senfld {
+    pub name: String,
+    /// Offset in the user's view of the segment (0-based).
+    pub start: usize,
+    pub replace: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Senseg {
+    pub name: String,
+    pub parent: Option<String>,
+    pub procopt: Option<String>,
+    pub senflds: Vec<Senfld>,
+    /// SSPTR=((n,U|R),...): the DEDB subset pointers the program uses (number, may set).
+    pub ssptrs: Vec<(u8, bool)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PcbDef {
+    pub kind: PcbKind,
+    /// DBDNAME= (or NAME= of a GSAM/TP PCB).
+    pub dbd: String,
+    pub procopt: String,
+    pub keylen: usize,
+    /// POS=M (multiple positioning).
+    pub pos_multiple: bool,
+    /// VIEW=MSDB: a DEDB PCB with the MSDB commit view (Application Programming, "DEDBs
+    /// with MSDB commit view").
+    pub view_msdb: bool,
+    pub procseq: Option<String>,
+    /// PCBNAME= or the statement label (for AIB calls).
+    pub name: Option<String>,
+    pub sensegs: Vec<Senseg>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Psb {
+    pub name: String,
+    pub lang: String,
+    pub cmpat: bool,
+    pub pcbs: Vec<PcbDef>,
+    pub source_hash: u64,
+}
+
+impl Psb {
+    pub fn parse(src: &str) -> Result<Psb, GenError> {
+        let what = "PSB";
+        let st = statements(src).map_err(|e| GenError { what: what.into(), line: e.line, msg: e.msg })?;
+        let mut pcbs: Vec<PcbDef> = vec![];
+        let mut psbgen: Option<(String, String, bool)> = None;
+        for s in &st {
+            let e = |msg: String| GenError { what: what.into(), line: s.line, msg };
+            match s.op.as_str() {
+                "PCB" => {
+                    let kind = match s.word("TYPE").map(|t| t.to_ascii_uppercase()).as_deref() {
+                        Some("DB") | None => PcbKind::Db,
+                        Some("TP") => PcbKind::Tp,
+                        Some("GSAM") => PcbKind::Gsam,
+                        Some(o) => return Err(e(format!("PCB TYPE={o}"))),
+                    };
+                    let dbd = s.word("DBDNAME").or_else(|| s.word("NAME")).or_else(|| s.positional(0).and_then(|v| v.word())).unwrap_or("").to_string();
+                    let procopt = s.word("PROCOPT").unwrap_or("A").to_ascii_uppercase();
+                    let keylen = if kind == PcbKind::Db { num(s.word("KEYLEN"), s.line, what, "KEYLEN")? } else { 0 };
+                    pcbs.push(PcbDef {
+                        kind,
+                        dbd,
+                        procopt,
+                        keylen,
+                        view_msdb: s.word("VIEW").is_some_and(|v| v.eq_ignore_ascii_case("MSDB")),
+                        pos_multiple: s.word("POS").is_some_and(|p| p.eq_ignore_ascii_case("M") || p.eq_ignore_ascii_case("MULTIPLE")),
+                        procseq: s.word("PROCSEQ").map(String::from),
+                        name: s.word("PCBNAME").map(String::from).or_else(|| s.label.clone()),
+                        sensegs: vec![],
+                    });
+                }
+                "SENSEG" => {
+                    let p = pcbs.last_mut().ok_or_else(|| e("SENSEG before PCB".into()))?;
+                    let name = s.word("NAME").ok_or_else(|| e("SENSEG NAME= missing".into()))?.to_string();
+                    let parent = s.word("PARENT").filter(|x| *x != "0").map(String::from);
+                    let mut ssptrs = vec![];
+                    if let Some(crate::asm::Value::List(items)) = s.get("SSPTR") {
+                        for it in items {
+                            if let Some(n) = it.item_word(0).and_then(|w| w.parse::<u8>().ok()) {
+                                ssptrs.push((n, it.item_word(1).is_none_or(|u| u.eq_ignore_ascii_case("U"))));
+                            }
+                        }
+                    }
+                    p.sensegs.push(Senseg { name, parent, procopt: s.word("PROCOPT").map(|x| x.to_ascii_uppercase()), senflds: vec![], ssptrs });
+                }
+                "SENFLD" => {
+                    let p = pcbs.last_mut().ok_or_else(|| e("SENFLD before PCB".into()))?;
+                    let sg = p.sensegs.last_mut().ok_or_else(|| e("SENFLD before SENSEG".into()))?;
+                    let name = s.word("NAME").ok_or_else(|| e("SENFLD NAME= missing".into()))?.to_string();
+                    let start = num(s.word("START"), s.line, what, "START")?;
+                    let replace = !s.word("REPLACE").is_some_and(|r| r.eq_ignore_ascii_case("NO"));
+                    sg.senflds.push(Senfld { name, start: start.saturating_sub(1), replace });
+                }
+                "PSBGEN" => {
+                    let name = s.word("PSBNAME").ok_or_else(|| e("PSBGEN PSBNAME= missing".into()))?.to_string();
+                    let lang = s.word("LANG").unwrap_or("COBOL").to_ascii_uppercase();
+                    let cmpat = s.word("CMPAT").is_some_and(|c| c.eq_ignore_ascii_case("YES"));
+                    psbgen = Some((name, lang, cmpat));
+                }
+                "END" | "PRINT" | "TITLE" | "SPACE" | "EJECT" => {}
+                other => return Err(e(format!("unknown statement {other}"))),
+            }
+        }
+        let (name, lang, cmpat) = psbgen.ok_or_else(|| GenError { what: what.into(), line: 0, msg: "no PSBGEN statement".into() })?;
+        Ok(Psb { name, lang, cmpat, pcbs, source_hash: fnv(src) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_psb() {
+        let src = "         PCB   TYPE=DB,DBDNAME=BANKDB,PROCOPT=A,KEYLEN=26,POS=M\n         SENSEG NAME=CUST,PARENT=0\n         SENSEG NAME=ACCT,PARENT=CUST,PROCOPT=G\n         SENFLD NAME=ACCTNO,START=1\n         SENFLD NAME=BAL,START=11,REPLACE=NO\nGSPCB    PCB   TYPE=GSAM,DBDNAME=GSDB,PROCOPT=GS\n         PSBGEN LANG=COBOL,PSBNAME=BANKPSB,CMPAT=YES\n         END\n";
+        let p = Psb::parse(src).unwrap();
+        assert_eq!(p.name, "BANKPSB");
+        assert!(p.cmpat);
+        assert_eq!(p.pcbs.len(), 2);
+        assert!(p.pcbs[0].pos_multiple);
+        assert_eq!(p.pcbs[0].sensegs[1].senflds[1].start, 10);
+        assert!(!p.pcbs[0].sensegs[1].senflds[1].replace);
+        assert_eq!(p.pcbs[1].kind, PcbKind::Gsam);
+        assert_eq!(p.pcbs[1].name.as_deref(), Some("GSPCB"));
+    }
+
+    #[test]
+    fn parse_subset_pointer_sensitivity() {
+        let src = "         PCB   TYPE=DB,DBDNAME=FPDB,PROCOPT=A,KEYLEN=10\n         SENSEG NAME=ROOT,PARENT=0\n         SENSEG NAME=TRAN,PARENT=ROOT,SSPTR=((1,U),(3,R))\n         PSBGEN LANG=COBOL,PSBNAME=FPPSB\n         END\n";
+        let p = Psb::parse(src).unwrap();
+        assert_eq!(p.pcbs[0].sensegs[1].ssptrs, vec![(1, true), (3, false)]);
+    }
+}

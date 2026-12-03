@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! Online backup and restore of stores (`oliviadb backup`, `oliviadb restore`; docs/operations.md).
+//!
+//! A store is a directory holding one LSM tree: `CURRENT` naming the manifest, the
+//! manifest, immutable tables and write-ahead logs. The backup copies a store while the
+//! process that owns it keeps writing, without asking it: tables never change once
+//! written, so they are hard-linked (copied where links are not possible); the manifest
+//! and logs only grow, so a copy of their bytes is a valid prefix (a record cut by the copy
+//! is a torn tail, dropped when the copy is opened). The copy is retried when the owner
+//! replaced what was being copied in the meantime: a table named by the manifest copy or
+//! the log a flush retired is gone, or `CURRENT` names another manifest. The copy is then
+//! opened (recovered like a store after a crash) and checked like `oliviadb check` reads a
+//! store: every block's checksum, entry order, the manifest's counts.
+//!
+//! Consistency is at a version: a store's copy holds every commit up to the copy's last
+//! version and none after. With several stores (databases mapped to their own
+//! directories) the copies are taken one after the other, so the backup's version is the
+//! time it started (every commit acknowledged before that is in every copy) and a restore
+//! cuts every store there; a unit of work across stores that was in flight is rolled back
+//! by the stores' own recovery of interrupted multi-store commits.
+
+use oliviadb_core::clock::SystemClock;
+use oliviadb_core::json::Json;
+use oliviadb_core::manifest::Edit;
+use oliviadb_core::vfs::{OsVfs, Vfs};
+use oliviadb_core::{Db, Options};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// Attempts at copying a store before the backup gives up (each one restarts when the
+/// owner replaced a file being copied).
+pub const COPY_ATTEMPTS: u32 = 100;
+
+#[derive(Debug, Clone)]
+pub struct StoreCopy {
+    /// The store copied.
+    pub source: String,
+    /// Its directory inside the backup.
+    pub name: String,
+    pub last_version: u64,
+    pub gc_watermark: u64,
+    pub tables: u64,
+    pub entries: u64,
+    pub attempts: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct BackupInfo {
+    pub dir: PathBuf,
+    /// Every commit at or below it is in the backup.
+    pub version: u64,
+    pub started_millis: u64,
+    pub stores: Vec<StoreCopy>,
+    /// Problems the check of the copies found (none: the backup is usable).
+    pub problems: Vec<String>,
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+fn err(what: &str, e: impl std::fmt::Display) -> String {
+    format!("{what}: {e}")
+}
+
+/// Why one attempt at copying failed.
+enum Attempt {
+    /// The owner replaced a file being copied: try again.
+    Moved(String),
+    Failed(String),
+}
+
+impl From<io::Error> for Attempt {
+    fn from(e: io::Error) -> Attempt {
+        if e.kind() == io::ErrorKind::NotFound { Attempt::Moved(e.to_string()) } else { Attempt::Failed(e.to_string()) }
+    }
+}
+
+fn link_or_copy(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::hard_link(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(e),
+        Err(_) => fs::copy(from, to).map(|_| ()),
+    }
+}
+
+/// One attempt at copying the tree in `src` to the empty directory `dst`.
+fn copy_once(src: &Path, dst: &Path) -> Result<u64, Attempt> {
+    let current = fs::read_to_string(src.join("CURRENT"))?;
+    let mname = current.trim().to_string();
+    let mbytes = fs::read(src.join(&mname))?;
+    fs::write(dst.join(&mname), &mbytes)?;
+    let vfs = OsVfs;
+    let mpath = dst.join(&mname);
+    let mf = vfs.open(mpath.to_str().unwrap()).map_err(|e| Attempt::Failed(e.to_string()))?;
+    let (batches, _) = oliviadb_core::manifest::read_all(mf.as_ref()).map_err(|e| Attempt::Failed(format!("{mname}: {e}")))?;
+    let mut tables: BTreeSet<u64> = BTreeSet::new();
+    let mut log_number = 0;
+    for b in batches {
+        for e in b {
+            match e {
+                Edit::AddTable { meta, .. } => {
+                    tables.insert(meta.id);
+                }
+                Edit::RemoveTable { id, .. } => {
+                    tables.remove(&id);
+                }
+                Edit::LogNumber(n) => log_number = n,
+                _ => {}
+            }
+        }
+    }
+    // Tables linked by an earlier attempt are kept (a table never changes).
+    for id in &tables {
+        let n = format!("t-{id:08}.sst");
+        if !dst.join(&n).exists() {
+            link_or_copy(&src.join(&n), &dst.join(&n))?;
+        }
+    }
+    // What an earlier attempt copied that this manifest does not name goes.
+    for e in fs::read_dir(dst)? {
+        let n = e?.file_name().to_string_lossy().to_string();
+        let keep =
+            n == mname || n.strip_prefix("t-").and_then(|x| x.strip_suffix(".sst")).and_then(|x| x.parse::<u64>().ok()).is_some_and(|id| tables.contains(&id));
+        if !keep {
+            fs::remove_file(dst.join(&n))?;
+        }
+    }
+    // The logs from the manifest's log number on; the first must still be there (a flush
+    // that retired it wrote a newer manifest, which this copy lacks).
+    let mut wals: Vec<u64> = fs::read_dir(src)?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter_map(|n| n.strip_prefix("wal-")?.strip_suffix(".log")?.parse().ok())
+        .filter(|&s| s >= log_number)
+        .collect();
+    wals.sort();
+    if wals.first().is_some_and(|&s| s > log_number.max(1)) || (wals.is_empty() && log_number > 0) {
+        return Err(Attempt::Moved(format!("log {log_number} retired during the copy")));
+    }
+    for s in wals {
+        let n = format!("wal-{s:08}.log");
+        let b = fs::read(src.join(&n))?;
+        fs::write(dst.join(&n), b)?;
+    }
+    if fs::read_to_string(src.join("CURRENT"))?.trim() != mname {
+        return Err(Attempt::Moved("the manifest was rotated during the copy".into()));
+    }
+    fs::write(dst.join("CURRENT"), format!("{mname}\n"))?;
+    Ok(tables.len() as u64)
+}
+
+/// Copy the tree in `src` (owned by a running process or not) to `dst`, which must not
+/// exist. Returns (attempts, tables).
+pub fn copy_tree(src: &Path, dst: &Path) -> Result<(u32, u64), String> {
+    if dst.exists() {
+        return Err(format!("{} exists", dst.display()));
+    }
+    if !src.join("CURRENT").exists() {
+        return Err(format!("{}: not a store (no CURRENT)", src.display()));
+    }
+    let mut last = String::new();
+    fs::create_dir_all(dst).map_err(|e| err(&dst.display().to_string(), e))?;
+    for attempt in 1..=COPY_ATTEMPTS {
+        match copy_once(src, dst) {
+            Ok(t) => return Ok((attempt, t)),
+            Err(Attempt::Moved(why)) => last = why,
+            Err(Attempt::Failed(why)) => {
+                let _ = fs::remove_dir_all(dst);
+                return Err(format!("{}: {why}", src.display()));
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(attempt as u64 / 10));
+    }
+    let _ = fs::remove_dir_all(dst);
+    Err(format!("{}: the store kept changing under the copy ({COPY_ATTEMPTS} attempts; last: {last})", src.display()))
+}
+
+fn open_tree(dir: &Path) -> Result<Db, String> {
+    let v: Arc<dyn Vfs> = Arc::new(OsVfs);
+    Db::open(v, dir.to_str().ok_or("path not UTF-8")?, Options::default(), Arc::new(SystemClock)).map_err(|e| err(&dir.display().to_string(), e))
+}
+
+/// Back up the stores (the system's directory first, then the directories of mapped
+/// databases) into `out`, which must not exist: `out/0`, `out/1`, ... and `out/BACKUP.json`.
+pub fn backup(stores: &[PathBuf], out: &Path) -> Result<BackupInfo, String> {
+    if stores.is_empty() {
+        return Err("no store to back up".into());
+    }
+    if out.exists() {
+        return Err(format!("{} exists", out.display()));
+    }
+    fs::create_dir_all(out).map_err(|e| err(&out.display().to_string(), e))?;
+    let started_millis = now_millis();
+    let mut info = BackupInfo { dir: out.to_path_buf(), version: 0, started_millis, stores: vec![], problems: vec![] };
+    for (i, s) in stores.iter().enumerate() {
+        let name = i.to_string();
+        let (attempts, tables) = copy_tree(s, &out.join(&name))?;
+        let db = open_tree(&out.join(&name))?;
+        let c = db.check();
+        info.problems.extend(c.problems.iter().map(|p| format!("store {name}: {p}")));
+        info.stores.push(StoreCopy {
+            source: s.display().to_string(),
+            name,
+            last_version: db.last_ts(),
+            gc_watermark: db.gc_watermark(),
+            tables,
+            entries: c.entries + c.memtable_entries,
+            attempts,
+        });
+    }
+    // One store: its copy's last version. Several: the start (HLC: milliseconds in the
+    // high 48 bits), so a cut there is in every copy.
+    info.version = if info.stores.len() == 1 { info.stores[0].last_version } else { (started_millis << 16).saturating_sub(1) };
+    let mut j = BTreeMap::new();
+    j.insert("oliviadb_backup".to_string(), Json::Int(1));
+    j.insert("version".to_string(), Json::Str(info.version.to_string()));
+    j.insert("started_millis".to_string(), Json::Str(started_millis.to_string()));
+    let st: Vec<Json> = info
+        .stores
+        .iter()
+        .map(|s| {
+            let mut m = BTreeMap::new();
+            m.insert("source".to_string(), Json::Str(s.source.clone()));
+            m.insert("dir".to_string(), Json::Str(s.name.clone()));
+            m.insert("last_version".to_string(), Json::Str(s.last_version.to_string()));
+            m.insert("gc_watermark".to_string(), Json::Str(s.gc_watermark.to_string()));
+            m.insert("tables".to_string(), Json::Int(s.tables as i64));
+            m.insert("entries".to_string(), Json::Int(s.entries as i64));
+            Json::Obj(m)
+        })
+        .collect();
+    j.insert("stores".to_string(), Json::Arr(st));
+    j.insert("problems".to_string(), Json::Arr(info.problems.iter().cloned().map(Json::Str).collect()));
+    fs::write(out.join("BACKUP.json"), Json::Obj(j).canonical() + "\n").map_err(|e| err("BACKUP.json", e))?;
+    Ok(info)
+}
+
+/// What a backup directory holds (its `BACKUP.json`).
+#[derive(Debug, Clone)]
+pub struct BackupManifest {
+    pub version: u64,
+    /// (directory in the backup, source store, last version, GC watermark).
+    pub stores: Vec<(String, String, u64, u64)>,
+    pub problems: Vec<String>,
+}
+
+pub fn read_manifest(backup: &Path) -> Result<BackupManifest, String> {
+    let t = fs::read_to_string(backup.join("BACKUP.json")).map_err(|e| err(&backup.display().to_string(), e))?;
+    let j = Json::parse(t.trim()).map_err(|e| err("BACKUP.json", e))?;
+    if j.get("oliviadb_backup").and_then(|v| v.as_int()) != Some(1) {
+        return Err("BACKUP.json: not an OliviaDB backup".into());
+    }
+    let num = |v: Option<&Json>| v.and_then(|v| v.as_str()).and_then(|s| s.parse::<u64>().ok()).ok_or("BACKUP.json: bad number");
+    let mut stores = vec![];
+    for s in j.get("stores").and_then(|v| v.as_arr()).unwrap_or(&[]) {
+        stores.push((
+            s.get("dir").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            s.get("source").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            num(s.get("last_version"))?,
+            num(s.get("gc_watermark"))?,
+        ));
+    }
+    let problems = j.get("problems").and_then(|v| v.as_arr()).unwrap_or(&[]).iter().filter_map(|p| p.as_str().map(String::from)).collect();
+    Ok(BackupManifest { version: num(j.get("version"))?, stores, problems })
+}
+
+#[derive(Debug, Clone)]
+pub struct RestoreInfo {
+    /// The version the stores were restored at.
+    pub version: u64,
+    /// Per store: (destination, versions dropped above the cut).
+    pub stores: Vec<(PathBuf, u64)>,
+}
+
+/// Restore a backup into `dest` (one directory per store of the backup, in its order; none
+/// may exist), at version `at` (`None`: the backup's version). A store whose copy holds
+/// versions above the cut is rebuilt from its versions up to the cut (every key's history
+/// as far as the copy kept it); `at` must not be below a copy's GC watermark (older
+/// versions may be gone) nor above the backup's version.
+pub fn restore(backup: &Path, dest: &[PathBuf], at: Option<u64>) -> Result<RestoreInfo, String> {
+    let m = read_manifest(backup)?;
+    if !m.problems.is_empty() {
+        return Err(format!("the backup's check found problems: {}", m.problems.join("; ")));
+    }
+    if dest.len() != m.stores.len() {
+        return Err(format!("the backup holds {} stores, {} destinations given", m.stores.len(), dest.len()));
+    }
+    let v = at.unwrap_or(m.version);
+    if v > m.version {
+        return Err(format!("version {v} is after the backup's version {}", m.version));
+    }
+    for d in dest {
+        if d.exists() {
+            return Err(format!("{} exists", d.display()));
+        }
+    }
+    let mut out = RestoreInfo { version: v, stores: vec![] };
+    for ((dir, _, last, wm), d) in m.stores.iter().zip(dest) {
+        if v < *wm {
+            return Err(format!("store {dir}: version {v} is older than the versions the backup kept ({wm})"));
+        }
+        let src = backup.join(dir);
+        fs::create_dir_all(d).map_err(|e| err(&d.display().to_string(), e))?;
+        for e in fs::read_dir(&src).map_err(|e| err(&src.display().to_string(), e))? {
+            let e = e.map_err(|e| err("backup", e))?;
+            let n = e.file_name();
+            let ns = n.to_string_lossy();
+            if ns.starts_with("t-") {
+                link_or_copy(&e.path(), &d.join(&n)).map_err(|e| err(&ns, e))?;
+            } else {
+                fs::copy(e.path(), d.join(&n)).map_err(|e| err(&ns, e))?;
+            }
+        }
+        let mut dropped = 0;
+        if *last > v {
+            dropped = cut(d, v)?;
+        }
+        out.stores.push((d.clone(), dropped));
+    }
+    Ok(out)
+}
+
+/// Rebuild the tree in `dir` keeping only versions at or below `at`; returns the number of
+/// versions dropped.
+fn cut(dir: &Path, at: u64) -> Result<u64, String> {
+    let tmp = dir.with_extension("cut");
+    let _ = fs::remove_dir_all(&tmp);
+    let dropped;
+    {
+        let src = open_tree(dir)?;
+        let all = src.iter(u64::MAX).all_versions().map_err(|e| err("reading the copy", e))?;
+        let mut by_ts: BTreeMap<u64, oliviadb_dli::registry::Ops> = BTreeMap::new();
+        let total = all.len() as u64;
+        for (k, ts, v) in all {
+            if ts <= at {
+                by_ts.entry(ts).or_default().push((k, v));
+            }
+        }
+        dropped = total - by_ts.values().map(|b| b.len() as u64).sum::<u64>();
+        let v: Arc<dyn Vfs> = Arc::new(OsVfs);
+        let mut dst = Db::open(v, tmp.to_str().ok_or("path not UTF-8")?, Options { sync: false, ..Options::default() }, Arc::new(SystemClock))
+            .map_err(|e| err(&tmp.display().to_string(), e))?;
+        for (ts, ops) in by_ts {
+            dst.apply_replicated(ts, &ops).map_err(|e| err("rebuilding", e))?;
+        }
+        dst.flush().map_err(|e| err("rebuilding", e))?;
+        dst.sync_log().map_err(|e| err("rebuilding", e))?;
+    }
+    fs::remove_dir_all(dir).map_err(|e| err(&dir.display().to_string(), e))?;
+    fs::rename(&tmp, dir).map_err(|e| err(&dir.display().to_string(), e))?;
+    Ok(dropped)
+}

@@ -1,0 +1,17 @@
+[package]
+name = "oliviadb-dli-ffi"
+description = "OliviaDB: DL/I entry points (CBLTDLI, PLITDLI, AIBTDLI, CEETDLI, ASMTDLI) with a C ABI, as a Rust library (the shared library is oliviadb-dli-lib)"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "oliviadb_dli_ffi"
+
+[dependencies]
+oliviadb-core = { path = "../oliviadb-core" }
+oliviadb-dli = { path = "../oliviadb-dli" }
+oliviadb-shm = { path = "../oliviadb-shm" }
