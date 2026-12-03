@@ -100,10 +100,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The binary archives only: the image jobs of this run upload their digests as artifacts
+      # too (empty files named by digest), which are not release assets.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
+          pattern: bin-*
           merge-multiple: true
+      - name: The archives
+        run: |
+          ls -l dist
+          n=$(find dist -maxdepth 1 -type f -name 'oliviadb-*.tar.gz' | wc -l)
+          [ "$n" -eq 6 ] || { echo "::error::$n binary archives, not 6"; exit 1; }
+          if [ -n "$(find dist -type f -empty)" ]; then echo "::error::empty files in dist: $(find dist -type f -empty)"; exit 1; fi
+          if [ -n "$(find dist -mindepth 1 ! -name 'oliviadb-*.tar.gz')" ]; then echo "::error::files that are not archives in dist"; exit 1; fi
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
@@ -111,7 +121,10 @@ jobs:
           output-file: dist/oliviadb-${{ github.ref_name }}.spdx.json
           upload-artifact: false
       - name: Checksums
-        run: cd dist && sha256sum ./* > SHA256SUMS
+        run: |
+          cd dist
+          if [ -n "$(find . -type f -empty)" ]; then echo "::error::empty files: $(find . -type f -empty)"; exit 1; fi
+          sha256sum ./* > SHA256SUMS
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: ${{ !github.event.repository.private }}
       - name: Sign (keyless)
@@ -132,7 +145,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/* --title "OliviaDB $TAG" --notes-file notes.md --verify-tag
+        run: |
+          # Every asset is a file the steps above made, none empty: the archives, the SBOM, the
+          # checksums and (public repositories) their signature bundle.
+          set -- dist/oliviadb-*.tar.gz "dist/oliviadb-$TAG.spdx.json" dist/SHA256SUMS
+          if [ -f dist/SHA256SUMS.sigstore.json ]; then set -- "$@" dist/SHA256SUMS.sigstore.json; fi
+          for f in "$@"; do [ -s "$f" ] || { echo "::error::$f is missing or empty"; exit 1; }; done
+          extra=$(find dist -maxdepth 1 -type f | grep -vxF -e "dist/oliviadb-$TAG.spdx.json" -e dist/SHA256SUMS -e dist/SHA256SUMS.sigstore.json | grep -v '^dist/oliviadb-.*\.tar\.gz$' || true)
+          [ -z "$extra" ] || { echo "::error::files not meant as assets: $extra"; exit 1; }
+          gh release create "$TAG" "$@" --title "OliviaDB $TAG" --notes-file notes.md --verify-tag
 
   # The core image for linux/amd64 and linux/arm64, each built natively on its own runner and
   # pushed by digest, then one multi-arch manifest per tag (image-merge). Every platform image
