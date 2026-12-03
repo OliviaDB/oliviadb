@@ -1,0 +1,2210 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://docs.olivia-db.com/0.1.0/models/">
+      
+      
+        <link rel="prev" href="../editors/">
+      
+      
+        <link rel="next" href="../limits/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/logo.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Models - OliviaDB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#built-in-cpu-models" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="OliviaDB" class="md-header__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/logo.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            OliviaDB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Models
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="OliviaDB" class="md-nav__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/logo.png" alt="logo">
+
+    </a>
+    OliviaDB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install and quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client libraries and protocols
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../http-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP API by example
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I from COBOL, C, Rust, Java, Python
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../semantic-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Semantic catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../facades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Facades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../editors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#measured-apple-m3-max-release-build-2026-11-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured (Apple M3 Max, release build, 2026-11-30)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Measured (Apple M3 Max, release build, 2026-11-30)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#guard-choice" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Guard choice
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#use-in-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use in memory
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choosing-retrieval-models-embedder-and-reranker-for-conversational-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing retrieval models (embedder and reranker for conversational memory)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specifications
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Specifications
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/native-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/path-keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/storage-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/unload-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unload format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/COMPATIBILITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi-raft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Phase 2 plan: multi-Raft
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../e2e-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    End-to-end evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#measured-apple-m3-max-release-build-2026-11-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured (Apple M3 Max, release build, 2026-11-30)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Measured (Apple M3 Max, release build, 2026-11-30)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#guard-choice" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Guard choice
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#use-in-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use in memory
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choosing-retrieval-models-embedder-and-reranker-for-conversational-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing retrieval models (embedder and reranker for conversational memory)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<h1 id="built-in-cpu-models">Built-in CPU models<a class="headerlink" href="#built-in-cpu-models" title="Permanent link">&para;</a></h1>
+<p>Crate <code>open/crates/oliviadb-models</code>, in process, candle (pure Rust, f32, CPU). Weights are
+downloaded at pinned revisions with checked SHA-256 by <code>tools/fetch-models.sh</code>
+(<code>tools/models.json</code>; licences in <code>THIRD_PARTY.md</code>, checked by <code>tools/licenses.py</code>).</p>
+<table>
+<thead>
+<tr>
+<th>role</th>
+<th>model</th>
+<th>licence</th>
+<th style="text-align: right;">parameters</th>
+<th style="text-align: right;">files</th>
+<th style="text-align: right;">RSS when loaded</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>embedder, default (384 dims, CLS pooling, query instruction; <code>oliviadb_models::default_embedder</code>)</td>
+<td>BAAI/bge-small-en-v1.5 @ 5c38ec7c</td>
+<td>MIT (model card and Hugging Face metadata at the pinned revision, checked 2026-12-01)</td>
+<td style="text-align: right;">33.4M</td>
+<td style="text-align: right;">134 MB</td>
+<td style="text-align: right;">not measured</td>
+</tr>
+<tr>
+<td>embedder, previous default (384 dims, mean pooling)</td>
+<td>sentence-transformers/all-MiniLM-L6-v2</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">22.7M</td>
+<td style="text-align: right;">91 MB</td>
+<td style="text-align: right;">+101 MB</td>
+</tr>
+<tr>
+<td>person, place and organisation names</td>
+<td>dslim/bert-base-NER</td>
+<td>MIT</td>
+<td style="text-align: right;">108M</td>
+<td style="text-align: right;">434 MB</td>
+<td style="text-align: right;">+480 MB</td>
+</tr>
+<tr>
+<td>embedder, other candidates (see "Choosing retrieval models")</td>
+<td>BAAI/bge-base-en-v1.5; ibm-granite/granite-embedding-small-english-r2, granite-embedding-english-r2; microsoft/harrier-oss-v1-0.6b</td>
+<td>MIT; Apache-2.0; MIT</td>
+<td style="text-align: right;">109M; 47.7M, 149M; 596M</td>
+<td style="text-align: right;">438 MB; 95 MB, 298 MB; 1192 MB</td>
+<td style="text-align: right;">not measured</td>
+</tr>
+<tr>
+<td>cross-encoder reranker (on by default where models are loaded: <code>oliviadb_models::default_reranker</code> = L6 over the best <code>rerank_top</code> = 80 candidates; <code>oliviadb-mcp --models --no-rerank</code> or the benchmarks' <code>oliviadb+norerank</code> switch it off; library setting <code>Config::reranker</code>)</td>
+<td>cross-encoder/ms-marco-MiniLM-L6-v2, L12-v2; Alibaba-NLP/gte-reranker-modernbert-base</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">22.7M, 33.4M; 149.6M</td>
+<td style="text-align: right;">91 MB, 133 MB; 598 MB</td>
+<td style="text-align: right;">not measured</td>
+</tr>
+<tr>
+<td>prompt-injection classifier</td>
+<td>protectai/deberta-v3-base-prompt-injection-v2</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">184M</td>
+<td style="text-align: right;">746 MB</td>
+<td style="text-align: right;">+557 MB</td>
+</tr>
+<tr>
+<td>personal-data rules</td>
+<td>OliviaDB (e-mail, phone, payment card with Luhn, IBAN with mod 97, IPv4, URL, dates)</td>
+<td>AGPL-3.0</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+</tr>
+</tbody>
+</table>
+<p>The design's defaults (EmbeddingGemma under the Gemma Terms of Use, GLiNER2 PII filter,
+mmBERT injection guard) are not used: the Gemma terms add use restrictions that AGPL-3.0
+distribution does not allow, and the replacements above have candle implementations.</p>
+<h2 id="measured-apple-m3-max-release-build-2026-11-30">Measured (Apple M3 Max, release build, 2026-11-30)<a class="headerlink" href="#measured-apple-m3-max-release-build-2026-11-30" title="Permanent link">&para;</a></h2>
+<p><code>cargo run --release -p oliviadb-models --example eval</code> against public test sets; the
+published score of the same model is the external oracle for the implementation.</p>
+<table>
+<thead>
+<tr>
+<th>check</th>
+<th>result</th>
+<th>reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>embedder, STS-B test (mteb/stsbenchmark-sts, 1379 pairs), Spearman</td>
+<td><strong>82.03</strong></td>
+<td>82.03 published for this model (MTEB STSBenchmark)</td>
+</tr>
+<tr>
+<td>NER, CoNLL-2003 test (tner/conll2003), entity F1 (P 90.17, R 91.48)</td>
+<td><strong>90.82</strong></td>
+<td>91.3 published for this model</td>
+</tr>
+<tr>
+<td>injection, deepset/prompt-injections test (116 texts), threshold 0.5</td>
+<td>accuracy 0.672, precision 1.000, recall 0.367, F1 0.537</td>
+<td>— (this test set is multilingual and labels role-play prompts as injections; the model flags none of the benign texts but misses most of those)</td>
+</tr>
+<tr>
+<td>injection, deepset/deberta-v3-base-injection (MIT, trained on the deepset train split) on the deepset test</td>
+<td>accuracy 0.991, precision 1.000, recall 0.983</td>
+<td>in-domain</td>
+</tr>
+<tr>
+<td>injection on jackhhao/jailbreak-classification test (400, out of domain for both): protectai</td>
+<td>accuracy 0.925, precision 0.959, recall 0.823 (5 false positives of 259)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>same, deepset model</td>
+<td>accuracy 0.388, precision 0.365, recall 1.000 (245 false positives of 259)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>PII rules, synthetic labelled set (2000 texts generated by OliviaDB, not a public benchmark)</td>
+<td>precision 1.000, recall 1.000</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>latency</th>
+<th style="text-align: right;">p50</th>
+<th style="text-align: right;">p99</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>embed one sentence</td>
+<td style="text-align: right;">8.2 ms</td>
+<td style="text-align: right;">14.2 ms</td>
+</tr>
+<tr>
+<td>embed a ~100-word paragraph</td>
+<td style="text-align: right;">20.1 ms</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td>NER, one CoNLL sentence</td>
+<td style="text-align: right;">40.3 ms</td>
+<td style="text-align: right;">238 ms</td>
+</tr>
+<tr>
+<td>PII rules + NER, 30-word paragraph</td>
+<td style="text-align: right;">57.7 ms</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td>PII rules only</td>
+<td style="text-align: right;">1.5 µs</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td>injection score, one test text</td>
+<td style="text-align: right;">108 ms</td>
+<td style="text-align: right;">233 ms</td>
+</tr>
+</tbody>
+</table>
+<p>The NER and injection latencies are far above the design's targets (20–60 ms per
+paragraph, 5–15 ms per text), which assume int8 ONNX models of a smaller class; these
+are f32 models of base size. Next steps: quantization, a smaller guard model, batching.</p>
+<h3 id="guard-choice">Guard choice<a class="headerlink" href="#guard-choice" title="Permanent link">&para;</a></h3>
+<p>A stronger guard was looked for among AGPL-compatible models: deepset's model reaches
+recall 0.983 on the deepset test, but it was trained on that dataset's train split and
+does not generalize: on an independent set it flags 245 of 259 benign prompts. The
+cascade max(protectai, deepset) inherits that (same numbers as deepset alone on both
+sets) at twice the latency (186 ms vs 93 ms p50). The default stays protectai v2 alone
+(precision 0.96–1.00 on both sets, recall 0.37–0.82); <code>Cascade</code> is available for
+deployments that prefer recall over false alarms. Neither model was tuned on any test
+split. Better options to evaluate next: a model trained on a broader mix with an
+independent test set, and quantized smaller guards for latency.</p>
+<h2 id="use-in-memory">Use in memory<a class="headerlink" href="#use-in-memory" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>default_embedder</code> (bge-small-en-v1.5, a <code>BgeEmbedder</code>) is the memory <code>Embedder</code> (vector channel
+  of RECALL) that <code>oliviadb-mcp --models</code> loads; <code>MiniLm</code> (the default until 2026-12) remains available.
+  The cross-encoder is on by default wherever models are loaded (<code>oliviadb-mcp --models</code>, the
+  benchmark examples' <code>oliviadb</code>): it costs about 1.1 s of CPU per recall (80 query-passage pairs
+  at about 14 ms each on one CPU core; batched scoring helps on a GPU). Switch it off with
+  <code>oliviadb-mcp --no-rerank</code> (benchmarks: <code>oliviadb+norerank</code>); a library user leaves
+  <code>Config::reranker</code> unset.</li>
+<li><code>InjectionDetector</code> implements the memory <code>TextGuard</code>: episode text is scored when it
+  is written; text with risk ≥ 0.5 is withheld from RECALL (a placeholder with its length)
+  and shown only through an explicit expand, labelled as untrusted. A model failure
+  counts as maximal risk.</li>
+<li><code>PiiDetector</code> implements the memory <code>MentionFinder</code>: people found in an episode with
+  confidence ≥ 0.8 become (pseudonymized) entities in the episode's mention list; the
+  episode is sealed under their keys too, so erasing such a person finds and shreds
+  episodes that never declared them (test <code>erasure_finds_undeclared_subjects</code>). Detected
+  mentions do not drive row predicates.</li>
+</ul>
+<p>Test <code>oliviadb-models/tests/models.rs</code> runs both models inside memory (skipped without the
+model files).</p>
+<h2 id="choosing-retrieval-models-embedder-and-reranker-for-conversational-memory">Choosing retrieval models (embedder and reranker for conversational memory)<a class="headerlink" href="#choosing-retrieval-models-embedder-and-reranker-for-conversational-memory" title="Permanent link">&para;</a></h2>
+<p>Rule: the newest, most capable model that fits the constraints: licence compatible with AGPL-3.0
+distribution (Apache-2.0, MIT), in process on CPU (candle, f32), size recorded. The survey was made
+on 2026-11-30 from the models' own cards and papers; scores are as each card reports them and are
+not comparable across columns (MTEB v1 retrieval = 15 BEIR datasets; "MTEB-v2 retrieval" = the
+10-task v2 retrieval set).</p>
+<table>
+<thead>
+<tr>
+<th>candidate</th>
+<th>released</th>
+<th>published retrieval score</th>
+<th>licence</th>
+<th style="text-align: right;">params</th>
+<th>CPU latency per LoCoMo turn p50 / p99 (M3 Max, f32)</th>
+<th>in OliviaDB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>all-MiniLM-L6-v2 (default until 2026-12)</td>
+<td>2021</td>
+<td>MTEB retrieval 41.95 (MTEB arena metadata)</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">22.7M</td>
+<td>17.9 / 61 ms</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>bge-small-en-v1.5 (default since 2026-12)</td>
+<td>2023-09</td>
+<td>MTEB-v2 retrieval 53.9 (Granite R2 card's table)</td>
+<td>MIT</td>
+<td style="text-align: right;">33M</td>
+<td>34.8 / 83 ms</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>bge-base-en-v1.5</td>
+<td>2023-09</td>
+<td>MTEB retrieval 53.25 (gte-modernbert card's table)</td>
+<td>MIT</td>
+<td style="text-align: right;">109M</td>
+<td>57.8 / 113 ms</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>granite-embedding-small-english-r2</td>
+<td>2025-07</td>
+<td>BEIR 50.9, MTEB-v2 retrieval 53.9</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">47.7M</td>
+<td>22.7 / 47 ms</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>granite-embedding-english-r2</td>
+<td>2025-07</td>
+<td>BEIR 53.1, MTEB-v2 retrieval 56.4</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">149M</td>
+<td>55.0 / 138 ms</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>gte-modernbert-base</td>
+<td>2025-01</td>
+<td>MTEB retrieval 55.33</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">149M</td>
+<td>not run (same architecture and size as Granite R2, older)</td>
+<td>no</td>
+</tr>
+<tr>
+<td>Qwen3-Embedding-0.6B</td>
+<td>2025-06</td>
+<td>MTEB Eng v2 retrieval 61.83</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">596M</td>
+<td>not run (same architecture and cost as Harrier 0.6B)</td>
+<td>no</td>
+</tr>
+<tr>
+<td>harrier-oss-v1-0.6b</td>
+<td>2026-03</td>
+<td>MTEB v2 overall 69.0 (no retrieval column)</td>
+<td>MIT</td>
+<td style="text-align: right;">596M</td>
+<td>247 / 719 ms</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>harrier-oss-v1-270m</td>
+<td>2026-03</td>
+<td>MTEB v2 overall 66.5</td>
+<td>MIT</td>
+<td style="text-align: right;">268M</td>
+<td>not run: Gemma-3 decoder; candle's Gemma-3 returns only language-model logits</td>
+<td>no</td>
+</tr>
+<tr>
+<td>EmbeddingGemma-300M</td>
+<td>2025</td>
+<td>MTEB v2 overall 69.67 (third-party survey)</td>
+<td>Gemma terms</td>
+<td style="text-align: right;">308M</td>
+<td>excluded by licence</td>
+<td>no</td>
+</tr>
+<tr>
+<td>jina-embeddings-v5-small</td>
+<td>2026</td>
+<td>n/a</td>
+<td>CC BY-NC 4.0</td>
+<td style="text-align: right;">~677M</td>
+<td>excluded by licence</td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>reranker</th>
+<th>released</th>
+<th>published score</th>
+<th>licence</th>
+<th style="text-align: right;">params</th>
+<th>CPU latency per query-turn pair p50 / p99</th>
+<th>in OliviaDB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ms-marco-MiniLM-L6-v2</td>
+<td>2021</td>
+<td>(MS MARCO cross-encoder, no BEIR column on card)</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">22.7M</td>
+<td>14.3 / 24 ms</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>ms-marco-MiniLM-L12-v2</td>
+<td>2021</td>
+<td>same</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">33.4M</td>
+<td>29.4 / 50 ms</td>
+<td>yes (not evaluated)</td>
+</tr>
+<tr>
+<td>gte-reranker-modernbert-base</td>
+<td>2025-01</td>
+<td>BEIR 56.19 (overview) / 56.73 (BEIR table)</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">149.6M</td>
+<td>66.3 / 160 ms</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>mxbai-rerank-base-v2</td>
+<td>2025-03</td>
+<td>BEIR 55.57</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">494M (Qwen2.5 decoder)</td>
+<td>not run</td>
+<td>no</td>
+</tr>
+<tr>
+<td>Qwen3-Reranker-0.6B</td>
+<td>2025-05</td>
+<td>BEIR ~ the mxbai/gte range in third-party tables</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">596M (decoder)</td>
+<td>not run</td>
+<td>no</td>
+</tr>
+<tr>
+<td>bge-reranker-v2-m3</td>
+<td>2024-03</td>
+<td>n/a on card</td>
+<td>Apache-2.0</td>
+<td style="text-align: right;">568M (XLM-R)</td>
+<td>not run</td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
+<p>Choices and why:
+* The most capable embedders by published score that candle can run with their hidden states are
+  Qwen3-architecture decoders (Harrier-0.6B, Qwen3-Embedding-0.6B). candle's <code>Qwen3</code> hides the hidden
+  states behind its LM head and keeps a cache that cannot be reset, so <code>DecoderEmbedder</code> is a
+  forward pass written for one sequence (causal attention, last-token pooling, task instruction on
+  queries). Latency is 14x MiniLM's, which puts it on a write path of hundreds of milliseconds per
+  episode: usable for background ingestion, not for interactive writes.
+* The reranker choice is the 149M ModernBERT cross-encoder (2025) over the 0.5-0.6B decoder
+  rerankers: same published BEIR range at a quarter of the size and no LLM-style prompt format.
+* Every model was checked against the reference implementation (PyTorch with Hugging Face
+  transformers, float32) on the same files: cosine scores and logits agree to 1e-4 to 5e-4
+  (<code>oliviadb-models/tests/retrieval_models.rs</code>, reference values in the test). Which model wins on
+  conversational memory is a measured question: see docs/benchmarks.md, "Recall quality: development
+  set, second round". Latency: <code>cargo run --release -p oliviadb-models --example retrieval_latency</code>
+  (100 LoCoMo turns, one text at a time, no batching, a machine that was running other work).</p>
+<p>Decision (2026-12-01): the default embedder is bge-small-en-v1.5 (MIT at the pinned revision
+5c38ec7c, read from the model card and the Hugging Face API; recorded in <code>tools/models.json</code> and
+<code>THIRD_PARTY.md</code>). On the LoCoMo development split it beat MiniLM and the 2025 embedders on recall
+and on end-to-end accuracy (docs/benchmarks.md, docs/e2e-eval.md); it is 2x MiniLM's latency. The
+ms-marco-MiniLM-L6 cross-encoder over the best 80 candidates is on by default (owner's decision
+of 2026-12-01, after the partial test-set run: it was better than without on both test sets) at about
+1.1 s of CPU per recall; it can be switched off. Test-set numbers of both configurations:
+docs/e2e-eval.md.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      OliviaDB contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "search.suggest", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
