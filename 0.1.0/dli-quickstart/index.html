@@ -1871,6 +1871,8 @@ parmcount of IMS), since the library cannot see how many arguments a COBOL <code
 <div class="highlight"><pre><span></span><code><span class="cm">/* Runs the COBOL program PARTPGM against OliviaDB: opens the database directory,</span>
 <span class="cm"> * loads the DBD and PSB, schedules PARTPSB, and calls the program with its PCB.</span>
 <span class="cm"> * usage: run &lt;database directory&gt; &lt;library directory&gt; */</span>
+<span class="cm">/* libcob.h of GnuCOBOL 3.1 uses size_t without including its header. */</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stddef.h&gt;</span>
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;libcob.h&gt;</span>
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdio.h&gt;</span>
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">"oliviadb_dli.h"</span>
