@@ -1,0 +1,2183 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://docs.olivia-db.com/dev/multi-raft/">
+      
+      
+        <link rel="prev" href="../status/">
+      
+      
+        <link rel="next" href="../benchmarks/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/logo.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Phase 2 plan: multi-Raft - OliviaDB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#phase-2-multi-raft-by-ranges-plan" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="OliviaDB" class="md-header__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/logo.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            OliviaDB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Phase 2 plan: multi-Raft
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="OliviaDB" class="md-nav__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/logo.png" alt="logo">
+
+    </a>
+    OliviaDB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install and quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client libraries and protocols
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../http-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP API by example
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I from COBOL, C, Rust, Java, Python
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../semantic-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Semantic catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../facades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Facades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../editors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specifications
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Specifications
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/native-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/path-keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/storage-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/unload-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unload format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/COMPATIBILITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Phase 2 plan: multi-Raft
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Phase 2 plan: multi-Raft
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scope
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-expected-behaviour-comes-from" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where expected behaviour comes from
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#crates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Crates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#invariants-each-checked-by-the-simulator-on-every-seed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Invariants (each checked by the simulator on every seed)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Steps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-2-what-was-built" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 2: what was built
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-3-what-was-built" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 3: what was built
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-4-what-was-built" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 4: what was built
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-each-step-proves" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What each step proves
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../e2e-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    End-to-end evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scope
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-expected-behaviour-comes-from" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where expected behaviour comes from
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#crates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Crates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#invariants-each-checked-by-the-simulator-on-every-seed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Invariants (each checked by the simulator on every seed)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Steps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-2-what-was-built" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 2: what was built
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-3-what-was-built" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 3: what was built
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-4-what-was-built" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 4: what was built
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-each-step-proves" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What each step proves
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<h1 id="phase-2-multi-raft-by-ranges-plan">Phase 2: multi-Raft by ranges (plan)<a class="headerlink" href="#phase-2-multi-raft-by-ranges-plan" title="Permanent link">&para;</a></h1>
+<p>Phase 1 is one node with a warm standby and a witness (<code>docs/ha.md</code>); it stays the first
+product. Phase 2 grows past one node: the ordered path-key space is cut into ranges, each
+range is a Raft group with its own LSM tree, and a node holds replicas of many ranges.
+This page is the plan the work follows, step by step; each step is a branch on the
+accepted core with its own tests. Steps 2 to 4 are built (below); the rest is not yet.</p>
+<h2 id="scope">Scope<a class="headerlink" href="#scope" title="Permanent link">&para;</a></h2>
+<ul>
+<li>One key space per store (the path keys of <code>spec/path-keys.md</code>), cut into ranges at
+  database record boundaries (a range never splits the segments of one root).</li>
+<li>Each range: a Raft group (three replicas by default, five for critical databases), one
+  <code>oliviadb-core</code> database (LSM) applied from the group's log.</li>
+<li>A meta range holds the range descriptors; a node routes a path key to its range and
+  forwards to the leader.</li>
+<li>Transactions within one range commit in one Raft round; a unit of work across ranges
+  (the usual batch unit of work) commits with two-phase commit and hybrid logical clocks.</li>
+<li>Open core (AGPL), as the engine is: Raft, path keys, LSM and MVCC are core.</li>
+</ul>
+<p>Not in phase 2: geo-replication across regions (DR), placement by jurisdiction beyond
+zone labels, online schema change across ranges.</p>
+<h2 id="where-expected-behaviour-comes-from">Where expected behaviour comes from<a class="headerlink" href="#where-expected-behaviour-comes-from" title="Permanent link">&para;</a></h2>
+<p>Raft's safety and liveness rules are taken from the published papers, never from what
+OliviaDB prints: Ongaro and Ousterhout, "In Search of an Understandable Consensus
+Algorithm" (USENIX ATC 2014), and Ongaro, "Consensus: Bridging Theory and Practice"
+(Stanford PhD thesis, 2014): chapter 3 (basic Raft), 4 (membership changes), 5 (log
+compaction), 6 (client interaction, linearizable reads), 9.6 (pre-vote). Each test names
+the section its rule comes from. Linearizability is checked by a history checker
+(Wing and Gong's algorithm, as in Porcupine), not by comparing two OliviaDB paths.</p>
+<h2 id="crates">Crates<a class="headerlink" href="#crates" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>crate</th>
+<th>what</th>
+<th>IO</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>oliviadb-raft</code></td>
+<td>one group as a pure state machine: ticks and messages in; messages, entries to persist and entries to apply out</td>
+<td>none (no clock, no disk, no network)</td>
+</tr>
+<tr>
+<td><code>oliviadb-raftlog</code></td>
+<td>the node's multiplexed log: one segment sequence per node, one fsync per batch, a per-group index</td>
+<td><code>Vfs</code> (the simulator's in tests)</td>
+</tr>
+<tr>
+<td><code>oliviadb-range</code></td>
+<td>a range: a <code>Db</code> applied from a group's log, snapshots, splits and merges</td>
+<td><code>Vfs</code></td>
+</tr>
+<tr>
+<td><code>oliviadb-node</code></td>
+<td>many groups per node over the TLS transport, tick driver, batching, routing</td>
+<td>tokio</td>
+</tr>
+<tr>
+<td><code>oliviadb-pd</code></td>
+<td>placement driver: replica placement, rebalancing, leader balancing, quotas</td>
+<td>through the meta range</td>
+</tr>
+</tbody>
+</table>
+<h2 id="invariants-each-checked-by-the-simulator-on-every-seed">Invariants (each checked by the simulator on every seed)<a class="headerlink" href="#invariants-each-checked-by-the-simulator-on-every-seed" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Election Safety: at most one leader per term.</li>
+<li>Log Matching: two logs with an entry of the same index and term agree up to it.</li>
+<li>Leader Completeness: a committed entry is in the log of every later leader.</li>
+<li>State Machine Safety: no two replicas apply different entries at one index.</li>
+<li>Linearizability of client histories over a key-value machine (reads included, with
+  ReadIndex and leader leases).</li>
+<li>Range replicas byte-identical (tables and manifests) after the same applied index.</li>
+<li>A unit of work across ranges is all or nothing; a reader never sees half of one.</li>
+</ul>
+<h2 id="steps">Steps<a class="headerlink" href="#steps" title="Permanent link">&para;</a></h2>
+<p>Each step is a branch, <code>check.sh</code> green, the simulator seeds in the test suite, and an
+entry in <code>docs/status.md</code>.</p>
+<ol>
+<li>This page.</li>
+<li><code>oliviadb-raft</code>: election, replication, commit, pre-vote, check-quorum, ReadIndex and
+   leader leases; the simulator (partitions, drops, reordering, duplication, crashes,
+   disk faults) with the four Raft invariants and the linearizability checker.</li>
+<li>Membership by single-server changes (thesis 4.1: one change at a time, the leader
+   commits an entry of its term before the next change), learners, snapshots and
+   InstallSnapshot, log truncation; simulator seeds for each.</li>
+<li><code>oliviadb-raftlog</code>: one log per node for all its groups, one fsync per batch, segment
+   truncation once every group has flushed past it; crash tests with torn writes and a
+   lost unsynced tail.</li>
+<li><code>oliviadb-range</code>: a <code>Db</code> applied from the log; flushes decided by applied index and
+   volume only (deterministic: memory pressure becomes back-pressure, not a flush), so
+   replicas stay byte-identical; snapshot as a table transfer; repair of a bad block from
+   a peer.</li>
+<li><code>oliviadb-node</code>: many groups per node over the existing TLS stack, a tick driver,
+   message batching; three-node local cluster tests with process kills and partitions
+   (through a proxy), waiting on observable state only.</li>
+<li>Addressing: the meta range of range descriptors; routing; the problems "not leader"
+   and "range moved" with a leader hint (an <code>oliviadb-spec</code> change first, then the clients'
+   retry contract).</li>
+<li>Split (by size or load, a command in the log, tables shared by reference count on a
+   node) and merge (after colocation); simulator and cluster tests.</li>
+<li><code>oliviadb-pd</code>: placement by zone, rebalancing, leader balancing (pinning a batch's
+   leaders to its node for the window), memtable quota reservations.</li>
+<li>Transactions across ranges: hybrid logical clocks with an uncertainty window and
+    self-fencing on clock skew, write intents, two-phase commit with parallel commits;
+    DL/I units of work and native transactions across ranges; histories checked for
+    serializability.</li>
+<li>Migration from phase 1 (a warm standby pair to a three-replica group without a
+    stop), backup and restore per range, change data capture across ranges, the
+    documentation, benchmarks against phase 1.</li>
+</ol>
+<h2 id="step-2-what-was-built">Step 2: what was built<a class="headerlink" href="#step-2-what-was-built" title="Permanent link">&para;</a></h2>
+<p>Crate <code>open/crates/oliviadb-raft</code> (no dependencies, no I/O):</p>
+<ul>
+<li><code>Raft</code>: election with randomized timeouts, replication with the consistency check and
+  conflict truncation, commit of entries of the leader's term only, the new leader's
+  no-op, pre-vote, check-quorum, the rule that a follower hearing a leader ignores
+  RequestVote, ReadIndex reads and leader-lease reads. Inputs are <code>tick</code>, <code>step</code>,
+  <code>propose</code>, <code>read</code> (and <code>campaign</code>); the output is a <code>Ready</code>: hard state and entries to
+  persist, messages to send after that, committed entries to apply, reads to answer.</li>
+<li><code>sim</code>: the seeded simulator. Per seed: message delay with reordering, loss,
+  duplication; partitions of four shapes (one node cut off, two sides, one link cut both
+  ways so connectivity is not transitive, one link cut one way); crashes that keep only
+  what was persisted; disk faults (a crash part way through persisting a <code>Ready</code>); fault
+  rates, client count, write share and client patience drawn per seed from calm to
+  storm. Checked on every step: Election Safety, Log Matching (on the persisted logs,
+  through prefix hashes per index and term), Leader Completeness (when a node becomes
+  leader, against every entry a leader applied), State Machine Safety; after the faults:
+  liveness within 600 ticks; at the end: linearizability of the clients' history.</li>
+<li><code>lin</code>: the checker (Wing and Gong's search with Lowe's memoisation, per key by
+  Herlihy and Wing's locality), with puts of unknown outcome bounded by what was read.</li>
+<li><code>oliviadb-raft-sim --seed N</code> replays a seed; <code>--seeds</code>, <code>--nodes</code>, <code>--lease</code>,
+  <code>--no-pre-vote</code>, <code>--no-check-quorum</code>, <code>--mutation NAME</code>.</li>
+</ul>
+<p>Tests: about 2,000 seeds over 3, 5 nodes, ReadIndex and lease, with and without pre-vote
+and check-quorum; and a mutation test per property, each a deliberately broken variant the
+simulator catches: votes twice in a term (Election Safety), accepts entries without the
+<code>prev</code> check (Log Matching), votes without the election restriction (Leader
+Completeness), commits beyond the matched entries (State Machine Safety), reads without
+a quorum round, a lease three election timeouts long (Linearizability). Two rules are
+shown by directed scenarios instead, because random runs reach them too rarely: Figure 8
+of the paper (a leader counting replicas of an older term's entry applies an entry that is
+later overwritten) and the vote guard that leases rest on (without it a node cut off from
+the leader wins through a follower that still hears it, and the old leader's lease serves a
+stale read). Pre-vote, check-quorum, ReadIndex and the election restriction have
+scenarios too.</p>
+<p>Open after step 2: the simulator's clocks do not drift, so leases are checked with
+synchronized ticks only (a drift model belongs with step 6's tick driver); disk faults are
+modelled as a lost tail of one <code>Ready</code>, not as corruption of stored entries (step 4's log
+checks its own records); membership, snapshots and log truncation are step 3.</p>
+<h2 id="step-3-what-was-built">Step 3: what was built<a class="headerlink" href="#step-3-what-was-built" title="Permanent link">&para;</a></h2>
+<p>In <code>oliviadb-raft</code>, on the same tests and simulator:</p>
+<ul>
+<li>Membership by single-server changes (<code>propose_conf_change</code>: add a voter, add a learner,
+  promote, remove): a server uses the latest configuration in its log, committed or not,
+  and a truncated configuration entry gives way to the one before it (thesis 4.1); a
+  change is refused while the previous one is uncommitted, and until an entry of the
+  leader's own term has committed (Ongaro, raft-dev, July 2015). Votes and quorums
+  count the voters of the configuration in force; a server outside it, a learner or a
+  spare not yet added never campaigns (4.2.1); a leader that removes itself keeps
+  replicating without counting itself and steps down when the change commits (4.2.2).
+  The leader, too, ignores RequestVote while it leads (4.2.3), so a removed server
+  cannot depose it.</li>
+<li>Snapshots and log truncation: <code>compact(index, data)</code> drops the log up to an applied
+  index under the state machine's snapshot (with the configuration as of that index); a
+  leader sends a follower whose next entry is compacted the whole snapshot in one
+  InstallSnapshot, and the follower keeps its entries after the snapshot only if its
+  entry at the snapshot's index has the snapshot's term (paper section 7, Figure 13).
+  A <code>Ready</code> carries a received snapshot; a restarted node starts from its stored
+  snapshot.</li>
+<li>Simulator: two spare servers; membership changes through the leader during the faults
+  (with at least three voters kept), each node compacting every 5, 20 or 100 applied
+  entries (per seed), restarts from the stored snapshot. New checks: each applied index
+  and each snapshot carries a hash chain of everything applied before it, so a snapshot
+  that differs from the applied history is a State Machine Safety failure; Log Matching
+  follows the persisted logs across snapshots; Leader Completeness covers the leader's
+  snapshot; liveness asks only the members of the leader's committed configuration to
+  catch up.</li>
+</ul>
+<p>Mutation tests added: learners counted in the commit quorum (caught as Leader
+Completeness) and a snapshot install that keeps a conflicting log (caught as Log
+Matching), by the simulator; a second change while one is pending, and a change before
+an entry of the leader's term committed, by directed scenarios (random runs do not reach
+them; each scenario shows two different entries applied at one index, and the correct
+code refusing the change). Scenarios also cover learners, a leader removing itself, and
+a follower catching up from a snapshot. Sweeps of 3 000 seeds per configuration (3, 5
+and 1 initial nodes, ReadIndex and lease, with and without pre-vote and check-quorum)
+passed with about five membership changes, a hundred compactions and fifteen snapshot
+installs per seed.</p>
+<p>Open after step 3: snapshots are sent whole (chunking with the transport, step 6); the
+leader does not wait for a new server to catch up before adding it as a voter (adding it
+as a learner first does that by hand; an automatic rule belongs with the placement
+driver, step 9); leadership transfer (thesis 3.10) is only <code>campaign</code>, without the
+leader's handover.</p>
+<h2 id="step-4-what-was-built">Step 4: what was built<a class="headerlink" href="#step-4-what-was-built" title="Permanent link">&para;</a></h2>
+<p>Crate <code>open/crates/oliviadb-raftlog</code> (on <code>oliviadb-core</code>'s <code>Vfs</code> and <code>oliviadb-raft</code>'s types):</p>
+<ul>
+<li><code>RaftLog</code>: one sequence of segment files per node for all its groups. A <code>Batch</code> gathers
+  what many groups must persist (<code>Batch::ready</code> takes a group's <code>Ready</code>: hard state,
+  received snapshot, entries; <code>Op::Compact</code> records a compaction); <code>write</code> appends it as
+  one record and syncs once, and only then may the groups send their messages ([R]
+  Figure 2: persistent state is updated on stable storage before responding to RPCs). A
+  batch is atomic: one record with one checksum.</li>
+<li>Per group in memory: hard state, snapshot metadata, last index, and for each entry its
+  segment, offset, length and term. Each stored entry carries its own checksum and its
+  group, so a read checks the bytes and that they belong to the group and index asked for.</li>
+<li>Rules checked before anything is written: entries join the log (no gap, after the
+  snapshot), are in sequence with terms that do not go back; a compaction lies inside the
+  log and names the term of its entry; a received snapshot lies after the last one; a term
+  never goes back. New entries replace the stored ones from their index on ([R] Figure 2,
+  AppendEntries rule 3); a snapshot discards the log ([R] Figure 13, rule 7); a
+  compaction discards it up to its index ([R] 7).</li>
+<li>Each segment begins with a checkpoint of every group (hard state, snapshot metadata,
+  last index), so any run of newest segments replays on its own. After a write, segments
+  older than the oldest one that holds a live entry of any group are removed, oldest first.
+  Recovery replays the longest run of consecutive segments ending with the newest one
+  (a segment whose removal did not reach the disk is either part of it or removed again),
+  checks later checkpoints against the replay, cuts a torn last record of the last segment,
+  refuses a damaged record anywhere else, requires every group to hold every entry from its
+  first to its last index, and syncs the last segment and the directory before it returns
+  (a batch whose sync failed may be in the file but not on the disk).</li>
+<li><code>SimVfs::power_off_after(n)</code> (in <code>oliviadb-core</code>): the power fails at the n-th changing
+  operation, so a crash can be placed in a write, while a segment is begun or removed, and
+  during recovery.</li>
+</ul>
+<p>Tests: a crash sweep (300 seeds in the suite, 3,000 run by hand, about a million writes):
+up to eight groups, random batches with hard states, appends, appends that replace a
+suffix, compactions, received snapshots, groups removed and added, segments of 600 to 8,000
+bytes; failed appends and syncs, power losses at any operation, torn tails with garbage.
+After every recovery each group's state and entries read back from the files must equal a
+model the test keeps from acknowledged batches; a failed batch may be there only whole.
+Mutation tests: a write without its sync (acknowledged entries lost), replaced entries kept
+(entries back after they were replaced), removal past a lagging group's segments (entries
+lost), a torn tail left in place (later writes lost), recovery without checksums (a torn
+record with garbage taken, a directed scenario). Directed tests: one sync for a batch of
+200 groups; refused batches write nothing; a crash at every operation of a write that
+removes segments; removed segments coming back, adjacent or behind a gap; damaged sealed
+segments and damaged records before valid ones stop recovery; three nodes with three groups
+each persisting through their logs, one node losing power, restarting from its log and
+catching up.</p>
+<p>Open after step 4: a bit flipped by the medium in the last synced record looks like a torn
+write and that batch is dropped (as with the engine's WAL); a write that begins a segment
+syncs the directory too; the snapshot's data are the state machine's to keep (step 5); the
+log has one writer, the node's tick driver (step 6) gathers the batches.</p>
+<h2 id="what-each-step-proves">What each step proves<a class="headerlink" href="#what-each-step-proves" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>step</th>
+<th>proven by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2, 3</td>
+<td>simulator seeds: the four invariants and linearizable histories under every fault</td>
+</tr>
+<tr>
+<td>4</td>
+<td>crash tests on the simulated file system: no acknowledged entry lost, no group sees another's entries</td>
+</tr>
+<tr>
+<td>5</td>
+<td>random seeds: replicas byte-identical; a snapshot restores the same tables</td>
+</tr>
+<tr>
+<td>6, 8</td>
+<td>cluster tests: kills and partitions, waits on observable state</td>
+</tr>
+<tr>
+<td>7</td>
+<td>client tests against the spec's problem codes</td>
+</tr>
+<tr>
+<td>9</td>
+<td>placement scenarios with zone labels; no range below its replica count after a node loss</td>
+</tr>
+<tr>
+<td>10</td>
+<td>serializability checker on histories with clock skew injected</td>
+</tr>
+<tr>
+<td>11</td>
+<td>a running phase-1 pair migrated under load with no lost acknowledged commit</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      OliviaDB contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "search.suggest", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

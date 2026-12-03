@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+// A bank's customers, accounts and cards (spec/schema.md 7): the analogue of a DBD
+// (aggregate) and of PSBs (profile) in the OliviaDB schema language.
+schema bank version 3
+
+aggregate Customer {
+  key id: string(12)
+  placement hash(id) buckets 4096        // IMS: an HDAM randomizer; default: key order (HIDAM)
+  partition by range(id)                  // IMS: HALDB partitions
+  residency country
+  history 7y
+  subject id
+
+  1 name:    string(80)   pii(name)
+  2 tax_id:  string(12)   pii(tax_id)
+  3 branch:  string(4)
+  4 kind:    enum { retail = "R", corporate = "C" }
+  variant on kind {                       // IMS: a REDEFINES with its discriminator
+    retail    { 5 birth_date: date pii }
+    corporate { 6 reg_no: string(20) }
+  }
+
+  child Account [number: string(20)] unique {
+    1 currency: string(3)
+    2 balance:  decimal(18,2)
+    3 status:   enum { open = "O", closed = "C" } "Account status"
+
+    child Txn [posted: timestamp desc, seq: int32] {   // newest first
+      1 amount:   decimal(18,2)
+      2 merchant: ref Merchant on delete restrict
+      3 note:     text
+      tier cold after 400d
+    }
+  }
+
+  child Card [pan: string(19)] unique {
+    1 account: ref ../Account
+  }
+
+  child Note ordered { 1 text: text }      // IMS: no sequence field, RULES=(,LAST)
+}
+
+aggregate Merchant {
+  key id: string(15)
+  1 name: string(60)
+  2 mcc:  string(4)
+}
+
+index card_by_pan     on Customer/Card(pan) unique
+index txn_by_merchant on Customer/Account/Txn(merchant, posted desc) async
+
+profile teller for service "teller-ui" {
+  identity oidc client "teller-ui"
+  consistency strong
+  txn scope aggregate
+
+  rows Customer where branch = $user.branch
+  mask Customer.tax_id partial(4)
+
+  get    Customer/{id}                       fields(name, branch, kind)
+  list   Customer/{id}/Account
+  range  Customer/{id}/Account/{n}/Txn by posted limit 100
+  update Customer/{id}/Account/{n}           fields(status)
+  insert Customer/{id}/Note
+  lookup card_by_pan -> Customer
+}
+
+profile kyc_agent for agent "kyc" {
+  identity oidc client "kyc-agent"
+  purpose "KYC refresh"
+  consistency follower max_lag 1s, as_of allowed
+
+  rows Customer where branch in ($user.branches)
+  mask Customer.tax_id token
+  pii masked
+
+  get    Customer/{id}/**  except Customer/Account/Txn.note
+  search Customer by text budget 4000 tokens
+  watch  Customer/*/Account
+  propose insert Customer/{id}/Note
+  quota  60 calls/min
+}
