@@ -124,6 +124,8 @@ A small C host schedules the PSB and calls the program with its PCB:
 /* Runs the COBOL program PARTPGM against OliviaDB: opens the database directory,
  * loads the DBD and PSB, schedules PARTPSB, and calls the program with its PCB.
  * usage: run <database directory> <library directory> */
+/* libcob.h of GnuCOBOL 3.1 uses size_t without including its header. */
+#include <stddef.h>
 #include <libcob.h>
 #include <stdio.h>
 #include "oliviadb_dli.h"

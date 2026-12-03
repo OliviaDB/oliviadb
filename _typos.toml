@@ -12,7 +12,10 @@ extend-ignore-re = [
 ]
 
 [default.extend-words]
-# DL/I status codes, call and macro names, PCB fields
+# DL/I status codes, call and macro names, PCB fields; STAT statistics labels
+RLSE = "RLSE"
+rlse = "rlse"
+FND = "FND"
 BA = "BA"
 ba = "ba"
 DED = "DED"

@@ -43,7 +43,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04-arm, macos-15]
+        # macOS on Intel: jobs on the hosted arm64 macOS runners were never assigned a runner
+        # on this account (see release.yml); the release cross-builds arm64.
+        os: [ubuntu-24.04-arm, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -108,9 +110,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-        with:
-          command: check all
+      # cargo-deny on the runner itself, with the toolchain of rust-toolchain.toml (the
+      # cargo-deny action's container has its own musl toolchain, which that file overrides
+      # with one the container does not have).
+      - name: cargo deny
+        run: |
+          cargo install --locked cargo-deny --version 0.22.2
+          cargo deny check all
 
   typos:
     runs-on: ubuntu-24.04

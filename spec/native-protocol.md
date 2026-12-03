@@ -125,7 +125,7 @@ not apply here.
 | `0x21 PING` / `0x22 PONG` | both | `data: lp`, echoed |
 
 Start-up runs HELLO → READY (or ERROR 400 for no common version), then AUTH → AUTH_OK (or
-ERROR 401). The client then sends REQUESTs. A REQUEST before AUTH_OK gets ERROR 401. A
+ERROR 401). The client then sends REQUEST frames. A REQUEST before AUTH_OK gets ERROR 401. A
 client may send HELLO and AUTH together without waiting. The flow is CQL v4's (section 4.1.1
 STARTUP, 4.2.2 READY, 4.2.3 AUTHENTICATE, 4.2.8 AUTH_SUCCESS) with the credential in the
 first message, because the server knows one kind of credential.

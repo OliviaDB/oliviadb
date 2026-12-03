@@ -23,7 +23,11 @@ jobs:
           # loadable by glibc hosts); the gnu archives carry it.
           - {os: ubuntu-24.04, target: x86_64-unknown-linux-musl, musl: true}
           - {os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, musl: true}
-          - {os: macos-15, target: aarch64-apple-darwin}
+          # macOS arm64 is cross-built on the Intel runner: jobs on the hosted arm64 macOS
+          # runners (macos-14, macos-15, macos-latest) were never assigned a runner on this
+          # account ("capacity constraints"), while macos-15-intel runs. Apple's toolchain
+          # builds both architectures.
+          - {os: macos-15-intel, target: aarch64-apple-darwin, cross: true}
           - {os: macos-15-intel, target: x86_64-apple-darwin}
     runs-on: ${{ matrix.os }}
     steps:
@@ -37,12 +41,27 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -yq musl-tools
           rustup target add "$TARGET"
+      - name: cross target
+        if: matrix.cross
+        env:
+          TARGET: ${{ matrix.target }}
+        run: rustup target add "$TARGET"
       - name: Build
         env:
           TARGET: ${{ matrix.target }}
           MUSL: ${{ matrix.musl }}
+          CROSS: ${{ matrix.cross }}
         run: |
-          if [ "$MUSL" = "true" ]; then
+          if [ "$CROSS" = "true" ]; then
+            cargo build --release --locked --target "$TARGET" -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-dli-lib -p oliviadb-dli-jni
+            mkdir -p target/release
+            for f in oliviadb oliviadb-server oliviadb-sql-server oliviadb-lsp liboliviadb_dli.dylib liboliviadb_dli_jni.dylib; do
+              cp target/"$TARGET"/release/"$f" target/release/
+            done
+            if [ -f target/"$TARGET"/release/liboliviadb_dli.a ]; then cp target/"$TARGET"/release/liboliviadb_dli.a target/release/; fi
+            # The binaries are of the target's architecture, not the runner's.
+            file target/release/oliviadb target/release/liboliviadb_dli.dylib | tee /dev/stderr | grep -q arm64
+          elif [ "$MUSL" = "true" ]; then
             cargo build --release --locked --target "$TARGET" -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp
             mkdir -p target/release && cp target/"$TARGET"/release/oliviadb target/"$TARGET"/release/oliviadb-server \
               target/"$TARGET"/release/oliviadb-sql-server target/"$TARGET"/release/oliviadb-lsp target/release/

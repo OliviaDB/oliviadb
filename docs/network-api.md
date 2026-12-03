@@ -373,7 +373,7 @@ With `"native_listen"` (default port 7655) or `"native_socket"` in the configura
 length-prefixed frames with a stream id, many requests in flight on one connection, TLS
 from the first byte with the HTTP listener's certificate (ALPN `oliviadb/1`), plain text only
 on loopback unless `native_plaintext_remote` (which logs a warning). HELLO, READY, AUTH with
-the credentials the `Authorization` header takes, then REQUESTs, each one of the HTTP routes
+the credentials the `Authorization` header takes, then REQUEST frames, each one of the HTTP routes
 above (GET, LOOKUP, SEARCH, TXN, WRITE, DLI) answered through the same handler: the JSON text of
 the HTTP answer, or its status and problem document. Limits (`native_limits`): frame size,
 streams in flight, connections, handshake and idle timeouts; a failed authentication is
