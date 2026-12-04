@@ -397,7 +397,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../spec/schema/" class="md-tabs__link">
+        <a href="../schema-language/" class="md-tabs__link">
           
   
   
@@ -1945,6 +1945,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1997,7 +2001,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../spec/schema/" class="md-nav__link">
+      <a href="../schema-language/" class="md-nav__link">
         
   
   
@@ -2005,6 +2009,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
   
 
     
@@ -2173,6 +2205,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
   
 
     
@@ -2595,6 +2655,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="[Unreleased]">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2610,7 +2698,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#changed" class="md-nav__link">
+  <a href="#changed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2649,7 +2737,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_1" class="md-nav__link">
+  <a href="#changed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2699,7 +2787,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_2" class="md-nav__link">
+  <a href="#changed_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2749,7 +2837,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_3" class="md-nav__link">
+  <a href="#changed_4" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2807,6 +2895,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="[Unreleased]">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2822,7 +2938,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#changed" class="md-nav__link">
+  <a href="#changed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2861,7 +2977,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_1" class="md-nav__link">
+  <a href="#changed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2911,7 +3027,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_2" class="md-nav__link">
+  <a href="#changed_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2961,7 +3077,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_3" class="md-nav__link">
+  <a href="#changed_4" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -3003,12 +3119,55 @@
 <a href="https://semver.org/">Semantic Versioning</a> (before 1.0, minor versions may break
 compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions).</p>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
+<ul>
+<li>SQL projection (<code>oliviadb-sql-server</code>): at most <code>max_connections</code> connections (default 100;
+  one more is refused with SQLSTATE 53300 without a thread), optionally
+  <code>max_connections_per_address</code>; a client that has not authenticated within
+  <code>auth_timeout_ms</code> (default 60 s) is disconnected however slowly it sends; messages before
+  authentication are at most 10,000 bytes; a message's buffer grows with the bytes that
+  arrive instead of being allocated at its declared length; <code>idle_timeout_ms</code> closes idle
+  sessions (default off).</li>
+<li>Watches and event streams (<code>oliviadb-server</code>, <code>oliviadb-mcp</code>): a watch keeps its latest
+  1000 events (<code>first</code> in its answer is the position of the oldest kept, and stream ids are
+  positions among every event); a watch not read for an hour is deleted; a principal holds at
+  most 16 watches and the server 1024 (one more is 429), each naming at most 64 entities or
+  paths; at most 8 event streams per principal and 256 in all (one more is 429). The
+  server's <code>watch_limits</code> and <code>stream_limits</code> set them (spec <code>server-limits.md</code>).</li>
+<li>Local DL/I call path (<code>oliviadb serve --local</code>): the socket, the slot directory and the
+  slot files are created 0600/0700/0600 whatever the umask (the socket is bound inside the
+  private directory and moved into place), and each connection's peer credentials are
+  checked: the server's own user, <code>--local-allow-uid</code> users and <code>--local-group</code> members only.</li>
+<li>OAuth: the issuer's JWKS file (<code>jwt.jwks_file</code>) is read again when a second has passed since
+  it was last read, so a key removed from it is refused and a new key accepted without a
+  restart; a file that cannot be read or parsed leaves the keys as they were.</li>
+<li>Restore (<code>oliviadb restore</code>): a store directory named in <code>BACKUP.json</code> must be one plain
+  name inside the backup (no <code>..</code>, separators or absolute paths), must be a real directory
+  there (not a symbolic link), and may hold regular files only; anything else refuses the
+  backup before anything is written.</li>
+<li><code>GET /metrics</code> needs a credential with the admin profile (401 without one, 403 without the
+  profile): request counts by route show which APIs are used and when. <code>/healthz</code>, <code>/readyz</code>
+  and <code>/v1/openapi.json</code> stay unauthenticated.</li>
+<li>Opening a store: the write-ahead logs and the manifest are read record by record, never
+  whole; a record that claims more bytes than its file has left is not a record (a torn tail,
+  or corruption when a valid record follows), and a long record's checksum is computed before
+  its buffer is allocated. <code>CURRENT</code> longer than 4 KiB is corruption. A table whose footer or
+  index places the index, a block or a filter partition outside the file (sums checked for
+  overflow) is corruption, not a read of that size. A sparse multi-gigabyte file or a crafted
+  length no longer makes the server allocate the size it claims.</li>
+</ul>
+<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>spec/</code> re-pinned: <code>server-limits.md</code> states the limits above (their defaults, settings and
+  answers); the OpenAPI document gives 429 on <code>POST /v1/watches</code> and on event streams, and
+  <code>first</code> and 404 on <code>GET /v1/watches/{id}</code>.</li>
+</ul>
 <h2 id="013-2026-12-04">[0.1.3] - 2026-12-04<a class="headerlink" href="#013-2026-12-04" title="Permanent link">&para;</a></h2>
 <p>No changes to the server, the <code>oliviadb</code> command or <code>liboliviadb_dli</code> (C ABI 14); released in
 lockstep with the Java client fix (<code>oliviadb-client</code> 0.1.3: an insert of a node whose key has
 several parts sent the parts out of their declared order in about every other JVM run, and the
 server refused it with 422).</p>
-<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Docs: typed Java code needs <code>oliviadb-client</code> 0.1.3 or later; install pages, Maven
   coordinates and archive names at 0.1.3; the Java examples whose HTTP client needs a trust
@@ -3040,7 +3199,7 @@ server refused it with 422).</p>
   registries, the GitHub Release archive and its signature, crates.io, PyPI, npm, Maven Central,
   the Get started pages as printed), to run after each release.</li>
 </ul>
-<h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>
+<h3 id="changed_2">Changed<a class="headerlink" href="#changed_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>The distributed engine (scale-out across nodes, ACID across ranges, failover) is in
   development for OliviaDB Enterprise, as high availability is; the single-node engine stays
@@ -3088,7 +3247,7 @@ server refused it with 422).</p>
 <li>Tests from processes: a client killed in a unit of work is backed out; a server that dies at a
   commit point keeps exactly the committed work and answers DLI_OUTCOME after its restart.</li>
 </ul>
-<h3 id="changed_2">Changed<a class="headerlink" href="#changed_2" title="Permanent link">&para;</a></h3>
+<h3 id="changed_3">Changed<a class="headerlink" href="#changed_3" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Install docs, the DL/I quickstart and the SDK pages point at 0.1.1.</li>
 </ul>
@@ -3119,7 +3278,7 @@ server refused it with 422).</p>
   backpressure limits (<code>max_immutable_memtables</code>, <code>l0_stop_trigger</code>).</li>
 <li>Benchmarks against PostgreSQL 16 (<code>bench/</code>, <code>docs/benchmarks.md</code>).</li>
 </ul>
-<h3 id="changed_3">Changed<a class="headerlink" href="#changed_3" title="Permanent link">&para;</a></h3>
+<h3 id="changed_4">Changed<a class="headerlink" href="#changed_4" title="Permanent link">&para;</a></h3>
 <ul>
 <li>A commit no longer waits for a table write or a compaction; write stalls of hundreds of
   milliseconds are gone (<code>docs/benchmarks.md</code>, "Write stalls").</li>

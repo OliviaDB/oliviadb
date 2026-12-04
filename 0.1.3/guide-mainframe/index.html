@@ -401,7 +401,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../spec/schema/" class="md-tabs__link">
+        <a href="../schema-language/" class="md-tabs__link">
           
   
   
@@ -2054,6 +2054,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2106,7 +2110,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../spec/schema/" class="md-nav__link">
+      <a href="../schema-language/" class="md-nav__link">
         
   
   
@@ -2114,6 +2118,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
   
 
     
@@ -2282,6 +2314,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
   
 
     
@@ -2907,12 +2967,13 @@ convention (<a href="../platforms/">platforms</a>).</p>
 <li><strong>AI agents</strong> read through agent PSBs and MCP (<a href="../agent-data/">agent data access</a>);
   field meanings can be derived from the COBOL copybooks (<a href="../semantic-catalog/">semantic catalog</a>).</li>
 </ul>
-<div class="admonition tip">
+<div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
-<p><em>Using the oliviadb-migrate skill, take the DBDs and PSBs in <code>ims/lib</code>, export them to the
-schema language, load the HD unload in <code>ims/unload/PARTDB.unl</code> into a new store, check
-it, and run the COBOL program <code>src/PARTUPD.cbl</code> against it with GnuCOBOL, first in
-process, then through a local server.</em></p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, take the DBDs and PSBs in ims/lib, export them to the
+schema language, load the HD unload in ims/unload/PARTDB.unl into a new store, check it,
+and run the COBOL program src/PARTUPD.cbl against it with GnuCOBOL, first in process,
+then through a local server.
+</code></pre></div>
 </div>
 
 

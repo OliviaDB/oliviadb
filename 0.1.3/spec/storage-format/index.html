@@ -401,7 +401,7 @@
     
     
       <li class="md-tabs__item md-tabs__item--active">
-        <a href="../schema/" class="md-tabs__link">
+        <a href="../../schema-language/" class="md-tabs__link">
           
   
   
@@ -1949,6 +1949,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2004,7 +2008,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../schema/" class="md-nav__link">
+      <a href="../../schema-language/" class="md-nav__link">
         
   
   
@@ -2012,6 +2016,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
   
 
     
@@ -2293,6 +2325,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
   
 
     
@@ -2792,7 +2852,7 @@
 <tbody>
 <tr>
 <td><code>CURRENT</code></td>
-<td>the name of the live manifest, followed by a newline</td>
+<td>the name of the live manifest, followed by a newline (a reader refuses one longer than 4 KiB as corrupt)</td>
 </tr>
 <tr>
 <td><code>MANIFEST-&lt;seq:08&gt;</code></td>
@@ -2818,6 +2878,10 @@ varint length followed by the bytes.</p>
 <h2 id="framing-log-and-manifest">Framing (log and manifest)<a class="headerlink" href="#framing-log-and-manifest" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>record = crc:u32  len:u32  payload:len bytes     ; crc covers len and payload
 </code></pre></div>
+<p>A record checks out when its length fits in what the file has left after the header, its
+CRC matches and its payload decodes. A reader takes the file record by record and never
+needs memory for more than one record: a length that runs past the end of the file is not a
+record, however large.</p>
 <p>Reading stops at the first record that does not check out. If no valid record follows it,
 it is a torn write of something never acknowledged and the file is cut there; if a valid
 record follows, the file is corrupt and opening fails.</p>
@@ -2879,6 +2943,10 @@ the index block, and <code>blocks</code> is 0); magic is <code>"HDBTBL03"</code>
 as a little-endian <code>u64</code> (the magic keeps the spelling it was defined with; it names the
 format, not the product); the CRC covers the first 56 bytes. Format 3 is written; both
 are read.</p>
+<p>The footer's checksum shows it was written whole, not that its numbers fit: a reader checks,
+without overflow, that <code>index_off + index_len</code> is at most the offset of the footer and that
+every block, filter partition and index partition an index places lies before <code>index_off</code>. A
+table that fails either check is corrupt; nothing is read or allocated for the bad location.</p>
 <p>The bytes of a table depend only on its entries and the block size and filter options.</p>
 <h2 id="store-lock">Store lock<a class="headerlink" href="#store-lock" title="Permanent link">&para;</a></h2>
 <p>A tree has one opener at a time, across processes and within one: a DL/I program's library,

@@ -401,7 +401,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../spec/schema/" class="md-tabs__link">
+        <a href="../schema-language/" class="md-tabs__link">
           
   
   
@@ -2087,6 +2087,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2139,7 +2143,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../spec/schema/" class="md-nav__link">
+      <a href="../schema-language/" class="md-nav__link">
         
   
   
@@ -2147,6 +2151,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
   
 
     
@@ -2315,6 +2347,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
   
 
     
@@ -2831,31 +2891,118 @@ contiguous run of keys, in the order you would walk the tree. That one layout de
 where the rest follows from.</p>
 <h2 id="aggregates">Aggregates<a class="headerlink" href="#aggregates" title="Permanent link">&para;</a></h2>
 <p>An aggregate is the unit your application already thinks in: a customer with its accounts,
-cards and transactions; an order with its lines; a policy with its claims. In the schema
-language (<code>.olv</code>, <a href="../spec/schema/">specification</a>) it reads like this, shortened from the
-specification's example <code>bank.olv</code>:</p>
-<div class="highlight"><pre><span></span><code>aggregate Customer {
+cards and transactions; an order with its lines; a policy with its claims. You write the
+aggregates, their indexes and who may use them in one schema file, in the schema language
+(<code>.olv</code>; every construct: <a href="../schema-language/">the schema language</a>). Here is a whole one, a
+small bank:</p>
+<!-- test: schema-concepts/bank.olv -->
+<div class="highlight"><pre><span></span><code>schema bank version 1
+
+// A customer and everything that belongs to it.
+aggregate Customer {
   key id: string(12)
-  1 name:    string(80)
-  3 branch:  string(4)
+  1 name:   string(80)   pii
+  2 branch: string(4)
 
   child Account [number: string(20)] unique {
+    1 currency: string(3)
     2 balance:  decimal(18,2)
+    3 status:   enum { open = "O", closed = "C" }
 
     child Txn [posted: timestamp desc, seq: int32] {   // newest first
-      1 amount: decimal(18,2)
+      1 amount:   decimal(18,2)
+      2 merchant: ref Merchant on delete restrict
+      3 memo:     text
     }
   }
 
   child Card [pan: string(19)] unique {
     1 account: ref ../Account
   }
+
+  child Note ordered {
+    1 text: text
+  }
 }
 
-index card_by_pan on Customer/Card(pan) unique
+// Shops the transactions name.
+aggregate Merchant {
+  key id: string(15)
+  1 name: string(60)
+}
+
+index card_by_pan     on Customer/Card(pan) unique
+index txn_by_merchant on Customer/Account/Txn(merchant) async
+
+profile teller for service "teller-ui" {
+  consistency strong
+
+  get    Customer/{id}/**
+  list   Customer/{id}/Account
+  range  Customer/{id}/Account/{n}/Txn by posted limit 100
+  update Customer/{id}/Account/{n}  fields(status)
+  insert Customer/{id}/Note
+  lookup card_by_pan -&gt; Customer
+}
 </code></pre></div>
-<p>A child type has its own key (<code>Account [number]</code>), or is <code>ordered</code> when it has none. Fields
-have fixed types, so every record has a known layout.</p>
+<p>Line by line:</p>
+<ul>
+<li><code>schema bank version 1</code> names the schema and numbers this version of it. Every change of the
+  file raises the number (<a href="../schema-language/#changing-a-schema">changing a schema</a>).</li>
+<li><code>//</code> starts a comment, to the end of the line.</li>
+<li><code>aggregate Customer { ... }</code> declares a tree whose root records are customers (in IMS terms, a
+  DBD and its root segment). <code>key id: string(12)</code> is the root's key: a customer is found by its
+  <code>id</code>, a string of at most 12 bytes (UTF-8), and no two customers have the same one.</li>
+<li><code>1 name: string(80) pii</code> is a field: its number (<code>1</code>), its name and its type. <code>pii</code> marks
+  it as personal data, which profiles can mask. <code>2 branch: string(4)</code> is a second field.</li>
+<li><code>child Account [number: string(20)] unique { ... }</code> is a type of record under a customer
+  (an IMS child segment), with its own key in square brackets; <code>unique</code> means one customer has
+  no two accounts with the same number.</li>
+<li><code>decimal(18,2)</code> is an exact number of 18 digits, 2 after the point; <code>enum { open = "O",
+  closed = "C" }</code> is one of a fixed set of values, <code>open</code> stored as <code>"O"</code>.</li>
+<li><code>child Txn [posted: timestamp desc, seq: int32]</code> is a type under an account whose key has two
+  parts: the time it was posted and a sequence number. <code>desc</code> sorts that part newest first, so
+  the first transactions an account lists are the latest. Without <code>unique</code>, two transactions
+  may have the same key (duplicates are allowed).</li>
+<li><code>2 merchant: ref Merchant on delete restrict</code> is a reference to a record of the <code>Merchant</code>
+  aggregate; <code>on delete restrict</code> refuses to delete a merchant that a transaction still
+  names. <code>3 memo: text</code> is text of any length.</li>
+<li><code>child Card [pan: string(19)] unique</code> holds the customer's cards; <code>1 account: ref
+  ../Account</code> refers to one of the same customer's accounts: <code>..</code> goes up from the card to its
+  customer, then <code>Account</code> names the account type there.</li>
+<li><code>child Note ordered</code> has no key: its records keep the order they were inserted in (IMS:
+  a segment without a sequence field).</li>
+<li><code>aggregate Merchant</code> is a second, separate tree, with its own key.</li>
+<li><code>index card_by_pan on Customer/Card(pan) unique</code> finds the customer that holds a card
+  number without knowing the customer; <code>unique</code>: no two cards anywhere have the same number.
+  The index is written in the same transaction as the card.</li>
+<li><code>index txn_by_merchant on Customer/Account/Txn(merchant) async</code> finds the transactions of a
+  merchant; <code>async</code>: it is brought up to date after the transaction commits, not within it.</li>
+<li><code>profile teller for service "teller-ui" { ... }</code> says what the service <code>teller-ui</code> may do
+  (an IMS PSB). <code>consistency strong</code> reads the newest committed data. Each following line is
+  a grant, a verb and a path; the path alternates types and keys, <code>{id}</code> standing for any key
+  the caller names:<ul>
+<li><code>get Customer/{id}/**</code> reads one customer and everything under it;</li>
+<li><code>list Customer/{id}/Account</code> lists a customer's accounts;</li>
+<li><code>range Customer/{id}/Account/{n}/Txn by posted limit 100</code> reads an account's
+  transactions in a range of <code>posted</code>, at most 100 at a time;</li>
+<li><code>update Customer/{id}/Account/{n} fields(status)</code> changes an account's <code>status</code> and
+  nothing else;</li>
+<li><code>insert Customer/{id}/Note</code> adds notes to a customer;</li>
+<li><code>lookup card_by_pan -&gt; Customer</code> finds a customer through the index.</li>
+</ul>
+</li>
+</ul>
+<p>Anything the profile does not grant is refused.</p>
+<p><strong>The numbers before the fields</strong> (<code>1 name</code>, <code>2 branch</code>) are the fields' identities. A
+stored record keeps each value under its field's number, not under its name and not by its
+position in the file. That is what lets a schema change: a field can be renamed and keep its
+data, a new field takes a new number and records written before it read it as its type's default,
+and a record written under an older version of the schema is still read correctly. A number
+is never given to another field of a different type; planning the change refuses that. Each
+type numbers its own fields, so <code>Customer</code>, <code>Account</code> and <code>Txn</code> each have a field <code>1</code>.
+Keys (in square brackets) have no number: they are not fields but part of the record's
+place in the tree, below. Details: <a href="../schemas/#field-numbers">Schemas, field numbers</a>.</p>
 <h2 id="path-keys-the-tree-is-the-key-order">Path keys: the tree is the key order<a class="headerlink" href="#path-keys-the-tree-is-the-key-order" title="Permanent link">&para;</a></h2>
 <p>Every record is stored under a <strong>path key</strong>: one component per level, root first, each
 component made of the record type's code and its key (<a href="../spec/path-keys/">path keys</a>).
