@@ -2948,6 +2948,13 @@ use the schema of <a href="../http-examples/">the HTTP examples</a>, and are run
 <span class="w">    </span><span class="p">}</span>
 <span class="p">}</span>
 </code></pre></div>
+<p>Compile <code>Main.java</code> with the client on the class path (<code>$CLASSPATH</code>: the client and its
+dependencies) into <code>classes</code>. The HTTP client trusts the server through Java's trust store,
+made from the server's certificate (<code>server.pem</code>); the native connection takes the CA file itself:</p>
+<!-- test: java/run.sh -->
+<div class="highlight"><pre><span></span><code>keytool<span class="w"> </span>-importcert<span class="w"> </span>-noprompt<span class="w"> </span>-alias<span class="w"> </span>oliviadb<span class="w"> </span>-file<span class="w"> </span>server.pem<span class="w"> </span>-keystore<span class="w"> </span>oliviadb.jks<span class="w"> </span>-storepass<span class="w"> </span>changeit
+java<span class="w"> </span>-Djavax.net.ssl.trustStore<span class="o">=</span>oliviadb.jks<span class="w"> </span>-Djavax.net.ssl.trustStorePassword<span class="o">=</span>changeit<span class="w"> </span>-cp<span class="w"> </span><span class="s2">"classes:</span><span class="nv">$CLASSPATH</span><span class="s2">"</span><span class="w"> </span>Main
+</code></pre></div>
 <h3 id="javascript-nodejs">JavaScript (Node.js)<a class="headerlink" href="#javascript-nodejs" title="Permanent link">&para;</a></h3>
 <!-- test: js/main.mjs -->
 <div class="highlight"><pre><span></span><code><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">NativeClient</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@olivia-db/client/native"</span><span class="p">;</span>
