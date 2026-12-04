@@ -4,7 +4,8 @@
 This guide builds the core of a bank on OliviaDB end to end: customers, accounts, cards,
 card payments, transfers between customers and to other banks; the schema with two profiles (the bank's
 core service and a support agent); the application code; and the tests that check it
-against a live server. The code is Python; the calls are the same in every client
+against a live server. The application is typed Python generated from the schema, with a
+version on paths and JSON beside it; the calls are the same in every client
 ([connect an application](applications.md)). Everything below runs in CI as it stands
 (`tools/docs-snippets.py`, group `guide-bank`).
 
@@ -12,10 +13,14 @@ against a live server. The code is Python; the calls are the same in every clien
 
 --8<-- "docs/assets/diagrams/bank-model.svg"
 
-<figcaption>A customer aggregate: the customer, its accounts with their entries, its cards; a transfer to another bank is a record of its own</figcaption>
+<figcaption>Two kinds of transfer. Between customers: both accounts and both new entries in one ACID transaction. To another bank: the debit and a Transfer record in one transaction, then sending it and marking it sent, each step safe to run again</figcaption>
 </figure>
 
 ## 1. Model the aggregates
+
+What this step does: it decides which records belong together. Why first: an aggregate is
+read in one call and is the unit the profiles grant, so everything after it (schema, keys,
+transactions) follows from this choice.
 
 Decide first what is read and changed together. For a retail bank that is the customer:
 a teller's screen, a statement, an onboarding check all read one customer with its accounts
@@ -38,7 +43,19 @@ and cards, and a payment changes one account of one customer. So:
   customer destroys its key, and every copy of its data becomes unreadable
   ([data subjects](network-api.md#native-aggregates)).
 
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, model a retail bank as OliviaDB aggregates: which records
+    are read and changed together, where the balance lives, how a payment stays idempotent, and
+    which transfers need one transaction and which need a saga. Explain each choice.
+    ```
+
 ## 2. The schema and the profiles
+
+What this step does: it writes the model as a schema (`.olv`) with two profiles, the bank's
+own service and a support agent. Why: the server serves exactly what the schema declares and
+each caller exactly what its profile grants, so the access rules live next to the data, not in
+the application.
 
 <!-- test: guide-bank/bank.olv -->
 ```text
@@ -122,10 +139,19 @@ profile support for agent "support" {
 `oliviadb profile check bank.olv` confirms that every granted path is served by a key range
 or an index.
 
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, write bank.olv: Customer with accounts, entries newest
+    first, cards and a unique index on entry refs; a Transfer aggregate; profile core that may
+    write two customers in one transaction; profile support that reads its branch only with the
+    tax id masked. Check it with oliviadb schema check and oliviadb profile check.
+    ```
+
 ## 3. Run it
 
-A server for the bank with one key per principal (the support key carries the `branch`
-attribute its rows rule reads):
+What this step does: it starts a server with the schema and one API key per principal. Why:
+every later step talks to a real server over TLS, as production code does. The support key
+carries the `branch` attribute its rows rule reads:
 
 <!-- test: guide-bank/01-run.sh -->
 ```sh
@@ -149,7 +175,160 @@ echo $! > oliviadb.pid
 until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 ```
 
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, start a local OliviaDB server for bank.olv with TLS and
+    two API keys (principal bank-core; principal support with attribute branch=B1), and show
+    that /readyz answers before anything else runs.
+    ```
+
 ## 4. The application
+
+What it does: the bank's operations (open a customer, post a card payment, transfer money)
+as functions over the `core` profile. Why it is written this way: every rule of section 1
+becomes one transaction with preconditions, so the database, not the code's timing, keeps
+balances right under retries and concurrent writers.
+
+The application is written against code generated from the schema for the `core` profile
+([typed clients](typed-clients.md)): the account is read as an `Account`, an entry is an
+`Entry.New`, and `run_txn` runs the work again when another writer came first (the 412 of the
+`unchanged` precondition). An operation the profile does not grant does not type-check (mypy).
+The generated code exists for Rust, Java, TypeScript and Python; this guide shows Python, and
+[connect an application](applications.md) shows the same calls in the other languages.
+
+<!-- test: guide-bank/typed_bank.py -->
+```python
+"""A bank's core operations with the code generated for profile core (docs/guide-bank.md):
+card payments and transfers between customers."""
+
+import datetime
+import os
+from decimal import Decimal
+
+from bank_core import Account, AccountStatus, Customer, Db, Entry, Index
+from oliviadb.dsl import Txn
+from oliviadb.native import NativeClient
+
+
+class Refused(Exception):
+    """The bank refuses the operation (account closed, funds insufficient)."""
+
+
+def post_all(db: Db, legs: list[tuple[str, str, Decimal, str]], memo: str, posted: datetime.datetime) -> bool:
+    """Entries on one or more accounts and the balances they change, in one transaction: all or
+    none, whichever customers the accounts belong to. `legs` are (customer, account, amount,
+    ref). Returns False when the first leg's ref was applied before."""
+    if db.lookup(Index.entry_by_ref(legs[0][3])) is not None:
+        return False                          # applied before
+
+    def work(t: Txn) -> None:
+        for cid, number, amount, ref in legs:
+            acct = Customer.key(cid).account(number)
+            a, version = t.get(acct)          # the account as a model, and the version it was read at
+            if a.status != AccountStatus.OPEN:
+                raise Refused(f"account {number} is closed")
+            if a.balance + amount < 0:
+                raise Refused(f"account {number}: insufficient funds")
+            t.unchanged_since(acct, version)  # 412 if anyone wrote it since: run_txn runs work again
+            t.insert(acct.entries(), Entry.New(posted=posted, seq=1, amount=amount, ref=ref, memo=memo))
+            t.update(acct, Account.Patch(add_balance=amount))
+
+    db.run_txn(work)
+    return True
+
+
+def post(db: Db, cid: str, number: str, amount: Decimal, ref: str, memo: str, posted: datetime.datetime) -> bool:
+    """One entry and the balance it changes, once per ref, never below zero."""
+    return post_all(db, [(cid, number, amount, ref)], memo, posted)
+
+
+def transfer(db: Db, tid: str, frm: tuple[str, str], to: tuple[str, str], amount: Decimal,
+             posted: datetime.datetime) -> bool:
+    """Money from one customer's account to another customer's: the debit, the credit and both
+    entries in one transaction (the profile's `txn scope cross`)."""
+    return post_all(db, [(frm[0], frm[1], -amount, f"{tid}-D"), (to[0], to[1], amount, f"{tid}-C")],
+                    f"transfer {tid}", posted)
+
+
+with NativeClient.connect_tls("localhost", 7655, "token", open("api-key-core").read().strip(),
+                              ca_file=os.environ["OLIVIADB_CA_FILE"]) as native:
+    db = Db(native)
+    for cid, name in [("T1", "Ada Lovelace"), ("T2", "Alan Turing")]:
+        db.insert(Customer.all(), Customer.New(id=cid, name=name, tax_id=cid, branch="B1"))
+        db.insert(Customer.key(cid).accounts(),
+                  Account.New(number=f"{cid}-EUR", currency="EUR", balance=Decimal("20.00"), status=AccountStatus.OPEN))
+    at = datetime.datetime(2026, 12, 1, 9, tzinfo=datetime.timezone.utc)
+    assert post(db, "T1", "T1-EUR", Decimal("-12.50"), "pay-T1-1", "coffee", at)
+    assert not post(db, "T1", "T1-EUR", Decimal("-12.50"), "pay-T1-1", "coffee", at)  # the same ref
+    try:
+        post(db, "T1", "T1-EUR", Decimal("-50.00"), "pay-T1-2", "rent", at)
+        raise AssertionError("overdrawn")
+    except Refused:
+        pass
+    later = at + datetime.timedelta(hours=1)
+    assert transfer(db, "TR-1", ("T2", "T2-EUR"), ("T1", "T1-EUR"), Decimal("5.00"), later)
+    assert not transfer(db, "TR-1", ("T2", "T2-EUR"), ("T1", "T1-EUR"), Decimal("5.00"), later)  # run again
+    try:                                      # 20.00 is not there: neither side changes
+        transfer(db, "TR-2", ("T2", "T2-EUR"), ("T1", "T1-EUR"), Decimal("20.00"), later)
+        raise AssertionError("overdrawn")
+    except Refused:
+        pass
+    assert db.get(Customer.key("T1").account("T1-EUR")).balance == Decimal("12.50")   # 20 - 12.50 + 5
+    assert db.get(Customer.key("T2").account("T2-EUR")).balance == Decimal("15.00")   # 20 - 5
+print("typed bank: ok")
+```
+
+<!-- test: guide-bank/03-typed.sh -->
+```sh
+oliviadb codegen bank.olv --lang python --profile core --out .
+OLIVIADB_CA_FILE=$PWD/server.pem python3 typed_bank.py
+```
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, generate the typed Python client for profile core of
+    bank.olv with `oliviadb codegen`, write card payments and transfers between customers as
+    transactions with unchanged preconditions and unique refs, and run them against the
+    local server until a retried payment posts once and an overdraft is refused.
+    ```
+
+What makes it correct:
+
+* **One transaction per posting**: the entry, the balance change (`add`, relative: no lost
+  update) and a precondition that the account is `unchanged` since the version the balance
+  check read. If another payment committed in between, the server answers 412 and the
+  posting reads again: no overdraft can slip between check and write.
+* **Idempotency by `ref`**: the unique index `entry_by_ref` refuses a second entry with the
+  same ref, so a retried payment (a timeout, a crash, a 504 `outcome-unknown`) posts at most
+  once; `applied` checks it first.
+* **A transfer between customers is one transaction**: both entries, both balance changes
+  and both `unchanged` preconditions commit together or not at all. A refusal on either side
+  (a closed account, a balance that would go below zero, another writer first) leaves both
+  accounts as they were.
+* **A transfer to another bank** is the one place for a saga: the debit and the `Transfer`
+  record are one transaction, so a transfer is never debited without its record or recorded
+  without its debit; sending it and marking it sent follow, and running `transfer_out` again
+  after any failure finishes it.
+
+### Transfers between customers
+
+A transaction is all or none and serialisable over any records of the database its profile
+may write ([concepts](concepts.md#transactions)). The profile bounds it: `txn scope cross`
+lets one transaction write several aggregate records, `max 4 records` caps how many, and
+`on (Customer, Transfer)` names the aggregates that may be written together. Without
+`txn scope cross` a profile writes one aggregate record per transaction (403 for a second);
+over the bound the server answers 413 ([schema language](spec/schema.md#62-transactions)).
+
+Contention is the cost to plan for: two transfers that touch the same account conflict, and
+one of them is answered 412 and runs again. A ledger account that every transfer touches is
+a hot spot; keep such totals out of the transfer (a statement sums entries) or split them.
+
+### Without generated code: paths and JSON
+
+The same operations on paths and JSON, with every request visible: useful for a language
+without generated code, for a script, or to see what the typed code sends. This version also
+has the card lookup and the transfer to another bank (the `Transfer` record and its saga);
+section 5 tests it.
 
 <!-- test: guide-bank/bank_app.py -->
 ```python
@@ -270,110 +449,13 @@ class Bank:
             self._write("PATCH", f"Transfer/{tid}", {"fields": {"state": "sent"}})
 ```
 
-What makes it correct:
-
-* **One transaction per posting**: the entry, the balance change (`add`, relative: no lost
-  update) and a precondition that the account is `unchanged` since the version the balance
-  check read. If another payment committed in between, the server answers 412 and the
-  posting reads again: no overdraft can slip between check and write.
-* **Idempotency by `ref`**: the unique index `entry_by_ref` refuses a second entry with the
-  same ref, so a retried payment (a timeout, a crash, a 504 `outcome-unknown`) posts at most
-  once; `applied` checks it first.
-* **A transfer between customers is one transaction**: both entries, both balance changes
-  and both `unchanged` preconditions commit together or not at all. A refusal on either side
-  (a closed account, a balance that would go below zero, another writer first) leaves both
-  accounts as they were.
-* **A transfer to another bank** is the one place for a saga: the debit and the `Transfer`
-  record are one transaction, so a transfer is never debited without its record or recorded
-  without its debit; sending it and marking it sent follow, and running `transfer_out` again
-  after any failure finishes it.
-
-### Transfers between customers
-
-A transaction is all or none and serialisable over any records of the database its profile
-may write ([concepts](concepts.md#transactions)). The profile bounds it: `txn scope cross`
-lets one transaction write several aggregate records, `max 4 records` caps how many, and
-`on (Customer, Transfer)` names the aggregates that may be written together. Without
-`txn scope cross` a profile writes one aggregate record per transaction (403 for a second);
-over the bound the server answers 413 ([schema language](spec/schema.md#62-transactions)).
-
-Contention is the cost to plan for: two transfers that touch the same account conflict, and
-one of them is answered 412 and runs again. A ledger account that every transfer touches is
-a hot spot; keep such totals out of the transfer (a statement sums entries) or split them.
-
-### The same with typed code
-
-The application above works on paths and JSON, which keeps every request visible. With code
-generated for the `core` profile, the same payment is written against models: the account is
-read as an `Account`, the entry is an `Entry.New`, and `run_txn` repeats the read and the
-writes when another writer came first (the 412 of the `unchanged` precondition), which the loop
-above does by hand. An operation the profile does not grant does not type-check (mypy).
-
-<!-- test: guide-bank/typed_post.py -->
-```python
-"""A card payment with the code generated for profile core (docs/guide-bank.md)."""
-
-import datetime
-import os
-from decimal import Decimal
-
-from bank_core import Account, AccountStatus, Customer, Db, Entry, Index
-from oliviadb.dsl import Txn
-from oliviadb.native import NativeClient
-
-
-class Refused(Exception):
-    pass
-
-
-def post(db: Db, cid: str, number: str, amount: Decimal, ref: str, memo: str, posted: datetime.datetime) -> bool:
-    """One entry and the balance in one transaction, once per ref, never below zero."""
-    if db.lookup(Index.entry_by_ref(ref)) is not None:
-        return False                      # applied before
-    acct = Customer.key(cid).account(number)
-
-    def work(t: Txn) -> None:
-        a, version = t.get(acct)          # the account as a model, and the version it was read at
-        if a.status != AccountStatus.OPEN:
-            raise Refused(f"account {number} is closed")
-        if a.balance + amount < 0:
-            raise Refused(f"account {number}: insufficient funds")
-        t.unchanged_since(acct, version)  # 412 if anyone wrote it since: run_txn runs work again
-        t.insert(acct.entries(), Entry.New(posted=posted, seq=1, amount=amount, ref=ref, memo=memo))
-        t.update(acct, Account.Patch(add_balance=amount))
-
-    db.run_txn(work)
-    return True
-
-
-with NativeClient.connect_tls("localhost", 7655, "token", open("api-key-core").read().strip(),
-                              ca_file=os.environ["OLIVIADB_CA_FILE"]) as native:
-    db = Db(native)
-    db.insert(Customer.all(), Customer.New(id="T1", name="Ada Lovelace", tax_id="1", branch="B1"))
-    db.insert(Customer.key("T1").accounts(),
-              Account.New(number="T1-EUR", currency="EUR", balance=Decimal("20.00"), status=AccountStatus.OPEN))
-    at = datetime.datetime(2026, 12, 1, 9, tzinfo=datetime.timezone.utc)
-    assert post(db, "T1", "T1-EUR", Decimal("-12.50"), "pay-T1-1", "coffee", at)
-    assert not post(db, "T1", "T1-EUR", Decimal("-12.50"), "pay-T1-1", "coffee", at)  # the same ref
-    try:
-        post(db, "T1", "T1-EUR", Decimal("-50.00"), "pay-T1-2", "rent", at)
-        raise AssertionError("overdrawn")
-    except Refused:
-        pass
-    assert db.get(Customer.key("T1").account("T1-EUR")).balance == Decimal("7.50")
-print("typed payment: ok")
-```
-
-<!-- test: guide-bank/03-typed.sh -->
-```sh
-oliviadb schema client bank.olv --lang python --profile core --out .
-OLIVIADB_CA_FILE=$PWD/server.pem python3 typed_post.py
-```
-
 ## 5. The tests
 
-The expected balances are worked out by hand from the operations; the support agent's
-checks follow from its profile.
+What this step does: it runs the operations against the server and checks the outcome. Why:
+the rules of section 1 (no overdraft, each ref once, a transfer all or none, the agent kept to
+its branch and masks) are only as good as a test that tries to break them. The expected
+balances are worked out by hand from the operations; the support agent's checks follow from
+its profile.
 
 <!-- test: guide-bank/test_bank.py -->
 ```python
@@ -469,6 +551,14 @@ print("bank: all checks passed")
 OLIVIADB_CA_FILE=$PWD/server.pem python3 test_bank.py
 ```
 
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, write tests for this bank against the local server:
+    balances worked out by hand, a retried payment that posts once, an overdraft and a transfer
+    that are refused without changing either account, and the support profile refused outside
+    its branch and shown only the masked tax id.
+    ```
+
 ## 6. Where to go from here
 
 * **Reads for screens**: `GET Customer/C1?tree=true&each=20` reads a customer with each
@@ -478,13 +568,13 @@ OLIVIADB_CA_FILE=$PWD/server.pem python3 test_bank.py
   in order, resumable (`GET /v1/changes`, [change stream](network-api.md#change-stream-cdc)).
 * **Agents**: the `support` profile is enforced the same way over MCP
   ([MCP server](mcp.md)).
-* **Typed code**: the `core` profile's models and queries in Rust, Java, TypeScript or Python
-  (`oliviadb schema client bank.olv --lang rust|java|ts|python --profile core`,
-  [typed clients](typed-clients.md)); the payment above shows the Python version.
+* **Typed code in other languages**: the `core` profile's models and queries in Rust, Java or
+  TypeScript (`oliviadb codegen bank.olv --lang rust|java|ts --profile core`,
+  [typed clients](typed-clients.md)).
 
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-develop skill, add standing orders to this bank: a schema change with
-    a new child type of Account (codes pinned), a profile grant, the code that executes due
-    orders idempotently, and tests against a local server.
+    a new child type of Account, a profile grant, the typed code that executes due orders
+    idempotently, and tests against a local server.
     ```

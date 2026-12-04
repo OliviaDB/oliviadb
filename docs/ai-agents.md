@@ -1,0 +1,46 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+# AI agents
+
+OliviaDB gives an AI agent two things, through one server and one set of keys:
+
+* **Memory.** The agent's own long-term memory: the facts it learned about a person or a
+  project and the episodes they came from, recalled for a question within a token budget.
+  Every fact has two times (when it was true, when it was recorded), so the agent can answer
+  as it knew things on an earlier date; one person's data can be erased completely
+  ([Agent memory](agent-memory.md)).
+* **Data access.** The agent reads the business's own records (customers, accounts, orders)
+  under its profile: only the granted types and fields, masked values (a tax id shown as its
+  last four characters) and row rules (only the branch of the person it acts for). A change
+  it wants is a `propose` grant: the agent proposes, a person or a service applies
+  ([schema language](schema-language.md)). Agent PSBs over IMS data are part of OliviaDB
+  Enterprise ([Agent data access](agent-data.md)).
+
+The agent comes in one way: the **MCP server** (Claude, ChatGPT and IDE agents), a
+**framework adapter** (LangGraph, LlamaIndex, CrewAI, the AI SDK, Spring AI and others), or
+the plain **API** from your own code. Its key's profile is checked on every call, for memory
+and for data alike. The **built-in models** are optional: an embedder and a reranker for
+better recall, a detector that masks personal data and one that flags prompt injection.
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/ai-agents.svg"
+
+<figcaption>One way in, one profile check, two uses: the agent's memory and the business's records; the models are optional</figcaption>
+</figure>
+
+## Which page do I need
+
+| I want to | Page |
+|---|---|
+| Have an agent remember things about users and recall them later | [Agent memory](agent-memory.md) |
+| Let an agent look up a customer safely (grants, masks, row rules) | [Agent data access](agent-data.md), and profiles `for agent` in the [schema language](schema-language.md) |
+| Connect Claude, ChatGPT or an IDE agent | [MCP server](mcp.md) |
+| Use LangGraph, LlamaIndex, CrewAI, the AI SDK, Spring AI | [Agent memory: the ways in](agent-memory.md#the-ways-in) |
+| Better recall, or personal data masked | [Built-in models](models.md) |
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, give my support agent memory of each customer and read
+    access to the customer's accounts under a support profile that masks the tax id; test it
+    against a local server.
+    ```

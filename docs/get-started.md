@@ -48,7 +48,8 @@ OliviaDB databases ([migrate from the mainframe](guide-mainframe.md)).
 
 ### What OliviaDB gives AI agents
 
-The same server is also a memory for AI agents, with nothing to install:
+The same server is also a memory and a data source for AI agents, with nothing to install
+([AI agents](ai-agents.md) has the overview):
 
 * **Agent memory.** An agent remembers what was said (episodes) and the facts it took from it,
   and recalls, for a question, the best of it within a token budget. Corrections keep their

@@ -88,6 +88,7 @@ nav:
       - Protocol facades: facades.md
       - Editor support: editors.md
   - AI agents:
+      - Overview: ai-agents.md
       - Agent memory: agent-memory.md
       - Agent data access: agent-data.md
       - MCP server: mcp.md
