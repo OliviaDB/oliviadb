@@ -355,7 +355,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../dli-quickstart/" class="md-tabs__link">
+        <a href="../legacy/" class="md-tabs__link">
           
   
   
@@ -1635,6 +1635,8 @@
       
         
       
+        
+      
     
     
     
@@ -1687,14 +1689,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../dli-quickstart/" class="md-nav__link">
+      <a href="../legacy/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    DL/I from COBOL, C, Rust, Java, Python
+    Overview
   
 
     
@@ -1715,14 +1717,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../integration/" class="md-nav__link">
+      <a href="../dli-quickstart/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Embedding the DL/I layer
+    Start: a COBOL DL/I program
   
 
     
@@ -1779,6 +1781,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
   
 
     
@@ -3712,8 +3742,8 @@ holds settings and grants.</p>
 <td><code>aggregate</code></td>
 </tr>
 <tr>
-<td><code>txn scope cross</code></td>
-<td>transactions across aggregate records: what imported PSBs say (a DL/I sync point commits every record the program changed); refused by <code>oliviadb schema check</code> in profiles for services and agents until transactions across aggregates exist</td>
+<td><code>txn scope cross [max N records] [on (A, B, ...)]</code></td>
+<td>a transaction writes any records the profile may write, all or none: at most <code>N</code> records (else 413; without <code>max</code> the server's bound, 16 by default), of the aggregates <code>on</code> names. Services may say it; agents only with <code>propose</code> grants; imported PSBs say it without <code>max</code> and <code>on</code> (a DL/I sync point commits every record the program changed). The server's <code>"cross_txn": false</code> refuses such service and agent profiles at start</td>
 <td></td>
 </tr>
 <tr>

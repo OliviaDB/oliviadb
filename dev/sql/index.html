@@ -357,7 +357,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../dli-quickstart/" class="md-tabs__link">
+        <a href="../legacy/" class="md-tabs__link">
           
   
   
@@ -1808,6 +1808,8 @@
       
         
       
+        
+      
     
     
     
@@ -1860,14 +1862,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../dli-quickstart/" class="md-nav__link">
+      <a href="../legacy/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    DL/I from COBOL, C, Rust, Java, Python
+    Overview
   
 
     
@@ -1888,14 +1890,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../integration/" class="md-nav__link">
+      <a href="../dli-quickstart/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Embedding the DL/I layer
+    Start: a COBOL DL/I program
   
 
     
@@ -1952,6 +1954,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
   
 
     
@@ -3213,7 +3243,9 @@ fails like a wrong password. TLS when the configuration names a certificate.</p>
 <span class="w">  </span><span class="p">]</span>
 <span class="p">}</span>
 </code></pre></div>
-<p><code>oliviadb-sql-server --scram PASSWORD</code> prints a verifier for <code>password</code> (<code>"plain:..."</code> is
+<p><code>printf '%s\n' "$PASSWORD" | oliviadb-sql-server --scram</code> prints a verifier for <code>password</code>
+(the password is read from standard input; on the command line it is refused, since other users
+see command lines) (<code>"plain:..."</code> is
 accepted for tests). <code>load</code> fills a replica directory that does not exist yet from
 unloaded databases (<code>"format"</code>: the build's first unload reader when absent; the
 enterprise build reads IMS HD Reorganization Unload data sets, format <code>hd</code>, and the other
