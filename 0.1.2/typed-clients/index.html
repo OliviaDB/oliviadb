@@ -1,0 +1,3490 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://docs.olivia-db.com/0.1.2/typed-clients/">
+      
+      
+        <link rel="prev" href="../sdks/">
+      
+      
+        <link rel="next" href="../network-api/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/mark.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Typed clients - OliviaDB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Schibsted+Grotesk:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Schibsted Grotesk";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#typed-clients" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-header__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            OliviaDB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Typed clients
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../get-started/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Get started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guide-bank/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../concepts/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../sdks/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Build
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../agent-memory/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  AI agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../dli-quickstart/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Legacy & DL/I
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../docker/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../spec/schema/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../performance/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../release-notes/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Release notes
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-nav__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    OliviaDB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Get started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../get-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1. Run the server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2. Connect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../databases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3. Databases and tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schemas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4. Write a schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../applications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5. Connect an application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills for coding agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-bank/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-relational/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from a relational database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-mainframe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from the mainframe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How OliviaDB stores data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../platforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platforms and languages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../protocols/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocols
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Build
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client libraries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Typed clients
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Typed clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#generate-the-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Generate the code
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-program" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The program
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-writing-transactions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading, writing, transactions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#after-a-schema-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        After a schema change
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#by-hand-or-with-your-coding-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        By hand or with your coding agent
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../http-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP API by example
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../facades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocol facades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../editors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editor support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Legacy & DL/I
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Legacy & DL/I
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I from COBOL, C, Rust, Java, Python
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../semantic-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/native-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/dli-programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/path-keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/storage-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/unload-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unload format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/COMPATIBILITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specification changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Against PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lab notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../e2e-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    End-to-end answer accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory cost of many trees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi-raft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Distributed: multi-Raft plan (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../considered/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designs considered
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#generate-the-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Generate the code
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-program" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The program
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-writing-transactions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading, writing, transactions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#after-a-schema-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        After a schema change
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#by-hand-or-with-your-coding-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        By hand or with your coding agent
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<h1 id="typed-clients">Typed clients<a class="headerlink" href="#typed-clients" title="Permanent link">&para;</a></h1>
+<p>What it does: <code>oliviadb codegen</code> reads a schema and writes, for Rust, Java, TypeScript or
+Python, a model per node type and typed paths, so a program reads and writes <code>Customer</code>,
+<code>Account</code> and <code>Entry</code> values instead of paths and JSON. With <code>--profile</code> the profile is the
+contract: an operation it does not grant, or a field it does not let change, does not
+compile (in Python, mypy rejects it). The code runs on the official client of its language,
+over HTTP or the native protocol, with the same calls on both.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 250" role="img" aria-label="Typed clients: code generated from the schema runs on the client of its language against the server"><title>Typed clients: code generated from the schema runs on the client of its language against the server</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-o"><rect x="20" y="40" width="170" height="56" rx="6"/>
+<text x="105.0" y="64.0" font-size="13" text-anchor="middle" font-weight="650">bank.olv</text>
+<text x="105.0" y="81.0" font-size="13" text-anchor="middle">schema + profile app</text>
+</g>
+<g class="d-g"><rect x="20" y="150" width="170" height="56" rx="6"/>
+<text x="105.0" y="174.2" font-size="12" text-anchor="middle">oliviadb schema client</text>
+<text x="105.0" y="190.2" font-size="12" text-anchor="middle">--lang L --profile app</text>
+</g>
+<path class="d-l" d="M105.0,96 L105.0,150" marker-end="url(#a)"/>
+<g class="d-s"><rect x="250" y="40" width="260" height="166" rx="6"/>
+</g>
+<text class="d-h" x="380" y="62" font-size="13" text-anchor="middle" font-weight="650">generated code</text>
+<text class="d-n" x="266" y="92" font-size="12" text-anchor="start">models: Customer, Account, Entry</text>
+<text class="d-n" x="266" y="122" font-size="12" text-anchor="start">typed paths, new nodes, patches</text>
+<text class="d-n" x="266" y="152" font-size="12" text-anchor="start">only the profile&#x27;s grants exist</text>
+<text class="d-n" x="266" y="182" font-size="12" text-anchor="start">field tables by number</text>
+<path class="d-l" d="M190,178.0 L250,178" marker-end="url(#a)"/>
+<g class="d-g"><rect x="550" y="40" width="110" height="166" rx="6"/>
+<text x="605.0" y="110.5" font-size="13" text-anchor="middle" font-weight="650">Db</text>
+<text x="605.0" y="127.5" font-size="13" text-anchor="middle">client of</text>
+<text x="605.0" y="144.6" font-size="13" text-anchor="middle">the language</text>
+</g>
+<path class="d-l" d="M510,123 L550,123.0" marker-end="url(#a)"/>
+<g class="d-o"><rect x="750" y="40" width="120" height="166" rx="6"/>
+<text x="810.0" y="111.2" font-size="12" text-anchor="middle" font-weight="650">oliviadb-server</text>
+<text x="810.0" y="127.2" font-size="12" text-anchor="middle">profile enforced</text>
+<text x="810.0" y="143.2" font-size="12" text-anchor="middle">layout registry</text>
+</g>
+<path class="d-l" d="M660,90 L750,90" marker-end="url(#a)"/>
+<text class="d-n" x="705" y="80" font-size="11" text-anchor="middle">native / HTTP</text>
+<path class="d-l d-dash" d="M750,160 L660,160" marker-end="url(#a)"/>
+<text class="d-n" x="705" y="150" font-size="11" text-anchor="middle">layouts</text>
+<text class="d-n" x="870" y="232" font-size="11" text-anchor="end">older layouts: descriptors or GET /v1/layouts/{id}</text>
+</svg></p>
+<figcaption>The schema's profile becomes typed code; the client of the language sends its requests; nodes of older layouts are read by field number</figcaption>
+</figure>
+<p>This page uses the schema of the <a href="../get-started/">Get started</a> path as the server serves it
+after <a href="../schemas/#change-it-later">step 4</a> (version 2, profile <code>app</code>), and the server and
+settings of <a href="../connect/">step 2</a>.</p>
+<div class="admonition note">
+<p class="admonition-title">Client versions</p>
+<p>Typed code needs the clients of release 0.1.2 or later (<code>oliviadb</code> crate, <code>oliviadb-client</code>
+for Java, <code>@olivia-db/client</code>, <code>oliviadb</code> for Python); generate it with the <code>oliviadb</code> of the
+same release.</p>
+</div>
+<h2 id="generate-the-code">Generate the code<a class="headerlink" href="#generate-the-code" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb schema client</code> is <code>oliviadb codegen</code> for one profile (it requires <code>--profile</code>);
+<code>oliviadb codegen FILE --lang L --out DIR</code> without <code>--profile</code> writes the whole schema, for
+services that read under several profiles. Generate from the schema the server serves, and
+again whenever it changes.</p>
+<div class="tabbed-set tabbed-alternate" data-tabs="1:4"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><input id="__tabbed_1_4" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">Rust</label><label for="__tabbed_1_2">Java</label><label for="__tabbed_1_3">TypeScript / JavaScript</label><label for="__tabbed_1_4">Python</label></div>
+<div class="tabbed-content">
+<div class="tabbed-block">
+<p><!-- test: typed-rust/gen.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>client<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>rust<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>bank-app
+</code></pre></div></p>
+<p>A crate <code>bank-app</code> on the <code>oliviadb</code> crate. Add it to your application's <code>Cargo.toml</code>:
+<code>bank-app = { path = "bank-app" }</code>, with the <code>oliviadb</code> crate of the same release. <code>--sdk path:DIR</code> makes the
+crate depend on a checkout of the client instead.</p>
+</div>
+<div class="tabbed-block">
+<p><!-- test: typed-java/gen.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>client<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>java<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>src
+</code></pre></div></p>
+<p>Sources in the package <code>com.oliviadb.gen.bank.app</code> (<code>--package</code> names another): one record
+per node type, its paths, <code>Index</code>, and <code>BankDb</code>. Compile them with your code, with
+<code>oliviadb-client</code> on the class path.</p>
+</div>
+<div class="tabbed-block">
+<p><!-- test: typed-js/gen.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>client<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>ts<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>.
+</code></pre></div></p>
+<p>One module, <code>bank_app.ts</code>, on <code>@olivia-db/client</code>. Node.js 22.18 or later runs it as it
+is; <code>tsc --strict</code> checks it with your code.</p>
+</div>
+<div class="tabbed-block">
+<p><!-- test: typed-python/gen.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>client<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>python<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>.
+</code></pre></div></p>
+<p>A package <code>bank_app</code> (typed, with <code>py.typed</code>) on the <code>oliviadb</code> client. Run <code>mypy
+--strict</code> on your code to have the profile checked before it runs.</p>
+</div>
+</div>
+</div>
+<p>What is generated, per node type of the profile:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Rust</th>
+<th>Java</th>
+<th>TypeScript</th>
+<th>Python</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>model</td>
+<td><code>struct Customer</code></td>
+<td><code>record Customer</code></td>
+<td><code>interface Customer</code></td>
+<td><code>@dataclass Customer</code></td>
+</tr>
+<tr>
+<td>new node</td>
+<td><code>NewCustomer</code></td>
+<td><code>Customer.New</code></td>
+<td><code>NewCustomer</code></td>
+<td><code>Customer.New</code></td>
+</tr>
+<tr>
+<td>path, collection</td>
+<td><code>Customer::key("42")</code>, <code>.accounts()</code></td>
+<td><code>Customer.key("42")</code>, <code>.accounts()</code></td>
+<td>the same</td>
+<td>the same</td>
+</tr>
+<tr>
+<td>change</td>
+<td><code>AccountPatch::new().add_balance(..)</code></td>
+<td><code>a -&gt; a.addBalance(..)</code></td>
+<td><code>{ add: { balance } }</code></td>
+<td><code>Account.Patch(add_balance=..)</code></td>
+</tr>
+<tr>
+<td>enum</td>
+<td><code>enum AccountStatus</code></td>
+<td><code>enum AccountStatus</code></td>
+<td><code>"open" \| "closed"</code></td>
+<td><code>class AccountStatus(Enum)</code></td>
+</tr>
+</tbody>
+</table>
+<p>Decimals are exact (<code>Decimal</code>, <code>BigDecimal</code>, the client's <code>Decimal</code>, <code>decimal.Decimal</code>),
+timestamps and dates are the language's own (Python <code>datetime</code>, Java <code>Instant</code> and
+<code>LocalDate</code>, TypeScript <code>Instant</code> and <code>PlainDate</code> of the client). A tree read fills the child
+lists (<code>accounts</code>, <code>entries</code>) and sets <code>is_tree</code>; a node read leaves them empty.</p>
+<h2 id="the-program">The program<a class="headerlink" href="#the-program" title="Permanent link">&para;</a></h2>
+<p>Each program opens customer <code>TR1</code> (or <code>TJ1</code>, <code>TS1</code>, <code>TP1</code>) with an account, posts an entry
+and changes the balance in one transaction, reads the customer back as one tree, pages through
+its accounts, finds it through the <code>account_by_number</code> index, changes its e-mail address with
+a checked read-change-write, watches what changed, reads untyped, and reads customer <code>C1</code>,
+which <a href="../schemas/#first-data">step 4</a> wrote under version 1 of the schema. Reads go over the
+native protocol; the change stream's batches are HTTP requests, so <code>watch</code> uses a second
+<code>Db</code> over HTTP.</p>
+<div class="tabbed-set tabbed-alternate" data-tabs="2:4"><input checked="checked" id="__tabbed_2_1" name="__tabbed_2" type="radio" /><input id="__tabbed_2_2" name="__tabbed_2" type="radio" /><input id="__tabbed_2_3" name="__tabbed_2" type="radio" /><input id="__tabbed_2_4" name="__tabbed_2" type="radio" /><div class="tabbed-labels"><label for="__tabbed_2_1">Rust</label><label for="__tabbed_2_2">Java</label><label for="__tabbed_2_3">TypeScript / JavaScript</label><label for="__tabbed_2_4">Python</label></div>
+<div class="tabbed-content">
+<div class="tabbed-block">
+<p><!-- test: typed-rust/main.rs -->
+<div class="highlight"><pre><span></span><code><span class="k">use</span><span class="w"> </span><span class="n">bank_app</span><span class="p">::</span><span class="o">*</span><span class="p">;</span>
+<span class="k">use</span><span class="w"> </span><span class="n">oliviadb</span><span class="p">::</span><span class="n">native</span><span class="p">::{</span><span class="n">Native</span><span class="p">,</span><span class="w"> </span><span class="n">TlsOptions</span><span class="p">};</span>
+
+<span class="k">fn</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">oliviadb</span><span class="p">::</span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">|</span><span class="n">k</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="o">|</span><span class="w"> </span><span class="n">std</span><span class="p">::</span><span class="n">env</span><span class="p">::</span><span class="n">var</span><span class="p">(</span><span class="n">k</span><span class="p">).</span><span class="n">unwrap</span><span class="p">();</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="p">(</span><span class="n">key</span><span class="p">,</span><span class="w"> </span><span class="n">ca</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="n">env</span><span class="p">(</span><span class="s">"OLIVIADB_KEY"</span><span class="p">),</span><span class="w"> </span><span class="n">env</span><span class="p">(</span><span class="s">"OLIVIADB_CA_FILE"</span><span class="p">));</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">tls</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">TlsOptions</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">ca_file</span><span class="p">:</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="n">ca</span><span class="p">.</span><span class="n">clone</span><span class="p">().</span><span class="n">into</span><span class="p">()),</span><span class="w"> </span><span class="n">server_name</span><span class="p">:</span><span class="w"> </span><span class="nb">None</span><span class="w"> </span><span class="p">};</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">addr</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="fm">format!</span><span class="p">(</span><span class="s">"{}:{}"</span><span class="p">,</span><span class="w"> </span><span class="n">env</span><span class="p">(</span><span class="s">"OLIVIADB_NATIVE_HOST"</span><span class="p">),</span><span class="w"> </span><span class="n">env</span><span class="p">(</span><span class="s">"OLIVIADB_NATIVE_PORT"</span><span class="p">));</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Db</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="n">Native</span><span class="p">::</span><span class="n">connect_tls</span><span class="p">(</span><span class="o">&amp;</span><span class="n">addr</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">tls</span><span class="p">,</span><span class="w"> </span><span class="s">"token"</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">key</span><span class="p">)</span><span class="o">?</span><span class="p">);</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">http</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Db</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="n">oliviadb</span><span class="p">::</span><span class="n">Client</span><span class="p">::</span><span class="n">builder</span><span class="p">([</span><span class="n">env</span><span class="p">(</span><span class="s">"OLIVIADB_URL"</span><span class="p">)]).</span><span class="n">api_key</span><span class="p">(</span><span class="o">&amp;</span><span class="n">key</span><span class="p">).</span><span class="n">ca_file</span><span class="p">(</span><span class="o">&amp;</span><span class="n">ca</span><span class="p">)</span><span class="o">?</span><span class="p">.</span><span class="n">build</span><span class="p">()</span><span class="o">?</span><span class="p">);</span>
+
+<span class="w">    </span><span class="c1">// Where the accounts' change stream is now: the watch below starts there.</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">since</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">http</span><span class="p">.</span><span class="n">watch</span><span class="p">(</span><span class="n">Customer</span><span class="p">::</span><span class="n">any</span><span class="p">().</span><span class="n">accounts</span><span class="p">()).</span><span class="n">send</span><span class="p">()</span><span class="o">?</span><span class="p">.</span><span class="n">position</span><span class="p">;</span>
+
+<span class="w">    </span><span class="c1">// New nodes are typed, keys included.</span>
+<span class="w">    </span><span class="n">db</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="p">::</span><span class="n">all</span><span class="p">(),</span><span class="w"> </span><span class="n">NewCustomer</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">id</span><span class="p">:</span><span class="w"> </span><span class="s">"TR1"</span><span class="p">.</span><span class="n">into</span><span class="p">(),</span><span class="w"> </span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="s">"Grace Hopper"</span><span class="p">.</span><span class="n">into</span><span class="p">(),</span><span class="w"> </span><span class="n">branch</span><span class="p">:</span><span class="w"> </span><span class="s">"B1"</span><span class="p">.</span><span class="n">into</span><span class="p">(),</span><span class="w"> </span><span class="n">email</span><span class="p">:</span><span class="w"> </span><span class="s">""</span><span class="p">.</span><span class="n">into</span><span class="p">()</span><span class="w"> </span><span class="p">}).</span><span class="n">send</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">eur</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Customer</span><span class="p">::</span><span class="n">key</span><span class="p">(</span><span class="s">"TR1"</span><span class="p">).</span><span class="n">account</span><span class="p">(</span><span class="s">"TR1-EUR"</span><span class="p">);</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">opened</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">NewAccount</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">number</span><span class="p">:</span><span class="w"> </span><span class="s">"TR1-EUR"</span><span class="p">.</span><span class="n">into</span><span class="p">(),</span><span class="w"> </span><span class="n">currency</span><span class="p">:</span><span class="w"> </span><span class="s">"EUR"</span><span class="p">.</span><span class="n">into</span><span class="p">(),</span><span class="w"> </span><span class="n">balance</span><span class="p">:</span><span class="w"> </span><span class="s">"100.00"</span><span class="p">.</span><span class="n">parse</span><span class="p">()</span><span class="o">?</span><span class="p">,</span><span class="w"> </span><span class="n">status</span><span class="p">:</span><span class="w"> </span><span class="nc">AccountStatus</span><span class="p">::</span><span class="n">Open</span><span class="w"> </span><span class="p">};</span>
+<span class="w">    </span><span class="n">db</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="p">::</span><span class="n">key</span><span class="p">(</span><span class="s">"TR1"</span><span class="p">).</span><span class="n">accounts</span><span class="p">(),</span><span class="w"> </span><span class="n">opened</span><span class="p">).</span><span class="n">send</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+
+<span class="w">    </span><span class="c1">// One transaction: the entry and the balance, all or none.</span>
+<span class="w">    </span><span class="n">db</span><span class="p">.</span><span class="n">txn</span><span class="p">(</span><span class="o">|</span><span class="n">t</span><span class="o">|</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="kd">let</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">NewEntry</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">posted</span><span class="p">:</span><span class="w"> </span><span class="s">"2026-12-01T10:00:00Z"</span><span class="p">.</span><span class="n">parse</span><span class="p">()</span><span class="o">?</span><span class="p">,</span><span class="w"> </span><span class="n">seq</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="n">amount</span><span class="p">:</span><span class="w"> </span><span class="s">"-12.50"</span><span class="p">.</span><span class="n">parse</span><span class="p">()</span><span class="o">?</span><span class="p">,</span><span class="w"> </span><span class="n">memo</span><span class="p">:</span><span class="w"> </span><span class="s">"coffee beans"</span><span class="p">.</span><span class="n">into</span><span class="p">()</span><span class="w"> </span><span class="p">};</span>
+<span class="w">        </span><span class="n">t</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="n">eur</span><span class="p">.</span><span class="n">entries</span><span class="p">(),</span><span class="w"> </span><span class="n">entry</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="w">        </span><span class="n">t</span><span class="p">.</span><span class="n">update</span><span class="p">(</span><span class="n">eur</span><span class="p">.</span><span class="n">clone</span><span class="p">(),</span><span class="w"> </span><span class="n">AccountPatch</span><span class="p">::</span><span class="n">new</span><span class="p">().</span><span class="n">add_balance</span><span class="p">(</span><span class="s">"-12.50"</span><span class="p">.</span><span class="n">parse</span><span class="p">()</span><span class="o">?</span><span class="p">))</span>
+<span class="w">    </span><span class="p">})</span><span class="o">?</span><span class="p">;</span>
+
+<span class="w">    </span><span class="c1">// The customer and everything under it, as models.</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="n">Customer</span><span class="p">::</span><span class="n">key</span><span class="p">(</span><span class="s">"TR1"</span><span class="p">)).</span><span class="n">tree</span><span class="p">().</span><span class="n">send</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">c</span><span class="p">.</span><span class="n">accounts</span><span class="p">[</span><span class="mi">0</span><span class="p">];</span>
+<span class="w">    </span><span class="fm">println!</span><span class="p">(</span><span class="s">"{} {} {} {}"</span><span class="p">,</span><span class="w"> </span><span class="n">c</span><span class="p">.</span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">number</span><span class="p">,</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">balance</span><span class="p">,</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">entries</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">memo</span><span class="p">);</span>
+<span class="w">    </span><span class="fm">assert_eq!</span><span class="p">(</span><span class="n">a</span><span class="p">.</span><span class="n">balance</span><span class="p">,</span><span class="w"> </span><span class="s">"87.50"</span><span class="p">.</span><span class="n">parse</span><span class="p">()</span><span class="o">?</span><span class="p">);</span>
+
+<span class="w">    </span><span class="c1">// A listing, page by page.</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">page</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">list</span><span class="p">(</span><span class="n">Customer</span><span class="p">::</span><span class="n">key</span><span class="p">(</span><span class="s">"TR1"</span><span class="p">).</span><span class="n">accounts</span><span class="p">()).</span><span class="n">limit</span><span class="p">(</span><span class="mi">50</span><span class="p">).</span><span class="n">send</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="k">loop</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">for</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="o">&amp;</span><span class="n">page</span><span class="p">.</span><span class="n">nodes</span><span class="w"> </span><span class="p">{</span>
+<span class="w">            </span><span class="fm">println!</span><span class="p">(</span><span class="s">"account {} {:?}"</span><span class="p">,</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">number</span><span class="p">,</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">status</span><span class="p">);</span>
+<span class="w">        </span><span class="p">}</span>
+<span class="w">        </span><span class="kd">let</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="n">next</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">page</span><span class="p">.</span><span class="n">next</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">break</span><span class="w"> </span><span class="p">};</span>
+<span class="w">        </span><span class="n">page</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">list</span><span class="p">(</span><span class="n">Customer</span><span class="p">::</span><span class="n">key</span><span class="p">(</span><span class="s">"TR1"</span><span class="p">).</span><span class="n">accounts</span><span class="p">()).</span><span class="n">after</span><span class="p">(</span><span class="n">Cursor</span><span class="p">::</span><span class="n">next</span><span class="p">(</span><span class="o">&amp;</span><span class="n">next</span><span class="p">)).</span><span class="n">limit</span><span class="p">(</span><span class="mi">50</span><span class="p">).</span><span class="n">send</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+
+<span class="w">    </span><span class="c1">// The unique index: the customer of an account number, or none.</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">owner</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">lookup</span><span class="p">(</span><span class="n">Index</span><span class="p">::</span><span class="n">account_by_number</span><span class="p">(</span><span class="s">"TR1-EUR"</span><span class="p">)).</span><span class="n">send</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="fm">assert_eq!</span><span class="p">(</span><span class="n">owner</span><span class="p">.</span><span class="n">map</span><span class="p">(</span><span class="o">|</span><span class="n">c</span><span class="o">|</span><span class="w"> </span><span class="n">c</span><span class="p">.</span><span class="n">id</span><span class="p">),</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="s">"TR1"</span><span class="p">.</span><span class="n">to_string</span><span class="p">()));</span>
+
+<span class="w">    </span><span class="c1">// Read, change, write back on the condition that nobody wrote in between (retried if so).</span>
+<span class="w">    </span><span class="n">db</span><span class="p">.</span><span class="n">txn</span><span class="p">(</span><span class="o">|</span><span class="n">t</span><span class="o">|</span><span class="w"> </span><span class="n">t</span><span class="p">.</span><span class="n">update_checked</span><span class="p">(</span><span class="n">Customer</span><span class="p">::</span><span class="n">key</span><span class="p">(</span><span class="s">"TR1"</span><span class="p">),</span><span class="w"> </span><span class="o">|</span><span class="n">c</span><span class="o">|</span><span class="w"> </span><span class="n">c</span><span class="p">.</span><span class="n">email</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"grace@example.com"</span><span class="p">.</span><span class="n">into</span><span class="p">()))</span><span class="o">?</span><span class="p">;</span>
+
+<span class="w">    </span><span class="c1">// What changed under the accounts since `since`, each change as a model.</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="n">ch</span><span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="n">http</span><span class="p">.</span><span class="n">watch</span><span class="p">(</span><span class="n">Customer</span><span class="p">::</span><span class="n">any</span><span class="p">().</span><span class="n">accounts</span><span class="p">()).</span><span class="n">from</span><span class="p">(</span><span class="o">&amp;</span><span class="n">since</span><span class="p">).</span><span class="n">send</span><span class="p">()</span><span class="o">?</span><span class="p">.</span><span class="n">changes</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">match</span><span class="w"> </span><span class="n">ch</span><span class="p">.</span><span class="n">after</span><span class="w"> </span><span class="p">{</span>
+<span class="w">            </span><span class="nb">Some</span><span class="p">(</span><span class="n">AccountChange</span><span class="p">::</span><span class="n">Account</span><span class="p">(</span><span class="n">a</span><span class="p">))</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="fm">println!</span><span class="p">(</span><span class="s">"{:?} account {} {}"</span><span class="p">,</span><span class="w"> </span><span class="n">ch</span><span class="p">.</span><span class="n">op</span><span class="p">,</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">number</span><span class="p">,</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">balance</span><span class="p">),</span>
+<span class="w">            </span><span class="nb">Some</span><span class="p">(</span><span class="n">AccountChange</span><span class="p">::</span><span class="n">Entry</span><span class="p">(</span><span class="n">e</span><span class="p">))</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="fm">println!</span><span class="p">(</span><span class="s">"{:?} entry {} {}"</span><span class="p">,</span><span class="w"> </span><span class="n">ch</span><span class="p">.</span><span class="n">op</span><span class="p">,</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">posted</span><span class="p">,</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">amount</span><span class="p">),</span>
+<span class="w">            </span><span class="nb">None</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="fm">println!</span><span class="p">(</span><span class="s">"{:?} {}"</span><span class="p">,</span><span class="w"> </span><span class="n">ch</span><span class="p">.</span><span class="n">op</span><span class="p">,</span><span class="w"> </span><span class="n">ch</span><span class="p">.</span><span class="n">path</span><span class="p">),</span>
+<span class="w">        </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+
+<span class="w">    </span><span class="c1">// Untyped access, for tools: any path, fields as JSON.</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">get_untyped</span><span class="p">(</span><span class="n">Path</span><span class="p">::</span><span class="n">root</span><span class="p">(</span><span class="s">"Customer"</span><span class="p">).</span><span class="n">key</span><span class="p">([</span><span class="s">"TR1"</span><span class="p">])).</span><span class="n">send</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="fm">println!</span><span class="p">(</span><span class="s">"{} {}"</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">.</span><span class="n">path</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">.</span><span class="n">fields</span><span class="p">[</span><span class="s">"email"</span><span class="p">]);</span>
+
+<span class="w">    </span><span class="c1">// C1 was written under version 1, before `email` existed: read by field number.</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">c1</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="n">Customer</span><span class="p">::</span><span class="n">key</span><span class="p">(</span><span class="s">"C1"</span><span class="p">)).</span><span class="n">tree</span><span class="p">().</span><span class="n">send</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="fm">assert_eq!</span><span class="p">((</span><span class="n">c1</span><span class="p">.</span><span class="n">email</span><span class="p">.</span><span class="n">as_str</span><span class="p">(),</span><span class="w"> </span><span class="n">c1</span><span class="p">.</span><span class="n">accounts</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">balance</span><span class="p">),</span><span class="w"> </span><span class="p">(</span><span class="s">""</span><span class="p">,</span><span class="w"> </span><span class="s">"100.00"</span><span class="p">.</span><span class="n">parse</span><span class="p">()</span><span class="o">?</span><span class="p">));</span>
+
+<span class="w">    </span><span class="c1">// Errors carry the server's status: inserting TR1 again is a conflict.</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">again</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">NewCustomer</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">id</span><span class="p">:</span><span class="w"> </span><span class="s">"TR1"</span><span class="p">.</span><span class="n">into</span><span class="p">(),</span><span class="w"> </span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="s">"Grace Hopper"</span><span class="p">.</span><span class="n">into</span><span class="p">(),</span><span class="w"> </span><span class="n">branch</span><span class="p">:</span><span class="w"> </span><span class="s">"B1"</span><span class="p">.</span><span class="n">into</span><span class="p">(),</span><span class="w"> </span><span class="n">email</span><span class="p">:</span><span class="w"> </span><span class="s">""</span><span class="p">.</span><span class="n">into</span><span class="p">()</span><span class="w"> </span><span class="p">};</span>
+<span class="w">    </span><span class="k">match</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="p">::</span><span class="n">all</span><span class="p">(),</span><span class="w"> </span><span class="n">again</span><span class="p">).</span><span class="n">send</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="nb">Err</span><span class="p">(</span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">status</span><span class="p">()</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="mi">409</span><span class="p">)</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="fm">println!</span><span class="p">(</span><span class="s">"TR1 exists"</span><span class="p">),</span>
+<span class="w">        </span><span class="n">other</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="fm">panic!</span><span class="p">(</span><span class="s">"{other:?}"</span><span class="p">),</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="nb">Ok</span><span class="p">(())</span>
+<span class="p">}</span>
+</code></pre></div></p>
+<p><code>cargo run</code>.</p>
+</div>
+<div class="tabbed-block">
+<p><!-- test: typed-java/Main.java -->
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">com.oliviadb.client.NativeClient</span><span class="p">;</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">com.oliviadb.client.OliviaDbClient</span><span class="p">;</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">com.oliviadb.client.OliviaDbException</span><span class="p">;</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">com.oliviadb.client.dsl.Path</span><span class="p">;</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">com.oliviadb.gen.bank.app.*</span><span class="p">;</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">java.math.BigDecimal</span><span class="p">;</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">java.net.URI</span><span class="p">;</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">java.time.Instant</span><span class="p">;</span>
+
+<span class="kd">public</span><span class="w"> </span><span class="kd">class</span> <span class="nc">Main</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kd">static</span><span class="w"> </span><span class="kt">void</span><span class="w"> </span><span class="nf">check</span><span class="p">(</span><span class="kt">boolean</span><span class="w"> </span><span class="n">ok</span><span class="p">,</span><span class="w"> </span><span class="n">String</span><span class="w"> </span><span class="n">what</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">ok</span><span class="p">)</span><span class="w"> </span><span class="k">throw</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">IllegalStateException</span><span class="p">(</span><span class="n">what</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+
+<span class="w">    </span><span class="kd">public</span><span class="w"> </span><span class="kd">static</span><span class="w"> </span><span class="kt">void</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">String</span><span class="o">[]</span><span class="w"> </span><span class="n">args</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="kd">var</span><span class="w"> </span><span class="n">env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">System</span><span class="p">.</span><span class="na">getenv</span><span class="p">();</span>
+<span class="w">        </span><span class="n">String</span><span class="w"> </span><span class="n">key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">env</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="s">"OLIVIADB_KEY"</span><span class="p">);</span>
+<span class="w">        </span><span class="kd">var</span><span class="w"> </span><span class="n">tls</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">NativeClient</span><span class="p">.</span><span class="na">TlsOptions</span><span class="p">().</span><span class="na">caFile</span><span class="p">(</span><span class="n">java</span><span class="p">.</span><span class="na">nio</span><span class="p">.</span><span class="na">file</span><span class="p">.</span><span class="na">Path</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="n">env</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="s">"OLIVIADB_CA_FILE"</span><span class="p">)));</span>
+<span class="w">        </span><span class="k">try</span><span class="w"> </span><span class="p">(</span><span class="n">NativeClient</span><span class="w"> </span><span class="n">nat</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">NativeClient</span><span class="p">.</span><span class="na">connectTls</span><span class="p">(</span><span class="n">env</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="s">"OLIVIADB_NATIVE_HOST"</span><span class="p">),</span>
+<span class="w">                </span><span class="n">Integer</span><span class="p">.</span><span class="na">parseInt</span><span class="p">(</span><span class="n">env</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="s">"OLIVIADB_NATIVE_PORT"</span><span class="p">)),</span><span class="w"> </span><span class="n">tls</span><span class="p">,</span><span class="w"> </span><span class="s">"token"</span><span class="p">,</span><span class="w"> </span><span class="n">key</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">            </span><span class="kd">var</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">BankDb</span><span class="p">(</span><span class="n">nat</span><span class="p">);</span>
+<span class="w">            </span><span class="kd">var</span><span class="w"> </span><span class="n">http</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">BankDb</span><span class="p">(</span><span class="n">OliviaDbClient</span><span class="p">.</span><span class="na">builder</span><span class="p">(</span><span class="n">URI</span><span class="p">.</span><span class="na">create</span><span class="p">(</span><span class="n">env</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="s">"OLIVIADB_URL"</span><span class="p">))).</span><span class="na">apiKey</span><span class="p">(</span><span class="n">key</span><span class="p">).</span><span class="na">build</span><span class="p">());</span>
+
+<span class="w">            </span><span class="c1">// Where the accounts' change stream is now: the watch below starts there.</span>
+<span class="w">            </span><span class="n">String</span><span class="w"> </span><span class="n">since</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">http</span><span class="p">.</span><span class="na">watch</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">any</span><span class="p">().</span><span class="na">accounts</span><span class="p">()).</span><span class="na">send</span><span class="p">().</span><span class="na">position</span><span class="p">();</span>
+
+<span class="w">            </span><span class="c1">// New nodes are typed, keys included.</span>
+<span class="w">            </span><span class="n">db</span><span class="p">.</span><span class="na">insert</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">all</span><span class="p">(),</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Customer</span><span class="p">.</span><span class="na">New</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">,</span><span class="w"> </span><span class="s">"Grace Hopper"</span><span class="p">,</span><span class="w"> </span><span class="s">"B1"</span><span class="p">,</span><span class="w"> </span><span class="s">""</span><span class="p">)).</span><span class="na">send</span><span class="p">();</span>
+<span class="w">            </span><span class="kd">var</span><span class="w"> </span><span class="n">eur</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Customer</span><span class="p">.</span><span class="na">key</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">).</span><span class="na">account</span><span class="p">(</span><span class="s">"TJ1-EUR"</span><span class="p">);</span>
+<span class="w">            </span><span class="n">db</span><span class="p">.</span><span class="na">insert</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">key</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">).</span><span class="na">accounts</span><span class="p">(),</span>
+<span class="w">                    </span><span class="k">new</span><span class="w"> </span><span class="n">Account</span><span class="p">.</span><span class="na">New</span><span class="p">(</span><span class="s">"TJ1-EUR"</span><span class="p">,</span><span class="w"> </span><span class="s">"EUR"</span><span class="p">,</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">BigDecimal</span><span class="p">(</span><span class="s">"100.00"</span><span class="p">),</span><span class="w"> </span><span class="n">AccountStatus</span><span class="p">.</span><span class="na">OPEN</span><span class="p">)).</span><span class="na">send</span><span class="p">();</span>
+
+<span class="w">            </span><span class="c1">// One transaction: the entry and the balance, all or none.</span>
+<span class="w">            </span><span class="n">db</span><span class="p">.</span><span class="na">txn</span><span class="p">(</span><span class="n">t</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">                </span><span class="n">t</span><span class="p">.</span><span class="na">insert</span><span class="p">(</span><span class="n">eur</span><span class="p">.</span><span class="na">entries</span><span class="p">(),</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Entry</span><span class="p">.</span><span class="na">New</span><span class="p">(</span><span class="n">Instant</span><span class="p">.</span><span class="na">parse</span><span class="p">(</span><span class="s">"2026-12-01T10:00:00Z"</span><span class="p">),</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">BigDecimal</span><span class="p">(</span><span class="s">"-12.50"</span><span class="p">),</span><span class="w"> </span><span class="s">"coffee beans"</span><span class="p">));</span>
+<span class="w">                </span><span class="n">t</span><span class="p">.</span><span class="na">update</span><span class="p">(</span><span class="n">eur</span><span class="p">,</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="na">addBalance</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">BigDecimal</span><span class="p">(</span><span class="s">"-12.50"</span><span class="p">)));</span>
+<span class="w">            </span><span class="p">});</span>
+
+<span class="w">            </span><span class="c1">// The customer and everything under it, as models.</span>
+<span class="w">            </span><span class="n">Customer</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">key</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">)).</span><span class="na">tree</span><span class="p">().</span><span class="na">send</span><span class="p">();</span>
+<span class="w">            </span><span class="n">Account</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">c</span><span class="p">.</span><span class="na">accounts</span><span class="p">().</span><span class="na">get</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+<span class="w">            </span><span class="n">System</span><span class="p">.</span><span class="na">out</span><span class="p">.</span><span class="na">println</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="na">name</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="na">number</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="na">balance</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="na">entries</span><span class="p">().</span><span class="na">get</span><span class="p">(</span><span class="mi">0</span><span class="p">).</span><span class="na">memo</span><span class="p">());</span>
+<span class="w">            </span><span class="n">check</span><span class="p">(</span><span class="n">a</span><span class="p">.</span><span class="na">balance</span><span class="p">().</span><span class="na">equals</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">BigDecimal</span><span class="p">(</span><span class="s">"87.50"</span><span class="p">)),</span><span class="w"> </span><span class="s">"balance "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="na">balance</span><span class="p">());</span>
+
+<span class="w">            </span><span class="c1">// A listing, page by page.</span>
+<span class="w">            </span><span class="kd">var</span><span class="w"> </span><span class="n">page</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="na">list</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">key</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">).</span><span class="na">accounts</span><span class="p">()).</span><span class="na">limit</span><span class="p">(</span><span class="mi">50</span><span class="p">).</span><span class="na">send</span><span class="p">();</span>
+<span class="w">            </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="kc">true</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">                </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">Account</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="p">:</span><span class="w"> </span><span class="n">page</span><span class="p">.</span><span class="na">nodes</span><span class="p">())</span><span class="w"> </span><span class="n">System</span><span class="p">.</span><span class="na">out</span><span class="p">.</span><span class="na">println</span><span class="p">(</span><span class="s">"account "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">number</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">status</span><span class="p">());</span>
+<span class="w">                </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">page</span><span class="p">.</span><span class="na">next</span><span class="p">()</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="kc">null</span><span class="p">)</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
+<span class="w">                </span><span class="n">page</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="na">list</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">key</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">).</span><span class="na">accounts</span><span class="p">()).</span><span class="na">afterNext</span><span class="p">(</span><span class="n">page</span><span class="p">.</span><span class="na">next</span><span class="p">()).</span><span class="na">limit</span><span class="p">(</span><span class="mi">50</span><span class="p">).</span><span class="na">send</span><span class="p">();</span>
+<span class="w">            </span><span class="p">}</span>
+
+<span class="w">            </span><span class="c1">// The unique index: the customer of an account number, or none.</span>
+<span class="w">            </span><span class="kd">var</span><span class="w"> </span><span class="n">owner</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="na">lookup</span><span class="p">(</span><span class="n">Index</span><span class="p">.</span><span class="na">accountByNumber</span><span class="p">(</span><span class="s">"TJ1-EUR"</span><span class="p">)).</span><span class="na">send</span><span class="p">();</span>
+<span class="w">            </span><span class="n">check</span><span class="p">(</span><span class="n">owner</span><span class="p">.</span><span class="na">map</span><span class="p">(</span><span class="n">Customer</span><span class="p">::</span><span class="n">id</span><span class="p">).</span><span class="na">orElse</span><span class="p">(</span><span class="s">""</span><span class="p">).</span><span class="na">equals</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">),</span><span class="w"> </span><span class="s">"owner"</span><span class="p">);</span>
+
+<span class="w">            </span><span class="c1">// Read, change, write back on the condition that nobody wrote in between (retried if so).</span>
+<span class="w">            </span><span class="n">db</span><span class="p">.</span><span class="na">txn</span><span class="p">(</span><span class="n">t</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">t</span><span class="p">.</span><span class="na">updateChecked</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">key</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">),</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Customer</span><span class="p">(</span>
+<span class="w">                    </span><span class="n">x</span><span class="p">.</span><span class="na">id</span><span class="p">(),</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">name</span><span class="p">(),</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">branch</span><span class="p">(),</span><span class="w"> </span><span class="s">"grace@example.com"</span><span class="p">,</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">cards</span><span class="p">(),</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">accounts</span><span class="p">(),</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">isTree</span><span class="p">())));</span>
+
+<span class="w">            </span><span class="c1">// What changed under the accounts since `since`, each change as a model.</span>
+<span class="w">            </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kd">var</span><span class="w"> </span><span class="n">ch</span><span class="w"> </span><span class="p">:</span><span class="w"> </span><span class="n">http</span><span class="p">.</span><span class="na">watch</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">any</span><span class="p">().</span><span class="na">accounts</span><span class="p">()).</span><span class="na">from</span><span class="p">(</span><span class="n">since</span><span class="p">).</span><span class="na">send</span><span class="p">().</span><span class="na">changes</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">                </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">ch</span><span class="p">.</span><span class="na">after</span><span class="p">()</span><span class="w"> </span><span class="k">instanceof</span><span class="w"> </span><span class="n">Account</span><span class="w"> </span><span class="n">x</span><span class="p">)</span><span class="w"> </span><span class="n">System</span><span class="p">.</span><span class="na">out</span><span class="p">.</span><span class="na">println</span><span class="p">(</span><span class="n">ch</span><span class="p">.</span><span class="na">op</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" account "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">number</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">balance</span><span class="p">());</span>
+<span class="w">                </span><span class="k">else</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">ch</span><span class="p">.</span><span class="na">after</span><span class="p">()</span><span class="w"> </span><span class="k">instanceof</span><span class="w"> </span><span class="n">Entry</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="n">System</span><span class="p">.</span><span class="na">out</span><span class="p">.</span><span class="na">println</span><span class="p">(</span><span class="n">ch</span><span class="p">.</span><span class="na">op</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" entry "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="na">posted</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="na">amount</span><span class="p">());</span>
+<span class="w">            </span><span class="p">}</span>
+
+<span class="w">            </span><span class="c1">// Untyped access, for tools: any path, fields as JSON.</span>
+<span class="w">            </span><span class="kd">var</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="na">getUntyped</span><span class="p">(</span><span class="n">Path</span><span class="p">.</span><span class="na">root</span><span class="p">(</span><span class="s">"Customer"</span><span class="p">).</span><span class="na">key</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">)).</span><span class="na">send</span><span class="p">();</span>
+<span class="w">            </span><span class="n">System</span><span class="p">.</span><span class="na">out</span><span class="p">.</span><span class="na">println</span><span class="p">(</span><span class="n">n</span><span class="p">.</span><span class="na">path</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">n</span><span class="p">.</span><span class="na">fields</span><span class="p">().</span><span class="na">path</span><span class="p">(</span><span class="s">"email"</span><span class="p">).</span><span class="na">asText</span><span class="p">());</span>
+
+<span class="w">            </span><span class="c1">// C1 was written under version 1, before `email` existed: read by field number.</span>
+<span class="w">            </span><span class="n">Customer</span><span class="w"> </span><span class="n">c1</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">key</span><span class="p">(</span><span class="s">"C1"</span><span class="p">)).</span><span class="na">tree</span><span class="p">().</span><span class="na">send</span><span class="p">();</span>
+<span class="w">            </span><span class="n">check</span><span class="p">(</span><span class="n">c1</span><span class="p">.</span><span class="na">email</span><span class="p">().</span><span class="na">isEmpty</span><span class="p">()</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">c1</span><span class="p">.</span><span class="na">accounts</span><span class="p">().</span><span class="na">get</span><span class="p">(</span><span class="mi">0</span><span class="p">).</span><span class="na">balance</span><span class="p">().</span><span class="na">equals</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">BigDecimal</span><span class="p">(</span><span class="s">"100.00"</span><span class="p">)),</span><span class="w"> </span><span class="s">"C1"</span><span class="p">);</span>
+
+<span class="w">            </span><span class="c1">// Errors carry the server's status: inserting TJ1 again is a conflict.</span>
+<span class="w">            </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">                </span><span class="n">db</span><span class="p">.</span><span class="na">insert</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">all</span><span class="p">(),</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Customer</span><span class="p">.</span><span class="na">New</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">,</span><span class="w"> </span><span class="s">"Grace Hopper"</span><span class="p">,</span><span class="w"> </span><span class="s">"B1"</span><span class="p">,</span><span class="w"> </span><span class="s">""</span><span class="p">)).</span><span class="na">send</span><span class="p">();</span>
+<span class="w">                </span><span class="n">check</span><span class="p">(</span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="s">"a second TJ1"</span><span class="p">);</span>
+<span class="w">            </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="n">OliviaDbException</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">                </span><span class="n">check</span><span class="p">(</span><span class="n">e</span><span class="p">.</span><span class="na">status</span><span class="p">()</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">409</span><span class="p">,</span><span class="w"> </span><span class="s">"status "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="na">status</span><span class="p">());</span>
+<span class="w">                </span><span class="n">System</span><span class="p">.</span><span class="na">out</span><span class="p">.</span><span class="na">println</span><span class="p">(</span><span class="s">"TJ1 exists"</span><span class="p">);</span>
+<span class="w">            </span><span class="p">}</span>
+<span class="w">        </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></p>
+<p>Compile the generated sources and <code>Main.java</code> with the client on the class path, then run
+<code>Main</code>.</p>
+</div>
+<div class="tabbed-block">
+<p><!-- test: typed-js/main.ts -->
+<div class="highlight"><pre><span></span><code><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">Customer</span><span class="p">,</span><span class="w"> </span><span class="nx">Db</span><span class="p">,</span><span class="w"> </span><span class="nx">Decimal</span><span class="p">,</span><span class="w"> </span><span class="nx">Index</span><span class="p">,</span><span class="w"> </span><span class="nx">Instant</span><span class="p">,</span><span class="w"> </span><span class="nx">Path</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"./bank_app.ts"</span><span class="p">;</span>
+<span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="p">,</span><span class="w"> </span><span class="nx">OliviaDbError</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@olivia-db/client"</span><span class="p">;</span>
+<span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">NativeClient</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@olivia-db/client/native"</span><span class="p">;</span>
+
+<span class="kd">const</span><span class="w"> </span><span class="nx">env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">process</span><span class="p">.</span><span class="nx">env</span><span class="p">;</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">env</span><span class="p">.</span><span class="nx">OLIVIADB_KEY</span><span class="o">!</span><span class="p">;</span>
+<span class="kd">const</span><span class="w"> </span><span class="kr">native</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">NativeClient</span><span class="p">.</span><span class="nx">connectTls</span><span class="p">(</span><span class="nx">env</span><span class="p">.</span><span class="nx">OLIVIADB_NATIVE_HOST</span><span class="o">!</span><span class="p">,</span><span class="w"> </span><span class="nb">Number</span><span class="p">(</span><span class="nx">env</span><span class="p">.</span><span class="nx">OLIVIADB_NATIVE_PORT</span><span class="p">),</span><span class="w"> </span><span class="s2">"token"</span><span class="p">,</span><span class="w"> </span><span class="nx">key</span><span class="p">,</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nx">caFile</span><span class="o">:</span><span class="w"> </span><span class="kt">env.OLIVIADB_CA_FILE</span><span class="p">,</span>
+<span class="p">});</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">Db</span><span class="p">(</span><span class="kr">native</span><span class="p">);</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">http</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">Db</span><span class="p">(</span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="p">({</span><span class="w"> </span><span class="nx">baseUrl</span><span class="o">:</span><span class="w"> </span><span class="kt">env.OLIVIADB_URL</span><span class="o">!</span><span class="p">,</span><span class="w"> </span><span class="nx">apiKey</span><span class="o">:</span><span class="w"> </span><span class="kt">key</span><span class="w"> </span><span class="p">}));</span>
+<span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="c1">// Where the accounts' change stream is now: the watch below starts there.</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">since</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="k">await</span><span class="w"> </span><span class="nx">http</span><span class="p">.</span><span class="nx">watch</span><span class="p">(</span><span class="nx">Customer</span><span class="p">.</span><span class="nx">any</span><span class="p">().</span><span class="nx">accounts</span><span class="p">())).</span><span class="nx">position</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// New nodes are typed, keys included.</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">insert</span><span class="p">(</span><span class="nx">Customer</span><span class="p">.</span><span class="nx">all</span><span class="p">(),</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="s2">"TS1"</span><span class="p">,</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s2">"Grace Hopper"</span><span class="p">,</span><span class="w"> </span><span class="nx">branch</span><span class="o">:</span><span class="w"> </span><span class="s2">"B1"</span><span class="p">,</span><span class="w"> </span><span class="nx">email</span><span class="o">:</span><span class="w"> </span><span class="s2">""</span><span class="w"> </span><span class="p">});</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">eur</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">Customer</span><span class="p">.</span><span class="nx">key</span><span class="p">(</span><span class="s2">"TS1"</span><span class="p">).</span><span class="nx">account</span><span class="p">(</span><span class="s2">"TS1-EUR"</span><span class="p">);</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">insert</span><span class="p">(</span><span class="nx">Customer</span><span class="p">.</span><span class="nx">key</span><span class="p">(</span><span class="s2">"TS1"</span><span class="p">).</span><span class="nx">accounts</span><span class="p">(),</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">number</span><span class="o">:</span><span class="w"> </span><span class="s2">"TS1-EUR"</span><span class="p">,</span><span class="w"> </span><span class="nx">currency</span><span class="o">:</span><span class="w"> </span><span class="s2">"EUR"</span><span class="p">,</span><span class="w"> </span><span class="nx">balance</span><span class="o">:</span><span class="w"> </span><span class="kt">Decimal.parse</span><span class="p">(</span><span class="s2">"100.00"</span><span class="p">),</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">"open"</span><span class="p">,</span>
+<span class="w">  </span><span class="p">});</span>
+
+<span class="w">  </span><span class="c1">// One transaction: the entry and the balance, all or none.</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">txn</span><span class="p">((</span><span class="nx">t</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nx">t</span><span class="p">.</span><span class="nx">insert</span><span class="p">(</span><span class="nx">eur</span><span class="p">.</span><span class="nx">entries</span><span class="p">(),</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nx">posted</span><span class="o">:</span><span class="w"> </span><span class="kt">Instant.parse</span><span class="p">(</span><span class="s2">"2026-12-01T10:00:00Z"</span><span class="p">),</span><span class="w"> </span><span class="nx">seq</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">amount</span><span class="o">:</span><span class="w"> </span><span class="kt">Decimal.parse</span><span class="p">(</span><span class="s2">"-12.50"</span><span class="p">),</span><span class="w"> </span><span class="nx">memo</span><span class="o">:</span><span class="w"> </span><span class="s2">"coffee beans"</span><span class="p">,</span>
+<span class="w">    </span><span class="p">});</span>
+<span class="w">    </span><span class="nx">t</span><span class="p">.</span><span class="nx">update</span><span class="p">(</span><span class="nx">eur</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">add</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">balance</span><span class="o">:</span><span class="w"> </span><span class="kt">Decimal.parse</span><span class="p">(</span><span class="s2">"-12.50"</span><span class="p">)</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span>
+<span class="w">  </span><span class="p">});</span>
+
+<span class="w">  </span><span class="c1">// The customer and everything under it, as models.</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="nx">Customer</span><span class="p">.</span><span class="nx">key</span><span class="p">(</span><span class="s2">"TS1"</span><span class="p">),</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">tree</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="w"> </span><span class="p">});</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="nx">c</span><span class="p">.</span><span class="nx">accounts</span><span class="w"> </span><span class="o">??</span><span class="w"> </span><span class="p">[])[</span><span class="mf">0</span><span class="p">];</span>
+<span class="w">  </span><span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="nx">c</span><span class="p">.</span><span class="nx">name</span><span class="p">,</span><span class="w"> </span><span class="nx">a</span><span class="p">.</span><span class="kt">number</span><span class="p">,</span><span class="w"> </span><span class="nx">a</span><span class="p">.</span><span class="nx">balance</span><span class="p">.</span><span class="nx">toString</span><span class="p">(),</span><span class="w"> </span><span class="p">(</span><span class="nx">a</span><span class="p">.</span><span class="nx">entries</span><span class="w"> </span><span class="o">??</span><span class="w"> </span><span class="p">[])[</span><span class="mf">0</span><span class="p">].</span><span class="nx">memo</span><span class="p">);</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">a</span><span class="p">.</span><span class="nx">balance</span><span class="p">.</span><span class="nx">toString</span><span class="p">()</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="s2">"87.50"</span><span class="p">)</span><span class="w"> </span><span class="k">throw</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="ne">Error</span><span class="p">(</span><span class="sb">`balance </span><span class="si">${</span><span class="nx">a</span><span class="p">.</span><span class="nx">balance</span><span class="p">.</span><span class="nx">toString</span><span class="p">()</span><span class="si">}</span><span class="sb">`</span><span class="p">);</span>
+
+<span class="w">  </span><span class="c1">// A listing, page by page.</span>
+<span class="w">  </span><span class="kd">let</span><span class="w"> </span><span class="nx">page</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">list</span><span class="p">(</span><span class="nx">Customer</span><span class="p">.</span><span class="nx">key</span><span class="p">(</span><span class="s2">"TS1"</span><span class="p">).</span><span class="nx">accounts</span><span class="p">(),</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">limit</span><span class="o">:</span><span class="w"> </span><span class="kt">50</span><span class="w"> </span><span class="p">});</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(;;)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kd">const</span><span class="w"> </span><span class="nx">x</span><span class="w"> </span><span class="k">of</span><span class="w"> </span><span class="nx">page</span><span class="p">.</span><span class="nx">nodes</span><span class="p">)</span><span class="w"> </span><span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="s2">"account"</span><span class="p">,</span><span class="w"> </span><span class="nx">x</span><span class="p">.</span><span class="kt">number</span><span class="p">,</span><span class="w"> </span><span class="nx">x</span><span class="p">.</span><span class="nx">status</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">page</span><span class="p">.</span><span class="nx">next</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="kc">undefined</span><span class="p">)</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
+<span class="w">    </span><span class="nx">page</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">list</span><span class="p">(</span><span class="nx">Customer</span><span class="p">.</span><span class="nx">key</span><span class="p">(</span><span class="s2">"TS1"</span><span class="p">).</span><span class="nx">accounts</span><span class="p">(),</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">after</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">next</span><span class="o">:</span><span class="w"> </span><span class="kt">page.next</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="nx">limit</span><span class="o">:</span><span class="w"> </span><span class="kt">50</span><span class="w"> </span><span class="p">});</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="c1">// The unique index: the customer of an account number, or undefined.</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">owner</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">lookup</span><span class="p">(</span><span class="nx">Index</span><span class="p">.</span><span class="nx">accountByNumber</span><span class="p">(</span><span class="s2">"TS1-EUR"</span><span class="p">));</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">owner</span><span class="o">?</span><span class="p">.</span><span class="nx">id</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="s2">"TS1"</span><span class="p">)</span><span class="w"> </span><span class="k">throw</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="ne">Error</span><span class="p">(</span><span class="s2">"owner"</span><span class="p">);</span>
+
+<span class="w">  </span><span class="c1">// Read, change, write back on the condition that nobody wrote in between (retried if so).</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">txn</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">t</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">await</span><span class="w"> </span><span class="nx">t</span><span class="p">.</span><span class="nx">updateChecked</span><span class="p">(</span><span class="nx">Customer</span><span class="p">.</span><span class="nx">key</span><span class="p">(</span><span class="s2">"TS1"</span><span class="p">),</span><span class="w"> </span><span class="p">(</span><span class="nx">x</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nx">x</span><span class="p">.</span><span class="nx">email</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"grace@example.com"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">});</span>
+<span class="w">  </span><span class="p">});</span>
+
+<span class="w">  </span><span class="c1">// What changed under the accounts since `since`, each change as a model.</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kd">const</span><span class="w"> </span><span class="nx">ch</span><span class="w"> </span><span class="k">of</span><span class="w"> </span><span class="p">(</span><span class="k">await</span><span class="w"> </span><span class="nx">http</span><span class="p">.</span><span class="nx">watch</span><span class="p">(</span><span class="nx">Customer</span><span class="p">.</span><span class="nx">any</span><span class="p">().</span><span class="nx">accounts</span><span class="p">(),</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">from</span><span class="o">:</span><span class="w"> </span><span class="kt">since</span><span class="w"> </span><span class="p">})).</span><span class="nx">changes</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kd">const</span><span class="w"> </span><span class="nx">x</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">ch</span><span class="p">.</span><span class="nx">after</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">x</span><span class="o">?</span><span class="p">.</span><span class="kr">type</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s2">"Account"</span><span class="p">)</span><span class="w"> </span><span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="nx">ch</span><span class="p">.</span><span class="nx">op</span><span class="p">,</span><span class="w"> </span><span class="s2">"account"</span><span class="p">,</span><span class="w"> </span><span class="nx">x</span><span class="p">.</span><span class="nx">node</span><span class="p">.</span><span class="kt">number</span><span class="p">,</span><span class="w"> </span><span class="nx">x</span><span class="p">.</span><span class="nx">node</span><span class="p">.</span><span class="nx">balance</span><span class="p">.</span><span class="nx">toString</span><span class="p">());</span>
+<span class="w">    </span><span class="k">else</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">x</span><span class="o">?</span><span class="p">.</span><span class="kr">type</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s2">"Entry"</span><span class="p">)</span><span class="w"> </span><span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="nx">ch</span><span class="p">.</span><span class="nx">op</span><span class="p">,</span><span class="w"> </span><span class="s2">"entry"</span><span class="p">,</span><span class="w"> </span><span class="nx">x</span><span class="p">.</span><span class="nx">node</span><span class="p">.</span><span class="nx">posted</span><span class="p">.</span><span class="nx">toString</span><span class="p">(),</span><span class="w"> </span><span class="nx">x</span><span class="p">.</span><span class="nx">node</span><span class="p">.</span><span class="nx">amount</span><span class="p">.</span><span class="nx">toString</span><span class="p">());</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="c1">// Untyped access, for tools: any path, fields as JSON.</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">getUntyped</span><span class="p">(</span><span class="nx">Path</span><span class="p">.</span><span class="nx">root</span><span class="p">(</span><span class="s2">"Customer"</span><span class="p">).</span><span class="nx">key</span><span class="p">(</span><span class="s2">"TS1"</span><span class="p">));</span>
+<span class="w">  </span><span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="nx">n</span><span class="p">.</span><span class="nx">path</span><span class="p">,</span><span class="w"> </span><span class="nx">n</span><span class="p">.</span><span class="nx">fields</span><span class="p">.</span><span class="nx">email</span><span class="p">);</span>
+
+<span class="w">  </span><span class="c1">// C1 was written under version 1, before `email` existed: read by field number.</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">c1</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="nx">Customer</span><span class="p">.</span><span class="nx">key</span><span class="p">(</span><span class="s2">"C1"</span><span class="p">),</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">tree</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="w"> </span><span class="p">});</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">c1</span><span class="p">.</span><span class="nx">email</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="s2">""</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="p">(</span><span class="nx">c1</span><span class="p">.</span><span class="nx">accounts</span><span class="w"> </span><span class="o">??</span><span class="w"> </span><span class="p">[])[</span><span class="mf">0</span><span class="p">].</span><span class="nx">balance</span><span class="p">.</span><span class="nx">toString</span><span class="p">()</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="s2">"100.00"</span><span class="p">)</span><span class="w"> </span><span class="k">throw</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="ne">Error</span><span class="p">(</span><span class="s2">"C1"</span><span class="p">);</span>
+
+<span class="w">  </span><span class="c1">// Errors carry the server's status: inserting TS1 again is a conflict.</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">insert</span><span class="p">(</span><span class="nx">Customer</span><span class="p">.</span><span class="nx">all</span><span class="p">(),</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="s2">"TS1"</span><span class="p">,</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s2">"Grace Hopper"</span><span class="p">,</span><span class="w"> </span><span class="nx">branch</span><span class="o">:</span><span class="w"> </span><span class="s2">"B1"</span><span class="p">,</span><span class="w"> </span><span class="nx">email</span><span class="o">:</span><span class="w"> </span><span class="s2">""</span><span class="w"> </span><span class="p">});</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="ne">Error</span><span class="p">(</span><span class="s2">"a second TS1"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="nx">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="p">(</span><span class="nx">e</span><span class="w"> </span><span class="ow">instanceof</span><span class="w"> </span><span class="nx">OliviaDbError</span><span class="p">)</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nx">e</span><span class="p">.</span><span class="nx">status</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="mf">409</span><span class="p">)</span><span class="w"> </span><span class="k">throw</span><span class="w"> </span><span class="nx">e</span><span class="p">;</span>
+<span class="w">    </span><span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="s2">"TS1 exists"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span><span class="w"> </span><span class="k">finally</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kr">native</span><span class="p">.</span><span class="nx">close</span><span class="p">();</span>
+<span class="p">}</span>
+</code></pre></div></p>
+<p><code>node main.ts</code> (or compile it with <code>tsc</code> first).</p>
+</div>
+<div class="tabbed-block">
+<p><!-- test: typed-python/main.py -->
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">dataclasses</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">datetime</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">decimal</span><span class="w"> </span><span class="kn">import</span> <span class="n">Decimal</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">bank_app</span><span class="w"> </span><span class="kn">import</span> <span class="n">Account</span><span class="p">,</span> <span class="n">AccountStatus</span><span class="p">,</span> <span class="n">Customer</span><span class="p">,</span> <span class="n">Db</span><span class="p">,</span> <span class="n">Entry</span><span class="p">,</span> <span class="n">Index</span><span class="p">,</span> <span class="n">Path</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb</span><span class="w"> </span><span class="kn">import</span> <span class="n">OliviaDbClient</span><span class="p">,</span> <span class="n">OliviaDbError</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.native</span><span class="w"> </span><span class="kn">import</span> <span class="n">NativeClient</span>
+
+<span class="n">env</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">environ</span>
+<span class="n">key</span> <span class="o">=</span> <span class="n">env</span><span class="p">[</span><span class="s2">"OLIVIADB_KEY"</span><span class="p">]</span>
+<span class="k">with</span> <span class="n">NativeClient</span><span class="o">.</span><span class="n">connect_tls</span><span class="p">(</span><span class="n">env</span><span class="p">[</span><span class="s2">"OLIVIADB_NATIVE_HOST"</span><span class="p">],</span> <span class="nb">int</span><span class="p">(</span><span class="n">env</span><span class="p">[</span><span class="s2">"OLIVIADB_NATIVE_PORT"</span><span class="p">]),</span> <span class="s2">"token"</span><span class="p">,</span> <span class="n">key</span><span class="p">,</span>
+                              <span class="n">ca_file</span><span class="o">=</span><span class="n">env</span><span class="p">[</span><span class="s2">"OLIVIADB_CA_FILE"</span><span class="p">])</span> <span class="k">as</span> <span class="n">native</span><span class="p">:</span>
+    <span class="n">db</span> <span class="o">=</span> <span class="n">Db</span><span class="p">(</span><span class="n">native</span><span class="p">)</span>
+    <span class="n">http</span> <span class="o">=</span> <span class="n">Db</span><span class="p">(</span><span class="n">OliviaDbClient</span><span class="p">(</span><span class="n">env</span><span class="p">[</span><span class="s2">"OLIVIADB_URL"</span><span class="p">],</span> <span class="n">api_key</span><span class="o">=</span><span class="n">key</span><span class="p">))</span>
+
+    <span class="c1"># Where the accounts' change stream is now: the watch below starts there.</span>
+    <span class="n">since</span> <span class="o">=</span> <span class="n">http</span><span class="o">.</span><span class="n">watch</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">any</span><span class="p">()</span><span class="o">.</span><span class="n">accounts</span><span class="p">())</span><span class="o">.</span><span class="n">position</span>
+
+    <span class="c1"># New nodes are typed, keys included.</span>
+    <span class="n">db</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">all</span><span class="p">(),</span> <span class="n">Customer</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="nb">id</span><span class="o">=</span><span class="s2">"TP1"</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"Grace Hopper"</span><span class="p">,</span> <span class="n">branch</span><span class="o">=</span><span class="s2">"B1"</span><span class="p">,</span> <span class="n">email</span><span class="o">=</span><span class="s2">""</span><span class="p">))</span>
+    <span class="n">eur</span> <span class="o">=</span> <span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"TP1"</span><span class="p">)</span><span class="o">.</span><span class="n">account</span><span class="p">(</span><span class="s2">"TP1-EUR"</span><span class="p">)</span>
+    <span class="n">db</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"TP1"</span><span class="p">)</span><span class="o">.</span><span class="n">accounts</span><span class="p">(),</span>
+              <span class="n">Account</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="n">number</span><span class="o">=</span><span class="s2">"TP1-EUR"</span><span class="p">,</span> <span class="n">currency</span><span class="o">=</span><span class="s2">"EUR"</span><span class="p">,</span> <span class="n">balance</span><span class="o">=</span><span class="n">Decimal</span><span class="p">(</span><span class="s2">"100.00"</span><span class="p">),</span> <span class="n">status</span><span class="o">=</span><span class="n">AccountStatus</span><span class="o">.</span><span class="n">OPEN</span><span class="p">))</span>
+
+    <span class="c1"># One transaction: the entry and the balance, all or none.</span>
+    <span class="k">with</span> <span class="n">db</span><span class="o">.</span><span class="n">txn</span><span class="p">()</span> <span class="k">as</span> <span class="n">t</span><span class="p">:</span>
+        <span class="n">posted</span> <span class="o">=</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">(</span><span class="mi">2026</span><span class="p">,</span> <span class="mi">12</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">10</span><span class="p">,</span> <span class="n">tzinfo</span><span class="o">=</span><span class="n">datetime</span><span class="o">.</span><span class="n">timezone</span><span class="o">.</span><span class="n">utc</span><span class="p">)</span>
+        <span class="n">t</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">eur</span><span class="o">.</span><span class="n">entries</span><span class="p">(),</span> <span class="n">Entry</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="n">posted</span><span class="o">=</span><span class="n">posted</span><span class="p">,</span> <span class="n">seq</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">amount</span><span class="o">=</span><span class="n">Decimal</span><span class="p">(</span><span class="s2">"-12.50"</span><span class="p">),</span> <span class="n">memo</span><span class="o">=</span><span class="s2">"coffee beans"</span><span class="p">))</span>
+        <span class="n">t</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">eur</span><span class="p">,</span> <span class="n">Account</span><span class="o">.</span><span class="n">Patch</span><span class="p">(</span><span class="n">add_balance</span><span class="o">=</span><span class="n">Decimal</span><span class="p">(</span><span class="s2">"-12.50"</span><span class="p">)))</span>
+
+    <span class="c1"># The customer and everything under it, as models.</span>
+    <span class="n">c</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"TP1"</span><span class="p">),</span> <span class="n">tree</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">a</span> <span class="o">=</span> <span class="n">c</span><span class="o">.</span><span class="n">accounts</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">c</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">a</span><span class="o">.</span><span class="n">number</span><span class="p">,</span> <span class="n">a</span><span class="o">.</span><span class="n">balance</span><span class="p">,</span> <span class="n">a</span><span class="o">.</span><span class="n">entries</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">memo</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">a</span><span class="o">.</span><span class="n">balance</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"87.50"</span><span class="p">),</span> <span class="n">a</span><span class="o">.</span><span class="n">balance</span>
+
+    <span class="c1"># A listing, page by page.</span>
+    <span class="n">page</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">list</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"TP1"</span><span class="p">)</span><span class="o">.</span><span class="n">accounts</span><span class="p">(),</span> <span class="n">limit</span><span class="o">=</span><span class="mi">50</span><span class="p">)</span>
+    <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">page</span><span class="o">.</span><span class="n">nodes</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="s2">"account"</span><span class="p">,</span> <span class="n">x</span><span class="o">.</span><span class="n">number</span><span class="p">,</span> <span class="n">x</span><span class="o">.</span><span class="n">status</span><span class="o">.</span><span class="n">name</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">page</span><span class="o">.</span><span class="n">next</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">break</span>
+        <span class="n">page</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">list</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"TP1"</span><span class="p">)</span><span class="o">.</span><span class="n">accounts</span><span class="p">(),</span> <span class="n">after</span><span class="o">=</span><span class="n">page</span><span class="o">.</span><span class="n">next</span><span class="p">,</span> <span class="n">limit</span><span class="o">=</span><span class="mi">50</span><span class="p">)</span>
+
+    <span class="c1"># The unique index: the customer of an account number, or None.</span>
+    <span class="n">owner</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span><span class="n">Index</span><span class="o">.</span><span class="n">account_by_number</span><span class="p">(</span><span class="s2">"TP1-EUR"</span><span class="p">))</span>
+    <span class="k">assert</span> <span class="n">owner</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">owner</span><span class="o">.</span><span class="n">id</span> <span class="o">==</span> <span class="s2">"TP1"</span>
+
+    <span class="c1"># Read, change, write back on the condition that nobody wrote in between (retried if so).</span>
+    <span class="n">db</span><span class="o">.</span><span class="n">run_txn</span><span class="p">(</span><span class="k">lambda</span> <span class="n">t</span><span class="p">:</span> <span class="n">t</span><span class="o">.</span><span class="n">update_checked</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"TP1"</span><span class="p">),</span> <span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">dataclasses</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">email</span><span class="o">=</span><span class="s2">"grace@example.com"</span><span class="p">)))</span>
+
+    <span class="c1"># What changed under the accounts since `since`, each change as a model.</span>
+    <span class="k">for</span> <span class="n">ch</span> <span class="ow">in</span> <span class="n">http</span><span class="o">.</span><span class="n">watch</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">any</span><span class="p">()</span><span class="o">.</span><span class="n">accounts</span><span class="p">(),</span> <span class="n">from_</span><span class="o">=</span><span class="n">since</span><span class="p">)</span><span class="o">.</span><span class="n">changes</span><span class="p">:</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">ch</span><span class="o">.</span><span class="n">after</span><span class="p">,</span> <span class="n">Account</span><span class="p">):</span>
+            <span class="nb">print</span><span class="p">(</span><span class="n">ch</span><span class="o">.</span><span class="n">op</span><span class="p">,</span> <span class="s2">"account"</span><span class="p">,</span> <span class="n">ch</span><span class="o">.</span><span class="n">after</span><span class="o">.</span><span class="n">number</span><span class="p">,</span> <span class="n">ch</span><span class="o">.</span><span class="n">after</span><span class="o">.</span><span class="n">balance</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">ch</span><span class="o">.</span><span class="n">after</span><span class="p">,</span> <span class="n">Entry</span><span class="p">):</span>
+            <span class="nb">print</span><span class="p">(</span><span class="n">ch</span><span class="o">.</span><span class="n">op</span><span class="p">,</span> <span class="s2">"entry"</span><span class="p">,</span> <span class="n">ch</span><span class="o">.</span><span class="n">after</span><span class="o">.</span><span class="n">posted</span><span class="p">,</span> <span class="n">ch</span><span class="o">.</span><span class="n">after</span><span class="o">.</span><span class="n">amount</span><span class="p">)</span>
+
+    <span class="c1"># Untyped access, for tools: any path, fields as JSON.</span>
+    <span class="n">n</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">get_untyped</span><span class="p">(</span><span class="n">Path</span><span class="o">.</span><span class="n">root</span><span class="p">(</span><span class="s2">"Customer"</span><span class="p">)</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"TP1"</span><span class="p">))</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">n</span><span class="o">.</span><span class="n">path</span><span class="p">,</span> <span class="n">n</span><span class="o">.</span><span class="n">fields</span><span class="p">[</span><span class="s2">"email"</span><span class="p">])</span>
+
+    <span class="c1"># C1 was written under version 1, before `email` existed: read by field number.</span>
+    <span class="n">c1</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"C1"</span><span class="p">),</span> <span class="n">tree</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">c1</span><span class="o">.</span><span class="n">email</span> <span class="o">==</span> <span class="s2">""</span> <span class="ow">and</span> <span class="n">c1</span><span class="o">.</span><span class="n">accounts</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">balance</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"100.00"</span><span class="p">)</span>
+
+    <span class="c1"># Errors carry the server's status: inserting TP1 again is a conflict.</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">db</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">all</span><span class="p">(),</span> <span class="n">Customer</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="nb">id</span><span class="o">=</span><span class="s2">"TP1"</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"Grace Hopper"</span><span class="p">,</span> <span class="n">branch</span><span class="o">=</span><span class="s2">"B1"</span><span class="p">,</span> <span class="n">email</span><span class="o">=</span><span class="s2">""</span><span class="p">))</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"a second TP1"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">OliviaDbError</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+        <span class="k">assert</span> <span class="n">e</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="mi">409</span><span class="p">,</span> <span class="n">e</span><span class="o">.</span><span class="n">status</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"TP1 exists"</span><span class="p">)</span>
+</code></pre></div></p>
+<p><code>python3 main.py</code>.</p>
+</div>
+</div>
+</div>
+<h2 id="reading-writing-transactions">Reading, writing, transactions<a class="headerlink" href="#reading-writing-transactions" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Reads</strong> take typed paths: <code>get(path)</code> (a node; with <code>tree</code> its subtree; with <code>as_of</code> at a
+  version), <code>list(collection)</code> (a page; <code>after</code>, <code>to</code>, <code>prefix</code>, <code>limit</code>; give a page's <code>next</code>
+  back as <code>after</code> for the next one), <code>lookup(Index.name(parts))</code> (a <code>unique</code> index gives the
+  record's root or none, another index a list of hits), <code>search</code> where the profile grants it.</li>
+<li><strong>Writes</strong>: <code>insert(collection, new node)</code>, <code>update(path, patch)</code> (a patch sets fields and
+  adds to numbers: <code>add</code> changes a value relative to the stored one, in the transaction, without
+  a read first), <code>delete(path)</code> where granted.</li>
+<li><strong><code>txn</code></strong> collects operations and sends them as one transaction, all or none, within one
+  customer (the profile's <code>txn scope aggregate</code>). <strong><code>update_checked</code></strong> (<code>updateChecked</code>) reads
+  a node, lets your function change the model, and writes back the fields it changed on the
+  condition that the node is unchanged since the read; when another writer came first the server
+  answers 412 and the transaction runs again, at most three times. In Python, <code>with db.txn()</code>
+  runs once; <code>db.run_txn(f)</code> retries.</li>
+<li><strong>Watch</strong> (<code>watch</code> grants): <code>watch(path)</code> gives a batch of changes after <code>from</code> (<code>now</code> by
+  default, <code>start</code>, or a position a batch gave) with the position after them, over HTTP; over
+  the native protocol the changes stream as they come (<code>stream()</code>, <code>watchStream</code>,
+  <code>watch_stream</code>). Each change has its operation, path and the node before and after as models
+  of the types under the watched path.</li>
+<li><strong>Untyped access</strong> stays for tools and dynamic paths: <code>get_untyped</code>, <code>list_untyped</code>
+  (<code>getUntyped</code>, <code>listUntyped</code>) on a <code>Path</code>, with the fields as JSON.</li>
+</ul>
+<h2 id="after-a-schema-change">After a schema change<a class="headerlink" href="#after-a-schema-change" title="Permanent link">&para;</a></h2>
+<p>Every stored node keeps the layout it was written with. Code generated from the schema the
+server serves reads a node written under an older version <strong>by field number</strong>: a field the
+older version did not have reads as its default (<code>""</code> for C1's <code>email</code> above), a field the code
+does not have is ignored, a renamed field is read under its new name. The client learns an older
+layout's fields from the native protocol's type descriptors, or over HTTP from <code>GET
+/v1/layouts/{id}</code>, once per layout. Writes always use the generated (deployed) version: an
+update of an older node writes it back in the new layout.</p>
+<p>Two versions can only conflict where <code>oliviadb schema plan</code> would have refused the change
+(another type, length or scale under the same field number). Code generated from such a version
+fails on those nodes with <code>SchemaMismatch</code> naming the field and both types; it never guesses.
+Regenerate after every deployed change, and keep the code of a version until every service
+reading with it is deployed with the new one: code a version behind reads newer nodes too (it
+ignores the fields it does not know).</p>
+<h2 id="errors">Errors<a class="headerlink" href="#errors" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Rust</th>
+<th>Java</th>
+<th>TypeScript</th>
+<th>Python</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>the server refused (403 not granted, 404, 409 exists, 412 changed since)</td>
+<td><code>Error::Api</code>, <code>e.status()</code></td>
+<td><code>OliviaDbException</code>, <code>e.status()</code></td>
+<td><code>OliviaDbError</code>, <code>e.status</code></td>
+<td><code>OliviaDbError</code>, <code>e.status</code></td>
+</tr>
+<tr>
+<td>a field's type conflicts with the generated code</td>
+<td><code>Error::SchemaMismatch</code></td>
+<td><code>SchemaMismatchException</code></td>
+<td><code>SchemaMismatchError</code></td>
+<td><code>SchemaMismatchError</code></td>
+</tr>
+<tr>
+<td>the answer lacks a field the model requires (code generated without the caller's profile)</td>
+<td><code>Error::Decode</code></td>
+<td><code>DecodeException</code></td>
+<td><code>DecodeError</code></td>
+<td><code>DecodeError</code></td>
+</tr>
+</tbody>
+</table>
+<p>An operation the profile does not grant is not a run-time error: it does not exist on the path
+(Rust, Java, TypeScript compile errors; mypy in Python). The server checks the profile again on
+every call, so code generated without <code>--profile</code> gets 403 for what the caller's profile does
+not grant.</p>
+<h2 id="by-hand-or-with-your-coding-agent">By hand or with your coding agent<a class="headerlink" href="#by-hand-or-with-your-coding-agent" title="Permanent link">&para;</a></h2>
+<p>By hand: generate the code into your project, commit it or generate it in the build, and
+regenerate when the schema changes. With the OliviaDB skills installed
+(<a href="../get-started/#step-0-give-your-coding-agent-the-oliviadb-skills">step 0</a>):</p>
+<div class="admonition tip">
+<p class="admonition-title">Ask your agent</p>
+<p><em>Using the oliviadb-develop skill, generate the typed TypeScript client of profile <code>app</code> from
+bank.olv and write a function that posts an entry to an account and changes its balance in
+one transaction, with a test against a local server.</em></p>
+</div>
+<p>The whole interface, per language: the <a href="https://github.com/OliviaDB/oliviadb-spec">specification</a>
+(<code>sdk-dsl.md</code>); the requests underneath: <a href="../network-api/#native-aggregates">network API</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../sdks/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Client libraries">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Client libraries
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../network-api/" class="md-footer__link md-footer__link--next" aria-label="Next: Network API">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Network API
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      OliviaDB contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/OliviaDB" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "navigation.instant", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
