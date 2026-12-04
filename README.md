@@ -35,9 +35,10 @@ field-level grants. Programs written for IMS DL/I run against it unchanged.
   enforced by the server; agent memory and an MCP server are built in.
 * **Bring the mainframe along.** The aggregate is the DBD, the profile is the PSB: COBOL
   programs calling `CBLTDLI` run in process or through one server.
-* **Distributed, in development.** The ordered key space splits into ranges at aggregate
-  boundaries; ranges replicated with Raft are the plan ([multi-Raft](docs/multi-raft.md)).
-  Today: one node, with a standby in the enterprise edition.
+* **One node today; distributed in development for Enterprise.** The single-node engine is
+  AGPL-3.0 or commercial; a standby (high availability) is OliviaDB Enterprise. Distributed
+  (scale-out across nodes, ACID across ranges, failover) is in development for OliviaDB
+  Enterprise ([multi-Raft plan](docs/multi-raft.md)).
 
 ## Quick start
 

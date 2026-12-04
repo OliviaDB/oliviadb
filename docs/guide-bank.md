@@ -270,8 +270,77 @@ A transaction writes one aggregate record (`txn scope aggregate`, the only scope
 services and agents today). Two customers are two records, so a transfer cannot be one
 transaction; the pattern above (a record of the transfer, idempotent postings, a state) is
 the standard answer, and is what the test exercises by running the transfer twice.
-Transactions across records are part of the distributed engine in development
-([multi-Raft plan](multi-raft.md)).
+Transactions across records are part of the distributed engine, in development for OliviaDB
+Enterprise ([multi-Raft plan](multi-raft.md)).
+
+### The same with typed code
+
+The application above works on paths and JSON, which keeps every request visible. With code
+generated for the `core` profile, the same payment is written against models: the account is
+read as an `Account`, the entry is an `Entry.New`, and `run_txn` repeats the read and the
+writes when another writer came first (the 412 of the `unchanged` precondition), which the loop
+above does by hand. An operation the profile does not grant does not type-check (mypy).
+
+<!-- test: guide-bank/typed_post.py -->
+```python
+"""A card payment with the code generated for profile core (docs/guide-bank.md)."""
+
+import datetime
+import os
+from decimal import Decimal
+
+from bank_core import Account, AccountStatus, Customer, Db, Entry, Index
+from oliviadb.dsl import Txn
+from oliviadb.native import NativeClient
+
+
+class Refused(Exception):
+    pass
+
+
+def post(db: Db, cid: str, number: str, amount: Decimal, ref: str, memo: str, posted: datetime.datetime) -> bool:
+    """One entry and the balance in one transaction, once per ref, never below zero."""
+    if db.lookup(Index.entry_by_ref(ref)) is not None:
+        return False                      # applied before
+    acct = Customer.key(cid).account(number)
+
+    def work(t: Txn) -> None:
+        a, version = t.get(acct)          # the account as a model, and the version it was read at
+        if a.status != AccountStatus.OPEN:
+            raise Refused(f"account {number} is closed")
+        if a.balance + amount < 0:
+            raise Refused(f"account {number}: insufficient funds")
+        t.unchanged_since(acct, version)  # 412 if anyone wrote it since: run_txn runs work again
+        t.insert(acct.entries(), Entry.New(posted=posted, seq=1, amount=amount, ref=ref, memo=memo))
+        t.update(acct, Account.Patch(add_balance=amount))
+
+    db.run_txn(work)
+    return True
+
+
+with NativeClient.connect_tls("localhost", 7655, "token", open("api-key-core").read().strip(),
+                              ca_file=os.environ["OLIVIADB_CA_FILE"]) as native:
+    db = Db(native)
+    db.insert(Customer.all(), Customer.New(id="T1", name="Ada Lovelace", tax_id="1", branch="B1"))
+    db.insert(Customer.key("T1").accounts(),
+              Account.New(number="T1-EUR", currency="EUR", balance=Decimal("20.00"), status=AccountStatus.OPEN))
+    at = datetime.datetime(2026, 12, 1, 9, tzinfo=datetime.timezone.utc)
+    assert post(db, "T1", "T1-EUR", Decimal("-12.50"), "pay-T1-1", "coffee", at)
+    assert not post(db, "T1", "T1-EUR", Decimal("-12.50"), "pay-T1-1", "coffee", at)  # the same ref
+    try:
+        post(db, "T1", "T1-EUR", Decimal("-50.00"), "pay-T1-2", "rent", at)
+        raise AssertionError("overdrawn")
+    except Refused:
+        pass
+    assert db.get(Customer.key("T1").account("T1-EUR")).balance == Decimal("7.50")
+print("typed payment: ok")
+```
+
+<!-- test: guide-bank/03-typed.sh -->
+```sh
+oliviadb schema client bank.olv --lang python --profile core --out .
+OLIVIADB_CA_FILE=$PWD/server.pem python3 typed_post.py
+```
 
 ## 5. The tests
 
@@ -358,8 +427,9 @@ OLIVIADB_CA_FILE=$PWD/server.pem python3 test_bank.py
   in order, resumable (`GET /v1/changes`, [change stream](network-api.md#change-stream-cdc)).
 * **Agents**: the `support` profile is enforced the same way over MCP
   ([MCP server](mcp.md)).
-* **Typed code**: generate the `core` profile's client (`oliviadb schema client bank.olv
-  --lang rust --profile core`, [typed clients](typed-clients.md)).
+* **Typed code**: the `core` profile's models and queries in Rust, Java, TypeScript or Python
+  (`oliviadb schema client bank.olv --lang rust|java|ts|python --profile core`,
+  [typed clients](typed-clients.md)); the payment above shows the Python version.
 
 !!! tip "Ask your agent"
     *Using the oliviadb-develop skill, add standing orders to this bank: a schema change

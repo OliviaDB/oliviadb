@@ -1,0 +1,2 @@
+{ "compilerOptions": { "strict": true, "target": "ES2022", "module": "NodeNext", "moduleResolution": "NodeNext",
+    "noUncheckedIndexedAccess": true, "skipLibCheck": true, "outDir": "out", "types": ["node"] } }

@@ -639,6 +639,32 @@ impl Native {
         Ok(c)
     }
 
+    /// `GET /v1/layouts/{id}`: a layout of the registry by its id (`sha256:<hex>`), as the
+    /// fields a reader needs to read a node written with it under another layout of its type
+    /// (`spec/sdk-dsl.md` 1, generated code reading older versions): `{"id", "node_type",
+    /// "fields": [{"number", "name", "type"}]}`, the type as type descriptors write it
+    /// (`spec/native-protocol.md` 5). Field names and types only, which a descriptor of the
+    /// native protocol shows a caller of the type anyway (hidden fields included, with
+    /// `shown` 0); no data. 404 when the registry has no such layout.
+    pub(crate) fn layout_by_id(&self, app: &App, caller: &Caller, id: &str) -> Result<Value, Problem> {
+        self.view(app, caller)?;
+        let id = keys::unpct(id)?;
+        let none = || Problem::new(404, "not-found", format!("no layout {id} in the registry"));
+        let hex = id.strip_prefix("sha256:").filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).ok_or_else(none)?;
+        let digest: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap_or(0)).collect();
+        let entry = self.mem.state.native_read(|db, visible| {
+            let mut src = Snap { db, txn: Txn::new(visible) };
+            src.get(&rk(b"d/", &digest))
+        })?;
+        let e = entry.ok_or_else(none)?;
+        let text = std::str::from_utf8(e.get(4..).unwrap_or_default()).map_err(|_| internal("layout registry entry"))?;
+        let (l, _) = Layout::parse(text).map_err(internal)?;
+        let c = Codec::new(&l).map_err(internal)?;
+        let fields: Vec<Value> =
+            c.fields().iter().map(|f| json!({"number": f.number, "name": f.name, "type": oliviadb_schema::codec::type_name(&f.ty)})).collect();
+        Ok(json!({"id": c.id, "node_type": c.node_type, "fields": fields}))
+    }
+
     /// The key id of a record's data subject.
     pub(crate) fn subject_kek(agg: &Agg, tenant: &str, root: &Step) -> String {
         format!("n:{tenant}:{}:{}", agg.name, agg.seg_text(root))
@@ -1910,7 +1936,8 @@ pub fn handle_reply(app: &App, caller: &Caller, method: &str, path: &str, q: &BT
     let rest = path.strip_prefix("/v1/aggregates/");
     let lookup = path.strip_prefix("/v1/lookup/");
     let search = path.strip_prefix("/v1/search/");
-    if rest.is_none() && lookup.is_none() && search.is_none() && path != "/v1/txn" && path != "/v1/admin/aggregates/erase" {
+    let layout = path.strip_prefix("/v1/layouts/");
+    if rest.is_none() && lookup.is_none() && search.is_none() && layout.is_none() && path != "/v1/txn" && path != "/v1/admin/aggregates/erase" {
         return None;
     }
     let Some(n) = &app.native else {
@@ -1921,6 +1948,13 @@ pub fn handle_reply(app: &App, caller: &Caller, method: &str, path: &str, q: &BT
         if let Some(ix) = lookup {
             need(caller, oliviadb_mcp::Profile::Read, read)?;
             return Ok((200, Reply::Json(n.lookup(app, caller, ix, q)?)));
+        }
+        if let Some(id) = layout {
+            need(caller, oliviadb_mcp::Profile::Read, read)?;
+            if method != "GET" {
+                return Err(Problem::new(405, "method-not-allowed", "layouts are read with GET"));
+            }
+            return Ok((200, Reply::Json(n.layout_by_id(app, caller, id)?)));
         }
         if let Some(a) = search {
             need(caller, oliviadb_mcp::Profile::Read, read)?;

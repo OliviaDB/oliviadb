@@ -127,6 +127,8 @@ fn export_plan_and_apply_against_a_store() {
 
 #[test]
 fn client_generation() {
+    // `schema client` is `codegen` for one profile (spec/sdk-dsl.md 1): the typed code of the
+    // profile, in any of the four languages.
     let d = tmp("client");
     let bank = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../spec/schema/examples/bank.olv");
     let out = d.join("teller-rs");
@@ -134,17 +136,21 @@ fn client_generation() {
     assert_eq!(c, 0, "{o}");
     assert_eq!(o, format!("wrote {}\nwrote {}\n", out.join("Cargo.toml").display(), out.join("src/lib.rs").display()));
     let lib = std::fs::read_to_string(out.join("src/lib.rs")).unwrap();
-    assert!(lib.contains("pub fn lookup_card_by_pan(&self, pan: &str, limit: Option<u32>)"), "{lib}");
+    assert!(lib.contains("pub fn card_by_pan(pan: impl AsRef<str>) -> Unique<Customer>"), "{lib}");
+    assert!(lib.contains("profile `teller`") && !lib.contains("impl CanDelete"), "{lib}");
+    // The same as codegen --profile.
+    let (c, o) = oliviadb(&["codegen", bank, "--lang", "rust", "--profile", "teller", "--out", p(&d.join("teller-cg"))]);
+    assert_eq!(c, 0, "{o}");
+    assert_eq!(std::fs::read_to_string(d.join("teller-cg/src/lib.rs")).unwrap(), lib);
     // The crate's runtime is the Rust SDK: by default the registry version, else what --sdk says.
     let cargo = |d: &std::path::Path| std::fs::read_to_string(d.join("Cargo.toml")).unwrap();
-    assert!(cargo(&out).contains("oliviadb = { version = \"0.1\", default-features = false }"), "{}", cargo(&out));
+    // At least the release that generated it (0.1.0 and 0.1.1 have no oliviadb::dsl).
+    let want = format!("oliviadb = {{ version = \"{}\" }}", env!("CARGO_PKG_VERSION"));
+    assert!(cargo(&out).contains(&want), "{}", cargo(&out));
     for (sdk, dep) in [
-        ("path:/opt/oliviadb-rust/oliviadb", "oliviadb = { path = \"/opt/oliviadb-rust/oliviadb\", default-features = false }"),
-        (
-            "git:https://example.com/oliviadb-rust.git#a1b2c3",
-            "oliviadb = { git = \"https://example.com/oliviadb-rust.git\", rev = \"a1b2c3\", default-features = false }",
-        ),
-        ("git:https://example.com/oliviadb-rust.git", "oliviadb = { git = \"https://example.com/oliviadb-rust.git\", default-features = false }"),
+        ("path:/opt/oliviadb-rust/oliviadb", "oliviadb = { path = \"/opt/oliviadb-rust/oliviadb\" }"),
+        ("git:https://example.com/oliviadb-rust.git#a1b2c3", "oliviadb = { git = \"https://example.com/oliviadb-rust.git\", rev = \"a1b2c3\" }"),
+        ("git:https://example.com/oliviadb-rust.git", "oliviadb = { git = \"https://example.com/oliviadb-rust.git\" }"),
     ] {
         let o2 = d.join("teller-sdk");
         let (c, o) = oliviadb(&["schema", "client", bank, "--lang", "rust", "--profile", "teller", "--out", p(&o2), "--sdk", sdk]);
@@ -158,8 +164,11 @@ fn client_generation() {
     let out = d.join("kyc-ts");
     let (c, o) = oliviadb(&["schema", "client", bank, "--lang", "ts", "--profile", "kyc_agent", "-o", p(&out)]);
     assert_eq!(c, 0, "{o}");
-    assert!(std::fs::read_to_string(out.join("client.ts")).unwrap().contains("async searchCustomer(query: string"));
-    // An unknown profile: the schema's error exit; a missing option: the command fails.
+    let ts = std::fs::read_to_string(out.join("bank_kyc_agent.ts")).unwrap();
+    assert!(ts.contains("get search(): Searchable<CustomerHit>") && ts.contains("export type AccountChange"), "{ts}");
+    // Without a profile, an unknown profile, an unknown language.
+    let (c, o) = oliviadb(&["schema", "client", bank, "--lang", "ts", "-o", p(&out)]);
+    assert_eq!(c, 3, "{o}");
     let (c, o) = oliviadb(&["schema", "client", bank, "--lang", "ts", "--profile", "nobody", "-o", p(&out)]);
     assert_eq!(c, 2, "{o}");
     assert!(o.contains("no profile nobody"), "{o}");

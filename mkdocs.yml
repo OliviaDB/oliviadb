@@ -116,7 +116,7 @@ nav:
       - Lab notes: benchmarks.md
       - End-to-end answer accuracy: e2e-eval.md
       - Memory cost of many trees: memory-model.md
-      - "Distributed: multi-Raft plan": multi-raft.md
+      - "Distributed: multi-Raft plan (Enterprise)": multi-raft.md
       - Designs considered: considered.md
       - Status: status.md
   - Release notes: release-notes.md

@@ -52,7 +52,7 @@ tenants, mount a configuration of your own and start the server with it
 
 **Several nodes.** A database can have a standby on another machine that takes over when
 the primary fails ([high availability](ha.md), OliviaDB Enterprise). Spreading one database over many machines
-is in development ([multi-Raft plan](multi-raft.md)).
+is in development for OliviaDB Enterprise ([multi-Raft plan](multi-raft.md)).
 
 ## With your coding agent
 

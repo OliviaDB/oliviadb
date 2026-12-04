@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Phase 2: multi-Raft by ranges (plan)
+# Phase 2: multi-Raft by ranges (plan, OliviaDB Enterprise)
 
 Phase 1 is one node with a warm standby and a witness (`docs/ha.md`); it stays the first
 product. Phase 2 grows past one node: the ordered path-key space is cut into ranges, each
@@ -17,7 +17,10 @@ accepted core with its own tests. Steps 2 to 4 are built (below); the rest is no
   forwards to the leader.
 * Transactions within one range commit in one Raft round; a unit of work across ranges
   (the usual batch unit of work) commits with two-phase commit and hybrid logical clocks.
-* Open core (AGPL), as the engine is: Raft, path keys, LSM and MVCC are core.
+* Edition: the distributed engine (scale-out across nodes, ACID across ranges, failover) is in
+  development for OliviaDB Enterprise, as high availability is. The single-node engine (path
+  keys, LSM, MVCC) stays AGPL-3.0 or commercial. The Raft building blocks already in the
+  repository (`oliviadb-raft`, `oliviadb-raftlog`, steps 2 to 4) keep the licence they carry.
 
 Not in phase 2: geo-replication across regions (DR), placement by jurisdiction beyond
 zone labels, online schema change across ranges.

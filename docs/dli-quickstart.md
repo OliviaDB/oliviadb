@@ -155,9 +155,14 @@ int main(int argc, char **argv) {
 ```
 
 ```sh
-cobc -x -o run run.c PARTPGM.cbl -I <dir of oliviadb_dli.h> -L <dir of liboliviadb_dli> -loliviadb_dli
+cobc -x -o run run.c PARTPGM.cbl -I <dir of oliviadb_dli.h> -L <dir of liboliviadb_dli> -loliviadb_dli \
+  -Q -Wl,-rpath,<dir of liboliviadb_dli>
 ./run partdb lib
 ```
+
+The run path (`-Wl,-rpath`, passed to the linker with cobc's `-Q`) is where the program finds
+the shared library when it runs; without it, set `LD_LIBRARY_PATH` (Linux) or
+`DYLD_LIBRARY_PATH` (macOS) to that directory.
 
 It prints (GnuCOBOL with its default big-endian binary items):
 
@@ -228,7 +233,8 @@ int main(int argc, char **argv) {
 ```
 
 ```sh
-cc -o capi capi.c -I <dir of oliviadb_dli.h> -L <dir of liboliviadb_dli> -loliviadb_dli
+cc -o capi capi.c -I <dir of oliviadb_dli.h> -L <dir of liboliviadb_dli> -loliviadb_dli \
+  -Wl,-rpath,<dir of liboliviadb_dli>
 ./capi partdb2 lib
 ```
 
@@ -291,7 +297,7 @@ prints.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-dli</artifactId>
-  <version>0.1.1</version>
+  <version>0.1.2</version>
 </dependency>
 ```
 

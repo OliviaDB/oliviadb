@@ -89,6 +89,7 @@ With the container image: mount the file and name it, and name the principal who
 it is:
 
 ```sh
+docker rm -f oliviadb    # the container of step 1; its data stay in the volume oliviadb-data
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
   -e OLIVIADB_NATIVE=1 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
   -e OLIVIADB_SCHEMA=/etc/oliviadb/bank.olv -v "$PWD/bank.olv:/etc/oliviadb/bank.olv:ro" \
@@ -123,7 +124,8 @@ it against the deployed one; the plan refuses changes that would break stored da
 callers, and a server started with such a schema refuses to start, naming them ([schema evolution](spec/schema.md#45-schema-evolution-checks)): changing a key, reusing
 a field number with another type, removing a field a profile grants, moving a type.
 
-Version 2 adds the customer's e-mail address and a `Card` type, before `Account`. A new type
+Version 2 adds the customer's e-mail address (which the `app` profile may update), a `Card`
+type before `Account`, and lets `app` watch the accounts' changes. A new type
 may go anywhere:
 the server records the codes the deployed types' keys were written with (every node type has
 one, part of every stored key) and keeps them, giving a new type a free code between its
@@ -171,6 +173,7 @@ profile app for service "app" {
   update Customer/{id}               fields(email)
   update Customer/{id}/Account/{n}  fields(balance, status)
   lookup account_by_number -> Customer
+  watch  Customer/*/Account
 }
 ```
 

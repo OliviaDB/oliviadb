@@ -93,7 +93,7 @@ Every write is a serializable transaction. Several writes commit together, all o
 Transactions are optimistic: on a conflict the server retries, and after three conflicts it
 takes locks. A transaction writes within one aggregate record (`txn scope aggregate`, the rule
 of domain-driven design); transactions across records are refused for services and agents
-until the distributed engine brings them ([network API](network-api.md)). Moving value
+until the distributed engine (OliviaDB Enterprise, in development) brings them ([network API](network-api.md)). Moving value
 between two records is done with idempotent steps ([transfers](guide-bank.md#transfers-between-customers)).
 
 ## Indexes, listings and search
@@ -120,5 +120,5 @@ the path-key order. That is why programs calling `CBLTDLI` run against OliviaDB 
 Because keys are ordered and a subtree never straddles a cut, the key space divides into
 ranges at aggregate boundaries. Today a server runs on one node, with a standby for high
 availability ([high availability](ha.md)). Ranges replicated with Raft, with transactions
-across ranges, are the plan for the distributed engine and are in development
+across ranges, are the plan for the distributed engine, in development for OliviaDB Enterprise
 ([multi-Raft plan](multi-raft.md)).

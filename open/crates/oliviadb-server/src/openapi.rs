@@ -203,6 +203,16 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
     paths.insert("/v1/lookup/{index}".into(), json!({"get": {"operationId": "aggregate_lookup", "summary": "Native aggregates: enter through a declared index (lookup <index> -> <aggregate>): the nodes whose index parts start with key=, each with its record's root as the profile's get shows it", "security": read,
         "parameters": [{"name": "index", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "key", "in": "query", "required": false, "schema": {"type": "string"}, "description": "the first index parts, separated by commas, each percent-encoded"}, {"name": "limit", "in": "query", "required": false, "schema": {"type": "integer"}}],
         "responses": lk}}));
+    let mut ly = errors();
+    ly["200"] = ok(
+        "the layout's fields",
+        json!({"type": "object", "required": ["id", "node_type", "fields"], "properties": {
+        "id": {"type": "string"}, "node_type": {"type": "string"}, "fields": {"type": "array", "items": {"type": "object", "required": ["number", "name", "type"], "properties": {
+        "number": {"type": "integer"}, "name": {"type": "string"}, "type": {"type": "string", "description": "the logical type as type descriptors write it: string(80), decimal(18,2), timestamp, or the canonical JSON of an enum or a reference"}}}}}}),
+    );
+    paths.insert("/v1/layouts/{id}".into(), json!({"get": {"operationId": "layout_get", "summary": "Native aggregates: a layout of the registry by its id (the layout a node answer names), as the numbered fields a reader needs to read nodes written with it under another layout of the type (typed clients)", "security": read,
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "sha256:<64 hex digits>"}],
+        "responses": ly}}));
     let mut se = errors();
     se["200"] = ok(
         "the best nodes within the budget",

@@ -485,9 +485,9 @@ running.
   streams. A result's frames are kept as received, and each node is a view that borrows from
   them (`&[u8]` key and value). Accessors are resolved once per descriptor
   (`desc.field("amount")` gives an offset and a type), and a string is a `&str` into the frame
-  with the padding trimmed. A decimal is read from its packed bytes without allocating. The
-  generated clients (`oliviadb schema client --lang rust`) use typed accessors that check the
-  descriptor's layout id. The Java, Python and JS SDKs follow with the same decoder.
+  with the padding trimmed. A decimal is read from its packed bytes without allocating. Typed
+  code (`oliviadb codegen`, `sdk-dsl.md`) reads a node whose descriptor names another layout of
+  its type by the descriptor's numbered fields. The Java, Python and JS SDKs follow with the same decoder.
 * **The bench** measures OliviaDB through the native protocol, as PostgreSQL is measured
   through its own. The JSON over HTTP numbers stay as a second row.
 

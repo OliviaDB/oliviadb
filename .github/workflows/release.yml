@@ -82,6 +82,11 @@ jobs:
             if [ -f "$f" ]; then cp "$f" "dist/$name/"; fi
           done
           cp open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h LICENSE.md THIRD_PARTY.md README.md "dist/$name/"
+          # macOS: relocatable libraries, so programs linked against the archive's copies find
+          # them by their own run path (build.rs of oliviadb-dli-lib and oliviadb-dli-jni).
+          for f in "dist/$name"/*.dylib; do
+            if [ -f "$f" ]; then otool -D "$f" | tail -1 | tee /dev/stderr | grep -qx "@rpath/$(basename "$f")"; fi
+          done
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           rm -rf "dist/$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

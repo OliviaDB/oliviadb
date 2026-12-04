@@ -24,8 +24,15 @@ FILE in GROUP's directory; each group is then run:
   and 7655) and write its process id to `oliviadb.pid`; the runner stops it after the group (for
   `start`, after the app-* groups). A guide whose scripts run Python needs OLIVIADB_SDK_PYTHON
   (the Python client on PYTHONPATH), else it is SKIPPED, said loudly.
-* app-rust, app-java, app-js, app-python: the Get started application in each language, run
-  as rust/java/js/python are, against the server the `start` group left running.
+* app-rust, app-java, app-js, app-python: the Get started application in each language, on the
+  typed code the `start` group's 08-typed.sh generated, built and run as the typed-* groups
+  (below) against the server the `start` group left running.
+* typed-rust, typed-java, typed-js, typed-python: the typed clients page. The schema the `start`
+  server serves (its `bank.olv`) is copied in, the group's `gen.sh` generates the code from it
+  (`oliviadb` of the target directory), and the program is built on it and the SDK checkout of
+  OLIVIADB_SDK_* (else SKIPPED, said loudly) and run against that server: Rust with the crate as a
+  path dependency, TypeScript type-checked with the SDK workspace's `tsc --strict` and run by
+  Node, Python on PYTHONPATH, Java compiled with javac.
 * dli-rust, dli-java, dli-python: the DL/I bindings' examples, on liboliviadb_dli
   (liboliviadb_dli_jni) of the target directory and the dli group's `lib/`, with the binding of
   the OLIVIADB_SDK_RUST / _JAVA / _PYTHON checkout (else SKIPPED, said loudly); the output compared with `capi.out`: the same
@@ -330,6 +337,69 @@ def group_sdk(lang, files, d, server):
     return True
 
 
+def group_typed(lang, files, d, server, start_dir, target):
+    """A typed clients example: code generated from the schema the `start` server serves, then the
+    program built on it and run against that server."""
+    name = {"js": "JS"}.get(lang, lang.upper())
+    sdk = os.environ.get(f"OLIVIADB_SDK_{name}")
+    if not sdk:
+        print(f"docs-snippets: *** {d.name} SKIPPED: OLIVIADB_SDK_{name} is not set ***")
+        return False
+    sdk = pathlib.Path(sdk).resolve()
+    env = server.env()
+    env["PATH"] = f"{target / 'release'}{os.pathsep}{env['PATH']}"
+    if "gen.sh" in files:
+        shutil.copy(start_dir / "bank.olv", d / "bank.olv")
+        run(["sh", "-eu", "gen.sh"], cwd=d, env=env, stdout=subprocess.DEVNULL)
+    else:
+        # The code the `start` group generated (applications.md, 08-typed.sh).
+        made = {"rust": "bank-app", "java": "src", "js": "bank_app.ts", "python": "bank_app"}[lang]
+        (shutil.copytree if (start_dir / made).is_dir() else shutil.copy)(start_dir / made, d / made)
+    if lang == "rust":
+        (d / "src").mkdir(exist_ok=True)
+        shutil.copy(d / "main.rs", d / "src/main.rs")
+        # The generated crate asks for the released `oliviadb`; here the checkout stands in for it.
+        (d / "Cargo.toml").write_text(
+            '[package]\nname = "typed-example"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n\n'
+            '[dependencies]\noliviadb = "0.1"\nbank-app = { path = "bank-app" }\n\n'
+            f'[patch.crates-io]\noliviadb = {{ path = "{sdk}/oliviadb" }}\n\n[workspace]\n'
+        )
+        run(["cargo", "build", "-q"], cwd=d)
+        got = run(["cargo", "run", "-q"], cwd=d, env=env, capture_output=True, text=True).stdout
+    elif lang == "js":
+        run(["npm", "run", "-s", "build", "--workspace", "oliviadb-client"], cwd=sdk)
+        nm = d / "node_modules/@olivia-db"
+        nm.mkdir(parents=True, exist_ok=True)
+        (nm / "client").symlink_to(sdk / "oliviadb-client")
+        (d / "package.json").write_text('{"type": "module", "private": true}\n')
+        (d / "tsconfig.json").write_text(
+            '{"compilerOptions": {"strict": true, "noEmit": true, "target": "es2022", "module": "nodenext",'
+            ' "moduleResolution": "nodenext", "lib": ["es2022"], "allowImportingTsExtensions": true,'
+            ' "verbatimModuleSyntax": true, "erasableSyntaxOnly": true, "skipLibCheck": true, "types": ["node"],'
+            ' "typeRoots": ["%s"]}, "files": ["main.ts"]}\n' % (sdk / "node_modules/@types")
+        )
+        run([str(sdk / "node_modules/.bin/tsc"), "-p", "tsconfig.json"], cwd=d)
+        got = run(["node", "main.ts"], cwd=d, env=env, capture_output=True, text=True).stdout
+    elif lang == "python":
+        env["PYTHONPATH"] = f"{sdk / 'oliviadb-client/src'}{os.pathsep}{d}"
+        got = run([sys.executable, "main.py"], cwd=d, env=env, capture_output=True, text=True).stdout
+    elif lang == "java":
+        pom = sdk / "oliviadb-client/pom.xml"
+        run(["mvn", "-B", "-q", "-f", str(pom), "-DskipTests", "package"])
+        cp_file = d / "cp.txt"
+        run(["mvn", "-B", "-q", "-f", str(pom), "dependency:build-classpath", f"-Dmdep.outputFile={cp_file}"])
+        jar = next((sdk / "oliviadb-client/target").glob("oliviadb-client-*[0-9].jar"))
+        cp = f"{jar}{os.pathsep}{cp_file.read_text().strip()}"
+        srcs = [str(p) for p in sorted((d / "src").rglob("*.java"))] + ["Main.java"]
+        run(["javac", "--release", "17", "-d", "classes", "-cp", cp] + srcs, cwd=d)
+        got = run(["java", "-cp", f"classes{os.pathsep}{cp}", "Main"], cwd=d, env=env, capture_output=True, text=True).stdout
+    want = files.get("main.out")
+    if want is not None and not same_output(got, want):
+        sys.exit(f"docs-snippets: {d.name} printed\n{got}\nthe page says\n{want}")
+    print(f"docs-snippets: {d.name} passed")
+    return True
+
+
 def group_dli_binding(lang, files, d, target, dli_dir, dli_files):
     sdk = os.environ.get(f"OLIVIADB_SDK_{lang.upper()}")
     if not sdk:
@@ -407,7 +477,7 @@ def main():
     # scripts, one at a time (they listen on the same ports).
     scripted = ["start"] + sorted(g for g in groups if g.startswith("guide-"))
     for g in scripted:
-        if only and only != g and not (g == "start" and only.startswith("app-")):
+        if only and only != g and not (g == "start" and only.startswith(("app-", "typed-"))):
             continue
         if g not in groups:
             sys.exit(f"docs-snippets: no examples of group {g} in docs/")
@@ -422,7 +492,14 @@ def main():
                         continue
                     if a not in groups:
                         sys.exit(f"docs-snippets: no examples of group {a} in docs/")
-                    if not group_sdk(a[4:], groups[a], dirs[a], ss):
+                    if not group_typed(a[4:], groups[a], dirs[a], ss, dirs["start"], target):
+                        skipped.append(a)
+                for a in ["typed-rust", "typed-java", "typed-js", "typed-python"]:
+                    if only and only not in (a, "start"):
+                        continue
+                    if a not in groups:
+                        sys.exit(f"docs-snippets: no examples of group {a} in docs/")
+                    if not group_typed(a[6:], groups[a], dirs[a], ss, dirs["start"], target):
                         skipped.append(a)
         finally:
             ss.stop()

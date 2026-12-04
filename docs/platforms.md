@@ -24,6 +24,9 @@ that platform; "tested" that CI runs the test suites there.
   version pinned in `rust-toolchain.toml`).
 * **High availability** (a primary and a standby) is part of OliviaDB Enterprise
   ([high availability](ha.md)).
+* **Distributed** (scale-out across nodes, ACID across ranges, failover) is in development for
+  OliviaDB Enterprise ([multi-Raft plan](multi-raft.md)). The single-node engine stays
+  AGPL-3.0 or commercial.
 
 ## Client libraries
 
@@ -38,7 +41,7 @@ Aggregates (reads, writes, transactions, lookups, search) are on the native prot
 client, and on HTTP in the Rust client; from any other language, HTTP and JSON
 ([network API](network-api.md)). Python also has adapters for agent frameworks (LangGraph,
 LlamaIndex, CrewAI, Google ADK, OpenAI Agents, Microsoft Agent Framework) and a Mem0-compatible
-API. Typed clients are generated for Rust and TypeScript today
+API. Typed models and queries are generated for all four languages
 ([typed clients](typed-clients.md)). Editors: a language server for the schema language
 ([editors](editors.md)).
 

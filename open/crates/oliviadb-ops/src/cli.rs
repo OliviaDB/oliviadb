@@ -188,7 +188,9 @@ pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ing
         "profile" | "psb" => Some("profile"),
         _ => None,
     };
-    let r = if let Some(k) = kind {
+    let r = if cmd == "codegen" {
+        crate::schema_cmd::run("schema", argv, out)
+    } else if let Some(k) = kind {
         crate::schema_cmd::run(k, &argv[1..], out)
     } else {
         parse(&argv[1..]).and_then(|a| match cmd.as_str() {

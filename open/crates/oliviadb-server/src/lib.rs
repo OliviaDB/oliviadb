@@ -514,6 +514,9 @@ fn route_label(path: &str) -> String {
     if path.starts_with("/v1/search/") {
         return "/v1/search/{aggregate}".into();
     }
+    if path.starts_with("/v1/layouts/") {
+        return "/v1/layouts/{id}".into();
+    }
     if path.starts_with("/v1/dli/") {
         return "/v1/dli/{path}".into();
     }

@@ -85,6 +85,12 @@ for cid, name, email in src.execute("SELECT id, name, email FROM customer"):
 Prove each rewritten query with a test that runs the SQL on the source and the OliviaDB call
 on the migrated data and compares the answers.
 
+In the rewritten application use generated typed code rather than paths and JSON (oliviadb-develop
+skill, docs page "Typed clients"): `oliviadb schema client schema.olv --lang rust|java|ts|python
+--profile <the service's profile> --out DIR` gives the models of the new tree (an ORM entity
+becomes a model, a repository method a typed `get`/`list`/`lookup`), and `update_checked`
+replaces `SELECT ... FOR UPDATE`. The loader above may stay untyped.
+
 ## B. From the mainframe (IMS DL/I)
 
 IMS hierarchic sequence is OliviaDB's key order, so programs move unchanged.

@@ -3,10 +3,11 @@
 //! (`spec/schema/examples/bank.olv`) by hand: one method per grant (a proposal none),
 //! the fields each profile shows (`fields(...)`, `except`, masks and `pii masked` turning
 //! values into strings, variant fields optional), updates limited to the granted fields.
-//! The generated code itself is built and run against a server in
-//! `open/crates/oliviadb-server/tests/generated_clients.rs`.
+//! The typed code generated from it is built and run against a server in
+//! `open/crates/oliviadb-server/tests/codegen_*.rs`.
 
-use oliviadb_schema::codegen::{Api, Kind, Lang, Scalar, generate, model};
+use oliviadb_schema::codegen::dsl::{DslOptions, generate};
+use oliviadb_schema::codegen::{Api, Kind, Lang, Scalar, model};
 
 fn bank() -> oliviadb_schema::Schema {
     oliviadb_schema::load(include_str!("../../../../spec/schema/examples/bank.olv")).unwrap()
@@ -85,10 +86,18 @@ fn kyc_agent() {
     // as_of allowed: the read takes a version; search within the grant's 4000 tokens.
     assert!(matches!(api.methods[0].kind, Kind::Get { tree: true, as_of: true, .. }));
     assert!(matches!(api.methods[1].kind, Kind::Search { budget: Some(4000), .. }));
-    // Neither language offers the proposal.
-    for lang in [Lang::Rust, Lang::Ts] {
-        let text: String = generate(&bank(), "kyc_agent", lang).unwrap().into_iter().map(|(_, t)| t).collect();
-        assert!(!text.contains("fn insert_") && !text.contains("async insert"), "{lang:?}");
+    // No language offers the proposal: no collection of the profile may be inserted into.
+    let opts = DslOptions { profile: Some("kyc_agent".into()), ..Default::default() };
+    for (lang, grant) in [(Lang::Rust, "impl CanInsert"), (Lang::Ts, "[INSERT]"), (Lang::Python, "_d.Insertable"), (Lang::Java, "CanInsert")] {
+        let text: String = generate(&bank(), lang, &opts).unwrap().into_iter().map(|(_, t)| t).collect();
+        assert!(!text.contains(grant), "{lang:?}");
+    }
+    // Under teller, notes may be inserted (the same check is not vacuous).
+    let teller = DslOptions { profile: Some("teller".into()), ..Default::default() };
+    for (lang, grant) in [(Lang::Rust, "impl CanInsert for NoteColl"), (Lang::Ts, "[INSERT]"), (Lang::Python, "_d.Insertable[Note"), (Lang::Java, "CanInsert")]
+    {
+        let text: String = generate(&bank(), lang, &teller).unwrap().into_iter().map(|(_, t)| t).collect();
+        assert!(text.contains(grant), "{lang:?}");
     }
 }
 

@@ -1,0 +1,31 @@
+schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)
+  2 branch: string(4)
+  child Account [number: string(20)] unique {
+    1 currency: string(3)
+    2 balance:  decimal(18,2)
+    3 status:   enum { open = "O", closed = "C" }
+    child Entry [posted: timestamp desc, seq: int32] {   // newest first
+      1 amount: decimal(18,2)
+      2 memo:   text
+    }
+  }
+}
+
+index account_by_number on Customer/Account(number) unique
+
+profile app for service "app" {
+  consistency strong
+  get    Customer/{id}/**
+  list   Customer limit 100
+  list   Customer/{id}/Account
+  range  Customer/{id}/Account/{n}/Entry by posted limit 100
+  insert Customer
+  insert Customer/{id}/Account
+  insert Customer/{id}/Account/{n}/Entry
+  update Customer/{id}/Account/{n}  fields(balance, status)
+  lookup account_by_number -> Customer
+}

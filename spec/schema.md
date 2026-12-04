@@ -20,8 +20,8 @@ stream of the IMS replica decoded by writer layout and masked per consumer profi
 by the network API under profiles, with their layouts (4.1, "Layouts of the schema
 language"), writes as optimistic transactions within the profile's transaction scope, and
 their change stream decoded by writer layout (`docs/network-api.md`, "Native aggregates");
-typed clients generated from a profile, Rust and TypeScript (`oliviadb schema client`,
-`docs/network-api.md`, "Generated clients"). Not yet: clients in Java and Python, SQL
+typed models and queries generated from the schema or a profile, in Rust, Java, TypeScript and
+Python (`oliviadb codegen`, `oliviadb schema client`; `sdk-dsl.md`). Not yet: SQL
 views and OpenAPI from profiles, `oliviadb profile suggest`. Names, fields and encodings may still change.
 
 The language and its JSON Schema are open (Apache-2.0, like the rest of `spec/`). The

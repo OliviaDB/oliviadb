@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
-//! Typed clients generated from an access profile (`docs/network-api.md`, "Generated clients"):
-//! every grant of the profile becomes one method, every node type it reaches a typed
-//! struct of the fields the profile shows, and the responses have the shape the native
-//! data plane of `oliviadb-server` gives them (`docs/network-api.md`, "Native aggregates").
+//! Typed models and queries (`spec/sdk-dsl.md`, docs/typed-clients.md).
 //!
-//! [`model`] works out, from the schema and the profile, what the server will show: the
+//! [`model`] works out, from the schema and a profile, what the server will show: the
 //! fields of each node type under each grant (through [`crate::guard::Guard`], the code
 //! the server enforces profiles with), masked fields as strings, variant fields as
-//! optional, and the key of each level of a path. [`rust`] and [`ts`] write it out.
+//! optional, and the key of each level of a path. [`dsl`] turns it (or the whole schema)
+//! into the model the writers [`dsl_rust`], [`dsl_ts`], [`dsl_python`] and [`dsl_java`]
+//! write out on each SDK's runtime.
 
-pub mod rust;
-pub mod ts;
+pub mod dsl;
+pub mod dsl_java;
+pub mod dsl_python;
+pub mod dsl_rust;
+pub mod dsl_ts;
 
 use crate::guard::{Access, Decision, Guard};
 use crate::ir::*;
@@ -22,6 +24,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Lang {
     Rust,
     Ts,
+    Python,
+    Java,
 }
 
 impl Lang {
@@ -29,6 +33,8 @@ impl Lang {
         match w {
             "rust" => Some(Lang::Rust),
             "ts" | "typescript" => Some(Lang::Ts),
+            "python" | "py" => Some(Lang::Python),
+            "java" => Some(Lang::Java),
             _ => None,
         }
     }
@@ -52,8 +58,11 @@ impl Default for Sdk {
     }
 }
 
-/// The SDK version generated crates require by default.
-pub const SDK_VERSION: &str = "0.1";
+/// The SDK version generated crates require by default: this release's. The typed runtime
+/// (`oliviadb::dsl`) first shipped in 0.1.2, and generated code needs the client of the release
+/// that generated it or later (docs/typed-clients.md; spec COMPATIBILITY.md). A requirement of
+/// "0.1" let Cargo resolve 0.1.0 or 0.1.1, which have no `oliviadb::dsl`.
+pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 impl Sdk {
     /// `version:REQ`, `path:DIR` or `git:URL[#REV]`.
@@ -84,29 +93,6 @@ impl Sdk {
             Sdk::Git { url, rev: Some(r) } => format!("git = {}, rev = {}", q(url), q(r)),
         }
     }
-}
-
-/// How a client is generated besides its language.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Options {
-    /// Rust: where the crate takes the SDK from.
-    pub sdk: Sdk,
-}
-
-/// Generate the client of `profile`: (relative file path, content) per file. Rust: a
-/// crate (`Cargo.toml`, `src/lib.rs`) on the Rust SDK of version [`SDK_VERSION`];
-/// TypeScript: one module (`client.ts`).
-pub fn generate(sc: &Schema, profile: &str, lang: Lang) -> Result<Vec<(String, String)>, String> {
-    generate_with(sc, profile, lang, &Options::default())
-}
-
-/// [`generate`] with options.
-pub fn generate_with(sc: &Schema, profile: &str, lang: Lang, opts: &Options) -> Result<Vec<(String, String)>, String> {
-    let api = model(sc, profile)?;
-    Ok(match lang {
-        Lang::Rust => rust::render(&api, &opts.sdk),
-        Lang::Ts => ts::render(&api),
-    })
 }
 
 /// A value as the native API shows it.

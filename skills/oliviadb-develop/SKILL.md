@@ -171,6 +171,32 @@ refuses to start and names it. Plan, then restart the server with the new file.
 
 ## 5. Application code
 
+**Prefer generated typed code for application code** (docs page "Typed clients"):
+
+```sh
+oliviadb schema client bank.olv --lang rust|java|ts|python --profile app --out DIR   # one profile
+oliviadb codegen bank.olv --lang L --out DIR                                     # whole schema
+```
+
+Generate from the schema the server serves, again after every schema change. Per node type a
+model (`Customer`, `Account`), a new-node type (Rust `NewCustomer`, Java/Python
+`Customer.New`, TS `NewCustomer`), typed paths (`Customer.key("C1").account("A1")`,
+`.accounts()`, `Customer.any()` for watches), patches (Rust `AccountPatch::new().add_balance(d)`,
+Java `a -> a.addBalance(d)`, TS `{ add: { balance } }`, Python `Account.Patch(add_balance=d)`),
+`Index.account_by_number(..)` (Java/TS `accountByNumber`). A `Db` wraps the HTTP client or the
+native connection: `get(path)` (`tree`, `as_of`), `list(coll)` (`after` = page's `next`,
+`limit`), `lookup`, `insert`, `update`, `txn(...)` with `update_checked` (Python `run_txn` to
+retry on 412; `with db.txn()` runs once), `watch(path)` (HTTP batch; native: `stream()` /
+`watchStream` / `watch_stream`), `get_untyped(Path.root("Customer").key("C1"))`. Decimals are
+exact (`Decimal`, `BigDecimal`, `decimal.Decimal`). Ungranted operations do not compile
+(Python: run mypy --strict). Nodes stored under an older schema version are read by field
+number (new fields at their defaults); `SchemaMismatch` means a field's type conflicts. Errors:
+Rust `Error::Api` (`e.status()`), Java `OliviaDbException`, TS/Python `OliviaDbError`
+(`status`). Rust: `Db::new(Native::connect_tls(..)?)`; Java `new BankDb(nativeClient)`;
+TS `new Db(await NativeClient.connectTls(..))`; Python `Db(NativeClient.connect_tls(..))`.
+
+Untyped access, for tools and dynamic schemas:
+
 Paths alternate types and keys: `Customer/C1/Account/A1/Entry/2026-12-01T10:00:00Z,1` (key
 parts joined by `,`; percent-encode every byte except letters, digits and `-._:`; a twin of an
 ordered type: `Note/~<ordinal hex>` as reads return it, insert at `Customer/C1/Note`).
@@ -259,8 +285,8 @@ Idiomatic patterns:
 * 403: the profile does not grant the call (or `txn scope aggregate` was crossed); 404 also
   for nodes a `rows` rule hides.
 
-Typed clients today: `oliviadb schema client bank.olv --lang rust|ts --profile app --out DIR`
-(one method per grant; ungranted calls do not compile).
+Read-check-write with typed code is `update_checked` (or `t.get` + `t.unchanged_since` in a
+transaction function that `run_txn` / `txn` repeats on 412).
 
 ## 6. Tests
 

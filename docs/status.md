@@ -448,7 +448,8 @@ test suite.
 The first product to sell is **one node with a warm standby and a witness** (phase 1,
 built: `docs/ha.md`), not a development mode: on it run the IMS replica for agents, the SQL
 projection and agent memory. Multi-Raft (phase 2) is its growth, for databases and loads
-that do not fit one node. Nothing below is built unless "What works" above says so. Work
+that do not fit one node; it is in development for OliviaDB Enterprise (the single-node engine
+stays AGPL-3.0 or commercial). Nothing below is built unless "What works" above says so. Work
 in this order:
 
 1. **Schema foundation.** One intermediate representation for `aggregate` (the modern DBD)
@@ -481,9 +482,10 @@ in this order:
    delete, `/v1/txn` as optimistic transactions bounded by `txn scope`), layouts of the
    schema language registered by the first write and decoded by an open codec
    (`oliviadb_schema::codec`), their change stream decoded by writer layout, the OpenAPI. Typed
-   clients generated from a profile (dev4q, `oliviadb schema client --lang rust|ts`,
-   `docs/network-api.md` "Generated clients"), tested against a live server. Open: Java
-   and Python clients, views and OpenAPI from profiles, `profile suggest`. Since dev4p the
+   models and queries generated from the schema or a profile in Rust, Java, TypeScript and
+   Python (`oliviadb codegen`, `oliviadb schema client`; `docs/typed-clients.md`), reading
+   nodes of older layouts by field number, tested against a live server. Open: views and
+   OpenAPI from profiles, `profile suggest`. Since dev4p the
    example `spec/schema/examples/bank.olv` is served whole: twins by ordinal, references
    with `on delete` rules, text in variants, data subjects (crypto-shredding), indexes
    (synchronous, asynchronous), `lookup`, `search`, defaults of new fields, history
@@ -569,7 +571,7 @@ in this order:
 Alongside, for the first pilot: a benchmark harness for "open a customer with cards and
 the last 100 transactions" on OliviaDB against the customer's current path.
 
-Later phases: multi-Raft (planned step by step in `docs/multi-raft.md`; steps 2 to 4 built: the
+Later phases, in development for OliviaDB Enterprise: multi-Raft (planned step by step in `docs/multi-raft.md`; steps 2 to 4 built: the
 `oliviadb-raft` crate, one Raft group as a pure state machine with its simulator and
 linearizability checker; single-server membership changes, learners, snapshots and log
 truncation; the `oliviadb-raftlog` crate, one log per node for all its groups with one sync

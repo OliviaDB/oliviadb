@@ -26,15 +26,30 @@ checks schemas and runs maintenance. Pick one of three ways to get them.
 === "Release binaries"
 
     Each [release](https://github.com/OliviaDB/oliviadb/releases) has one archive per
-    platform ([platforms](platforms.md)): `oliviadb-v0.1.1-<target>.tar.gz` for
+    platform ([platforms](platforms.md)): `oliviadb-v0.1.2-<target>.tar.gz` for
     `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`,
     `aarch64-unknown-linux-musl`, `aarch64-apple-darwin` and `x86_64-apple-darwin`, with
     `SHA256SUMS` and an SPDX SBOM.
 
     ```sh
-    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.1.1/oliviadb-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
-    tar -xzf oliviadb-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
-    export PATH="$PWD/oliviadb-v0.1.1-x86_64-unknown-linux-gnu:$PATH"
+    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.1.2/oliviadb-v0.1.2-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf oliviadb-v0.1.2-x86_64-unknown-linux-gnu.tar.gz
+    export PATH="$PWD/oliviadb-v0.1.2-x86_64-unknown-linux-gnu:$PATH"
+    ```
+
+    To check what you downloaded: the archive against `SHA256SUMS`, and `SHA256SUMS` against its
+    keyless signature, made by the release workflow of `OliviaDB/oliviadb` for the tag
+    ([cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 2.4 or later); the
+    archives also carry GitHub build provenance (`gh attestation verify`):
+
+    ```sh
+    B=https://github.com/OliviaDB/oliviadb/releases/download/v0.1.2
+    curl -fsSLO $B/SHA256SUMS && curl -fsSLO $B/SHA256SUMS.sigstore.json
+    sha256sum --ignore-missing -c SHA256SUMS            # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
+    cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+      --certificate-identity https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.1.2 \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+    gh attestation verify oliviadb-v0.1.2-x86_64-unknown-linux-gnu.tar.gz --repo OliviaDB/oliviadb
     ```
 
     Then write a configuration and start the server, as below.

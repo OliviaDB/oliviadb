@@ -40,6 +40,7 @@ attributes).
 | `GET /v1/aggregates/<path>` | native aggregates: a node, a listing (`limit`, `after`, `prefix`), `?as_of=`, `?tree=true`; see "Native aggregates" | read |
 | `POST`, `PATCH`, `DELETE /v1/aggregates/<path>`, `POST /v1/txn` | native aggregates: insert, update, delete, several writes as one transaction | memory |
 | `GET /v1/lookup/<index>`, `POST /v1/search/<aggregate>` | native aggregates: entry through a declared index; ranked text within a token budget | read |
+| `GET /v1/layouts/<id>` | a layout of the registry by the id a node answer names: its numbered fields with their types (typed clients read older versions by it) | read |
 | `POST /v1/admin/aggregates/erase` | native aggregates: erase a data subject (crypto-shredding) | admin |
 | `GET /v1/dli/<path>` | DL/I databases, read only: a segment (`DBD/SEG/key/...`), `?tree=true`, a listing (`limit`, `after`); see "DL/I databases" | read |
 | `POST /mcp` | MCP over HTTP (Streamable HTTP, revision 2026-07-28; `docs/mcp.md`) | as the tool called |
@@ -448,64 +449,27 @@ Redis and the tests: `docs/facades.md`.
 
 ## Generated clients
 
-`oliviadb schema client FILE --lang rust|ts --profile NAME --out DIR [--sdk ...]` writes a typed client of
-one access profile (code: `open/crates/oliviadb-schema/src/codegen/`). The profile is the
-contract: every grant becomes one method, every node type it reaches a typed structure of
-the fields it shows, and nothing the profile does not grant has a method or a field.
+`oliviadb codegen FILE --lang rust|java|ts|python --out DIR [--profile NAME]` writes typed
+models and queries on the client of each language (`oliviadb schema client` is the same for one
+profile and requires `--profile`); [typed clients](typed-clients.md) shows them on the Get
+started schema, the specification's `sdk-dsl.md` defines them. What they send is the requests of
+this page: reads and listings of `/v1/aggregates`, `/v1/lookup`, `/v1/search`, writes and
+`/v1/txn` (with `unchanged` preconditions for `update_checked`), `/v1/changes` for watches, over
+HTTP or the native protocol. A node written with an older layout of its type is read by field
+number, from the native protocol's type descriptor or from `GET /v1/layouts/{id}`
+(`{"id", "node_type", "fields": [{"number", "name", "type"}]}`, the type as descriptors write
+it; 404 for an id the registry does not hold).
 
-* **Methods.** `get A/{id}` -> `get_a(id)` (a node); `get A/{id}/**` -> `get_a_tree(id)`
-  (the node and the subtree it may list, typed per child type); `list`/`range` -> a page
-  (`limit`, by default the grant's limit; `after` the previous page's `next`; `prefix`
-  the first key parts); `insert` -> the new node's key and all its fields (`position` for
-  twins: last, first, before or after a twin's ordinal); `update ... fields(...)` -> a
-  patch with those fields alone (minus `except`); `delete`; `lookup <index>` -> the
-  index's parts (the first required) and the record roots as the profile's get shows
-  them; `search <aggregate>` -> ranked hits within the grant's budget, typed by node type;
-  `watch <path>` -> a batch of change records under the path (`from`: `start`, `now` or
-  a position), typed by node type. A level of a path is its key parts as parameters, and
-  for twin types a `Twin` (the ordinal a read returned, or a position); `*` in a read
-  grant is a parameter too, in a watch the literal `*`. `propose` grants have no method
-  (a person confirms them); the generated file lists them. `as_of` is a parameter of the
-  reads when the profile says `as_of allowed`.
-* **Types.** Fields as the native API shows them: strings, text, decimals at their
-  scale, dates, timestamps, bytes in hexadecimal and references are strings; integers up
-  to 32 bits numbers; 64-bit integers and versions numbers or decimal strings beyond 2^53
-  - 1 (Rust `Int64`/`Uint64`/`Version`, TypeScript `number | string`); enums their member
-  names (a Rust enum, a TypeScript union of names). A field the profile masks (`mask`, or
-  personal data under `pii masked`) is a string; a variant's fields are optional; a field
-  some read of the type does not show (another grant's `fields(...)`) is optional; a field
-  taken out by `except` is absent. Search hits and change records of several node types
-  are a union by `type` (a Rust enum tagged by `type`, a TypeScript discriminated union).
-* **Paths** are encoded as the server reads them (`native/keys.rs`): each key part
-  percent-encoded except letters, digits and `-._:`, the parts of a key joined by `,`, a
-  twin's ordinal after `~`; query values (`after`, `prefix`, `key`, `path`) encoded once
-  more.
-* **Rust**: a crate on the Rust SDK (crate `oliviadb`, repository `oliviadb-rust`, Apache-2.0),
-  its runtime: `pub use oliviadb::typed::*` gives the `Transport` trait requests go through
-  (`send(method, path, body) -> (status, body)`, so any HTTP stack fits), `Node`, `Page`,
-  `Change`, `Twin`, `Position`, the 64-bit types and path encoding; with the feature `http`
-  (default) the client sends through `oliviadb::Client` (a list of nodes, failover to the
-  primary, retries only of answers marked `retryable`): `Client::connect(url, token)`, or
-  `Client::new(oliviadb_client)` for several nodes and a CA file. `--sdk version:REQ`
-  (default `0.1`), `path:DIR` or `git:URL[#REV]` says where the crate takes the SDK from.
-  Errors: `Error::Api(Problem)` with the status, `retryable` and an outcome-unknown write's
-  `version`; `Connect` (not sent), `Io` (lost after sending), `Decode`.
-* **TypeScript**: one module, `client.ts`, on `fetch` (or a `Transport` function), no
-  dependencies, erasable syntax only (Node.js runs it as it is). Errors: `OliviaDbError` with
-  `status` and `problem`.
-
-The server enforces the profile whatever the client; the types only say what it will
-answer. Tests: `open/crates/oliviadb-schema/tests/codegen.rs` (the model of `teller` and
-`kyc_agent`, worked out by hand), `open/crates/oliviadb-server/tests/generated_clients.rs` (both
-profiles generated in both languages, the Rust crates built clippy-clean with their
-dependencies through `tools/licenses.py --manifest-path`, the TypeScript type-checked with
-`tsc --strict` (TypeScript 5.9.3 through `npx`), and the programs in `tests/generated/`
-run against a live server; a patch with an ungranted field and a call of a proposal do not
-compile; the Rust part needs the SDK: `OLIVIADB_RUST_SDK`, or `oliviadb-rust` under
-`OLIVIADB_REPOS`, default `..`; skipped without it, a failure under
-`OLIVIADB_REQUIRE_CLIENTS=1`), `open/crates/oliviadb-ops/tests/schema.rs`
-(`client_generation`, `--sdk`); in `oliviadb-rust`, `oliviadb/tests/generated.rs` (a client of
-its test schema on the SDK against a live server).
+The server enforces the profile whatever the client; the types only say what it will answer.
+Code: `open/crates/oliviadb-schema/src/codegen/` (`dsl.rs` the model, `dsl_rust.rs`,
+`dsl_java.rs`, `dsl_ts.rs`, `dsl_python.rs` the writers). Tests:
+`open/crates/oliviadb-server/tests/codegen_{rust,java,ts,python}.rs` generate the bank example
+whole and for its profiles, build it on the SDK checkouts (`OLIVIADB_RUST_SDK`,
+`OLIVIADB_JAVA_SDK`, `OLIVIADB_JS_SDK`, `OLIVIADB_PY_SDK`, or the repositories under
+`OLIVIADB_REPOS`; skipped without them, a failure under `OLIVIADB_REQUIRE_CLIENTS=1`) and run the
+programs in `tests/dsl/` against a live server, including code of the next schema version on a
+server restarted with it (`evolve.*`) and code of a conflicting version (`mismatch.*`); what a
+profile does not grant must not compile (`bad_*`).
 
 ## Access profiles
 

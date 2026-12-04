@@ -32,6 +32,8 @@ Licensed under Apache-2.0 (`LICENSE`), so that other systems can read and write 
 Format version: 1 (phase 0). Changes to a format bump its magic or version field.
 
 * [`oliviadb-api.openapi.json`](oliviadb-api.openapi.json): the network API (v1).
+* [`sdk-dsl.md`](sdk-dsl.md): typed models generated from a schema and the typed path and
+  query API of the SDKs (draft).
 * [`native-protocol.md`](native-protocol.md): the native protocol (TCP, TLS, Unix socket) and
   its row format: stored key and value bytes with per-connection type descriptors (draft).
 * [`unload-format.md`](unload-format.md): OliviaDB's portable unload format.

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Release smoke: com.olivia-db:oliviadb-client from Maven Central (version from -Dsmoke.version). -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>smoke</groupId>
+  <artifactId>oliviadb-smoke</artifactId>
+  <version>1</version>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <smoke.version>0.1.1</smoke.version>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>com.olivia-db</groupId>
+      <artifactId>oliviadb-client</artifactId>
+      <version>${smoke.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.olivia-db</groupId>
+      <artifactId>oliviadb-dli</artifactId>
+      <version>${smoke.version}</version>
+    </dependency>
+  </dependencies>
+</project>

@@ -2,8 +2,8 @@
 //! `oliviadb schema` and `oliviadb profile` (`spec/schema.md`, docs/schema.md): check, format and
 //! convert schemas in the `.olv` language, export a DBD library as one, plan a new
 //! version against what a store has deployed (breaking changes refused), deploy it, and
-//! check that every path a profile grants has a cheap plan, and generate the typed client
-//! of a profile (`oliviadb schema client`, docs/network-api.md "Generated clients"). `oliviadb database ...` and
+//! check that every path a profile grants has a cheap plan, and generate typed models and
+//! queries (`oliviadb codegen`, `oliviadb schema client` for one profile; docs/typed-clients.md). `oliviadb database ...` and
 //! `oliviadb psb ...` are synonyms of `oliviadb schema ...` and `oliviadb profile ...`.
 //!
 //! Exit codes as for the other commands: 0 done, 2 the schema has errors (or the plan is
@@ -24,7 +24,8 @@ pub const USAGE: &str = "  oliviadb schema  check FILE...
   oliviadb schema  export --lib DIR... [--name NAME] [--json]
   oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json]
   oliviadb schema  apply FILE --store DIR [--lib DIR...]
-  oliviadb schema  client FILE --lang rust|ts --profile NAME --out DIR [--sdk version:REQ|path:DIR|git:URL[#REV]]
+  oliviadb codegen FILE --lang rust|ts|python|java --out DIR [--profile NAME] [--sdk version:REQ|path:DIR|git:URL[#REV]] [--plural Type=word]... [--package NAME]
+  oliviadb schema  client FILE --lang rust|ts|python|java --profile NAME --out DIR [the options of codegen]
   oliviadb profile check FILE [--profile NAME]";
 
 #[derive(Default)]
@@ -38,6 +39,8 @@ struct A {
     store: Option<PathBuf>,
     name: Option<String>,
     profile: Option<String>,
+    package: Option<String>,
+    plurals: Vec<String>,
     write: bool,
     json: bool,
 }
@@ -57,6 +60,8 @@ fn parse(args: &[String]) -> Result<A, String> {
             "--out" | "-o" => a.out = Some(val()?.into()),
             "--lang" => a.lang = Some(val()?),
             "--sdk" => a.sdk = Some(val()?),
+            "--package" => a.package = Some(val()?),
+            "--plural" => a.plurals.push(val()?),
             "--store" => a.store = Some(val()?.into()),
             "--name" => a.name = Some(val()?),
             "--profile" => a.profile = Some(val()?),
@@ -227,23 +232,30 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
             }
             Ok(0)
         }
-        ("schema", "client") => {
+        // `schema client` is `codegen` for one profile (spec/sdk-dsl.md 1).
+        ("schema", "codegen") | ("schema", "client") => {
+            if sub == "client" && a.profile.is_none() {
+                return Err("--profile NAME is required (`oliviadb schema client` generates the typed code of one profile)".into());
+            }
             let sc = match load(one(&a)?)? {
                 Ok(s) => s,
                 Err(e) => return w(out, &e).map(|_| 2),
             };
-            let lang = a.lang.as_deref().ok_or("--lang rust|ts is required")?;
-            let lang = oliviadb_schema::codegen::Lang::from_word(lang).ok_or_else(|| format!("--lang {lang}: rust or ts"))?;
-            let profile = a.profile.as_deref().ok_or("--profile NAME is required")?;
+            let lang = a.lang.as_deref().ok_or("--lang rust|java|ts|python is required")?;
+            let lang = oliviadb_schema::codegen::Lang::from_word(lang).ok_or_else(|| format!("--lang {lang}: rust, java, ts or python"))?;
             let dir = a.out.clone().ok_or("--out DIR is required")?;
-            let mut opts = oliviadb_schema::codegen::Options::default();
+            let mut opts = oliviadb_schema::codegen::dsl::DslOptions { profile: a.profile.clone(), package: a.package.clone(), ..Default::default() };
             if let Some(x) = &a.sdk {
                 if lang != oliviadb_schema::codegen::Lang::Rust {
                     return Err("--sdk is for --lang rust".into());
                 }
                 opts.sdk = oliviadb_schema::codegen::Sdk::parse(x)?;
             }
-            let files = match oliviadb_schema::codegen::generate_with(&sc, profile, lang, &opts) {
+            for p in &a.plurals {
+                let (t, w) = p.split_once('=').ok_or_else(|| format!("--plural {p}: Type=plural"))?;
+                opts.plurals.insert(t.to_string(), w.to_string());
+            }
+            let files = match oliviadb_schema::codegen::dsl::generate(&sc, lang, &opts) {
                 Ok(f) => f,
                 Err(e) => return w(out, &format!("{}: {e}\n", one(&a)?.display())).map(|_| 2),
             };

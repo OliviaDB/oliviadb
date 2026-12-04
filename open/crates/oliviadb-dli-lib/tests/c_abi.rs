@@ -91,6 +91,61 @@ fn abi_version_2() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The library is relocatable, as the release archive ships it: a program linked against a copy
+/// in another directory refers to the library by a name its run path resolves (macOS: the install
+/// name `@rpath/liboliviadb_dli.dylib`; Linux: the bare file name), not by the directory the
+/// library was built in, and runs with only the copy present. Before the fix the macOS library's
+/// install name was cargo's build path, so a program linked against the archive's copy failed
+/// on every other machine with dyld's "Library not loaded:" followed by the CI build directory.
+#[test]
+fn relocated_copy_is_what_programs_load() {
+    let d = tmp("reloc");
+    let copy = d.join("lib");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::copy(lib_dir().join(LIB), copy.join(LIB)).unwrap();
+    let exe = d.join("basic");
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
+    let crate_dir = Path::new(oliviadb_dli_ffi::SOURCE_DIR);
+    let st = Command::new(&cc)
+        .arg(crate_dir.join("tests/c/basic.c"))
+        .arg("-I")
+        .arg(crate_dir.join("include"))
+        .arg("-L")
+        .arg(&copy)
+        .arg("-loliviadb_dli")
+        .arg(format!("-Wl,-rpath,{}", copy.display()))
+        .arg("-o")
+        .arg(&exe)
+        .status();
+    match st {
+        Ok(s) if s.success() => {}
+        Ok(s) => panic!("{cc} failed: {s}"),
+        Err(e) => {
+            eprintln!("no C compiler ({cc}: {e}): relocation test skipped");
+            return;
+        }
+    }
+    // What the program records for the library (otool on macOS, objdump on Linux).
+    let (tool, args): (&str, &[&str]) = if cfg!(target_os = "macos") { ("otool", &["-L"]) } else { ("objdump", &["-p"]) };
+    let Ok(out) = Command::new(tool).args(args).arg(&exe).output() else {
+        eprintln!("no {tool}: relocation test skipped");
+        return;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let refs: Vec<&str> = text.lines().filter(|l| l.contains("liboliviadb_dli")).map(str::trim).collect();
+    let relocatable = refs.len() == 1
+        && if cfg!(target_os = "macos") {
+            refs[0].starts_with("@rpath/liboliviadb_dli.dylib ")
+        } else {
+            refs[0].starts_with("NEEDED") && !refs[0].contains('/')
+        };
+    assert!(relocatable, "the program refers to the library as {refs:?}, not by a name its run path resolves");
+    let out = Command::new(&exe).arg(d.join("db")).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("ok"), "{text}\n{}", String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Every function the header declares is exported by the built library.
 #[test]
 fn header_functions_are_exported() {
