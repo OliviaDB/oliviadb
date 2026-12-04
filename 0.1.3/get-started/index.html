@@ -335,7 +335,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../agent-memory/" class="md-tabs__link">
+        <a href="../ai-agents/" class="md-tabs__link">
           
   
   
@@ -357,7 +357,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../dli-quickstart/" class="md-tabs__link">
+        <a href="../legacy/" class="md-tabs__link">
           
   
   
@@ -1526,6 +1526,8 @@
       
         
       
+        
+      
     
     
     
@@ -1570,6 +1572,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -1707,6 +1737,8 @@
       
         
       
+        
+      
     
     
     
@@ -1759,14 +1791,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../dli-quickstart/" class="md-nav__link">
+      <a href="../legacy/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    DL/I from COBOL, C, Rust, Java, Python
+    Overview
   
 
     
@@ -1787,14 +1819,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../integration/" class="md-nav__link">
+      <a href="../dli-quickstart/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Embedding the DL/I layer
+    Start: a COBOL DL/I program
   
 
     
@@ -1851,6 +1883,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
   
 
     
@@ -2960,7 +3020,8 @@ range read, not a join per table (<a href="../concepts/">how OliviaDB stores dat
 <p>Existing IMS programs keep calling DL/I: <code>liboliviadb_dli</code> takes <code>CBLTDLI</code> calls against
 OliviaDB databases (<a href="../guide-mainframe/">migrate from the mainframe</a>).</p>
 <h3 id="what-oliviadb-gives-ai-agents">What OliviaDB gives AI agents<a class="headerlink" href="#what-oliviadb-gives-ai-agents" title="Permanent link">&para;</a></h3>
-<p>The same server is also a memory for AI agents, with nothing to install:</p>
+<p>The same server is also a memory and a data source for AI agents, with nothing to install
+(<a href="../ai-agents/">AI agents</a> has the overview):</p>
 <ul>
 <li><strong>Agent memory.</strong> An agent remembers what was said (episodes) and the facts it took from it,
   and recalls, for a question, the best of it within a token budget. Corrections keep their

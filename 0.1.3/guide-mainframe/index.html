@@ -335,7 +335,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../agent-memory/" class="md-tabs__link">
+        <a href="../ai-agents/" class="md-tabs__link">
           
   
   
@@ -357,7 +357,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../dli-quickstart/" class="md-tabs__link">
+        <a href="../legacy/" class="md-tabs__link">
           
   
   
@@ -1531,6 +1531,8 @@
       
         
       
+        
+      
     
     
     
@@ -1575,6 +1577,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -1712,6 +1742,8 @@
       
         
       
+        
+      
     
     
     
@@ -1764,14 +1796,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../dli-quickstart/" class="md-nav__link">
+      <a href="../legacy/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    DL/I from COBOL, C, Rust, Java, Python
+    Overview
   
 
     
@@ -1792,14 +1824,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../integration/" class="md-nav__link">
+      <a href="../dli-quickstart/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Embedding the DL/I layer
+    Start: a COBOL DL/I program
   
 
     
@@ -1856,6 +1888,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
   
 
     
@@ -2990,8 +3050,8 @@ zoned decimals, binary fields and the bytes outside any field are kept as IMS wr
 <p><strong>In process</strong>, as a batch job runs today: the program (GnuCOBOL, C; Rust, Java and Python
 through their bindings) links <code>liboliviadb_dli</code>, which opens the store directly, schedules the
 PSB and takes the calls. One process owns a store at a time. Step by step, with a COBOL
-program, a C host and the bindings: <a href="../dli-quickstart/">DL/I from COBOL, C, Rust, Java and
-Python</a>.</p>
+program, a C host and the bindings: <a href="../dli-quickstart/">Start: a COBOL DL/I
+program</a>.</p>
 <p><strong>Through one server</strong>, as online programs share IMS: <code>oliviadb-server</code> holds the stores
 (<code>dli.programs</code> in its configuration, or <code>OLIVIADB_DLI_PROGRAMS</code> in the image), and every
 program's library sends its calls there (<code>OLIVIADB_DLI_SERVER=host:7655</code> or a Unix

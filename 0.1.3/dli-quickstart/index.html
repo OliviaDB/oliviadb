@@ -11,10 +11,10 @@
         <link rel="canonical" href="https://docs.olivia-db.com/0.1.3/dli-quickstart/">
       
       
-        <link rel="prev" href="../models/">
+        <link rel="prev" href="../legacy/">
       
       
-        <link rel="next" href="../integration/">
+        <link rel="next" href="../dli-coverage/">
       
       
         
@@ -25,7 +25,7 @@
     
     
       
-        <title>DL/I from COBOL, C, Rust, Java, Python - OliviaDB</title>
+        <title>Start: a COBOL DL/I program - OliviaDB</title>
       
     
     
@@ -78,7 +78,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#dli-from-cobol-c-rust-java-and-python" class="md-skip">
+        <a href="#start-a-cobol-dli-program" class="md-skip">
           Skip to content
         </a>
       
@@ -117,7 +117,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              DL/I from COBOL, C, Rust, Java, Python
+              Start: a COBOL DL/I program
             
           </span>
         </div>
@@ -333,7 +333,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../agent-memory/" class="md-tabs__link">
+        <a href="../ai-agents/" class="md-tabs__link">
           
   
   
@@ -357,7 +357,7 @@
     
     
       <li class="md-tabs__item md-tabs__item--active">
-        <a href="./" class="md-tabs__link">
+        <a href="../legacy/" class="md-tabs__link">
           
   
   
@@ -1424,6 +1424,8 @@
       
         
       
+        
+      
     
     
     
@@ -1468,6 +1470,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -1607,6 +1637,8 @@
       
         
       
+        
+      
     
     
     
@@ -1659,6 +1691,34 @@
                 
   
   
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
     
   
   
@@ -1678,7 +1738,7 @@
   <span class="md-ellipsis">
     
   
-    DL/I from COBOL, C, Rust, Java, Python
+    Start: a COBOL DL/I program
   
 
     
@@ -1696,7 +1756,7 @@
   <span class="md-ellipsis">
     
   
-    DL/I from COBOL, C, Rust, Java, Python
+    Start: a COBOL DL/I program
   
 
     
@@ -1722,10 +1782,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#a-database-and-a-psb" class="md-nav__link">
+  <a href="#1-the-database-and-the-psb" class="md-nav__link">
     <span class="md-ellipsis">
       
-        A database and a PSB
+        1. The database and the PSB
       
     </span>
   </a>
@@ -1733,10 +1793,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#cobol-gnucobol" class="md-nav__link">
+  <a href="#2-the-program" class="md-nav__link">
     <span class="md-ellipsis">
       
-        COBOL (GnuCOBOL)
+        2. The program
       
     </span>
   </a>
@@ -1744,6 +1804,73 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#3-run-it-in-process" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Run it in process
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-run-it-through-a-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Run it through a server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-read-the-results-and-check-the-store" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Read the results and check the store
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-extract-and-load" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Extract and load
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#every-setting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Every setting
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-same-calls-from-c-rust-java-and-python" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The same calls from C, Rust, Java and Python
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The same calls from C, Rust, Java and Python">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
   <a href="#c" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1753,8 +1880,8 @@
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
+        
+          <li class="md-nav__item">
   <a href="#rust" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1764,8 +1891,8 @@
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
+        
+          <li class="md-nav__item">
   <a href="#java" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1775,8 +1902,8 @@
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
+        
+          <li class="md-nav__item">
   <a href="#python" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1786,39 +1913,16 @@
   </a>
   
 </li>
+        
+      </ul>
+    </nav>
+  
+</li>
       
     </ul>
   
 </nav>
       
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../integration/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Embedding the DL/I layer
-  
-
-    
-  </span>
-  
-  
-
-      </a>
     </li>
   
 
@@ -1867,6 +1971,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
   
 
     
@@ -2814,10 +2946,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#a-database-and-a-psb" class="md-nav__link">
+  <a href="#1-the-database-and-the-psb" class="md-nav__link">
     <span class="md-ellipsis">
       
-        A database and a PSB
+        1. The database and the PSB
       
     </span>
   </a>
@@ -2825,10 +2957,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#cobol-gnucobol" class="md-nav__link">
+  <a href="#2-the-program" class="md-nav__link">
     <span class="md-ellipsis">
       
-        COBOL (GnuCOBOL)
+        2. The program
       
     </span>
   </a>
@@ -2836,6 +2968,73 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#3-run-it-in-process" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Run it in process
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-run-it-through-a-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Run it through a server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-read-the-results-and-check-the-store" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Read the results and check the store
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-extract-and-load" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Extract and load
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#every-setting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Every setting
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-same-calls-from-c-rust-java-and-python" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The same calls from C, Rust, Java and Python
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The same calls from C, Rust, Java and Python">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
   <a href="#c" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2845,8 +3044,8 @@
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
+        
+          <li class="md-nav__item">
   <a href="#rust" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2856,8 +3055,8 @@
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
+        
+          <li class="md-nav__item">
   <a href="#java" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2867,8 +3066,8 @@
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
+        
+          <li class="md-nav__item">
   <a href="#python" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2876,6 +3075,11 @@
       
     </span>
   </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -2900,19 +3104,69 @@
 
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
-<h1 id="dli-from-cobol-c-rust-java-and-python">DL/I from COBOL, C, Rust, Java and Python<a class="headerlink" href="#dli-from-cobol-c-rust-java-and-python" title="Permanent link">&para;</a></h1>
-<p>The DL/I layer is a library, <code>liboliviadb_dli</code> (in every <a href="../run/">release archive</a>, with
-its header <code>oliviadb_dli.h</code>): a host program opens a directory as the database store, loads
-the DBD and PSB sources, schedules the PSB and makes DL/I calls through <code>CBLTDLI</code> (and
-<code>AIBTDLI</code>, <code>PLITDLI</code>, ...) or <code>oliviadb_call</code>. What the library implements, and the C ABI
-in full: <a href="../integration/">embedding the DL/I layer</a>. The bindings for Rust, Java and Python
-make the same calls (sections at the end). Every example below is built and run in CI
-(<code>tools/docs-snippets.py</code>, group <code>dli</code>; the bindings' groups <code>dli-rust</code>, <code>dli-java</code> and
-<code>dli-python</code> with a checkout of the SDK, and against the registries' packages in the release
-smoke test).</p>
-<h2 id="a-database-and-a-psb">A database and a PSB<a class="headerlink" href="#a-database-and-a-psb" title="Permanent link">&para;</a></h2>
-<p><code>lib/PARTDB.dbd</code> and <code>lib/PARTPSB.psb</code>, DBDGEN and PSBGEN source as on IMS:</p>
-<!-- test: dli/lib/PARTDB.dbd -->
+<h1 id="start-a-cobol-dli-program">Start: a COBOL DL/I program<a class="headerlink" href="#start-a-cobol-dli-program" title="Permanent link">&para;</a></h1>
+<p>This page takes a COBOL program that calls <code>CBLTDLI</code>, as it runs on IMS, and runs it on
+OliviaDB: first in its own process, as a batch DL/I step runs, then unchanged through a
+server, as online programs share IMS. Then you read what it wrote over HTTP, check the store,
+and move the data to another store with an extract and a load. About 15 minutes. Why and
+when you would do this: <a href="../legacy/">Legacy &amp; DL/I</a>.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 260" role="img" aria-label="The start path: 1 the DBD and PSB, 2 build the COBOL program, 3 run it in process, 4 run it unchanged through a server, 5 read the results and check the store, 6 extract and load into another store"><title>The start path: 1 the DBD and PSB, 2 build the COBOL program, 3 run it in process, 4 run it unchanged through a server, 5 read the results and check the store, 6 extract and load into another store</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="30" width="240" height="64" rx="6"/>
+<text x="140.0" y="58.0" font-size="13" text-anchor="middle">1. DBD and PSB</text>
+<text x="140.0" y="75.0" font-size="13" text-anchor="middle">oliviadb schema export</text>
+</g>
+<g class="d-g"><rect x="320" y="30" width="240" height="64" rx="6"/>
+<text x="440.0" y="58.0" font-size="13" text-anchor="middle">2. Build the program</text>
+<text x="440.0" y="75.0" font-size="13" text-anchor="middle">cobc ... -loliviadb_dli</text>
+</g>
+<g class="d-s"><rect x="620" y="30" width="240" height="64" rx="6"/>
+<text x="740.0" y="58.0" font-size="13" text-anchor="middle">3. Run in process</text>
+<text x="740.0" y="75.0" font-size="13" text-anchor="middle">./run parts lib</text>
+</g>
+<g class="d-g"><rect x="20" y="170" width="240" height="64" rx="6"/>
+<text x="140.0" y="198.1" font-size="13" text-anchor="middle">6. Extract and load</text>
+<text x="140.0" y="215.1" font-size="13" text-anchor="middle">oliviadb extract, load</text>
+</g>
+<g class="d-g"><rect x="320" y="170" width="240" height="64" rx="6"/>
+<text x="440.0" y="198.1" font-size="13" text-anchor="middle">5. Read and check</text>
+<text x="440.0" y="215.1" font-size="13" text-anchor="middle">GET /v1/dli, oliviadb check</text>
+</g>
+<g class="d-s"><rect x="620" y="170" width="240" height="64" rx="6"/>
+<text x="740.0" y="198.1" font-size="13" text-anchor="middle">4. Through a server</text>
+<text x="740.0" y="215.1" font-size="13" text-anchor="middle">OLIVIADB_DLI_SERVER</text>
+</g>
+<path class="d-l" d="M260,62.0 L320,62.0" marker-end="url(#a)"/>
+<path class="d-l" d="M560,62.0 L620,62.0" marker-end="url(#a)"/>
+<path class="d-l" d="M740.0,94 L740.0,170" marker-end="url(#a)"/>
+<path class="d-l" d="M620,202.0 L560,202.0" marker-end="url(#a)"/>
+<path class="d-l" d="M320,202.0 L260,202.0" marker-end="url(#a)"/>
+</svg></p>
+<figcaption>The six steps of this page: the same program runs in process (3) and through a server (4)</figcaption>
+</figure>
+<p><strong>What you need</strong></p>
+<ul>
+<li>
+<p>A release archive of OliviaDB for your platform (<a href="../run/">run the server</a>): it holds
+  <code>oliviadb</code>, <code>oliviadb-server</code>, the library <code>liboliviadb_dli</code> (<code>.so</code> on Linux, <code>.dylib</code> on
+  macOS) and its header <code>oliviadb_dli.h</code>, side by side. Point <code>OLIVIADB_HOME</code> at the directory
+  you unpacked and put it on <code>PATH</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="nv">$PWD</span>/oliviadb-v0.1.3-x86_64-unknown-linux-gnu
+<span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="nv">$OLIVIADB_HOME</span>:<span class="nv">$PATH</span>
+</code></pre></div>
+</li>
+<li>
+<p>GnuCOBOL 3.1 or later (<code>cobc</code>: <code>apt install gnucobol</code> or <code>brew install gnucobol</code>), a C
+  compiler, <code>curl</code> and <code>openssl</code>.</p>
+</li>
+</ul>
+<p>Every block below is run in CI, in order, in one empty directory (<code>tools/docs-snippets.py</code>,
+group <code>guide-dli</code>): what it prints is what this page shows.</p>
+<h2 id="1-the-database-and-the-psb">1. The database and the PSB<a class="headerlink" href="#1-the-database-and-the-psb" title="Permanent link">&para;</a></h2>
+<p>A DL/I database is described by a DBD; a program's view of it by a PSB. Both are the
+DBDGEN and PSBGEN source as on IMS, unchanged, in a library directory <code>lib/</code>. This one is a
+parts database: a <code>PART</code> root with <code>STOCK</code> children, keyed by part number and location.</p>
+<!-- test: guide-dli/lib/PARTDB.dbd -->
 <div class="highlight"><pre><span></span><code>         DBD   NAME=PARTDB,ACCESS=(HIDAM,VSAM)
          SEGM  NAME=PART,PARENT=0,BYTES=20
          FIELD NAME=(PARTNO,SEQ,U),BYTES=6,START=1
@@ -2924,20 +3178,77 @@ smoke test).</p>
          FINISH
          END
 </code></pre></div>
-<!-- test: dli/lib/PARTPSB.psb -->
+<!-- test: guide-dli/lib/PARTPSB.psb -->
 <div class="highlight"><pre><span></span><code>         PCB   TYPE=DB,DBDNAME=PARTDB,PROCOPT=A,KEYLEN=10
          SENSEG NAME=PART,PARENT=0
          SENSEG NAME=STOCK,PARENT=PART
          PSBGEN LANG=COBOL,PSBNAME=PARTPSB
          END
 </code></pre></div>
-<h2 id="cobol-gnucobol">COBOL (GnuCOBOL)<a class="headerlink" href="#cobol-gnucobol" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>SEGM ... PARENT=0</code> is the root; <code>FIELD NAME=(PARTNO,SEQ,U)</code> its sequence field (unique), the
+  key segments are kept in order by. <code>BYTES</code> and <code>START</code> place a field in the segment.</li>
+<li><code>PCB TYPE=DB</code> gives the program one database; <code>SENSEG</code> the segment types it may see;
+  <code>PROCOPT=A</code> all calls (get, insert, replace, delete); <code>KEYLEN</code> the longest concatenated key.</li>
+</ul>
+<p>To see what OliviaDB made of them, export them to the schema language (the form new
+applications and profiles are written in):</p>
+<!-- test: guide-dli/01-export.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span><span class="nb">export</span><span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--name<span class="w"> </span>parts
+</code></pre></div>
+<!-- test: guide-dli/01-export.out -->
+<div class="highlight"><pre><span></span><code>schema parts version 1
+
+aggregate PARTDB root PART {
+  ims aggregate {"access":"HIDAM"}
+  key PARTNO: bytes(6) format 1
+  ims {"bytes":20,"insert":"LAST","rules":"LLL"}
+  1 PARTNO: string(6) ims {"bytes":6,"seq":"U","start":1,"type":"C"}
+  2 DESC: string(14) ims {"bytes":14,"start":7,"type":"C"}
+  child STOCK [LOC: bytes(4)] unique format 1 {
+    ims {"bytes":10,"insert":"LAST","rules":"LLL"}
+    1 LOC: string(4) ims {"bytes":4,"seq":"U","start":1,"type":"C"}
+    2 QTY: string(6) ims {"bytes":6,"start":5,"type":"C"}
+  }
+}
+
+profile PARTPSB for program "PARTPSB" {
+  consistency strong
+  txn scope cross
+  ims {"cmpat":false,"lang":"COBOL","pcb":[{"dbd":"PARTDB","keylen":10,"kind":"DB","procopt":"A","senseg":[{"name":"PART"},{"name":"STOCK","parent":"PART"}]}]}
+  get PARTDB/{PARTNO}
+  list PARTDB
+  insert PARTDB
+  update PARTDB/{PARTNO}
+  delete PARTDB/{PARTNO}
+  get PARTDB/{PARTNO}/STOCK/{LOC}
+  list PARTDB/{PARTNO}/STOCK
+  insert PARTDB/{PARTNO}/STOCK
+  update PARTDB/{PARTNO}/STOCK/{LOC}
+  delete PARTDB/{PARTNO}/STOCK/{LOC}
+}
+</code></pre></div>
+<p>The DBD is an aggregate, its segments node types, the sequence fields keys (<code>format 1</code>: the
+key's bytes, as DL/I compares them); the PSB is a profile for the program, one grant per
+call its PROCOPT allows. <code>ims {...}</code> keeps every DBD and PSB attribute that has no place in
+the schema language, so nothing is lost. <code>txn scope cross</code>: a sync point commits every
+record the program changed, as on IMS.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, copy the DBDGEN and PSBGEN sources of ims/ into lib/,
+run `oliviadb schema export --lib lib`, and tell me for each PSB which segments and calls
+it grants. Name any DBD or PSB statement that is refused.
+</code></pre></div>
+</div>
+<h2 id="2-the-program">2. The program<a class="headerlink" href="#2-the-program" title="Permanent link">&para;</a></h2>
 <p>The program inserts two parts and a stock record, reads them back with GU and GN, replaces
-one and deletes the other. An unqualified GN that goes up to a higher level returns GA ("IMS
-crossed a hierarchic boundary into a higher level"), the end of the database GB (IMS 15.5
-Messages and Codes, Volume 4, Chapter 9 "DL/I status codes", GA p.157). Each call passes the argument count first (the optional
-parmcount of IMS), since the library cannot see how many arguments a COBOL <code>CALL</code> passed.</p>
-<!-- test: dli/PARTPGM.cbl -->
+one part and deletes the other. It is ordinary IMS COBOL with one difference: each call
+passes the argument count first (the optional parmcount of IMS), because a C library cannot
+see how many arguments a COBOL <code>CALL</code> passed. An unqualified GN that goes up to a higher
+level returns GA ("IMS crossed a hierarchic boundary into a higher level"), the end of the
+database GB (IMS 15.5 Messages and Codes, Volume 4, Chapter 9 "DL/I status codes", GA
+p.157).</p>
+<!-- test: guide-dli/PARTPGM.cbl -->
 <div class="highlight"><pre><span></span><code><span class="c">      </span><span class="w"> </span><span class="kr">IDENTIFICATION</span><span class="w"> </span><span class="kr">DIVISION</span><span class="p">.</span>
 <span class="c">      </span><span class="w"> </span><span class="kr">PROGRAM-ID</span><span class="p">.</span><span class="w"> </span><span class="nv">PARTPGM</span><span class="p">.</span>
 <span class="c">      </span><span class="w"> </span><span class="kr">DATA</span><span class="w"> </span><span class="kr">DIVISION</span><span class="p">.</span>
@@ -3006,8 +3317,9 @@ parmcount of IMS), since the library cannot see how many arguments a COBOL <code
 <span class="c">      </span><span class="w">     </span><span class="kr">DISPLAY </span><span class="s1">'DLET '</span><span class="w"> </span><span class="nv">STATUS-CD</span>
 <span class="c">      </span><span class="w">     </span><span class="kr">GOBACK</span><span class="p">.</span>
 </code></pre></div>
-<p>A small C host schedules the PSB and calls the program with its PCB:</p>
-<!-- test: dli/run.c -->
+<p>On IMS the region controller schedules the PSB and calls the program with its PCB list.
+Here a small C host does that:</p>
+<!-- test: guide-dli/run.c -->
 <div class="highlight"><pre><span></span><code><span class="cm">/* Runs the COBOL program PARTPGM against OliviaDB: opens the database directory,</span>
 <span class="cm"> * loads the DBD and PSB, schedules PARTPSB, and calls the program with its PCB.</span>
 <span class="cm"> * usage: run &lt;database directory&gt; &lt;library directory&gt; */</span>
@@ -3040,15 +3352,30 @@ parmcount of IMS), since the library cannot see how many arguments a COBOL <code
 <span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">rc</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
 <span class="p">}</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>cobc<span class="w"> </span>-x<span class="w"> </span>-o<span class="w"> </span>run<span class="w"> </span>run.c<span class="w"> </span>PARTPGM.cbl<span class="w"> </span>-I<span class="w"> </span>&lt;dir<span class="w"> </span>of<span class="w"> </span>oliviadb_dli.h&gt;<span class="w"> </span>-L<span class="w"> </span>&lt;dir<span class="w"> </span>of<span class="w"> </span>liboliviadb_dli&gt;<span class="w"> </span>-loliviadb_dli<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>-Q<span class="w"> </span>-Wl,-rpath,&lt;dir<span class="w"> </span>of<span class="w"> </span>liboliviadb_dli&gt;
-./run<span class="w"> </span>partdb<span class="w"> </span>lib
+<ul>
+<li><code>oliviadb_open</code> opens the store, a directory (created when missing); <code>oliviadb_load_library</code>
+  reads <code>lib/</code>.</li>
+<li><code>oliviadb_schedule</code> schedules the PSB with the data's representation:
+  <code>OLIVIADB_RUNTIME_ASCII_BE</code> for GnuCOBOL (ASCII text, big-endian binary items),
+  <code>OLIVIADB_RUNTIME_EBCDIC</code> for data as the mainframe wrote it.</li>
+<li><code>oliviadb_pcb_address(prog, 1)</code> is the first database PCB (0 is the I/O PCB);
+  <code>oliviadb_terminate</code> commits, as the program's normal end does on IMS.</li>
+</ul>
+<p>Build both with GnuCOBOL against the library:</p>
+<!-- test: guide-dli/02-build.sh -->
+<div class="highlight"><pre><span></span><code>cobc<span class="w"> </span>-x<span class="w"> </span>-o<span class="w"> </span>run<span class="w"> </span>run.c<span class="w"> </span>PARTPGM.cbl<span class="w"> </span>-I<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_HOME</span><span class="s2">"</span><span class="w"> </span>-L<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_HOME</span><span class="s2">"</span><span class="w"> </span>-loliviadb_dli<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-Q<span class="w"> </span>-Wl,-rpath,<span class="s2">"</span><span class="nv">$OLIVIADB_HOME</span><span class="s2">"</span>
 </code></pre></div>
 <p>The run path (<code>-Wl,-rpath</code>, passed to the linker with cobc's <code>-Q</code>) is where the program finds
 the shared library when it runs; without it, set <code>LD_LIBRARY_PATH</code> (Linux) or
-<code>DYLD_LIBRARY_PATH</code> (macOS) to that directory.</p>
-<p>It prints (GnuCOBOL with its default big-endian binary items):</p>
-<!-- test: dli/PARTPGM.out -->
+<code>DYLD_LIBRARY_PATH</code> (macOS) to that directory. A COBOL <code>CALL</code> does not use C's variadic
+convention; <code>CBLTDLI</code> takes such calls on every platform (C ABI 13 and later), see
+<a href="../integration/">embedding the DL/I layer</a>.</p>
+<h2 id="3-run-it-in-process">3. Run it in process<a class="headerlink" href="#3-run-it-in-process" title="Permanent link">&para;</a></h2>
+<!-- test: guide-dli/03-run.sh -->
+<div class="highlight"><pre><span></span><code>./run<span class="w"> </span>parts<span class="w"> </span>lib
+</code></pre></div>
+<!-- test: guide-dli/03-run.out -->
 <div class="highlight"><pre><span></span><code>ISRT   
 GU      P00001BOLT          
 GN      A1  000010
@@ -3056,10 +3383,323 @@ GN   GA P00002NUT
 REPL   
 DLET   
 </code></pre></div>
-<p>A COBOL <code>CALL</code> does not use C's variadic convention; <code>CBLTDLI</code> takes such calls on every
-platform (C ABI 13 and later; on Apple silicon the header sends C's own variadic calls to
-<code>oliviadb_CBLTDLI_va</code>), see <a href="../integration/">embedding the DL/I layer</a>.</p>
-<h2 id="c">C<a class="headerlink" href="#c" title="Permanent link">&para;</a></h2>
+<p>The program ran in its own process, on the store <code>parts/</code> it created. Blank statuses are
+successful calls; <code>GA</code> is the GN that left part P00001's stock for the next part. While it
+runs, the process holds the store: a second program, or a server, that opens <code>parts/</code> at
+the same time is refused with <code>store parts is open in process PID</code> (one opener per store).</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, build src/PARTUPD.cbl with GnuCOBOL against
+liboliviadb_dli and the host run.c from the docs' start page, run it against a new store
+with the DBDs and PSBs in lib/, and compare every status code it prints with the
+statuses the same program printed on IMS (ims/expected/PARTUPD.out).
+</code></pre></div>
+</div>
+<h2 id="4-run-it-through-a-server">4. Run it through a server<a class="headerlink" href="#4-run-it-through-a-server" title="Permanent link">&para;</a></h2>
+<p>Many programs at once, and new applications beside them, share one server that holds the
+store. The server's configuration names the store, the library and, per API key, the PSBs it
+may schedule:</p>
+<!-- test: guide-dli/04-server.sh -->
+<div class="highlight"><pre><span></span><code><span class="c1"># An API key for the batch programs: you keep the key, the server gets its hash.</span>
+<span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">077</span><span class="p">;</span><span class="w"> </span>openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">24</span><span class="w"> </span>&gt;<span class="w"> </span>api-key<span class="o">)</span>
+cat<span class="w"> </span>&gt;<span class="w"> </span>config.json<span class="w"> </span><span class="s">&lt;&lt;EOF</span>
+<span class="s">{"listen": "127.0.0.1:8080", "dir": "data",</span>
+<span class="s"> "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",</span>
+<span class="s">               "tenant": "acme", "principal": "batch", "profiles": ["read"]}],</span>
+<span class="s"> "dli": {"store": "parts", "library": "lib", "runtime": "ascii-be",</span>
+<span class="s">         "views": {"batch": "view.psb"},</span>
+<span class="s">         "programs": {"unix": "dli.sock", "grants": {"batch": ["PARTPSB"]}}}}</span>
+<span class="s">EOF</span>
+oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.json<span class="w"> </span>&gt;&gt;<span class="w"> </span>server.log<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="nb">echo</span><span class="w"> </span><span class="nv">$!</span><span class="w"> </span>&gt;<span class="w"> </span>oliviadb.pid
+<span class="c1"># Ready when /readyz answers (at most 30 seconds).</span>
+<span class="k">for</span><span class="w"> </span>i<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="k">$(</span>seq<span class="w"> </span><span class="m">150</span><span class="k">)</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/readyz<span class="w"> </span>&gt;/dev/null<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="k">break</span><span class="p">;</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">0</span>.2<span class="p">;</span><span class="w"> </span><span class="k">done</span>
+curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/readyz
+</code></pre></div>
+<ul>
+<li><code>dli.store</code>: the store the program wrote in step 3; <code>library</code>: the DBD and PSB sources;
+  <code>runtime</code>: the data's representation, as the programs schedule it (<code>ebcdic</code>, the default,
+  <code>ascii-be</code>, <code>ascii-le</code>).</li>
+<li><code>programs.grants</code>: the PSBs each principal may schedule (<code>batch</code>, the principal of the API
+  key). <code>programs.unix</code>: a Unix socket for programs on the server's host (no TLS: its file
+  permissions guard it; the key is still checked). Programs on other hosts use the native
+  protocol over TLS (<code>native_listen</code>, port 7655, with <code>tls</code> configured).</li>
+<li><code>views</code>: who may read the databases over HTTP, and through which view PSB (step 5).</li>
+<li>The server holds <code>parts/</code> while it runs: in-process programs cannot open it until it stops.</li>
+</ul>
+<p>The view PSB is a PSB with read-only PROCOPT and OliviaDB's <code>ROWS</code> statement (which records
+the reader sees; <code>ALL=YES</code> all of them):</p>
+<!-- test: guide-dli/view.psb -->
+<div class="highlight"><pre><span></span><code>         PCB   TYPE=DB,DBDNAME=PARTDB,PROCOPT=G,KEYLEN=10
+         SENSEG NAME=PART,PARENT=0
+         SENSEG NAME=STOCK,PARENT=PART
+         PSBGEN LANG=COBOL,PSBNAME=PARTVIEW
+         ROWS  DBDNAME=PARTDB,ALL=YES
+         END
+</code></pre></div>
+<p>Now the same program, not rebuilt, with two settings: where the server is and the key.</p>
+<!-- test: guide-dli/05-through-server.sh -->
+<div class="highlight"><pre><span></span><code><span class="nv">OLIVIADB_DLI_SERVER</span><span class="o">=</span>unix:dli.sock<span class="w"> </span><span class="nv">OLIVIADB_DLI_KEY_FILE</span><span class="o">=</span>api-key<span class="w"> </span>./run<span class="w"> </span>parts<span class="w"> </span>lib
+</code></pre></div>
+<!-- test: guide-dli/05-through-server.out -->
+<div class="highlight"><pre><span></span><code>ISRT II
+GU      P00001BOLT          
+GN      A1  000010
+GN   GA P00002HEX NUT       
+REPL   
+DLET   
+</code></pre></div>
+<p>The calls ran in the server, on the data of step 3: P00002 is already there (<code>II</code> on its
+insert: the segment exists), and its description is <code>HEX NUT</code>, as step 3's REPL left it.
+<code>./run</code>'s first argument is not used in this mode: the store is the server's.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, run our DL/I programs through a local oliviadb-server:
+a config with a dli section on store ims-store and library lib/, one API key per job
+with grants for the PSBs it schedules, a Unix socket; then run src/PARTUPD.cbl
+unchanged with OLIVIADB_DLI_SERVER and OLIVIADB_DLI_KEY_FILE and show that its statuses
+match the in-process run.
+</code></pre></div>
+</div>
+<h2 id="5-read-the-results-and-check-the-store">5. Read the results and check the store<a class="headerlink" href="#5-read-the-results-and-check-the-store" title="Permanent link">&para;</a></h2>
+<p>New code reads the same data over HTTP, under the view PSB, without touching the program:</p>
+<!-- test: guide-dli/06-read.sh -->
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="k">$(</span>cat<span class="w"> </span>api-key<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="s1">'http://127.0.0.1:8080/v1/dli/PARTDB/PART/P00002?tree=true'</span><span class="w"> </span>&gt;<span class="w"> </span>part.json
+cat<span class="w"> </span>part.json
+grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'"DESC":"HEX NUT"'</span><span class="w"> </span>part.json
+</code></pre></div>
+<p>It prints the segment, its fields typed by the DBD and its children (<code>version</code> names the
+committed state it was read at, <code>layout</code> the field layout):</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"children"</span><span class="p">:{</span><span class="nt">"STOCK"</span><span class="p">:[]},</span><span class="nt">"fields"</span><span class="p">:{</span><span class="nt">"DESC"</span><span class="p">:</span><span class="s2">"HEX NUT"</span><span class="p">,</span><span class="nt">"PARTNO"</span><span class="p">:</span><span class="s2">"P00002"</span><span class="p">},</span><span class="nt">"key"</span><span class="p">:{</span><span class="nt">"PARTNO"</span><span class="p">:</span><span class="s2">"P00002"</span><span class="p">},</span><span class="nt">"layout"</span><span class="p">:</span><span class="s2">"sha256:aa5ae1ae..."</span><span class="p">,</span><span class="nt">"path"</span><span class="p">:</span><span class="s2">"PARTDB/PART/P00002"</span><span class="p">,</span><span class="nt">"type"</span><span class="p">:</span><span class="s2">"PART"</span><span class="p">,</span><span class="nt">"version"</span><span class="p">:</span><span class="s2">"117729105661394944"</span><span class="p">}</span>
+</code></pre></div>
+<p><code>oliviadb check</code> verifies a store: every segment readable, indexes and logical
+relationships consistent. With <code>--online</code> it reads a copy, beside the server that holds the
+store; <code>--ascii</code> because these programs wrote ASCII data:</p>
+<!-- test: guide-dli/07-check.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>parts<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--online<span class="w"> </span>--ascii
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>oliviadb check at version 117729105661394944
+store 0 /tmp/oliviadb-snapshot-39660-1796403602066387000/0: 0 tables, 0 blocks, 9 entries, last version 117729105661394944
+database PARTDB: 1 segments, 0 index entries, 0 logical-link entries
+result: clean (0 errors, 0 warnings)
+</code></pre></div>
+<p>The exit code says the result: 0 clean, 1 warnings, 2 errors, 3 the check could not run.</p>
+<h2 id="6-extract-and-load">6. Extract and load<a class="headerlink" href="#6-extract-and-load" title="Permanent link">&para;</a></h2>
+<p>Moving data between stores, and into OliviaDB from IMS, is a load. <code>oliviadb extract</code>
+writes a database as OliviaDB's text extract (one JSON line per segment, in hierarchic
+sequence, the bytes kept); <code>oliviadb load</code> loads it into a store, here a new one:</p>
+<!-- test: guide-dli/08-extract-load.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>extract<span class="w"> </span>--store<span class="w"> </span>parts<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--dbd<span class="w"> </span>PARTDB<span class="w"> </span>--online<span class="w"> </span>--out<span class="w"> </span>PARTDB.txt
+oliviadb<span class="w"> </span>load<span class="w"> </span>--store<span class="w"> </span>parts-copy<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--in<span class="w"> </span>PARTDB.txt<span class="w"> </span>--ascii
+oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>parts-copy<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--ascii
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>oliviadb extract: 1 segments of PARTDB
+loaded 1 segments into PARTDB
+oliviadb check at version 117729106469060608
+store 0 parts-copy: 0 tables, 0 blocks, 4 entries, last version 117729106469060608
+database PARTDB: 1 segments, 0 index entries, 0 logical-link entries
+result: clean (0 errors, 0 warnings)
+</code></pre></div>
+<p><strong>From IMS.</strong> An HD Reorganization Unload (and HISAM, SHISAM and DEDB unloads) of the
+production database loads the same way, with <code>oliviadb-migrate load --format hd --dbd
+PARTDB --in PARTDB.unl --store parts --lib lib</code> (OliviaDB Enterprise; keys, secondary
+indexes and logical relationships are rebuilt, the bytes stay in EBCDIC). Then check the
+store as in step 5 and compare record counts and sample records with the source
+(<a href="../operations/#ims-unloads-and-data-sets-oliviadb-migrate-load-format">operations</a>).</p>
+<p>When you are done, stop the server: <code>kill $(cat oliviadb.pid)</code>.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, load the HD unload ims/unload/PARTDB.unl into a new
+store with the DBDs in lib/, run oliviadb check on it, and compare the number of
+segments of each type and ten sampled records with the IMS unload. Report every
+difference.
+</code></pre></div>
+</div>
+<h2 id="every-setting">Every setting<a class="headerlink" href="#every-setting" title="Permanent link">&para;</a></h2>
+<p><strong>The library</strong> (<code>liboliviadb_dli</code>, and the Rust, Java and Python bindings that load it):</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Effect</th>
+<th>Turn off</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OLIVIADB_DLI_SERVER</code></td>
+<td>unset: in process</td>
+<td><code>host:port</code> (native protocol over TLS) or <code>unix:/path</code>: every call goes to that server</td>
+<td>unset it</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_KEY</code></td>
+<td>unset</td>
+<td>the API key for the server</td>
+<td>unset</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_KEY_FILE</code></td>
+<td>unset</td>
+<td>a file holding the key (kept out of child processes' environments); preferred</td>
+<td>unset</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_CA_FILE</code></td>
+<td>the platform's roots</td>
+<td>a CA file for the server's certificate</td>
+<td>unset</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_SERVER_NAME</code></td>
+<td>the host of <code>OLIVIADB_DLI_SERVER</code></td>
+<td>the name the server's certificate must carry</td>
+<td>unset</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_STORE</code></td>
+<td>the server's default store</td>
+<td>the store, when the server serves several</td>
+<td>unset</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_LIB</code></td>
+<td>the system's library search path (Rust); the copy in the wheel (Python)</td>
+<td>the <code>liboliviadb_dli</code> file the Rust and Python bindings load</td>
+<td>unset</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_JNI_LIB</code>, system property <code>oliviadb.jni.lib</code></td>
+<td>the copy in the jar</td>
+<td>the JNI library the Java binding loads</td>
+<td>unset</td>
+</tr>
+</tbody>
+</table>
+<p>A host can give the same settings in code: <code>oliviadb_connect(address, options)</code> with a JSON
+object (<code>key</code>, <code>key_file</code>, <code>ca_file</code>, <code>server_name</code>, <code>store</code>). A server that cannot be reached
+or refuses the key fails the open with the reason in <code>oliviadb_last_error()</code>; the library
+never opens the store itself instead.</p>
+<p><strong>The server</strong> (<code>oliviadb-server</code>, the <code>dli</code> section of its configuration, <a href="../network-api/#dli-programs">network
+API</a>):</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>store</code></td>
+<td>required</td>
+<td>the DL/I system's directory, held by the server while it runs</td>
+</tr>
+<tr>
+<td><code>library</code></td>
+<td>required</td>
+<td>the DBD and PSB sources</td>
+</tr>
+<tr>
+<td><code>runtime</code></td>
+<td><code>ebcdic</code></td>
+<td>the data's representation: <code>ebcdic</code>, <code>ascii-be</code>, <code>ascii-le</code></td>
+</tr>
+<tr>
+<td><code>databases</code></td>
+<td>none</td>
+<td>databases kept in stores of their own: <code>{"DBD": "directory"}</code></td>
+</tr>
+<tr>
+<td><code>views</code></td>
+<td>none</td>
+<td>read access over HTTP and the native protocol: <code>{"principal": "view.psb"}</code></td>
+</tr>
+<tr>
+<td><code>programs.grants</code></td>
+<td>required with <code>programs</code></td>
+<td><code>{"principal": ["PSB", ...]}</code>: who may schedule which PSB</td>
+</tr>
+<tr>
+<td><code>programs.unix</code></td>
+<td>none</td>
+<td>a Unix socket for programs on the server's host</td>
+</tr>
+<tr>
+<td><code>programs.lock_timeout_s</code></td>
+<td>off: wait until granted or a deadlock is found</td>
+<td>a call that waited this long ends its program with U3310, backed out</td>
+</tr>
+</tbody>
+</table>
+<p>At least one of <code>views</code> and <code>programs</code> is required. In the container image the same keys are
+variables: <code>OLIVIADB_DLI_STORE</code>, <code>OLIVIADB_DLI_LIBRARY</code>, <code>OLIVIADB_DLI_PSB</code> (the view PSB),
+<code>OLIVIADB_DLI_PROGRAMS</code> (the PSBs, with <code>OLIVIADB_NATIVE=1</code>), <code>OLIVIADB_DLI_SOCKET</code>,
+<code>OLIVIADB_DLI_LOCK_TIMEOUT</code>, <code>OLIVIADB_DLI_DATABASES</code>, <code>OLIVIADB_DLI_RUNTIME</code>
+(<a href="../docker/">the container image</a>).</p>
+<p><strong>Locks and timeouts.</strong> In process, a call that needs a lock another program of the same
+system holds returns -3 with nothing done, and the host retries it. Through the server it
+waits there until the lock is granted; with <code>lock_timeout_s</code> it ends the program with U3310.
+A deadlock ends one program with BC (when it issued INIT STATUS GROUPB) or U0777, in both
+modes. A program whose connection ends is backed out to its last commit point; after a
+lost commit (<code>OLIVIADB_LOST</code>, -5) <code>oliviadb_outcome</code> says whether it committed.</p>
+<p><strong>The C ABI version.</strong> <code>oliviadb_abi_version()</code> returns 14 in this release. Each version
+only added functions; a program built for an older version keeps working. What each version
+added: <a href="../integration/#c-abi-versions">embedding the DL/I layer</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Version</th>
+<th>Added</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>open, schedule, <code>CBLTDLI</code> and the other entry points, terminate</td>
+</tr>
+<tr>
+<td>2</td>
+<td>host-owned PCB masks, calls with lengths, randomizers with context, mapped databases, data sets, unload and reload</td>
+</tr>
+<tr>
+<td>3</td>
+<td>several programs and threads on one system (online use)</td>
+</tr>
+<tr>
+<td>4 to 9</td>
+<td>replica, HALDB, layouts, batch logs, extensions, OliviaDB names</td>
+</tr>
+<tr>
+<td>10</td>
+<td>the local call path to <code>oliviadb serve</code> (shared memory)</td>
+</tr>
+<tr>
+<td>11</td>
+<td>exit routines named in a DBD</td>
+</tr>
+<tr>
+<td>12</td>
+<td>the AIB (<code>AIBTDLI</code>), INQY, STAT, SNAP</td>
+</tr>
+<tr>
+<td>13</td>
+<td>callers that do not use C's variadic convention (COBOL on Apple silicon)</td>
+</tr>
+<tr>
+<td>14</td>
+<td>client mode: <code>OLIVIADB_DLI_SERVER</code>, <code>oliviadb_connect</code>, <code>oliviadb_outcome</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="the-same-calls-from-c-rust-java-and-python">The same calls from C, Rust, Java and Python<a class="headerlink" href="#the-same-calls-from-c-rust-java-and-python" title="Permanent link">&para;</a></h2>
+<p>The examples below make the same calls from other languages against their own store (the
+DBD and PSB of step 1). They are run in CI as well (groups <code>dli</code>, <code>dli-rust</code>, <code>dli-java</code>,
+<code>dli-python</code>).</p>
+<h3 id="c">C<a class="headerlink" href="#c" title="Permanent link">&para;</a></h3>
 <!-- test: dli/capi.c -->
 <div class="highlight"><pre><span></span><code><span class="cm">/* The DL/I C ABI from C: open a database directory, load the DBD and PSB, schedule the</span>
 <span class="cm"> * PSB, then ISRT, GU and GN through CBLTDLI (oliviadb_set_argc gives each call's argument</span>
@@ -3118,7 +3758,7 @@ ISRT
 GU      P00011SPRING        
 GN   GB
 </code></pre></div>
-<h2 id="rust">Rust<a class="headerlink" href="#rust" title="Permanent link">&para;</a></h2>
+<h3 id="rust">Rust<a class="headerlink" href="#rust" title="Permanent link">&para;</a></h3>
 <p>The crate <a href="https://crates.io/crates/oliviadb-dli"><code>oliviadb-dli</code></a> loads <code>liboliviadb_dli</code> at run
 time (the file <code>OLIVIADB_DLI_LIB</code> names, else the system's library search path) and makes the
 same calls as the C example through <code>oliviadb_call</code>, each argument with its length; <code>Ssa</code>
@@ -3150,7 +3790,7 @@ Apache-2.0; the library it loads is licensed separately.</p>
 <span class="w">    </span><span class="nb">Ok</span><span class="p">(())</span>
 <span class="p">}</span>
 </code></pre></div>
-<h2 id="java">Java<a class="headerlink" href="#java" title="Permanent link">&para;</a></h2>
+<h3 id="java">Java<a class="headerlink" href="#java" title="Permanent link">&para;</a></h3>
 <p>The Maven artifact <code>com.olivia-db:oliviadb-dli</code> carries the library (with its JNI binding) for
 Linux x86_64 and aarch64 and macOS aarch64 and x86_64, and loads it from the jar unless the
 system property <code>oliviadb.jni.lib</code> or the variable <code>OLIVIADB_JNI_LIB</code> names a file. Its Java code
@@ -3192,7 +3832,7 @@ prints.</p>
 <span class="w">    </span><span class="p">}</span>
 <span class="p">}</span>
 </code></pre></div>
-<h2 id="python">Python<a class="headerlink" href="#python" title="Permanent link">&para;</a></h2>
+<h3 id="python">Python<a class="headerlink" href="#python" title="Permanent link">&para;</a></h3>
 <p>The PyPI distribution <code>oliviadb-dli</code> (<code>pip install oliviadb-dli</code>) has wheels for Linux x86_64
 and aarch64 and macOS arm64 and x86_64 that carry the library, and loads it from the wheel
 unless <code>OLIVIADB_DLI_LIB</code> names a file. Its Python code is Apache-2.0; a wheel as a whole, with
@@ -3253,7 +3893,7 @@ what the C example prints.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../models/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Built-in models">
+          <a href="../legacy/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Overview">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -3263,20 +3903,20 @@ what the C example prints.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Built-in models
+                Overview
               </div>
             </div>
           </a>
         
         
           
-          <a href="../integration/" class="md-footer__link md-footer__link--next" aria-label="Next: Embedding the DL/I layer">
+          <a href="../dli-coverage/" class="md-footer__link md-footer__link--next" aria-label="Next: Status code coverage">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Embedding the DL/I layer
+                Status code coverage
               </div>
             </div>
             <div class="md-footer__button md-icon">

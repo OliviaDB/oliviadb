@@ -11,10 +11,10 @@
         <link rel="canonical" href="https://docs.olivia-db.com/0.1.3/integration/">
       
       
-        <link rel="prev" href="../dli-quickstart/">
+        <link rel="prev" href="../semantic-catalog/">
       
       
-        <link rel="next" href="../dli-coverage/">
+        <link rel="next" href="../docker/">
       
       
         
@@ -78,7 +78,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#embedding-oliviadbs-dli-in-a-host-runtime" class="md-skip">
+        <a href="#embedding-the-dli-layer-in-a-host-runtime" class="md-skip">
           Skip to content
         </a>
       
@@ -333,7 +333,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../agent-memory/" class="md-tabs__link">
+        <a href="../ai-agents/" class="md-tabs__link">
           
   
   
@@ -357,7 +357,7 @@
     
     
       <li class="md-tabs__item md-tabs__item--active">
-        <a href="../dli-quickstart/" class="md-tabs__link">
+        <a href="../legacy/" class="md-tabs__link">
           
   
   
@@ -1424,6 +1424,8 @@
       
         
       
+        
+      
     
     
     
@@ -1468,6 +1470,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -1607,6 +1637,8 @@
       
         
       
+        
+      
     
     
     
@@ -1662,6 +1694,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../legacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../dli-quickstart/" class="md-nav__link">
         
   
@@ -1669,7 +1729,63 @@
   <span class="md-ellipsis">
     
   
-    DL/I from COBOL, C, Rust, Java, Python
+    Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../semantic-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Semantic catalog from COBOL
   
 
     
@@ -1748,6 +1864,28 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-versions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI versions
+      
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#rust-api" class="md-nav__link">
@@ -2007,62 +2145,6 @@
   
 </nav>
       
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../dli-coverage/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Status code coverage
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../semantic-catalog/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Semantic catalog from COBOL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
     </li>
   
 
@@ -3002,6 +3084,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-versions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI versions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#rust-api" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3276,13 +3380,79 @@
 
 
 <!-- SPDX-License-Identifier: LicenseRef-OliviaDB-Commercial -->
-<h1 id="embedding-oliviadbs-dli-in-a-host-runtime">Embedding OliviaDB's DL/I in a host runtime<a class="headerlink" href="#embedding-oliviadbs-dli-in-a-host-runtime" title="Permanent link">&para;</a></h1>
-<p>For runtimes that execute migrated COBOL or PL/I programs and want their DL/I calls
-served by OliviaDB in process: the host owns program storage (byte slices), OliviaDB owns the
-databases. Two interfaces, same semantics: the Rust API (<code>oliviadb-dli</code>) and the C ABI
-(<code>oliviadb-dli-ffi</code>, <code>liboliviadb_dli</code>, header <code>open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h</code>;
-<code>cargo build --release -p oliviadb-dli-lib</code> builds <code>target/release/liboliviadb_dli.dylib</code>, <code>.so</code>
-or <code>.a</code>).</p>
+<h1 id="embedding-the-dli-layer-in-a-host-runtime">Embedding the DL/I layer in a host runtime<a class="headerlink" href="#embedding-the-dli-layer-in-a-host-runtime" title="Permanent link">&para;</a></h1>
+<p>This page is for the people who build a runtime for migrated programs: a COBOL or PL/I
+compiler with its own run time, an emulator that executes mainframe object code, a batch
+scheduler that runs DL/I steps. Their programs call <code>CBLTDLI</code>; this page says how the
+runtime hands those calls to OliviaDB in process, and every function it can use. To run a
+COBOL program first, start with <a href="../dli-quickstart/">Start: a COBOL DL/I program</a>.</p>
+<p><strong>When you need it</strong></p>
+<ul>
+<li>Your runtime already parses <code>CALL 'CBLTDLI'</code> and has its own DL/I emulation: replace it
+  with OliviaDB behind one seam (last section).</li>
+<li>Your runtime keeps program storage itself and wants the PCB masks there (C ABI version 2,
+  host-owned masks).</li>
+<li>You need the installation's HDAM randomizing routine, exit routines, data sets (GSAM,
+  HSAM), or databases kept in the data sets your job's DD statements name.</li>
+</ul>
+<h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="A host runtime passes each DL/I call from program storage through the C ABI or the Rust API to the DL/I engine, which keeps the databases in stores; in client mode the library sends the calls to oliviadb-server instead; the host may register randomizers, exits and a resolver"><title>A host runtime passes each DL/I call from program storage through the C ABI or the Rust API to the DL/I engine, which keeps the databases in stores; in client mode the library sends the calls to oliviadb-server instead; the host may register randomizers, exits and a resolver</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="50" width="190" height="64" rx="6"/>
+<text x="115.0" y="78.0" font-size="13" text-anchor="middle">Host runtime</text>
+<text x="115.0" y="95.0" font-size="13" text-anchor="middle">program storage, PCBs</text>
+</g>
+<g class="d-s"><rect x="240" y="50" width="190" height="64" rx="6"/>
+<text x="335.0" y="78.0" font-size="13" text-anchor="middle">C ABI or Rust API</text>
+<text x="335.0" y="95.0" font-size="13" text-anchor="middle">oliviadb_call, CBLTDLI</text>
+</g>
+<g class="d-s"><rect x="460" y="50" width="190" height="64" rx="6"/>
+<text x="555.0" y="78.0" font-size="13" text-anchor="middle">DL/I engine</text>
+<text x="555.0" y="95.0" font-size="13" text-anchor="middle">PSB, locks, commits</text>
+</g>
+<g class="d-o"><rect x="680" y="50" width="180" height="64" rx="6"/>
+<text x="770.0" y="78.0" font-size="13" text-anchor="middle">Stores</text>
+<text x="770.0" y="95.0" font-size="13" text-anchor="middle">directories</text>
+</g>
+<g class="d-g"><rect x="460" y="200" width="190" height="64" rx="6"/>
+<text x="555.0" y="228.1" font-size="13" text-anchor="middle">Callbacks</text>
+<text x="555.0" y="245.1" font-size="13" text-anchor="middle">randomizers, exits</text>
+</g>
+<g class="d-g"><rect x="240" y="200" width="190" height="64" rx="6"/>
+<text x="335.0" y="228.1" font-size="13" text-anchor="middle">oliviadb-server</text>
+<text x="335.0" y="245.1" font-size="13" text-anchor="middle">client mode</text>
+</g>
+<path class="d-l" d="M210,82.0 L240,82.0" marker-end="url(#a)"/>
+<path class="d-l" d="M430,82.0 L460,82.0" marker-end="url(#a)"/>
+<path class="d-l" d="M650,82.0 L680,82.0" marker-end="url(#a)"/>
+<path class="d-l" d="M555.0,200 L555.0,114" marker-end="url(#a)"/>
+<path class="d-l" d="M335.0,114 L335.0,200" marker-end="url(#a)"/>
+<text class="d-n" x="345" y="160" font-size="12" text-anchor="start">OLIVIADB_DLI_SERVER</text>
+</svg></p>
+<figcaption>The host owns program storage; OliviaDB owns the databases. In client mode the same calls go to a server</figcaption>
+</figure>
+<p>The host owns program storage (byte slices), OliviaDB owns the databases. Two interfaces,
+same semantics: the Rust API (<code>oliviadb-dli</code>) and the C ABI (<code>oliviadb-dli-ffi</code>,
+<code>liboliviadb_dli</code>, header <code>open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h</code>; <code>cargo build
+--release -p oliviadb-dli-lib</code> builds <code>target/release/liboliviadb_dli.dylib</code>, <code>.so</code> or <code>.a</code>).
+A program step is: open a system (a store), load the DBD and PSB library, schedule the PSB,
+pass each call with its PCB, I/O area and SSAs, then terminate (commit) or abort (back out).</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, replace the DL/I emulation of our runtime (the code
+behind CALL 'CBLTDLI' in runtime/dli/) with liboliviadb_dli through the C ABI: schedule
+the PSB at step start, oliviadb_call for each call with the masks in our storage,
+terminate or abort at step end. Keep our DL/I tests and show they pass unchanged.
+</code></pre></div>
+</div>
+<h2 id="c-abi-versions">C ABI versions<a class="headerlink" href="#c-abi-versions" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_abi_version()</code> returns 14. Versions only add: a host built against an older version
+keeps working. Each version's section below says what it added: 2 host-owned masks, calls
+with lengths, randomizers with context, mapped databases, data sets, unload and reload; 3
+online use (several programs and threads); 4 the replica; 5 HALDB; 6 layouts; 7 BKO= and the
+batch log; 8 extensions; 9 OliviaDB names; 10 the local call path; 11 exit routines; 12 the
+AIB, INQY, STAT and SNAP; 13 callers without the variadic convention; 14 client mode.</p>
+<p>The sections below are the reference, interface by interface and version by version.</p>
 <h2 id="rust-api">Rust API<a class="headerlink" href="#rust-api" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="k">use</span><span class="w"> </span><span class="n">oliviadb_dli</span><span class="p">::{</span><span class="n">System</span><span class="p">,</span><span class="w"> </span><span class="n">Runtime</span><span class="p">,</span><span class="w"> </span><span class="n">PcbRef</span><span class="p">,</span><span class="w"> </span><span class="n">Status</span><span class="p">};</span>
 <span class="k">use</span><span class="w"> </span><span class="n">oliviadb_core</span><span class="p">::{</span><span class="n">Options</span><span class="p">,</span><span class="w"> </span><span class="n">vfs</span><span class="p">::</span><span class="n">OsVfs</span><span class="p">};</span>
@@ -4237,7 +4407,7 @@ view. C ABI: <code>oliviadb_abend_code</code>, return values -2 and -3.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../dli-quickstart/" class="md-footer__link md-footer__link--prev" aria-label="Previous: DL/I from COBOL, C, Rust, Java, Python">
+          <a href="../semantic-catalog/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Semantic catalog from COBOL">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -4247,20 +4417,20 @@ view. C ABI: <code>oliviadb_abend_code</code>, return values -2 and -3.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                DL/I from COBOL, C, Rust, Java, Python
+                Semantic catalog from COBOL
               </div>
             </div>
           </a>
         
         
           
-          <a href="../dli-coverage/" class="md-footer__link md-footer__link--next" aria-label="Next: Status code coverage">
+          <a href="../docker/" class="md-footer__link md-footer__link--next" aria-label="Next: The container image">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Status code coverage
+                The container image
               </div>
             </div>
             <div class="md-footer__button md-icon">

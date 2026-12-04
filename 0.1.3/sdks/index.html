@@ -335,7 +335,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../agent-memory/" class="md-tabs__link">
+        <a href="../ai-agents/" class="md-tabs__link">
           
   
   
@@ -357,7 +357,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../dli-quickstart/" class="md-tabs__link">
+        <a href="../legacy/" class="md-tabs__link">
           
   
   
@@ -1559,6 +1559,8 @@
       
         
       
+        
+      
     
     
     
@@ -1603,6 +1605,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -1740,6 +1770,8 @@
       
         
       
+        
+      
     
     
     
@@ -1792,14 +1824,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../dli-quickstart/" class="md-nav__link">
+      <a href="../legacy/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    DL/I from COBOL, C, Rust, Java, Python
+    Overview
   
 
     
@@ -1820,14 +1852,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../integration/" class="md-nav__link">
+      <a href="../dli-quickstart/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Embedding the DL/I layer
+    Start: a COBOL DL/I program
   
 
     
@@ -1884,6 +1916,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
   
 
     
@@ -3000,7 +3060,7 @@ pip<span class="w"> </span>install<span class="w"> </span>oliviadb
 tests check that a read's rows, given as JSON, are the HTTP answer to the same read. The
 DL/I layer is embedded through its C ABI, the Rust API or the Java binding:
 <a href="../integration/">embedding the DL/I layer</a>. DL/I calls from Rust, Java and Python programs: the
-packages <code>oliviadb-dli</code> of each, in <a href="../dli-quickstart/">DL/I from COBOL, C, Rust, Java and Python</a>. Editors: <a href="../editors/">editors</a>.</p>
+packages <code>oliviadb-dli</code> of each, in <a href="../dli-quickstart/#the-same-calls-from-c-rust-java-and-python">Start: a COBOL DL/I program</a>. Editors: <a href="../editors/">editors</a>.</p>
 <h2 id="concurrency-and-lifecycle">Concurrency and lifecycle<a class="headerlink" href="#concurrency-and-lifecycle" title="Permanent link">&para;</a></h2>
 <p><strong>One client per process, shared by every thread.</strong> Each library's clients are safe to use from
 many threads (or, in JavaScript, from many requests in flight at once). The native client is one

@@ -335,7 +335,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../agent-memory/" class="md-tabs__link">
+        <a href="../ai-agents/" class="md-tabs__link">
           
   
   
@@ -357,7 +357,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../dli-quickstart/" class="md-tabs__link">
+        <a href="../legacy/" class="md-tabs__link">
           
   
   
@@ -992,10 +992,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#the-same-with-typed-code" class="md-nav__link">
+  <a href="#without-generated-code-paths-and-json" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The same with typed code
+        Without generated code: paths and JSON
       
     </span>
   </a>
@@ -1570,6 +1570,8 @@
       
         
       
+        
+      
     
     
     
@@ -1614,6 +1616,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -1751,6 +1781,8 @@
       
         
       
+        
+      
     
     
     
@@ -1803,14 +1835,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../dli-quickstart/" class="md-nav__link">
+      <a href="../legacy/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    DL/I from COBOL, C, Rust, Java, Python
+    Overview
   
 
     
@@ -1831,14 +1863,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../integration/" class="md-nav__link">
+      <a href="../dli-quickstart/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Embedding the DL/I layer
+    Start: a COBOL DL/I program
   
 
     
@@ -1895,6 +1927,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
   
 
     
@@ -2898,10 +2958,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#the-same-with-typed-code" class="md-nav__link">
+  <a href="#without-generated-code-paths-and-json" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The same with typed code
+        Without generated code: paths and JSON
       
     </span>
   </a>
@@ -2960,49 +3020,81 @@
 <p>This guide builds the core of a bank on OliviaDB end to end: customers, accounts, cards,
 card payments, transfers between customers and to other banks; the schema with two profiles (the bank's
 core service and a support agent); the application code; and the tests that check it
-against a live server. The code is Python; the calls are the same in every client
+against a live server. The application is typed Python generated from the schema, with a
+version on paths and JSON beside it; the calls are the same in every client
 (<a href="../applications/">connect an application</a>). Everything below runs in CI as it stands
 (<code>tools/docs-snippets.py</code>, group <code>guide-bank</code>).</p>
 <figure class="olv-diagram">
-<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="A customer aggregate with accounts, entries and cards; a transfer is a record of its own that posts to two customers"><title>A customer aggregate with accounts, entries and cards; a transfer is a record of its own that posts to two customers</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
-<g class="d-o"><rect x="20" y="20" width="200" height="40" rx="6"/>
-<text x="120.0" y="44.9" font-size="14" text-anchor="middle">Customer C1</text>
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 532" role="img" aria-label="Two panels. A transfer between customers: the debit and new entry on C1&#x27;s account and the credit and new entry on C2&#x27;s account in one ACID transaction. A transfer to another bank: the debit, its entry and a Transfer record in one transaction, then sending it and marking it sent as later idempotent steps"><title>Two panels. A transfer between customers: the debit and new entry on C1&#x27;s account and the credit and new entry on C2&#x27;s account in one ACID transaction. A transfer to another bank: the debit, its entry and a Transfer record in one transaction, then sending it and marking it sent as later idempotent steps</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="24" font-size="14" text-anchor="start" font-weight="650">A transfer between customers: one transaction</text>
+<rect class="d-l d-dash" x="20" y="38" width="840" height="222" rx="10"/>
+<text class="d-n" x="34" y="58" font-size="12" text-anchor="start" font-weight="600">one ACID transaction (txn scope cross)</text>
+<g class="d-o"><rect x="44" y="72" width="170" height="34" rx="6"/>
+<text x="129.0" y="93.9" font-size="14" text-anchor="middle">Customer C1</text>
 </g>
-<g class="d-s"><rect x="60" y="80" width="200" height="40" rx="6"/>
-<text x="160.0" y="104.9" font-size="14" text-anchor="middle">Account C1-EUR</text>
+<g class="d-s"><rect x="84" y="128" width="270" height="34" rx="6"/>
+<text x="219.0" y="149.6" font-size="13" text-anchor="middle">Account C1-EUR: balance − 25.00</text>
 </g>
-<g class="d-s"><rect x="100" y="140" width="230" height="40" rx="6"/>
-<text x="215.0" y="164.6" font-size="13" text-anchor="middle">Entry (amount, ref, memo)</text>
+<g class="d-s"><rect x="124" y="184" width="250" height="34" rx="6"/>
+<text x="249.0" y="205.6" font-size="13" text-anchor="middle">new Entry −25.00, ref T-7-D</text>
 </g>
-<g class="d-s"><rect x="60" y="200" width="200" height="40" rx="6"/>
-<text x="160.0" y="224.9" font-size="14" text-anchor="middle">Card 4111…</text>
+<g class="d-g"><rect x="244" y="72" width="190" height="34" rx="6"/>
+<text x="339.0" y="93.5" font-size="13" text-anchor="middle">Card 4111…</text>
 </g>
-<path class="d-l" d="M38,60 L38,100.0 L60,100.0" marker-end="url(#a)"/>
-<path class="d-l" d="M78,120 L78,160.0 L100,160.0" marker-end="url(#a)"/>
-<path class="d-l" d="M38,60 L38,220.0 L60,220.0" marker-end="url(#a)"/>
-<path class="d-l d-dash" d="M260,220.0 L290,220 L290,100 L260,100.0" marker-end="url(#a)"/>
-<text class="d-n" x="298" y="214" font-size="12" text-anchor="start">ref ../Account</text>
-<g class="d-o"><rect x="660" y="20" width="200" height="40" rx="6"/>
-<text x="760.0" y="44.9" font-size="14" text-anchor="middle">Customer C2</text>
+<path class="d-l" d="M64,106 L64,145.0 L84,145.0" marker-end="url(#a)"/>
+<path class="d-l" d="M104,162 L104,201.0 L124,201.0" marker-end="url(#a)"/>
+<path class="d-l" d="M214,89.0 L244,89.0" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M339.0,106 L339.0,128" marker-end="url(#a)"/>
+<text class="d-n" x="347.0" y="121" font-size="11" text-anchor="start">account: ref ../Account</text>
+<g class="d-o"><rect x="464" y="72" width="170" height="34" rx="6"/>
+<text x="549.0" y="93.9" font-size="14" text-anchor="middle">Customer C2</text>
 </g>
-<g class="d-s"><rect x="680" y="80" width="180" height="40" rx="6"/>
-<text x="770.0" y="104.9" font-size="14" text-anchor="middle">Account C2-EUR</text>
+<g class="d-s"><rect x="504" y="128" width="270" height="34" rx="6"/>
+<text x="639.0" y="149.6" font-size="13" text-anchor="middle">Account C2-EUR: balance + 25.00</text>
 </g>
-<path class="d-l" d="M678,60 L678,100.0 L680,100.0" marker-end="url(#a)"/>
-<g class="d-g"><rect x="420" y="200" width="220" height="70" rx="6"/>
-<text x="530.0" y="222.6" font-size="13" text-anchor="middle" font-weight="650">Transfer T1</text>
-<text x="530.0" y="239.6" font-size="13" text-anchor="middle">from, to, amount</text>
-<text x="530.0" y="256.6" font-size="13" text-anchor="middle">state: pending, debited, done</text>
+<g class="d-s"><rect x="544" y="184" width="250" height="34" rx="6"/>
+<text x="669.0" y="205.6" font-size="13" text-anchor="middle">new Entry +25.00, ref T-7-C</text>
 </g>
-<path class="d-l" d="M420,220 L380,220 L380,160 L330,160.0" marker-end="url(#a)"/>
-<text class="d-n" x="388" y="150" font-size="12" text-anchor="start">1: debit entry, ref T1-D</text>
-<path class="d-l" d="M640,235 L770,235 L770.0,120" marker-end="url(#a)"/>
-<text class="d-n" x="650" y="260" font-size="12" text-anchor="start">2: credit entry, ref T1-C</text>
-<text class="d-n" x="20" y="290" font-size="12" text-anchor="start">one transaction = one customer; the transfer&#x27;s steps are idempotent by ref</text>
+<path class="d-l" d="M484,106 L484,145.0 L504,145.0" marker-end="url(#a)"/>
+<path class="d-l" d="M524,162 L524,201.0 L544,201.0" marker-end="url(#a)"/>
+<text class="d-n" x="440" y="244" font-size="12" text-anchor="middle">both entries and both balances commit together, or neither does</text>
+<text class="d-h" x="20" y="300" font-size="14" text-anchor="start" font-weight="650">A transfer to another bank: a Transfer record, then a saga</text>
+<rect class="d-l d-dash" x="20" y="314" width="440" height="202" rx="10"/>
+<text class="d-n" x="34" y="334" font-size="12" text-anchor="start" font-weight="600">one ACID transaction</text>
+<g class="d-o"><rect x="44" y="348" width="170" height="34" rx="6"/>
+<text x="129.0" y="369.9" font-size="14" text-anchor="middle">Customer C1</text>
+</g>
+<g class="d-s"><rect x="84" y="404" width="270" height="34" rx="6"/>
+<text x="219.0" y="425.6" font-size="13" text-anchor="middle">Account C1-EUR: balance − 40.00</text>
+</g>
+<g class="d-s"><rect x="124" y="460" width="250" height="34" rx="6"/>
+<text x="249.0" y="481.6" font-size="13" text-anchor="middle">new Entry −40.00, ref X-9</text>
+</g>
+<g class="d-o"><rect x="244" y="348" width="196" height="34" rx="6"/>
+<text x="342.0" y="369.6" font-size="13" text-anchor="middle">Transfer X-9: debited</text>
+</g>
+<path class="d-l" d="M64,382 L64,421.0 L84,421.0" marker-end="url(#a)"/>
+<path class="d-l" d="M104,438 L104,477.0 L124,477.0" marker-end="url(#a)"/>
+<g class="d-g"><rect x="520" y="348" width="150" height="34" rx="6"/>
+<text x="595.0" y="369.6" font-size="13" text-anchor="middle">send to the other bank</text>
+</g>
+<g class="d-o"><rect x="520" y="432" width="150" height="34" rx="6"/>
+<text x="595.0" y="453.6" font-size="13" text-anchor="middle">Transfer X-9: sent</text>
+</g>
+<path class="d-l" d="M440,365.0 L520,365.0" marker-end="url(#a)"/>
+<text class="d-n" x="480" y="358" font-size="11" text-anchor="middle">then</text>
+<path class="d-l" d="M595.0,382 L595.0,432" marker-end="url(#a)"/>
+<text class="d-n" x="603" y="404" font-size="11" text-anchor="start">then</text>
+<text class="d-n" x="700" y="360" font-size="12" text-anchor="start">each step idempotent:</text>
+<text class="d-n" x="700" y="378" font-size="12" text-anchor="start">run again after a failure,</text>
+<text class="d-n" x="700" y="396" font-size="12" text-anchor="start">it finishes the transfer</text>
 </svg></p>
-<figcaption>A customer aggregate: the customer, its accounts with their entries, its cards; a transfer to another bank is a record of its own</figcaption>
+<figcaption>Two kinds of transfer. Between customers: both accounts and both new entries in one ACID transaction. To another bank: the debit and a Transfer record in one transaction, then sending it and marking it sent, each step safe to run again</figcaption>
 </figure>
 <h2 id="1-model-the-aggregates">1. Model the aggregates<a class="headerlink" href="#1-model-the-aggregates" title="Permanent link">&para;</a></h2>
+<p>What this step does: it decides which records belong together. Why first: an aggregate is
+read in one call and is the unit the profiles grant, so everything after it (schema, keys,
+transactions) follows from this choice.</p>
 <p>Decide first what is read and changed together. For a retail bank that is the customer:
 a teller's screen, a statement, an onboarding check all read one customer with its accounts
 and cards, and a payment changes one account of one customer. So:</p>
@@ -3024,7 +3116,18 @@ and cards, and a payment changes one account of one customer. So:</p>
   customer destroys its key, and every copy of its data becomes unreadable
   (<a href="../network-api/#native-aggregates">data subjects</a>).</li>
 </ul>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, model a retail bank as OliviaDB aggregates: which records
+are read and changed together, where the balance lives, how a payment stays idempotent, and
+which transfers need one transaction and which need a saga. Explain each choice.
+</code></pre></div>
+</div>
 <h2 id="2-the-schema-and-the-profiles">2. The schema and the profiles<a class="headerlink" href="#2-the-schema-and-the-profiles" title="Permanent link">&para;</a></h2>
+<p>What this step does: it writes the model as a schema (<code>.olv</code>) with two profiles, the bank's
+own service and a support agent. Why: the server serves exactly what the schema declares and
+each caller exactly what its profile grants, so the access rules live next to the data, not in
+the application.</p>
 <!-- test: guide-bank/bank.olv -->
 <div class="highlight"><pre><span></span><code>schema bank version 1
 
@@ -3105,9 +3208,18 @@ profile support for agent "support" {
 </ul>
 <p><code>oliviadb profile check bank.olv</code> confirms that every granted path is served by a key range
 or an index.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, write bank.olv: Customer with accounts, entries newest
+first, cards and a unique index on entry refs; a Transfer aggregate; profile core that may
+write two customers in one transaction; profile support that reads its branch only with the
+tax id masked. Check it with oliviadb schema check and oliviadb profile check.
+</code></pre></div>
+</div>
 <h2 id="3-run-it">3. Run it<a class="headerlink" href="#3-run-it" title="Permanent link">&para;</a></h2>
-<p>A server for the bank with one key per principal (the support key carries the <code>branch</code>
-attribute its rows rule reads):</p>
+<p>What this step does: it starts a server with the schema and one API key per principal. Why:
+every later step talks to a real server over TLS, as production code does. The support key
+carries the <code>branch</code> attribute its rows rule reads:</p>
 <!-- test: guide-bank/01-run.sh -->
 <div class="highlight"><pre><span></span><code>openssl<span class="w"> </span>req<span class="w"> </span>-x509<span class="w"> </span>-newkey<span class="w"> </span>ec<span class="w"> </span>-pkeyopt<span class="w"> </span>ec_paramgen_curve:P-256<span class="w"> </span>-nodes<span class="w"> </span>-days<span class="w"> </span><span class="m">365</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-subj<span class="w"> </span>/CN<span class="o">=</span>localhost<span class="w"> </span>-addext<span class="w"> </span><span class="nv">subjectAltName</span><span class="o">=</span>DNS:localhost,IP:127.0.0.1<span class="w"> </span><span class="se">\</span>
@@ -3128,7 +3240,149 @@ oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.js
 <span class="nb">echo</span><span class="w"> </span><span class="nv">$!</span><span class="w"> </span>&gt;<span class="w"> </span>oliviadb.pid
 <span class="k">until</span><span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>https://localhost:8443/readyz<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">0</span>.2<span class="p">;</span><span class="w"> </span><span class="k">done</span>
 </code></pre></div>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, start a local OliviaDB server for bank.olv with TLS and
+two API keys (principal bank-core; principal support with attribute branch=B1), and show
+that /readyz answers before anything else runs.
+</code></pre></div>
+</div>
 <h2 id="4-the-application">4. The application<a class="headerlink" href="#4-the-application" title="Permanent link">&para;</a></h2>
+<p>What it does: the bank's operations (open a customer, post a card payment, transfer money)
+as functions over the <code>core</code> profile. Why it is written this way: every rule of section 1
+becomes one transaction with preconditions, so the database, not the code's timing, keeps
+balances right under retries and concurrent writers.</p>
+<p>The application is written against code generated from the schema for the <code>core</code> profile
+(<a href="../typed-clients/">typed clients</a>): the account is read as an <code>Account</code>, an entry is an
+<code>Entry.New</code>, and <code>run_txn</code> runs the work again when another writer came first (the 412 of the
+<code>unchanged</code> precondition). An operation the profile does not grant does not type-check (mypy).
+The generated code exists for Rust, Java, TypeScript and Python; this guide shows Python, and
+<a href="../applications/">connect an application</a> shows the same calls in the other languages.</p>
+<!-- test: guide-bank/typed_bank.py -->
+<div class="highlight"><pre><span></span><code><span class="sd">"""A bank's core operations with the code generated for profile core (docs/guide-bank.md):</span>
+<span class="sd">card payments and transfers between customers."""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">datetime</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">decimal</span><span class="w"> </span><span class="kn">import</span> <span class="n">Decimal</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">bank_core</span><span class="w"> </span><span class="kn">import</span> <span class="n">Account</span><span class="p">,</span> <span class="n">AccountStatus</span><span class="p">,</span> <span class="n">Customer</span><span class="p">,</span> <span class="n">Db</span><span class="p">,</span> <span class="n">Entry</span><span class="p">,</span> <span class="n">Index</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.dsl</span><span class="w"> </span><span class="kn">import</span> <span class="n">Txn</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.native</span><span class="w"> </span><span class="kn">import</span> <span class="n">NativeClient</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Refused</span><span class="p">(</span><span class="ne">Exception</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""The bank refuses the operation (account closed, funds insufficient)."""</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">post_all</span><span class="p">(</span><span class="n">db</span><span class="p">:</span> <span class="n">Db</span><span class="p">,</span> <span class="n">legs</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">,</span> <span class="nb">str</span><span class="p">]],</span> <span class="n">memo</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">posted</span><span class="p">:</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Entries on one or more accounts and the balances they change, in one transaction: all or</span>
+<span class="sd">    none, whichever customers the accounts belong to. `legs` are (customer, account, amount,</span>
+<span class="sd">    ref). Returns False when the first leg's ref was applied before."""</span>
+    <span class="k">if</span> <span class="n">db</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span><span class="n">Index</span><span class="o">.</span><span class="n">entry_by_ref</span><span class="p">(</span><span class="n">legs</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">3</span><span class="p">]))</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">False</span>                          <span class="c1"># applied before</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">work</span><span class="p">(</span><span class="n">t</span><span class="p">:</span> <span class="n">Txn</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">amount</span><span class="p">,</span> <span class="n">ref</span> <span class="ow">in</span> <span class="n">legs</span><span class="p">:</span>
+            <span class="n">acct</span> <span class="o">=</span> <span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="n">cid</span><span class="p">)</span><span class="o">.</span><span class="n">account</span><span class="p">(</span><span class="n">number</span><span class="p">)</span>
+            <span class="n">a</span><span class="p">,</span> <span class="n">version</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">acct</span><span class="p">)</span>          <span class="c1"># the account as a model, and the version it was read at</span>
+            <span class="k">if</span> <span class="n">a</span><span class="o">.</span><span class="n">status</span> <span class="o">!=</span> <span class="n">AccountStatus</span><span class="o">.</span><span class="n">OPEN</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2"> is closed"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">a</span><span class="o">.</span><span class="n">balance</span> <span class="o">+</span> <span class="n">amount</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">: insufficient funds"</span><span class="p">)</span>
+            <span class="n">t</span><span class="o">.</span><span class="n">unchanged_since</span><span class="p">(</span><span class="n">acct</span><span class="p">,</span> <span class="n">version</span><span class="p">)</span>  <span class="c1"># 412 if anyone wrote it since: run_txn runs work again</span>
+            <span class="n">t</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">acct</span><span class="o">.</span><span class="n">entries</span><span class="p">(),</span> <span class="n">Entry</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="n">posted</span><span class="o">=</span><span class="n">posted</span><span class="p">,</span> <span class="n">seq</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">amount</span><span class="o">=</span><span class="n">amount</span><span class="p">,</span> <span class="n">ref</span><span class="o">=</span><span class="n">ref</span><span class="p">,</span> <span class="n">memo</span><span class="o">=</span><span class="n">memo</span><span class="p">))</span>
+            <span class="n">t</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">acct</span><span class="p">,</span> <span class="n">Account</span><span class="o">.</span><span class="n">Patch</span><span class="p">(</span><span class="n">add_balance</span><span class="o">=</span><span class="n">amount</span><span class="p">))</span>
+
+    <span class="n">db</span><span class="o">.</span><span class="n">run_txn</span><span class="p">(</span><span class="n">work</span><span class="p">)</span>
+    <span class="k">return</span> <span class="kc">True</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">post</span><span class="p">(</span><span class="n">db</span><span class="p">:</span> <span class="n">Db</span><span class="p">,</span> <span class="n">cid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">number</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">ref</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">memo</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">posted</span><span class="p">:</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""One entry and the balance it changes, once per ref, never below zero."""</span>
+    <span class="k">return</span> <span class="n">post_all</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="p">[(</span><span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">amount</span><span class="p">,</span> <span class="n">ref</span><span class="p">)],</span> <span class="n">memo</span><span class="p">,</span> <span class="n">posted</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">transfer</span><span class="p">(</span><span class="n">db</span><span class="p">:</span> <span class="n">Db</span><span class="p">,</span> <span class="n">tid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">frm</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">],</span> <span class="n">to</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">],</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span>
+             <span class="n">posted</span><span class="p">:</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Money from one customer's account to another customer's: the debit, the credit and both</span>
+<span class="sd">    entries in one transaction (the profile's `txn scope cross`)."""</span>
+    <span class="k">return</span> <span class="n">post_all</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="p">[(</span><span class="n">frm</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">frm</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="o">-</span><span class="n">amount</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">-D"</span><span class="p">),</span> <span class="p">(</span><span class="n">to</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">to</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">amount</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">-C"</span><span class="p">)],</span>
+                    <span class="sa">f</span><span class="s2">"transfer </span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">posted</span><span class="p">)</span>
+
+
+<span class="k">with</span> <span class="n">NativeClient</span><span class="o">.</span><span class="n">connect_tls</span><span class="p">(</span><span class="s2">"localhost"</span><span class="p">,</span> <span class="mi">7655</span><span class="p">,</span> <span class="s2">"token"</span><span class="p">,</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"api-key-core"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()</span><span class="o">.</span><span class="n">strip</span><span class="p">(),</span>
+                              <span class="n">ca_file</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">"OLIVIADB_CA_FILE"</span><span class="p">])</span> <span class="k">as</span> <span class="n">native</span><span class="p">:</span>
+    <span class="n">db</span> <span class="o">=</span> <span class="n">Db</span><span class="p">(</span><span class="n">native</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">cid</span><span class="p">,</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">[(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"Ada Lovelace"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"T2"</span><span class="p">,</span> <span class="s2">"Alan Turing"</span><span class="p">)]:</span>
+        <span class="n">db</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">all</span><span class="p">(),</span> <span class="n">Customer</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="nb">id</span><span class="o">=</span><span class="n">cid</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="n">name</span><span class="p">,</span> <span class="n">tax_id</span><span class="o">=</span><span class="n">cid</span><span class="p">,</span> <span class="n">branch</span><span class="o">=</span><span class="s2">"B1"</span><span class="p">))</span>
+        <span class="n">db</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="n">cid</span><span class="p">)</span><span class="o">.</span><span class="n">accounts</span><span class="p">(),</span>
+                  <span class="n">Account</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="n">number</span><span class="o">=</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">cid</span><span class="si">}</span><span class="s2">-EUR"</span><span class="p">,</span> <span class="n">currency</span><span class="o">=</span><span class="s2">"EUR"</span><span class="p">,</span> <span class="n">balance</span><span class="o">=</span><span class="n">Decimal</span><span class="p">(</span><span class="s2">"20.00"</span><span class="p">),</span> <span class="n">status</span><span class="o">=</span><span class="n">AccountStatus</span><span class="o">.</span><span class="n">OPEN</span><span class="p">))</span>
+    <span class="n">at</span> <span class="o">=</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">(</span><span class="mi">2026</span><span class="p">,</span> <span class="mi">12</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">9</span><span class="p">,</span> <span class="n">tzinfo</span><span class="o">=</span><span class="n">datetime</span><span class="o">.</span><span class="n">timezone</span><span class="o">.</span><span class="n">utc</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">post</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"-12.50"</span><span class="p">),</span> <span class="s2">"pay-T1-1"</span><span class="p">,</span> <span class="s2">"coffee"</span><span class="p">,</span> <span class="n">at</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="ow">not</span> <span class="n">post</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"-12.50"</span><span class="p">),</span> <span class="s2">"pay-T1-1"</span><span class="p">,</span> <span class="s2">"coffee"</span><span class="p">,</span> <span class="n">at</span><span class="p">)</span>  <span class="c1"># the same ref</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">post</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"-50.00"</span><span class="p">),</span> <span class="s2">"pay-T1-2"</span><span class="p">,</span> <span class="s2">"rent"</span><span class="p">,</span> <span class="n">at</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"overdrawn"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">Refused</span><span class="p">:</span>
+        <span class="k">pass</span>
+    <span class="n">later</span> <span class="o">=</span> <span class="n">at</span> <span class="o">+</span> <span class="n">datetime</span><span class="o">.</span><span class="n">timedelta</span><span class="p">(</span><span class="n">hours</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">transfer</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"TR-1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"T2"</span><span class="p">,</span> <span class="s2">"T2-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"5.00"</span><span class="p">),</span> <span class="n">later</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="ow">not</span> <span class="n">transfer</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"TR-1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"T2"</span><span class="p">,</span> <span class="s2">"T2-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"5.00"</span><span class="p">),</span> <span class="n">later</span><span class="p">)</span>  <span class="c1"># run again</span>
+    <span class="k">try</span><span class="p">:</span>                                      <span class="c1"># 20.00 is not there: neither side changes</span>
+        <span class="n">transfer</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"TR-2"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"T2"</span><span class="p">,</span> <span class="s2">"T2-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"20.00"</span><span class="p">),</span> <span class="n">later</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"overdrawn"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">Refused</span><span class="p">:</span>
+        <span class="k">pass</span>
+    <span class="k">assert</span> <span class="n">db</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"T1"</span><span class="p">)</span><span class="o">.</span><span class="n">account</span><span class="p">(</span><span class="s2">"T1-EUR"</span><span class="p">))</span><span class="o">.</span><span class="n">balance</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"12.50"</span><span class="p">)</span>   <span class="c1"># 20 - 12.50 + 5</span>
+    <span class="k">assert</span> <span class="n">db</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"T2"</span><span class="p">)</span><span class="o">.</span><span class="n">account</span><span class="p">(</span><span class="s2">"T2-EUR"</span><span class="p">))</span><span class="o">.</span><span class="n">balance</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"15.00"</span><span class="p">)</span>   <span class="c1"># 20 - 5</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"typed bank: ok"</span><span class="p">)</span>
+</code></pre></div>
+<!-- test: guide-bank/03-typed.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>codegen<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>python<span class="w"> </span>--profile<span class="w"> </span>core<span class="w"> </span>--out<span class="w"> </span>.
+<span class="nv">OLIVIADB_CA_FILE</span><span class="o">=</span><span class="nv">$PWD</span>/server.pem<span class="w"> </span>python3<span class="w"> </span>typed_bank.py
+</code></pre></div>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, generate the typed Python client for profile core of
+bank.olv with `oliviadb codegen`, write card payments and transfers between customers as
+transactions with unchanged preconditions and unique refs, and run them against the
+local server until a retried payment posts once and an overdraft is refused.
+</code></pre></div>
+</div>
+<p>What makes it correct:</p>
+<ul>
+<li><strong>One transaction per posting</strong>: the entry, the balance change (<code>add</code>, relative: no lost
+  update) and a precondition that the account is <code>unchanged</code> since the version the balance
+  check read. If another payment committed in between, the server answers 412 and the
+  posting reads again: no overdraft can slip between check and write.</li>
+<li><strong>Idempotency by <code>ref</code></strong>: the unique index <code>entry_by_ref</code> refuses a second entry with the
+  same ref, so a retried payment (a timeout, a crash, a 504 <code>outcome-unknown</code>) posts at most
+  once; <code>applied</code> checks it first.</li>
+<li><strong>A transfer between customers is one transaction</strong>: both entries, both balance changes
+  and both <code>unchanged</code> preconditions commit together or not at all. A refusal on either side
+  (a closed account, a balance that would go below zero, another writer first) leaves both
+  accounts as they were.</li>
+<li><strong>A transfer to another bank</strong> is the one place for a saga: the debit and the <code>Transfer</code>
+  record are one transaction, so a transfer is never debited without its record or recorded
+  without its debit; sending it and marking it sent follow, and running <code>transfer_out</code> again
+  after any failure finishes it.</li>
+</ul>
+<h3 id="transfers-between-customers">Transfers between customers<a class="headerlink" href="#transfers-between-customers" title="Permanent link">&para;</a></h3>
+<p>A transaction is all or none and serialisable over any records of the database its profile
+may write (<a href="../concepts/#transactions">concepts</a>). The profile bounds it: <code>txn scope cross</code>
+lets one transaction write several aggregate records, <code>max 4 records</code> caps how many, and
+<code>on (Customer, Transfer)</code> names the aggregates that may be written together. Without
+<code>txn scope cross</code> a profile writes one aggregate record per transaction (403 for a second);
+over the bound the server answers 413 (<a href="../spec/schema/#62-transactions">schema language</a>).</p>
+<p>Contention is the cost to plan for: two transfers that touch the same account conflict, and
+one of them is answered 412 and runs again. A ledger account that every transfer touches is
+a hot spot; keep such totals out of the transfer (a statement sums entries) or split them.</p>
+<h3 id="without-generated-code-paths-and-json">Without generated code: paths and JSON<a class="headerlink" href="#without-generated-code-paths-and-json" title="Permanent link">&para;</a></h3>
+<p>The same operations on paths and JSON, with every request visible: useful for a language
+without generated code, for a script, or to see what the typed code sends. This version also
+has the card lookup and the transfer to another bank (the <code>Transfer</code> record and its saga);
+section 5 tests it.</p>
 <!-- test: guide-bank/bank_app.py -->
 <div class="highlight"><pre><span></span><code><span class="sd">"""A bank's core operations on OliviaDB (docs/guide-bank.md): customers, accounts, cards,</span>
 <span class="sd">card payments and transfers between customers."""</span>
@@ -3246,100 +3500,12 @@ oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.js
             <span class="n">send</span><span class="p">(</span><span class="n">tid</span><span class="p">,</span> <span class="n">to_bank</span><span class="p">,</span> <span class="n">to_account</span><span class="p">,</span> <span class="n">amount</span><span class="p">)</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"PATCH"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"Transfer/</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"state"</span><span class="p">:</span> <span class="s2">"sent"</span><span class="p">}})</span>
 </code></pre></div>
-<p>What makes it correct:</p>
-<ul>
-<li><strong>One transaction per posting</strong>: the entry, the balance change (<code>add</code>, relative: no lost
-  update) and a precondition that the account is <code>unchanged</code> since the version the balance
-  check read. If another payment committed in between, the server answers 412 and the
-  posting reads again: no overdraft can slip between check and write.</li>
-<li><strong>Idempotency by <code>ref</code></strong>: the unique index <code>entry_by_ref</code> refuses a second entry with the
-  same ref, so a retried payment (a timeout, a crash, a 504 <code>outcome-unknown</code>) posts at most
-  once; <code>applied</code> checks it first.</li>
-<li><strong>A transfer between customers is one transaction</strong>: both entries, both balance changes
-  and both <code>unchanged</code> preconditions commit together or not at all. A refusal on either side
-  (a closed account, a balance that would go below zero, another writer first) leaves both
-  accounts as they were.</li>
-<li><strong>A transfer to another bank</strong> is the one place for a saga: the debit and the <code>Transfer</code>
-  record are one transaction, so a transfer is never debited without its record or recorded
-  without its debit; sending it and marking it sent follow, and running <code>transfer_out</code> again
-  after any failure finishes it.</li>
-</ul>
-<h3 id="transfers-between-customers">Transfers between customers<a class="headerlink" href="#transfers-between-customers" title="Permanent link">&para;</a></h3>
-<p>A transaction is all or none and serialisable over any records of the database its profile
-may write (<a href="../concepts/#transactions">concepts</a>). The profile bounds it: <code>txn scope cross</code>
-lets one transaction write several aggregate records, <code>max 4 records</code> caps how many, and
-<code>on (Customer, Transfer)</code> names the aggregates that may be written together. Without
-<code>txn scope cross</code> a profile writes one aggregate record per transaction (403 for a second);
-over the bound the server answers 413 (<a href="../spec/schema/#62-transactions">schema language</a>).</p>
-<p>Contention is the cost to plan for: two transfers that touch the same account conflict, and
-one of them is answered 412 and runs again. A ledger account that every transfer touches is
-a hot spot; keep such totals out of the transfer (a statement sums entries) or split them.</p>
-<h3 id="the-same-with-typed-code">The same with typed code<a class="headerlink" href="#the-same-with-typed-code" title="Permanent link">&para;</a></h3>
-<p>The application above works on paths and JSON, which keeps every request visible. With code
-generated for the <code>core</code> profile, the same payment is written against models: the account is
-read as an <code>Account</code>, the entry is an <code>Entry.New</code>, and <code>run_txn</code> repeats the read and the
-writes when another writer came first (the 412 of the <code>unchanged</code> precondition), which the loop
-above does by hand. An operation the profile does not grant does not type-check (mypy).</p>
-<!-- test: guide-bank/typed_post.py -->
-<div class="highlight"><pre><span></span><code><span class="sd">"""A card payment with the code generated for profile core (docs/guide-bank.md)."""</span>
-
-<span class="kn">import</span><span class="w"> </span><span class="nn">datetime</span>
-<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">decimal</span><span class="w"> </span><span class="kn">import</span> <span class="n">Decimal</span>
-
-<span class="kn">from</span><span class="w"> </span><span class="nn">bank_core</span><span class="w"> </span><span class="kn">import</span> <span class="n">Account</span><span class="p">,</span> <span class="n">AccountStatus</span><span class="p">,</span> <span class="n">Customer</span><span class="p">,</span> <span class="n">Db</span><span class="p">,</span> <span class="n">Entry</span><span class="p">,</span> <span class="n">Index</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.dsl</span><span class="w"> </span><span class="kn">import</span> <span class="n">Txn</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.native</span><span class="w"> </span><span class="kn">import</span> <span class="n">NativeClient</span>
-
-
-<span class="k">class</span><span class="w"> </span><span class="nc">Refused</span><span class="p">(</span><span class="ne">Exception</span><span class="p">):</span>
-    <span class="k">pass</span>
-
-
-<span class="k">def</span><span class="w"> </span><span class="nf">post</span><span class="p">(</span><span class="n">db</span><span class="p">:</span> <span class="n">Db</span><span class="p">,</span> <span class="n">cid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">number</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">ref</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">memo</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">posted</span><span class="p">:</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""One entry and the balance in one transaction, once per ref, never below zero."""</span>
-    <span class="k">if</span> <span class="n">db</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span><span class="n">Index</span><span class="o">.</span><span class="n">entry_by_ref</span><span class="p">(</span><span class="n">ref</span><span class="p">))</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="k">return</span> <span class="kc">False</span>                      <span class="c1"># applied before</span>
-    <span class="n">acct</span> <span class="o">=</span> <span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="n">cid</span><span class="p">)</span><span class="o">.</span><span class="n">account</span><span class="p">(</span><span class="n">number</span><span class="p">)</span>
-
-    <span class="k">def</span><span class="w"> </span><span class="nf">work</span><span class="p">(</span><span class="n">t</span><span class="p">:</span> <span class="n">Txn</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="n">a</span><span class="p">,</span> <span class="n">version</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">acct</span><span class="p">)</span>          <span class="c1"># the account as a model, and the version it was read at</span>
-        <span class="k">if</span> <span class="n">a</span><span class="o">.</span><span class="n">status</span> <span class="o">!=</span> <span class="n">AccountStatus</span><span class="o">.</span><span class="n">OPEN</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2"> is closed"</span><span class="p">)</span>
-        <span class="k">if</span> <span class="n">a</span><span class="o">.</span><span class="n">balance</span> <span class="o">+</span> <span class="n">amount</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">: insufficient funds"</span><span class="p">)</span>
-        <span class="n">t</span><span class="o">.</span><span class="n">unchanged_since</span><span class="p">(</span><span class="n">acct</span><span class="p">,</span> <span class="n">version</span><span class="p">)</span>  <span class="c1"># 412 if anyone wrote it since: run_txn runs work again</span>
-        <span class="n">t</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">acct</span><span class="o">.</span><span class="n">entries</span><span class="p">(),</span> <span class="n">Entry</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="n">posted</span><span class="o">=</span><span class="n">posted</span><span class="p">,</span> <span class="n">seq</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">amount</span><span class="o">=</span><span class="n">amount</span><span class="p">,</span> <span class="n">ref</span><span class="o">=</span><span class="n">ref</span><span class="p">,</span> <span class="n">memo</span><span class="o">=</span><span class="n">memo</span><span class="p">))</span>
-        <span class="n">t</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">acct</span><span class="p">,</span> <span class="n">Account</span><span class="o">.</span><span class="n">Patch</span><span class="p">(</span><span class="n">add_balance</span><span class="o">=</span><span class="n">amount</span><span class="p">))</span>
-
-    <span class="n">db</span><span class="o">.</span><span class="n">run_txn</span><span class="p">(</span><span class="n">work</span><span class="p">)</span>
-    <span class="k">return</span> <span class="kc">True</span>
-
-
-<span class="k">with</span> <span class="n">NativeClient</span><span class="o">.</span><span class="n">connect_tls</span><span class="p">(</span><span class="s2">"localhost"</span><span class="p">,</span> <span class="mi">7655</span><span class="p">,</span> <span class="s2">"token"</span><span class="p">,</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"api-key-core"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()</span><span class="o">.</span><span class="n">strip</span><span class="p">(),</span>
-                              <span class="n">ca_file</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">"OLIVIADB_CA_FILE"</span><span class="p">])</span> <span class="k">as</span> <span class="n">native</span><span class="p">:</span>
-    <span class="n">db</span> <span class="o">=</span> <span class="n">Db</span><span class="p">(</span><span class="n">native</span><span class="p">)</span>
-    <span class="n">db</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">all</span><span class="p">(),</span> <span class="n">Customer</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="nb">id</span><span class="o">=</span><span class="s2">"T1"</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"Ada Lovelace"</span><span class="p">,</span> <span class="n">tax_id</span><span class="o">=</span><span class="s2">"1"</span><span class="p">,</span> <span class="n">branch</span><span class="o">=</span><span class="s2">"B1"</span><span class="p">))</span>
-    <span class="n">db</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"T1"</span><span class="p">)</span><span class="o">.</span><span class="n">accounts</span><span class="p">(),</span>
-              <span class="n">Account</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="n">number</span><span class="o">=</span><span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">currency</span><span class="o">=</span><span class="s2">"EUR"</span><span class="p">,</span> <span class="n">balance</span><span class="o">=</span><span class="n">Decimal</span><span class="p">(</span><span class="s2">"20.00"</span><span class="p">),</span> <span class="n">status</span><span class="o">=</span><span class="n">AccountStatus</span><span class="o">.</span><span class="n">OPEN</span><span class="p">))</span>
-    <span class="n">at</span> <span class="o">=</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">(</span><span class="mi">2026</span><span class="p">,</span> <span class="mi">12</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">9</span><span class="p">,</span> <span class="n">tzinfo</span><span class="o">=</span><span class="n">datetime</span><span class="o">.</span><span class="n">timezone</span><span class="o">.</span><span class="n">utc</span><span class="p">)</span>
-    <span class="k">assert</span> <span class="n">post</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"-12.50"</span><span class="p">),</span> <span class="s2">"pay-T1-1"</span><span class="p">,</span> <span class="s2">"coffee"</span><span class="p">,</span> <span class="n">at</span><span class="p">)</span>
-    <span class="k">assert</span> <span class="ow">not</span> <span class="n">post</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"-12.50"</span><span class="p">),</span> <span class="s2">"pay-T1-1"</span><span class="p">,</span> <span class="s2">"coffee"</span><span class="p">,</span> <span class="n">at</span><span class="p">)</span>  <span class="c1"># the same ref</span>
-    <span class="k">try</span><span class="p">:</span>
-        <span class="n">post</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"-50.00"</span><span class="p">),</span> <span class="s2">"pay-T1-2"</span><span class="p">,</span> <span class="s2">"rent"</span><span class="p">,</span> <span class="n">at</span><span class="p">)</span>
-        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"overdrawn"</span><span class="p">)</span>
-    <span class="k">except</span> <span class="n">Refused</span><span class="p">:</span>
-        <span class="k">pass</span>
-    <span class="k">assert</span> <span class="n">db</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"T1"</span><span class="p">)</span><span class="o">.</span><span class="n">account</span><span class="p">(</span><span class="s2">"T1-EUR"</span><span class="p">))</span><span class="o">.</span><span class="n">balance</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"7.50"</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="s2">"typed payment: ok"</span><span class="p">)</span>
-</code></pre></div>
-<!-- test: guide-bank/03-typed.sh -->
-<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>client<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>python<span class="w"> </span>--profile<span class="w"> </span>core<span class="w"> </span>--out<span class="w"> </span>.
-<span class="nv">OLIVIADB_CA_FILE</span><span class="o">=</span><span class="nv">$PWD</span>/server.pem<span class="w"> </span>python3<span class="w"> </span>typed_post.py
-</code></pre></div>
 <h2 id="5-the-tests">5. The tests<a class="headerlink" href="#5-the-tests" title="Permanent link">&para;</a></h2>
-<p>The expected balances are worked out by hand from the operations; the support agent's
-checks follow from its profile.</p>
+<p>What this step does: it runs the operations against the server and checks the outcome. Why:
+the rules of section 1 (no overdraft, each ref once, a transfer all or none, the agent kept to
+its branch and masks) are only as good as a test that tries to break them. The expected
+balances are worked out by hand from the operations; the support agent's checks follow from
+its profile.</p>
 <!-- test: guide-bank/test_bank.py -->
 <div class="highlight"><pre><span></span><code><span class="sd">"""The bank's operations against a live server (docs/guide-bank.md). Expected balances are</span>
 <span class="sd">worked out by hand from the operations below."""</span>
@@ -3430,6 +3596,14 @@ checks follow from its profile.</p>
 <!-- test: guide-bank/02-test.sh -->
 <div class="highlight"><pre><span></span><code><span class="nv">OLIVIADB_CA_FILE</span><span class="o">=</span><span class="nv">$PWD</span>/server.pem<span class="w"> </span>python3<span class="w"> </span>test_bank.py
 </code></pre></div>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, write tests for this bank against the local server:
+balances worked out by hand, a retried payment that posts once, an overdraft and a transfer
+that are refused without changing either account, and the support profile refused outside
+its branch and shown only the masked tax id.
+</code></pre></div>
+</div>
 <h2 id="6-where-to-go-from-here">6. Where to go from here<a class="headerlink" href="#6-where-to-go-from-here" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Reads for screens</strong>: <code>GET Customer/C1?tree=true&amp;each=20</code> reads a customer with each
@@ -3439,15 +3613,15 @@ checks follow from its profile.</p>
   in order, resumable (<code>GET /v1/changes</code>, <a href="../network-api/#change-stream-cdc">change stream</a>).</li>
 <li><strong>Agents</strong>: the <code>support</code> profile is enforced the same way over MCP
   (<a href="../mcp/">MCP server</a>).</li>
-<li><strong>Typed code</strong>: the <code>core</code> profile's models and queries in Rust, Java, TypeScript or Python
-  (<code>oliviadb schema client bank.olv --lang rust|java|ts|python --profile core</code>,
-  <a href="../typed-clients/">typed clients</a>); the payment above shows the Python version.</li>
+<li><strong>Typed code in other languages</strong>: the <code>core</code> profile's models and queries in Rust, Java or
+  TypeScript (<code>oliviadb codegen bank.olv --lang rust|java|ts --profile core</code>,
+  <a href="../typed-clients/">typed clients</a>).</li>
 </ul>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
 <div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, add standing orders to this bank: a schema change with
-a new child type of Account (codes pinned), a profile grant, the code that executes due
-orders idempotently, and tests against a local server.
+a new child type of Account, a profile grant, the typed code that executes due orders
+idempotently, and tests against a local server.
 </code></pre></div>
 </div>
 
