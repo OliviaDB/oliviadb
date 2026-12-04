@@ -1337,6 +1337,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#concurrency-and-lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Concurrency and lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#after-a-schema-change" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2787,6 +2798,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#concurrency-and-lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Concurrency and lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#after-a-schema-change" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3413,6 +3435,56 @@ java<span class="w"> </span>-Djavax.net.ssl.trustStore<span class="o">=</span>ol
 <li><strong>Untyped access</strong> stays for tools and dynamic paths: <code>get_untyped</code>, <code>list_untyped</code>
   (<code>getUntyped</code>, <code>listUntyped</code>) on a <code>Path</code>, with the fields as JSON.</li>
 </ul>
+<h2 id="concurrency-and-lifecycle">Concurrency and lifecycle<a class="headerlink" href="#concurrency-and-lifecycle" title="Permanent link">&para;</a></h2>
+<p>A <code>Db</code> is made once, over one shared client, and used by every thread or request handler at the
+same time: requests of different threads run at once and each gets its own answer. A
+transaction is not an object you keep or share: <code>txn</code> collects one on the calling thread, from
+one call of your function (or one <code>with</code> block in Python), and sends it as one request when the
+function returns, retrying the function on a 412. There is no transaction bound to a thread
+and nothing to commit or roll back by hand.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Rust</th>
+<th>Java</th>
+<th>TypeScript</th>
+<th>Python</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>the <code>Db</code></td>
+<td><code>Send + Sync</code>: one per process, <code>Arc&lt;Db&gt;</code> or <code>&amp;Db</code> in threads</td>
+<td>thread-safe: one per process (a singleton bean)</td>
+<td>one per process, any number of requests in flight</td>
+<td>thread-safe: one per process</td>
+</tr>
+<tr>
+<td>a transaction (<code>txn</code>)</td>
+<td><code>&amp;mut Txn</code> inside the closure only</td>
+<td><code>Txn</code> inside the function only</td>
+<td>the callback's argument, inside the callback only</td>
+<td>inside the <code>with db.txn()</code> block or the <code>run_txn</code> function only</td>
+</tr>
+<tr>
+<td>a watch stream</td>
+<td><code>Send</code>, read by one thread; dropped: cancelled</td>
+<td>one thread reads it; <code>close()</code></td>
+<td>one consumer; stopping the iteration cancels it</td>
+<td>one thread reads it; <code>close()</code></td>
+</tr>
+<tr>
+<td>the connection under it</td>
+<td><code>Native</code> or <code>Client</code>: share one, close the native one at shutdown</td>
+<td><code>NativeClient</code> or <code>OliviaDbClient</code>: share one, close the native one at shutdown</td>
+<td><code>NativeClient</code> or <code>OliviaDbClient</code>: share one, <code>close()</code> the native one at shutdown</td>
+<td><code>NativeClient</code> or <code>OliviaDbClient</code>: share one, close the native one at shutdown</td>
+</tr>
+</tbody>
+</table>
+<p>Reconnecting, several connections, keep-alive and async code are the client's business:
+<a href="../sdks/#concurrency-and-lifecycle">concurrency and lifecycle of the clients</a>.</p>
 <h2 id="after-a-schema-change">After a schema change<a class="headerlink" href="#after-a-schema-change" title="Permanent link">&para;</a></h2>
 <p>Every stored node keeps the layout it was written with. Code generated from the schema the
 server serves reads a node written under an older version <strong>by field number</strong>: a field the
