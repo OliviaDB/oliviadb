@@ -2598,6 +2598,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#013-2026-12-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.3] - 2026-12-04
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.3] - 2026-12-04">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#012-2026-12-04" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2621,7 +2649,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed" class="md-nav__link">
+  <a href="#changed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2671,7 +2699,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_1" class="md-nav__link">
+  <a href="#changed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2721,7 +2749,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_2" class="md-nav__link">
+  <a href="#changed_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2782,6 +2810,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#013-2026-12-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.3] - 2026-12-04
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.3] - 2026-12-04">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#012-2026-12-04" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2805,7 +2861,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed" class="md-nav__link">
+  <a href="#changed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2855,7 +2911,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_1" class="md-nav__link">
+  <a href="#changed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2905,7 +2961,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_2" class="md-nav__link">
+  <a href="#changed_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2947,6 +3003,20 @@
 <a href="https://semver.org/">Semantic Versioning</a> (before 1.0, minor versions may break
 compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions).</p>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h2 id="013-2026-12-04">[0.1.3] - 2026-12-04<a class="headerlink" href="#013-2026-12-04" title="Permanent link">&para;</a></h2>
+<p>No changes to the server, the <code>oliviadb</code> command or <code>liboliviadb_dli</code> (C ABI 14); released in
+lockstep with the Java client fix (<code>oliviadb-client</code> 0.1.3: an insert of a node whose key has
+several parts sent the parts out of their declared order in about every other JVM run, and the
+server refused it with 422).</p>
+<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Docs: typed Java code needs <code>oliviadb-client</code> 0.1.3 or later; install pages, Maven
+  coordinates and archive names at 0.1.3; the Java examples whose HTTP client needs a trust
+  store say how to make it.</li>
+<li><code>spec/</code> re-pinned at oliviadb-spec release-0.1.3 (the compatibility row).</li>
+<li><code>tools/release-smoke</code>: the DL/I server's certificate is an end-entity one, and the Java
+  examples run as the page says.</li>
+</ul>
 <h2 id="012-2026-12-04">[0.1.2] - 2026-12-04<a class="headerlink" href="#012-2026-12-04" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
@@ -2970,7 +3040,7 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
   registries, the GitHub Release archive and its signature, crates.io, PyPI, npm, Maven Central,
   the Get started pages as printed), to run after each release.</li>
 </ul>
-<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li>The distributed engine (scale-out across nodes, ACID across ranges, failover) is in
   development for OliviaDB Enterprise, as high availability is; the single-node engine stays
@@ -3018,7 +3088,7 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
 <li>Tests from processes: a client killed in a unit of work is backed out; a server that dies at a
   commit point keeps exactly the committed work and answers DLI_OUTCOME after its restart.</li>
 </ul>
-<h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>
+<h3 id="changed_2">Changed<a class="headerlink" href="#changed_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Install docs, the DL/I quickstart and the SDK pages point at 0.1.1.</li>
 </ul>
@@ -3049,7 +3119,7 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
   backpressure limits (<code>max_immutable_memtables</code>, <code>l0_stop_trigger</code>).</li>
 <li>Benchmarks against PostgreSQL 16 (<code>bench/</code>, <code>docs/benchmarks.md</code>).</li>
 </ul>
-<h3 id="changed_2">Changed<a class="headerlink" href="#changed_2" title="Permanent link">&para;</a></h3>
+<h3 id="changed_3">Changed<a class="headerlink" href="#changed_3" title="Permanent link">&para;</a></h3>
 <ul>
 <li>A commit no longer waits for a table write or a compaction; write stalls of hundreds of
   milliseconds are gone (<code>docs/benchmarks.md</code>, "Write stalls").</li>
