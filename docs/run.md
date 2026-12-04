@@ -108,8 +108,10 @@ the comment at the top of `open/crates/oliviadb-server/src/config.rs`. Stop the 
 
 With the OliviaDB skills installed ([step 0](get-started.md#step-0-give-your-coding-agent-the-oliviadb-skills)), the agent does this step from one request, and runs the commands above:
 
-!!! tip "Ask your agent"
-    *Using the oliviadb-develop skill, start OliviaDB locally from the container image with
-    the native protocol on, and give me the API key file and the CA file to connect with.*
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, start OliviaDB locally from the container image with
+    the native protocol on, and give me the API key file and the CA file to connect with.
+    ```
 
 Next: [connect](connect.md).

@@ -41,7 +41,45 @@ struct Watch {
     /// Paths into operational data (layer 1): events under these prefixes.
     paths: Vec<String>,
     cursor: u64,
-    events: Vec<Value>,
+    /// The latest events, at most [`WatchLimits::max_events`]; `first` is the position of
+    /// `events[0]` among every event the watch saw.
+    events: std::collections::VecDeque<Value>,
+    first: u64,
+    /// When the watch was created or last read: it expires [`WatchLimits::idle`] after.
+    used: std::time::Instant,
+}
+
+impl Watch {
+    fn new(owner: (String, String), entities: Vec<String>, paths: Vec<String>, cursor: u64) -> Watch {
+        Watch { owner, entities, paths, cursor, events: Default::default(), first: 0, used: std::time::Instant::now() }
+    }
+
+    fn push(&mut self, e: Value, max: usize) {
+        self.events.push_back(e);
+        while self.events.len() > max {
+            self.events.pop_front();
+            self.first += 1;
+        }
+    }
+}
+
+/// What watches may hold (spec `server-limits.md`, "Watches"). A watch keeps its latest
+/// `max_events` events (older ones are dropped and its `first` position moves on); a watch
+/// not read for `idle` is deleted; a principal holds at most `max_per_principal` watches and
+/// the process `max_total`; a watch names at most `max_targets` entities or paths.
+#[derive(Clone, Debug)]
+pub struct WatchLimits {
+    pub max_per_principal: usize,
+    pub max_total: usize,
+    pub max_events: usize,
+    pub max_targets: usize,
+    pub idle: std::time::Duration,
+}
+
+impl Default for WatchLimits {
+    fn default() -> Self {
+        WatchLimits { max_per_principal: 16, max_total: 1024, max_events: 1000, max_targets: 64, idle: std::time::Duration::from_secs(3600) }
+    }
 }
 
 struct Listen {
@@ -56,6 +94,7 @@ pub struct Core {
     mem: Arc<Memory>,
     key: [u8; 32],
     watches: Mutex<BTreeMap<String, Watch>>,
+    watch_limits: Mutex<WatchLimits>,
     /// Confirmation nonces approved out of band (step-up done on the operator side).
     approved: Mutex<HashSet<String>>,
     used_nonces: Mutex<HashSet<String>>,
@@ -69,6 +108,7 @@ impl Core {
             mem,
             key: random(),
             watches: Mutex::new(BTreeMap::new()),
+            watch_limits: Mutex::new(WatchLimits::default()),
             approved: Mutex::new(HashSet::new()),
             used_nonces: Mutex::new(HashSet::new()),
             packs: Mutex::new(HashMap::new()),
@@ -77,6 +117,35 @@ impl Core {
 
     pub fn memory(&self) -> &Arc<Memory> {
         &self.mem
+    }
+
+    pub fn set_watch_limits(&self, l: WatchLimits) {
+        *self.watch_limits.lock().unwrap() = l;
+    }
+
+    pub fn watch_limits(&self) -> WatchLimits {
+        self.watch_limits.lock().unwrap().clone()
+    }
+
+    /// A new watch, after deleting expired ones; refused ("quota exceeded") over a limit.
+    fn add_watch(&self, w: Watch) -> Result<String, String> {
+        let l = self.watch_limits();
+        let n = w.entities.len() + w.paths.len();
+        if n > l.max_targets {
+            return Err(format!("a watch names at most {} entities or paths ({n} given)", l.max_targets));
+        }
+        let mut ws = self.watches.lock().unwrap();
+        ws.retain(|_, x| x.used.elapsed() < l.idle);
+        let mine = ws.values().filter(|x| x.owner == w.owner).count();
+        if mine >= l.max_per_principal {
+            return Err(format!("quota exceeded: {mine} watches of this principal (at most {}); unused watches expire", l.max_per_principal));
+        }
+        if ws.len() >= l.max_total {
+            return Err(format!("quota exceeded: {} watches on this server (at most {})", ws.len(), l.max_total));
+        }
+        let id = format!("w{}", b64(&random::<6>()));
+        ws.insert(id.clone(), w);
+        Ok(id)
     }
 
     /// Approve a pending confirmation (see [`Server::approve`]).
@@ -583,7 +652,10 @@ impl Server {
     pub fn poll(&self) -> Vec<Value> {
         let v = self.viewer();
         let mut changed = vec![];
-        for (wid, w) in self.core.watches.lock().unwrap().iter_mut() {
+        let l = self.core.watch_limits();
+        let mut ws = self.core.watches.lock().unwrap();
+        ws.retain(|_, x| x.used.elapsed() < l.idle);
+        for (wid, w) in ws.iter_mut() {
             if !self.mine(w) {
                 continue;
             }
@@ -594,7 +666,7 @@ impl Server {
                 let mut any = false;
                 for e in evs {
                     if w.paths.iter().any(|p| e.path == *p || e.path.starts_with(&format!("{p}/"))) {
-                        w.events.push(serde_json::to_value(&e).unwrap());
+                        w.push(serde_json::to_value(&e).unwrap(), l.max_events);
                         any = true;
                     }
                 }
@@ -608,11 +680,12 @@ impl Server {
                 continue;
             }
             for (node, ts) in &ch {
-                w.events.push(json!({"node": node, "ts": ts}));
+                w.push(json!({"node": node, "ts": ts}), l.max_events);
                 w.cursor = w.cursor.max(*ts);
             }
             changed.push(format!("oliviadb://{}/watch/{wid}", self.tenant));
         }
+        drop(ws);
         let mut out = vec![];
         for l in self.listens.lock().unwrap().iter() {
             for u in &changed {
@@ -634,12 +707,14 @@ impl Server {
         self.navigation_allowed()?;
         let rest = uri.strip_prefix(&format!("oliviadb://{}/", self.tenant)).ok_or("wrong tenant or scheme")?;
         if let Some(w) = rest.strip_prefix("watch/") {
-            let ws = self.core.watches.lock().unwrap();
-            let w = ws.get(w).filter(|w| self.mine(w)).ok_or("no such watch")?;
+            let idle = self.core.watch_limits().idle;
+            let mut ws = self.core.watches.lock().unwrap();
+            let w = ws.get_mut(w).filter(|w| w.owner.0 == self.tenant && w.owner.1 == self.principal && w.used.elapsed() < idle).ok_or("no such watch")?;
+            w.used = std::time::Instant::now();
             if !w.paths.is_empty() {
-                return Ok(json!({"paths": w.paths, "cursor": w.cursor, "events": w.events}));
+                return Ok(json!({"paths": w.paths, "cursor": w.cursor, "first": w.first, "events": w.events}));
             }
-            return Ok(json!({"entities": w.entities, "cursor": w.cursor, "events": w.events}));
+            return Ok(json!({"entities": w.entities, "cursor": w.cursor, "first": w.first, "events": w.events}));
         }
         self.path(rest)
     }
@@ -1036,17 +1111,7 @@ impl Server {
                 if ents.is_empty() {
                     return Err("entities must not be empty".into());
                 }
-                let id = format!("w{}", b64(&random::<6>()));
-                self.core.watches.lock().unwrap().insert(
-                    id.clone(),
-                    Watch {
-                        owner: (self.tenant.clone(), self.principal.clone()),
-                        entities: ents,
-                        paths: vec![],
-                        cursor: self.core.mem.last_ts(),
-                        events: vec![],
-                    },
-                );
+                let id = self.core.add_watch(Watch::new((self.tenant.clone(), self.principal.clone()), ents, vec![], self.core.mem.last_ts()))?;
                 let uri = format!("oliviadb://{}/watch/{id}", self.tenant);
                 Ok(
                     json!({"resultType": "complete", "content": [{"type": "resource_link", "uri": uri, "name": format!("watch {id}"), "mimeType": "application/json"}], "structuredContent": {"uri": uri}}),
@@ -1082,11 +1147,7 @@ impl Server {
                 for p in &paths {
                     self.admit(p, oliviadb_schema::guard::Access::Watch, false)?;
                 }
-                let id = format!("w{}", b64(&random::<6>()));
-                self.core.watches.lock().unwrap().insert(
-                    id.clone(),
-                    Watch { owner: (self.tenant.clone(), self.principal.clone()), entities: vec![], paths, cursor: d.position(), events: vec![] },
-                );
+                let id = self.core.add_watch(Watch::new((self.tenant.clone(), self.principal.clone()), vec![], paths, d.position()))?;
                 let uri = format!("oliviadb://{}/watch/{id}", self.tenant);
                 Ok(
                     json!({"resultType": "complete", "content": [{"type": "resource_link", "uri": uri, "name": format!("watch {id}"), "mimeType": "application/json"}], "structuredContent": {"uri": uri}}),

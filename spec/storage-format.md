@@ -5,7 +5,7 @@ A tree lives in one directory:
 
 | file | content |
 |------|---------|
-| `CURRENT` | the name of the live manifest, followed by a newline |
+| `CURRENT` | the name of the live manifest, followed by a newline (a reader refuses one longer than 4 KiB as corrupt) |
 | `MANIFEST-<seq:08>` | log of edit batches |
 | `wal-<seq:08>.log` | write-ahead log of the memtable generation `seq` |
 | `t-<id:08>.sst` | an immutable table |
@@ -20,6 +20,11 @@ varint length followed by the bytes.
 ```
 record = crc:u32  len:u32  payload:len bytes     ; crc covers len and payload
 ```
+
+A record checks out when its length fits in what the file has left after the header, its
+CRC matches and its payload decodes. A reader takes the file record by record and never
+needs memory for more than one record: a length that runs past the end of the file is not a
+record, however large.
 
 Reading stops at the first record that does not check out. If no valid record follows it,
 it is a torn write of something never acknowledged and the file is cut there; if a valid
@@ -104,6 +109,11 @@ the index block, and `blocks` is 0); magic is `"HDBTBL03"` (format 2: `"HDBTBL02
 as a little-endian `u64` (the magic keeps the spelling it was defined with; it names the
 format, not the product); the CRC covers the first 56 bytes. Format 3 is written; both
 are read.
+
+The footer's checksum shows it was written whole, not that its numbers fit: a reader checks,
+without overflow, that `index_off + index_len` is at most the offset of the footer and that
+every block, filter partition and index partition an index places lies before `index_off`. A
+table that fails either check is corrupt; nothing is read or allocated for the bad location.
 
 The bytes of a table depend only on its entries and the block size and filter options.
 

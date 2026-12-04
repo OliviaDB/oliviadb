@@ -72,7 +72,10 @@ fn main() {
     let mem = Arc::new(Memory::open(mc).unwrap_or_else(|e| die(format!("memory: {e}"))));
     let access = cfg.access_profiles().unwrap_or_else(|e| die(e));
     let sinks = std::mem::take(&mut cfg.cdc_sinks);
-    let mut app = App::new(oliviadb_mcp::Core::new(mem), cfg.auth, Arc::new(MemoryOnly));
+    let core = oliviadb_mcp::Core::new(mem);
+    core.set_watch_limits(cfg.watch_limits.clone());
+    let mut app = App::new(core, cfg.auth, Arc::new(MemoryOnly));
+    app.streams = cfg.stream_limits.clone();
     if let Some(p) = &cfg.audit_log {
         let f = std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap_or_else(|e| die(format!("{}: {e}", p.display())));
         app = app.with_audit(Box::new(f));

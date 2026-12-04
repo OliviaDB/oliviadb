@@ -7,6 +7,47 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+### Security
+- SQL projection (`oliviadb-sql-server`): at most `max_connections` connections (default 100;
+  one more is refused with SQLSTATE 53300 without a thread), optionally
+  `max_connections_per_address`; a client that has not authenticated within
+  `auth_timeout_ms` (default 60 s) is disconnected however slowly it sends; messages before
+  authentication are at most 10,000 bytes; a message's buffer grows with the bytes that
+  arrive instead of being allocated at its declared length; `idle_timeout_ms` closes idle
+  sessions (default off).
+- Watches and event streams (`oliviadb-server`, `oliviadb-mcp`): a watch keeps its latest
+  1000 events (`first` in its answer is the position of the oldest kept, and stream ids are
+  positions among every event); a watch not read for an hour is deleted; a principal holds at
+  most 16 watches and the server 1024 (one more is 429), each naming at most 64 entities or
+  paths; at most 8 event streams per principal and 256 in all (one more is 429). The
+  server's `watch_limits` and `stream_limits` set them (spec `server-limits.md`).
+- Local DL/I call path (`oliviadb serve --local`): the socket, the slot directory and the
+  slot files are created 0600/0700/0600 whatever the umask (the socket is bound inside the
+  private directory and moved into place), and each connection's peer credentials are
+  checked: the server's own user, `--local-allow-uid` users and `--local-group` members only.
+- OAuth: the issuer's JWKS file (`jwt.jwks_file`) is read again when a second has passed since
+  it was last read, so a key removed from it is refused and a new key accepted without a
+  restart; a file that cannot be read or parsed leaves the keys as they were.
+- Restore (`oliviadb restore`): a store directory named in `BACKUP.json` must be one plain
+  name inside the backup (no `..`, separators or absolute paths), must be a real directory
+  there (not a symbolic link), and may hold regular files only; anything else refuses the
+  backup before anything is written.
+- `GET /metrics` needs a credential with the admin profile (401 without one, 403 without the
+  profile): request counts by route show which APIs are used and when. `/healthz`, `/readyz`
+  and `/v1/openapi.json` stay unauthenticated.
+- Opening a store: the write-ahead logs and the manifest are read record by record, never
+  whole; a record that claims more bytes than its file has left is not a record (a torn tail,
+  or corruption when a valid record follows), and a long record's checksum is computed before
+  its buffer is allocated. `CURRENT` longer than 4 KiB is corruption. A table whose footer or
+  index places the index, a block or a filter partition outside the file (sums checked for
+  overflow) is corruption, not a read of that size. A sparse multi-gigabyte file or a crafted
+  length no longer makes the server allocate the size it claims.
+
+### Changed
+- `spec/` re-pinned: `server-limits.md` states the limits above (their defaults, settings and
+  answers); the OpenAPI document gives 429 on `POST /v1/watches` and on event streams, and
+  `first` and 404 on `GET /v1/watches/{id}`.
+
 ## [0.1.3] - 2026-12-04
 
 No changes to the server, the `oliviadb` command or `liboliviadb_dli` (C ABI 14); released in

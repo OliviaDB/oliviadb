@@ -233,9 +233,11 @@ PostgreSQL wire protocol (psql, JDBC, BI tools), today for DL/I databases (an IM
 the image's demo bank). Aggregates of the schema language are not projected to SQL yet:
 read them over the network API, or feed reporting from the change stream.
 
-!!! tip "Ask your agent"
-    *Using the oliviadb-migrate skill, read the DDL of our PostgreSQL schema in `db/schema.sql`,
-    propose OliviaDB aggregates (which tables nest, which stay separate, enums, indexes) with
-    the reasons, write the `.olv` file and a loader that copies the data customer by customer,
-    and rewrite the queries in `src/repo/` with tests that compare the answers with the
-    source.*
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-migrate skill, read the DDL of our PostgreSQL schema in
+    db/schema.sql, propose OliviaDB aggregates (which tables nest, which stay separate,
+    enums, indexes) with the reasons, write the .olv file and a loader that copies the data
+    customer by customer, and rewrite the queries in src/repo/ with tests that compare the
+    answers with the source.
+    ```

@@ -37,6 +37,10 @@ Format version: 1 (phase 0). Changes to a format bump its magic or version field
 * [`native-protocol.md`](native-protocol.md): the native protocol (TCP, TLS, Unix socket) and
   its row format: stored key and value bytes with per-connection type descriptors (draft).
 * [`unload-format.md`](unload-format.md): OliviaDB's portable unload format.
+* [`server-limits.md`](server-limits.md): what the servers hold for a caller and what a caller
+  gets at a limit: watches (the `first` position), event streams (429), the SQL projection's
+  connections (53300), authentication deadline and pre-authentication message size, the local
+  DL/I socket's permissions and peer check, JWKS reload, `/metrics` for operators.
 * [`memory-index.md`](memory-index.md): agent memory's recall index as entries of its trees
   (format 1, draft): keys, values, writes, the memory budget, erasure, upgrade.
 * [`schema/`](schema/): the JSON Schema of the schema language and an example.

@@ -8,9 +8,10 @@
 //! longer is refused by [`encode_batch`] (`Error::Invalid`) and nothing is appended, so
 //! no such record is ever written.
 
-use crate::codec::{get_bytes, get_lp, get_u32, get_u64, get_varint, put_lp, put_varint};
+use crate::codec::{get_bytes, get_lp, get_u64, get_varint, put_lp, put_varint};
 use crate::crc32c::crc32c;
 use crate::error::{Error, Result, corrupt};
+use crate::frame::Frames;
 use crate::table::TableMeta;
 use crate::vfs::VFile;
 
@@ -136,40 +137,29 @@ fn decode_batch(p: &[u8]) -> Result<Vec<Edit>> {
 
 /// Read all edit batches. A damaged final record (torn write of an edit that was never
 /// used) is dropped; damage before a valid record is corruption. Returns the batches and
-/// the valid length.
+/// the valid length. The file is read record by record ([`crate::frame`]), never whole.
 pub fn read_all(f: &dyn VFile) -> Result<(Vec<Vec<Edit>>, u64)> {
-    let len = f.len()? as usize;
-    let mut buf = vec![0u8; len];
-    f.read_at(0, &mut buf)?;
+    // The shortest payload is an empty batch: its count, one byte.
+    let frames = Frames::new(f, 1)?;
+    let len = frames.len();
     let mut out = vec![];
-    let mut pos = 0;
-    let parse = |pos: usize| -> Option<(Vec<Edit>, usize)> {
-        let mut p = pos;
-        let crc = get_u32(&buf, &mut p).ok()?;
-        let l = get_u32(&buf, &mut p).ok()? as usize;
-        let end = p.checked_add(l)?;
-        if end > buf.len() || crc32c(&buf[pos + 4..end]) != crc {
-            return None;
-        }
-        decode_batch(&buf[p..end]).ok().map(|e| (e, end))
-    };
+    let mut pos = 0u64;
     while pos < len {
-        match parse(pos) {
-            Some((e, next)) => {
+        let batch = frames.payload_at(pos)?.and_then(|p| decode_batch(&p).ok().map(|e| (e, p.len() as u64)));
+        match batch {
+            Some((e, n)) => {
                 out.push(e);
-                pos = next;
+                pos += 8 + n;
             }
             None => {
-                for q in pos + 1..len.saturating_sub(9) {
-                    if parse(q).is_some() {
-                        return corrupt(format!("manifest: damaged record at offset {pos} followed by valid records"));
-                    }
+                if frames.any_record(pos + 1, len.saturating_sub(9), |p| decode_batch(p).is_ok())? {
+                    return corrupt(format!("manifest: damaged record at offset {pos} followed by valid records"));
                 }
                 break;
             }
         }
     }
-    Ok((out, pos as u64))
+    Ok((out, pos))
 }
 
 #[cfg(test)]

@@ -13,6 +13,9 @@
 //!  "schema": "bank.olv", "environment": "production", "cache_mb": 512}
 //! ```
 //!
+//! `jwt.jwks_file` is read again on use when a second has passed since it was last read
+//! (`crate::auth::JwtConfig::jwks_file`): replace it to rotate or revoke keys.
+//!
 //! `cache_mb` (optional): one block cache of that many MiB for the trees of agent memory,
 //! agent state and native aggregates together; without it each tree has 64 MiB of its own.
 //!
@@ -32,6 +35,12 @@
 //! server then warns at start-up). `native_socket` (optional): a Unix socket path for it.
 //! `native_limits` (optional): `{"max_frame", "max_streams", "max_connections", "max_descriptors",
 //! "handshake_timeout_ms", "idle_timeout_ms"}`, each optional (spec section 3's defaults).
+//!
+//! `watch_limits` (optional): `{"max_per_principal", "max_total", "max_events", "max_targets",
+//! "idle_ms"}` and `stream_limits` (optional): `{"max_total", "max_per_principal"}`, each
+//! optional, defaults in spec/server-limits.md (watches 16 per principal, 1024 in all, the
+//! latest 1000 events each, 64 entities or paths each, deleted after an hour unread; event
+//! streams 8 per principal, 256 in all).
 //!
 //! `cdc_sinks` (optional): file sinks of the change stream (`crate::cdc`), each
 //! `{"tenant": T, "principal": P, "paths": [...], "file": F, "from": "start"|"now",
@@ -59,6 +68,9 @@ pub struct Config {
     pub native_socket: Option<PathBuf>,
     pub native_plaintext_remote: bool,
     pub native_limits: crate::wire::Limits,
+    /// Watches and event streams of the HTTP API (spec `server-limits.md`).
+    pub watch_limits: oliviadb_mcp::WatchLimits,
+    pub stream_limits: crate::StreamLimits,
     pub dir: PathBuf,
     pub tls: Option<(PathBuf, PathBuf)>,
     pub auth: AuthConfig,
@@ -149,6 +161,8 @@ impl Config {
                     default_tenant: j["default_tenant"].as_str().map(String::from),
                     teams_claim: j["teams_claim"].as_str().unwrap_or("groups").into(),
                     attr_claims: map(&j["attr_claims"]),
+                    jwks_file: Some(jwks_file),
+                    jwks_cache: Default::default(),
                 })
             }
             _ => None,
@@ -217,6 +231,39 @@ impl Config {
                 native_limits.idle_timeout = std::time::Duration::from_millis(x);
             }
         }
+        let pos = |o: &Value, sect: &str, k: &str| -> Result<Option<u64>, String> {
+            match &o[k] {
+                Value::Null => Ok(None),
+                x => x.as_u64().filter(|&n| n > 0).map(Some).ok_or_else(|| format!("{sect}.{k}: a positive number")),
+            }
+        };
+        let mut watch_limits = oliviadb_mcp::WatchLimits::default();
+        if let Some(l) = v.get("watch_limits").filter(|l| !l.is_null()) {
+            if let Some(x) = pos(l, "watch_limits", "max_per_principal")? {
+                watch_limits.max_per_principal = x as usize;
+            }
+            if let Some(x) = pos(l, "watch_limits", "max_total")? {
+                watch_limits.max_total = x as usize;
+            }
+            if let Some(x) = pos(l, "watch_limits", "max_events")? {
+                watch_limits.max_events = x as usize;
+            }
+            if let Some(x) = pos(l, "watch_limits", "max_targets")? {
+                watch_limits.max_targets = x as usize;
+            }
+            if let Some(x) = pos(l, "watch_limits", "idle_ms")? {
+                watch_limits.idle = std::time::Duration::from_millis(x);
+            }
+        }
+        let mut stream_limits = crate::StreamLimits::default();
+        if let Some(l) = v.get("stream_limits").filter(|l| !l.is_null()) {
+            if let Some(x) = pos(l, "stream_limits", "max_total")? {
+                stream_limits.max_total = x as usize;
+            }
+            if let Some(x) = pos(l, "stream_limits", "max_per_principal")? {
+                stream_limits.max_per_principal = x as usize;
+            }
+        }
         let dli = match &v["dli"] {
             Value::Null => None,
             d => Some(crate::dli::DliConfig::from_json(d, &|p| rel(p))?),
@@ -227,6 +274,8 @@ impl Config {
             native_socket: s("native_socket").map(|p| rel(&p)),
             native_plaintext_remote: v["native_plaintext_remote"].as_bool().unwrap_or(false),
             native_limits,
+            watch_limits,
+            stream_limits,
             cache_bytes,
             recall_index_bytes,
             cdc_sinks,

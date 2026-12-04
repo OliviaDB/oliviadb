@@ -202,3 +202,49 @@ fn a_damaged_copy_is_refused() {
     assert!(e.contains("problems"), "{e}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A hostile backup: BACKUP.json naming a directory outside the backup, a store directory
+/// that is a symbolic link out of it, and a store holding a symbolic link to a file outside.
+/// Each is refused before anything is written, and nothing outside the backup is copied.
+#[test]
+fn a_backup_that_points_outside_itself_is_refused() {
+    let root = tmp("hostile");
+    let src = root.join("s");
+    {
+        let mut db = open(&src, Options::default());
+        db.commit(&[(b"k".to_vec(), Some(b"v".to_vec()))]).unwrap();
+        db.flush().unwrap();
+    }
+    let out = root.join("bk");
+    backup::backup(std::slice::from_ref(&src), &out).unwrap();
+    let secret = root.join("secret");
+    std::fs::create_dir_all(&secret).unwrap();
+    std::fs::write(secret.join("private.key"), b"not for the restore").unwrap();
+    let manifest = std::fs::read_to_string(out.join("BACKUP.json")).unwrap();
+    let store = backup::read_manifest(&out).unwrap().stores[0].0.clone();
+    let rewrite =
+        |dir: &str| std::fs::write(out.join("BACKUP.json"), manifest.replace(&format!("\"dir\":\"{store}\""), &format!("\"dir\":\"{dir}\""))).unwrap();
+    // Path traversal and absolute paths in BACKUP.json.
+    for bad in ["../secret", "/etc", "a/b", ".", ".."] {
+        rewrite(bad);
+        let e = backup::restore(&out, &[root.join("r")], None).unwrap_err();
+        assert!(e.contains("not a name inside the backup"), "{bad}: {e}");
+        assert!(!root.join("r").exists(), "{bad}");
+    }
+    // The store directory is a symbolic link out of the backup.
+    rewrite("evil");
+    std::os::unix::fs::symlink(&secret, out.join("evil")).unwrap();
+    let e = backup::restore(&out, &[root.join("r")], None).unwrap_err();
+    assert!(e.contains("not a directory"), "{e}");
+    assert!(!root.join("r").exists());
+    // A symbolic link inside the store.
+    rewrite(&store);
+    std::os::unix::fs::symlink(secret.join("private.key"), out.join(&store).join("MANIFEST-evil")).unwrap();
+    let e = backup::restore(&out, &[root.join("r")], None).unwrap_err();
+    assert!(e.contains("not a regular file"), "{e}");
+    assert!(!root.join("r").exists());
+    // Without it the backup restores.
+    std::fs::remove_file(out.join(&store).join("MANIFEST-evil")).unwrap();
+    backup::restore(&out, &[root.join("r")], None).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}

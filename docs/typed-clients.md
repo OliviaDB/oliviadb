@@ -516,10 +516,12 @@ By hand: generate the code into your project, commit it or generate it in the bu
 regenerate when the schema changes. With the OliviaDB skills installed
 ([step 0](get-started.md#step-0-give-your-coding-agent-the-oliviadb-skills)):
 
-!!! tip "Ask your agent"
-    *Using the oliviadb-develop skill, generate the typed TypeScript client of profile `app` from
-    bank.olv and write a function that posts an entry to an account and changes its balance in
-    one transaction, with a test against a local server.*
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, generate the typed TypeScript client of profile app
+    from bank.olv and write a function that posts an entry to an account and changes its
+    balance in one transaction, with a test against a local server.
+    ```
 
 The whole interface, per language: the [specification](https://github.com/OliviaDB/oliviadb-spec)
 (`sdk-dsl.md`); the requests underneath: [network API](network-api.md#native-aggregates).

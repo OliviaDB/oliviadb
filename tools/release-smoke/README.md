@@ -24,6 +24,7 @@ Each check prints `ok` or `FAIL` with its log; the exit status is 1 when any fai
 | `sql` | The image's SQL projection with `psql` (from the `postgres:17-alpine` image): a read, a write refused, a wrong password refused |
 | `getstarted` | `getstarted.sh`: the Get started pages, every block copied as printed (`blocks.py`) and run in one shell, then step 5 and the typed clients page in each language (code generated with the archive's `oliviadb`, the programs as printed, TypeScript also under `tsc --strict`, Python under `mypy --strict`) |
 | `skills` | The README's skills install command, into a scratch `HOME` |
+| `site` | `site.py --version VERSION`: olivia-db.com as published. Every link and asset on the page answers (third-party pages that refuse automated clients are warnings), links into the docs land on an existing page and anchor, and every `oliviadb/oliviadb` image tag the page's install commands name exists on its registry and is VERSION |
 
 Needs: Docker, `curl`, `openssl`, a C compiler, Python 3 and `uv` (CrewAI needs Python 3.10 to
 3.13), Node.js 22.18 or later, a JDK 17 and Maven, Rust, `cosign` (or `COSIGN=path`) and `gh`.

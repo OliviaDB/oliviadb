@@ -84,17 +84,32 @@ pub fn document() -> Value {
         paths.insert(path.to_string(), json!({"post": op}));
     }
     let read = json!([{"oauth2": ["oliviadb.read"]}, {"apiKey": []}]);
+    let problem = json!({"description": "problem", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}});
+    let with = |desc: &str| {
+        let mut p = problem.clone();
+        p["description"] = json!(desc);
+        p
+    };
+    // Limits of spec server-limits.md: watches (section 1) and event streams (section 2).
+    let too_many_watches = with("too-many-requests: the principal or the server holds as many watches as allowed (server-limits.md 1); unused watches expire");
+    let too_many_streams = with("too-many-requests: the principal or the server has as many event streams open as allowed (server-limits.md 2)");
     paths.insert("/v1/path".into(), json!({"get": {"operationId": "oliviadb_path", "summary": "Read a path of the path language (memory: ENTITY=..., PRINCIPAL=.../THREAD=...; operational data: <collection>/<type>=<key>/..., ?as_of=, ?page=)", "security": read,
         "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "the node", "content": {"application/json": {"schema": {"type": "object"}}}}}}}));
     paths.insert("/v1/data/catalog".into(), json!({"get": {"operationId": "data_catalog", "summary": "Operational data: collections, types, fields", "security": read, "responses": {"200": {"description": "the catalog", "content": {"application/json": {"schema": {"type": "object"}}}}}}}));
     paths.insert("/v1/watches".into(), json!({"post": {"operationId": "watch_create", "summary": "Watch memory entities or operational data paths", "security": [{"oauth2": ["oliviadb.memory"]}, {"oauth2": ["oliviadb.read"]}, {"apiKey": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"entities": {"type": "array", "items": {"type": "string"}}, "paths": {"type": "array", "items": {"type": "string"}}}}}}},
-        "responses": {"201": {"description": "created", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "uri": {"type": "string"}}, "required": ["id", "uri"]}}}}}}}));
+        "responses": {"201": {"description": "created", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "uri": {"type": "string"}}, "required": ["id", "uri"]}}}},
+            "422": with("invalid-request: no entities or paths, or more than a watch may name (server-limits.md 1)"), "429": too_many_watches}}}));
     paths.insert("/v1/watches/{id}".into(), json!({"get": {"operationId": "watch_read", "summary": "Changes a watch saw (events and cursor)", "security": read, "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
-        "responses": {"200": {"description": "the watch", "content": {"application/json": {"schema": {"type": "object"}}}}}}}));
-    paths.insert("/v1/watches/{id}/events".into(), json!({"get": {"operationId": "watch_events", "summary": "Server-sent events: one `change` event per change (id = position; resume with Last-Event-ID)", "security": read,
+        "responses": {"200": {"description": "the watch", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "entities": {"type": "array", "items": {"type": "string"}}, "paths": {"type": "array", "items": {"type": "string"}},
+            "cursor": {"type": "integer"},
+            "first": {"type": "integer", "description": "the position of events[0] among every event the watch saw; older events were dropped (a watch keeps its latest ones, server-limits.md 1)"},
+            "events": {"type": "array", "description": "the events kept, oldest first"}}, "required": ["cursor", "first", "events"]}}}},
+            "404": with("not-found: no such watch, or it expired unread (server-limits.md 1)")}}}));
+    paths.insert("/v1/watches/{id}/events".into(), json!({"get": {"operationId": "watch_events", "summary": "Server-sent events: one `change` event per change (id = position; resume with Last-Event-ID; events the watch dropped show as a gap in the ids)", "security": read,
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "Last-Event-ID", "in": "header", "required": false, "schema": {"type": "string"}}],
-        "responses": {"200": {"description": "event stream", "content": {"text/event-stream": {"schema": {"type": "string"}}}}}}}));
+        "responses": {"200": {"description": "event stream", "content": {"text/event-stream": {"schema": {"type": "string"}}}}, "429": too_many_streams.clone()}}}));
     let record = json!({"type": "object", "required": ["key", "position", "collection", "path", "type", "op", "version", "source_time"], "properties": {
         "key": {"type": "string", "description": "idempotency key: the same for the same change on every copy of the source"},
         "position": {"type": "string", "description": "resume after this record from here (from=, Last-Event-ID)"},
@@ -116,7 +131,7 @@ pub fn document() -> Value {
             {"name": "Last-Event-ID", "in": "header", "required": false, "schema": {"type": "string"}}],
         "responses": {"200": {"description": "records and the position reached, or an event stream", "content": {
             "application/json": {"schema": {"type": "object", "required": ["changes", "position"], "properties": {"changes": {"type": "array", "items": {"oneOf": [record, mem_record]}}, "position": {"type": "string"}}}},
-            "text/event-stream": {"schema": {"type": "string"}}}}}}}));
+            "text/event-stream": {"schema": {"type": "string"}}}}, "429": too_many_streams}}}));
     native(&mut paths, &mut schemas);
     for (p, d) in [("/healthz", "alive"), ("/readyz", "ready")] {
         paths.insert(

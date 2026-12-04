@@ -254,6 +254,9 @@ pub struct Db {
 /// batch is in the log (before it is synced when the tree syncs separately).
 pub type CommitTap = Arc<dyn Fn(u64, &[(Vec<u8>, Option<Vec<u8>>)]) + Send + Sync>;
 
+/// The longest CURRENT file read: it holds one manifest name and a newline (about 30 bytes).
+const CURRENT_MAX: u64 = 4096;
+
 fn table_name(id: u64) -> String {
     format!("t-{id:08}.sst")
 }
@@ -284,7 +287,12 @@ impl Db {
         }
         let cur = {
             let f = vfs.open(&current)?;
-            let mut b = vec![0u8; f.len()? as usize];
+            // CURRENT holds one manifest name; a longer file is damaged, not a size to allocate.
+            let n = f.len()?;
+            if n > CURRENT_MAX {
+                return Err(Error::Corruption(format!("CURRENT holds {n} bytes, a manifest name is at most {CURRENT_MAX}")));
+            }
+            let mut b = vec![0u8; n as usize];
             f.read_at(0, &mut b)?;
             String::from_utf8(b).map_err(|_| Error::Corruption("CURRENT is not text".into()))?
         };

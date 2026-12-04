@@ -58,8 +58,10 @@ is in development for OliviaDB Enterprise ([multi-Raft plan](multi-raft.md)).
 
 With the OliviaDB skills installed ([step 0](get-started.md#step-0-give-your-coding-agent-the-oliviadb-skills)), the agent does this step from one request, and runs the commands above:
 
-!!! tip "Ask your agent"
-    *Using the oliviadb-develop skill, add a second tenant to my OliviaDB server with its own
-    API key, and restart it.*
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, add a second tenant to my OliviaDB server with its own
+    API key, and restart it.
+    ```
 
 Next: [write a schema](schemas.md).

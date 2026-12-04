@@ -80,7 +80,14 @@ impl Slot {
         if cap == 0 || cap > u32::MAX as usize {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "slot capacity out of range"));
         }
-        let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
+        // Only the server's user may map it, whatever the umask (0600; `chmod` after create,
+        // since a mode at open is reduced by the umask).
+        let file = {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let f = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path)?;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            f
+        };
         let len = total_len(cap);
         file.set_len(len as u64)?;
         let ptr = map(&file, len)?;

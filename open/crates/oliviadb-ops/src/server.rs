@@ -55,6 +55,11 @@ pub struct Config {
     /// The Unix socket of the local call path ([`crate::local`]): programs on this node
     /// attach there and call through shared memory.
     pub local: Option<PathBuf>,
+    /// Who may attach on the local socket besides the server's own user: user ids, and a
+    /// group whose members may attach (the socket, the slot directory and the slots are then
+    /// given to that group, else they are the server user's alone).
+    pub local_allow: Vec<u32>,
+    pub local_group: Option<u32>,
     /// The installation's randomizing routines: (module name as RMNAME= gives it, or `*`
     /// for every module not named; shared library exporting `oliviadb_randomizer`,
     /// [`crate::rmlib`]).
@@ -75,6 +80,8 @@ impl Config {
             staging: false,
             audit: None,
             local: None,
+            local_allow: vec![],
+            local_group: None,
             randomizers: vec![],
         }
     }
@@ -150,7 +157,7 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
         sessions: AtomicU64::new(0),
     });
     if let Some(p) = &cfg.local {
-        crate::local::start(shared.clone(), p)?;
+        crate::local::start(shared.clone(), p, crate::local::Access { allow: cfg.local_allow.clone(), group: cfg.local_group })?;
     }
     let sh = shared.clone();
     std::thread::spawn(move || {

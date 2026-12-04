@@ -17,6 +17,7 @@ pub mod cp037;
 pub mod crc32c;
 pub mod db;
 pub mod error;
+mod frame;
 pub mod fxhash;
 pub mod journal;
 pub mod json;

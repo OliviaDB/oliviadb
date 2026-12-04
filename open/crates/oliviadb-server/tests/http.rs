@@ -50,6 +50,7 @@ fn fixture(name: &str) -> Fixture {
             default_tenant: None,
             teams_claim: "groups".into(),
             attr_claims: [("branch".to_string(), "branch".to_string())].into(),
+            ..Default::default()
         }),
         api_keys: vec![
             key("key-a", "agent-a", vec![Profile::Read, Profile::Memory]),
@@ -171,7 +172,12 @@ async fn memory_over_http() {
     // Paths of the path language.
     let (st, _, p) = call(a, "GET", "/v1/path?p=ENTITY%3DAnn", ka, None).await;
     assert_eq!((st, &p["facts"][0]["value"]), (200, &json!("Acme")), "{p}");
-    let (_, _, m) = call(a, "GET", "/metrics", None, None).await;
+    // The metrics are an operator's: refused without credentials (401) and to a caller
+    // without the admin profile (403).
+    assert_eq!(call(a, "GET", "/metrics", None, None).await.0, 401);
+    assert_eq!(call(a, "GET", "/metrics", ka, None).await.0, 403);
+    let (st, _, m) = call(a, "GET", "/metrics", Some("Token key-admin"), None).await;
+    assert_eq!(st, 200);
     assert!(m.as_str().unwrap().contains("route=\"/v1/memory/recall\",status=\"200\""));
     let (st, _, o) = call(a, "GET", "/v1/openapi.json", None, None).await;
     assert_eq!((st, &o["openapi"]), (200, &json!("3.1.0")));
@@ -347,4 +353,113 @@ async fn storage_reports() {
     assert_eq!((c["result"].as_str(), c["exit_code"].as_i64(), c["findings"].as_array().map(|x| x.len())), (Some("clean"), Some(0), Some(0)), "{c}");
     assert_eq!(c["stores"].as_array().unwrap().iter().map(|s| s["path"].as_str().unwrap()).collect::<Vec<_>>(), ["durable", "session", "state"]);
     assert!(c["stores"][0]["entries"].as_u64().unwrap() > 0, "{c}");
+}
+
+/// Hostile use of watches and event streams (spec server-limits.md): a principal that creates
+/// watches without end, a watch whose events nobody reads, watches nobody reads again, and
+/// streams opened without end are each bounded.
+#[tokio::test(flavor = "multi_thread")]
+async fn watch_and_stream_limits() {
+    let f = fixture("watch-limits");
+    f.core.set_watch_limits(oliviadb_mcp::WatchLimits {
+        max_per_principal: 2,
+        max_total: 100,
+        max_events: 3,
+        max_targets: 2,
+        idle: std::time::Duration::from_millis(400),
+    });
+    let mut app = App::new(f.core.clone(), f.auth.clone(), Arc::new(MemoryOnly));
+    app.watch_interval = std::time::Duration::from_millis(50);
+    app.streams = oliviadb_server::StreamLimits { max_total: 100, max_per_principal: 1 };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
+    let ka = Some("Token key-a");
+    // Too many entities in one watch.
+    let (st, _, b) = call(a, "POST", "/v1/watches", ka, Some(&json!({"entities": ["A", "B", "C"]}))).await;
+    assert_ne!(st, 201, "{b}");
+    // Two watches, then 429.
+    let (st, _, w) = call(a, "POST", "/v1/watches", ka, Some(&json!({"entities": ["Eve"]}))).await;
+    assert_eq!(st, 201, "{w}");
+    let id = w["id"].as_str().unwrap().to_string();
+    assert_eq!(call(a, "POST", "/v1/watches", ka, Some(&json!({"entities": ["Bob"]}))).await.0, 201);
+    let (st, _, b) = call(a, "POST", "/v1/watches", ka, Some(&json!({"entities": ["Ann"]}))).await;
+    assert_eq!(st, 429, "{b}");
+    // Five changes: the watch keeps the latest three, and says where they start.
+    for i in 0..5 {
+        let rem = json!({"step_id": format!("e{i}"), "thread": "t", "text": format!("Eve fact {i}."), "entities": ["Eve"], "facts": [{"entity": "Eve", "attr": format!("a{i}"), "value": "x"}]});
+        assert_eq!(call(a, "POST", "/v1/memory/remember", ka, Some(&rem)).await.0, 200);
+        let (st, _, v) = call(a, "GET", &format!("/v1/watches/{id}"), ka, None).await;
+        assert_eq!(st, 200, "{v}");
+        assert!(v["events"].as_array().unwrap().len() <= 3, "{v}");
+    }
+    let (_, _, v) = call(a, "GET", &format!("/v1/watches/{id}"), ka, None).await;
+    assert_eq!(v["events"].as_array().unwrap().len(), 3, "{v}");
+    assert_eq!(v["first"].as_u64(), Some(2), "{v}");
+    // One stream per principal here: a second one is 429.
+    let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+    s.write_all(format!("GET /v1/watches/{id}/events HTTP/1.1\r\nhost: t\r\nauthorization: Token key-a\r\n\r\n").as_bytes()).await.unwrap();
+    let mut got = String::new();
+    while !got.contains("id: 4") {
+        let mut buf = [0u8; 4096];
+        let n = tokio::time::timeout(std::time::Duration::from_secs(10), s.read(&mut buf)).await.expect("events").unwrap();
+        assert!(n > 0, "{got}");
+        got.push_str(&String::from_utf8_lossy(&buf[..n]));
+    }
+    // The ids are positions among every event: the stream starts at the oldest kept (2).
+    assert!(got.contains("id: 2") && !got.contains("id: 1\n"), "{got}");
+    assert_eq!(call(a, "GET", &format!("/v1/watches/{id}/events"), ka, None).await.0, 429);
+    drop(s);
+    // Watches nobody reads expire, and their places are free again.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let (st, _, _) = call(a, "POST", "/v1/watches", ka, Some(&json!({"entities": ["Ann"]}))).await;
+        if st == 201 {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "watches did not expire");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// A signing key removed from the issuer's JWKS file (revoked or rotated out) stops being
+/// accepted without a restart, and a key added to it is accepted.
+#[test]
+fn a_key_removed_from_the_jwks_file_is_refused() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-jwks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let rng = ring::rand::SystemRandom::new();
+    let mk = || ring::signature::Ed25519KeyPair::from_pkcs8(ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap().as_ref()).unwrap();
+    let (old, new) = (mk(), mk());
+    let jwk = |k: &ring::signature::Ed25519KeyPair, kid: &str| json!({"kty": "OKP", "crv": "Ed25519", "kid": kid, "x": b64url(k.public_key().as_ref())});
+    let sign = |k: &ring::signature::Ed25519KeyPair, kid: &str| {
+        let h = b64url(json!({"alg": "EdDSA", "kid": kid, "typ": "JWT"}).to_string().as_bytes());
+        let c = b64url(json!({"iss": ISS, "aud": AUD, "exp": now() + 3600, "oliviadb_tenant": "acme", "sub": "u"}).to_string().as_bytes());
+        let sig = k.sign(format!("{h}.{c}").as_bytes());
+        format!("{h}.{c}.{}", b64url(sig.as_ref()))
+    };
+    let file = d.join("jwks.json");
+    std::fs::write(&file, json!({"keys": [jwk(&old, "k1")]}).to_string()).unwrap();
+    let cfg =
+        serde_json::json!({"dir": d.join("data"), "listen": "127.0.0.1:0", "jwt": {"issuer": ISS, "audience": AUD, "jwks_file": "jwks.json"}, "api_keys": []});
+    std::fs::write(d.join("config.json"), cfg.to_string()).unwrap();
+    let c = oliviadb_server::config::Config::load(&d.join("config.json")).unwrap();
+    let jwt = c.auth.jwt.clone().unwrap();
+    let (t_old, t_new) = (sign(&old, "k1"), sign(&new, "k2"));
+    assert!(jwt.validate(&t_old).is_ok());
+    assert!(jwt.validate(&t_new).is_err());
+    // The issuer rotates: k1 out, k2 in.
+    std::fs::write(&file, json!({"keys": [jwk(&new, "k2")]}).to_string()).unwrap();
+    let t0 = std::time::Instant::now();
+    while jwt.validate(&t_old).is_ok() {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(10), "the removed key is still accepted");
+        std::thread::yield_now();
+    }
+    assert!(jwt.validate(&t_new).is_ok());
+    // A broken file leaves the keys as they were.
+    std::fs::write(&file, "{not json").unwrap();
+    std::thread::sleep(oliviadb_server::auth::JWKS_REREAD);
+    assert!(jwt.validate(&t_new).is_ok() && jwt.validate(&t_old).is_err());
+    let _ = std::fs::remove_dir_all(&d);
 }

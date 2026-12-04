@@ -27,7 +27,7 @@ HTTP of revision 2026-07-28, `docs/mcp.md`).
 |---|---|
 | Build | multi-stage: `rust:1.100-trixie` builds `oliviadb-server`, `oliviadb`, `oliviadb-sql-server` (`--locked`); the runtime stage is `debian:trixie-slim` |
 | User | `oliviadb`, uid 10001, no shell; `/data` is its home and the only writable place |
-| Ports | 8443: HTTPS (network API, `/console`, `/mcp`, `/healthz`, `/readyz`, `/metrics`); 5432: SQL projection (TLS with the same certificate) |
+| Ports | 8443: HTTPS (network API, `/console`, `/mcp`, `/healthz`, `/readyz`, `/metrics` for the admin profile); 5432: SQL projection (TLS with the same certificate) |
 | Volume | `/data` (below) |
 | Health | `HEALTHCHECK` with `curl` on `https://127.0.0.1:8443/readyz` every 10 s |
 | Init | `tini` (signals, zombies), then `docker/entrypoint.sh`, which starts `oliviadb-sql-server` and then `exec oliviadb-server` |

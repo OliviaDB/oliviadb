@@ -2337,6 +2337,16 @@
               }
             },
             "description": "records and the position reached, or an event stream"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "too-many-requests: the principal or the server has as many event streams open as allowed (server-limits.md 2)"
           }
         },
         "security": [
@@ -5933,6 +5943,26 @@
               }
             },
             "description": "created"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "invalid-request: no entities or paths, or more than a watch may name (server-limits.md 1)"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "too-many-requests: the principal or the server holds as many watches as allowed (server-limits.md 1); unused watches expire"
           }
         },
         "security": [
@@ -5971,11 +6001,51 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "cursor": {
+                      "type": "integer"
+                    },
+                    "entities": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "events": {
+                      "description": "the events kept, oldest first",
+                      "type": "array"
+                    },
+                    "first": {
+                      "description": "the position of events[0] among every event the watch saw; older events were dropped (a watch keeps its latest ones, server-limits.md 1)",
+                      "type": "integer"
+                    },
+                    "paths": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "cursor",
+                    "first",
+                    "events"
+                  ],
                   "type": "object"
                 }
               }
             },
             "description": "the watch"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "not-found: no such watch, or it expired unread (server-limits.md 1)"
           }
         },
         "security": [
@@ -6022,6 +6092,16 @@
               }
             },
             "description": "event stream"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "too-many-requests: the principal or the server has as many event streams open as allowed (server-limits.md 2)"
           }
         },
         "security": [
@@ -6034,7 +6114,7 @@
             "apiKey": []
           }
         ],
-        "summary": "Server-sent events: one `change` event per change (id = position; resume with Last-Event-ID)"
+        "summary": "Server-sent events: one `change` event per change (id = position; resume with Last-Event-ID; events the watch dropped show as a gap in the ids)"
       }
     }
   }

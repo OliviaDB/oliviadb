@@ -10,6 +10,12 @@
 //! `"key_file"` (32 bytes: the key of TOKEN masks; the agent API's key file gives the
 //! same tokens), `"users"` (see `oliviadb_sql::server::users_from_json`).
 //!
+//! Connections: `"max_connections"` (default 100; one more is refused with SQLSTATE 53300),
+//! `"max_connections_per_address"` (default 0: no limit per client address),
+//! `"auth_timeout_ms"` (default 60000: a client that has not authenticated by then is
+//! disconnected) and `"idle_timeout_ms"` (default 0: an authenticated session may stay idle).
+//! Messages before authentication are at most 10,000 bytes.
+//!
 //! Initial load and change stream: `"load": [{"dbd": D, "unload": FILE, "format": F}]`
 //! loads an unloaded database into a replica directory that did not exist yet; `"apply":
 //! [FILE, ...]` applies change logs (units already applied are skipped, so a restart

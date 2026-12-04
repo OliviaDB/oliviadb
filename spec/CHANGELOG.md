@@ -6,6 +6,23 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+### Added
+- Server limits (`server-limits.md`): watches (at most 64 entities or paths, 16 per principal,
+  1024 per server, the latest 1000 events, deleted after an hour unread; `first` in a watch's
+  answer is the position of its oldest kept event), event streams (8 per principal, 256 per
+  server; one more is 429), the SQL projection (`max_connections` 100 with SQLSTATE 53300, an
+  authentication deadline of 60 s, messages before authentication at most 10,000 bytes), the
+  local DL/I socket (private modes, peer credential check), the JWKS file read again after a
+  second, `/metrics` for the admin profile.
+- Network API (`oliviadb-api.openapi.json`): 429 on creating a watch and on opening an event
+  stream; `first` in the answer of `GET /v1/watches/{id}`, and 404 for a watch that is gone.
+
+### Changed
+- Storage format: a reader takes the log and the manifest record by record, and a record
+  whose length runs past the end of its file is not a record; a table's footer and index
+  locations are checked (without overflow) to lie inside the file, else the table is corrupt;
+  `CURRENT` over 4 KiB is corrupt.
+
 ## [0.1.3] - 2026-12-04
 
 No changes to the documents; released in lockstep with the Java client fix (an insert of a

@@ -256,8 +256,15 @@ pub fn read_manifest(backup: &Path) -> Result<BackupManifest, String> {
     let num = |v: Option<&Json>| v.and_then(|v| v.as_str()).and_then(|s| s.parse::<u64>().ok()).ok_or("BACKUP.json: bad number");
     let mut stores = vec![];
     for s in j.get("stores").and_then(|v| v.as_arr()).unwrap_or(&[]) {
+        let dir = s.get("dir").and_then(|v| v.as_str()).unwrap_or("");
+        // A store's directory is one plain name inside the backup: no separators, no `..`,
+        // nothing absolute, so nothing outside the backup is read.
+        let mut c = Path::new(dir).components();
+        if dir.contains(['/', '\\']) || !matches!((c.next(), c.next()), (Some(std::path::Component::Normal(_)), None)) {
+            return Err(format!("BACKUP.json: store directory {dir:?} is not a name inside the backup"));
+        }
         stores.push((
-            s.get("dir").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            dir.to_string(),
             s.get("source").and_then(|v| v.as_str()).unwrap_or("").to_string(),
             num(s.get("last_version"))?,
             num(s.get("gc_watermark"))?,
@@ -297,15 +304,38 @@ pub fn restore(backup: &Path, dest: &[PathBuf], at: Option<u64>) -> Result<Resto
             return Err(format!("{} exists", d.display()));
         }
     }
-    let mut out = RestoreInfo { version: v, stores: vec![] };
-    for ((dir, _, last, wm), d) in m.stores.iter().zip(dest) {
+    // Everything is checked before anything is written: each store is a real directory
+    // inside the backup (not a symbolic link), holding regular files only.
+    let root = fs::canonicalize(backup).map_err(|e| err(&backup.display().to_string(), e))?;
+    let mut files: Vec<Vec<fs::DirEntry>> = vec![];
+    for (dir, _, _, wm) in &m.stores {
         if v < *wm {
             return Err(format!("store {dir}: version {v} is older than the versions the backup kept ({wm})"));
         }
         let src = backup.join(dir);
-        fs::create_dir_all(d).map_err(|e| err(&d.display().to_string(), e))?;
+        let md = fs::symlink_metadata(&src).map_err(|e| err(&src.display().to_string(), e))?;
+        if !md.is_dir() {
+            return Err(format!("{}: not a directory (a symbolic link or a file)", src.display()));
+        }
+        let real = fs::canonicalize(&src).map_err(|e| err(&src.display().to_string(), e))?;
+        if real.parent() != Some(root.as_path()) {
+            return Err(format!("{}: not inside the backup", src.display()));
+        }
+        let mut list = vec![];
         for e in fs::read_dir(&src).map_err(|e| err(&src.display().to_string(), e))? {
             let e = e.map_err(|e| err("backup", e))?;
+            let t = e.file_type().map_err(|x| err(&e.path().display().to_string(), x))?;
+            if !t.is_file() {
+                return Err(format!("{}: not a regular file (a symbolic link, a directory or a device); the backup is refused", e.path().display()));
+            }
+            list.push(e);
+        }
+        files.push(list);
+    }
+    let mut out = RestoreInfo { version: v, stores: vec![] };
+    for (((_, _, last, _), d), list) in m.stores.iter().zip(dest).zip(files) {
+        fs::create_dir_all(d).map_err(|e| err(&d.display().to_string(), e))?;
+        for e in list {
             let n = e.file_name();
             let ns = n.to_string_lossy();
             if ns.starts_with("t-") {

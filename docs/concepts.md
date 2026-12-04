@@ -9,34 +9,120 @@ where the rest follows from.
 ## Aggregates
 
 An aggregate is the unit your application already thinks in: a customer with its accounts,
-cards and transactions; an order with its lines; a policy with its claims. In the schema
-language (`.olv`, [specification](spec/schema.md)) it reads like this, shortened from the
-specification's example `bank.olv`:
+cards and transactions; an order with its lines; a policy with its claims. You write the
+aggregates, their indexes and who may use them in one schema file, in the schema language
+(`.olv`; every construct: [the schema language](schema-language.md)). Here is a whole one, a
+small bank:
 
+<!-- test: schema-concepts/bank.olv -->
 ```text
+schema bank version 1
+
+// A customer and everything that belongs to it.
 aggregate Customer {
   key id: string(12)
-  1 name:    string(80)
-  3 branch:  string(4)
+  1 name:   string(80)   pii
+  2 branch: string(4)
 
   child Account [number: string(20)] unique {
+    1 currency: string(3)
     2 balance:  decimal(18,2)
+    3 status:   enum { open = "O", closed = "C" }
 
     child Txn [posted: timestamp desc, seq: int32] {   // newest first
-      1 amount: decimal(18,2)
+      1 amount:   decimal(18,2)
+      2 merchant: ref Merchant on delete restrict
+      3 memo:     text
     }
   }
 
   child Card [pan: string(19)] unique {
     1 account: ref ../Account
   }
+
+  child Note ordered {
+    1 text: text
+  }
 }
 
-index card_by_pan on Customer/Card(pan) unique
+// Shops the transactions name.
+aggregate Merchant {
+  key id: string(15)
+  1 name: string(60)
+}
+
+index card_by_pan     on Customer/Card(pan) unique
+index txn_by_merchant on Customer/Account/Txn(merchant) async
+
+profile teller for service "teller-ui" {
+  consistency strong
+
+  get    Customer/{id}/**
+  list   Customer/{id}/Account
+  range  Customer/{id}/Account/{n}/Txn by posted limit 100
+  update Customer/{id}/Account/{n}  fields(status)
+  insert Customer/{id}/Note
+  lookup card_by_pan -> Customer
+}
 ```
 
-A child type has its own key (`Account [number]`), or is `ordered` when it has none. Fields
-have fixed types, so every record has a known layout.
+Line by line:
+
+* `schema bank version 1` names the schema and numbers this version of it. Every change of the
+  file raises the number ([changing a schema](schema-language.md#changing-a-schema)).
+* `//` starts a comment, to the end of the line.
+* `aggregate Customer { ... }` declares a tree whose root records are customers (in IMS terms, a
+  DBD and its root segment). `key id: string(12)` is the root's key: a customer is found by its
+  `id`, a string of at most 12 bytes (UTF-8), and no two customers have the same one.
+* `1 name: string(80) pii` is a field: its number (`1`), its name and its type. `pii` marks
+  it as personal data, which profiles can mask. `2 branch: string(4)` is a second field.
+* `child Account [number: string(20)] unique { ... }` is a type of record under a customer
+  (an IMS child segment), with its own key in square brackets; `unique` means one customer has
+  no two accounts with the same number.
+* `decimal(18,2)` is an exact number of 18 digits, 2 after the point; `enum { open = "O",
+  closed = "C" }` is one of a fixed set of values, `open` stored as `"O"`.
+* `child Txn [posted: timestamp desc, seq: int32]` is a type under an account whose key has two
+  parts: the time it was posted and a sequence number. `desc` sorts that part newest first, so
+  the first transactions an account lists are the latest. Without `unique`, two transactions
+  may have the same key (duplicates are allowed).
+* `2 merchant: ref Merchant on delete restrict` is a reference to a record of the `Merchant`
+  aggregate; `on delete restrict` refuses to delete a merchant that a transaction still
+  names. `3 memo: text` is text of any length.
+* `child Card [pan: string(19)] unique` holds the customer's cards; `1 account: ref
+  ../Account` refers to one of the same customer's accounts: `..` goes up from the card to its
+  customer, then `Account` names the account type there.
+* `child Note ordered` has no key: its records keep the order they were inserted in (IMS:
+  a segment without a sequence field).
+* `aggregate Merchant` is a second, separate tree, with its own key.
+* `index card_by_pan on Customer/Card(pan) unique` finds the customer that holds a card
+  number without knowing the customer; `unique`: no two cards anywhere have the same number.
+  The index is written in the same transaction as the card.
+* `index txn_by_merchant on Customer/Account/Txn(merchant) async` finds the transactions of a
+  merchant; `async`: it is brought up to date after the transaction commits, not within it.
+* `profile teller for service "teller-ui" { ... }` says what the service `teller-ui` may do
+  (an IMS PSB). `consistency strong` reads the newest committed data. Each following line is
+  a grant, a verb and a path; the path alternates types and keys, `{id}` standing for any key
+  the caller names:
+    * `get Customer/{id}/**` reads one customer and everything under it;
+    * `list Customer/{id}/Account` lists a customer's accounts;
+    * `range Customer/{id}/Account/{n}/Txn by posted limit 100` reads an account's
+      transactions in a range of `posted`, at most 100 at a time;
+    * `update Customer/{id}/Account/{n} fields(status)` changes an account's `status` and
+      nothing else;
+    * `insert Customer/{id}/Note` adds notes to a customer;
+    * `lookup card_by_pan -> Customer` finds a customer through the index.
+
+  Anything the profile does not grant is refused.
+
+**The numbers before the fields** (`1 name`, `2 branch`) are the fields' identities. A
+stored record keeps each value under its field's number, not under its name and not by its
+position in the file. That is what lets a schema change: a field can be renamed and keep its
+data, a new field takes a new number and records written before it read it as its type's default,
+and a record written under an older version of the schema is still read correctly. A number
+is never given to another field of a different type; planning the change refuses that. Each
+type numbers its own fields, so `Customer`, `Account` and `Txn` each have a field `1`.
+Keys (in square brackets) have no number: they are not fields but part of the record's
+place in the tree, below. Details: [Schemas, field numbers](schemas.md#field-numbers).
 
 ## Path keys: the tree is the key order
 

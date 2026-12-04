@@ -21,6 +21,12 @@
 //!
 //! A program that goes away (its socket ends) is backed out and its locks released, as
 //! over TCP; its slot file is removed.
+//!
+//! Who may attach: the socket (0600), the slot directory (0700) and the slots (0600) are the
+//! server user's alone, whatever the umask; with a group ([`Access::group`]) they are given to
+//! it (0660, 0750, 0660). Each connection's peer credentials (`getpeereid`, `SO_PEERCRED`)
+//! are checked before anything is read: the server's own user, a user of
+//! [`Access::allow`] or a member of the group by its primary group id; anyone else is refused.
 
 use crate::server::{Session, Shared, call_once, handle, refused};
 use crate::wire::{self, obj, s};
@@ -56,6 +62,7 @@ struct Served {
 
 pub(crate) struct Local {
     pub dir: PathBuf,
+    group: Option<u32>,
     polled: Mutex<Vec<Arc<Polled>>>,
     /// Bumped whenever `polled` changes (the poller keeps its own copy of the list).
     generation: AtomicU64,
@@ -63,20 +70,96 @@ pub(crate) struct Local {
     poller: AtomicBool,
 }
 
+/// Who may attach besides the server's own user.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Access {
+    pub allow: Vec<u32>,
+    pub group: Option<u32>,
+}
+
+/// The user and primary group of the process at the other end of `c`.
+pub(crate) fn peer(c: &UnixStream) -> std::io::Result<(u32, u32)> {
+    use std::os::fd::AsRawFd;
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+    {
+        let (mut uid, mut gid) = (0, 0);
+        // SAFETY: a valid socket descriptor and two out parameters.
+        if unsafe { libc::getpeereid(c.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok((uid, gid))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
+    {
+        let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: a valid socket descriptor and an out buffer of the given length.
+        if unsafe { libc::getsockopt(c.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, &mut cred as *mut _ as *mut libc::c_void, &mut len) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok((cred.uid, cred.gid))
+    }
+}
+
+/// Whether the peer (`uid`, `gid`) may attach to a server running as `own`.
+pub(crate) fn allowed(uid: u32, gid: u32, own: u32, a: &Access) -> bool {
+    uid == own || a.allow.contains(&uid) || a.group == Some(gid)
+}
+
+fn set_mode(p: &Path, mode: u32, group: Option<u32>) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(g) = group {
+        std::os::unix::fs::chown(p, None, Some(g)).map_err(|e| format!("{}: chown to group {g}: {e}", p.display()))?;
+    }
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).map_err(|e| format!("{}: {e}", p.display()))
+}
+
 /// Listen on the Unix socket `path`; slot files go into `path` + ".slots".
-pub(crate) fn start(sh: Arc<Shared>, path: &Path) -> Result<(), String> {
+pub(crate) fn start(sh: Arc<Shared>, path: &Path, access: Access) -> Result<(), String> {
     if UnixStream::connect(path).is_ok() {
         return Err(format!("{}: another server is listening there", path.display()));
     }
     let _ = std::fs::remove_file(path);
     let dir = PathBuf::from(format!("{}.slots", path.display()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let listener = UnixListener::bind(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let local = Arc::new(Local { dir, polled: Mutex::new(vec![]), generation: AtomicU64::new(0), slots: AtomicU64::new(0), poller: AtomicBool::new(false) });
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    set_mode(&dir, 0o700, None)?;
+    // The socket is made inside the private directory and given its mode there, then moved
+    // into place: it is never reachable with the umask's mode.
+    let tmp = dir.join(".socket");
+    let listener = UnixListener::bind(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    set_mode(&tmp, if access.group.is_some() { 0o660 } else { 0o600 }, access.group)?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if access.group.is_some() {
+        set_mode(&dir, 0o750, access.group)?;
+    }
+    // SAFETY: geteuid has no preconditions.
+    let own = unsafe { libc::geteuid() };
+    let local = Arc::new(Local {
+        dir,
+        group: access.group,
+        polled: Mutex::new(vec![]),
+        generation: AtomicU64::new(0),
+        slots: AtomicU64::new(0),
+        poller: AtomicBool::new(false),
+    });
     std::thread::spawn(move || {
         for c in listener.incoming() {
-            let Ok(c) = c else { continue };
+            let Ok(mut c) = c else { continue };
+            match peer(&c) {
+                Ok((uid, gid)) if allowed(uid, gid, own, &access) => {}
+                Ok((uid, _)) => {
+                    let _ = wire::send(&mut c, &refused(format!("user {uid} may not attach on this socket"), false, false));
+                    continue;
+                }
+                Err(e) => {
+                    let _ = wire::send(&mut c, &refused(format!("peer credentials: {e}"), false, false));
+                    continue;
+                }
+            }
             let (sh, local) = (sh.clone(), local.clone());
             std::thread::spawn(move || {
                 sh.sessions.fetch_add(1, Ordering::Relaxed);
@@ -102,6 +185,11 @@ fn connection(sh: &Arc<Shared>, local: &Arc<Local>, c: UnixStream) -> std::io::R
         Ok(s) => s,
         Err(e) => return wire::send(&mut w, &refused(format!("{}: {e}", path.display()), true, false)),
     };
+    if local.group.is_some()
+        && let Err(e) = set_mode(&path, 0o660, local.group)
+    {
+        return wire::send(&mut w, &refused(e, true, false));
+    }
     let ses = Session::new(req.get("session").and_then(|v| v.as_str()).unwrap_or("").to_string());
     let answer = obj([
         ("ok", Json::Bool(true)),
@@ -243,5 +331,27 @@ fn poller(sh: &Shared, local: &Local) {
                 std::hint::spin_loop();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A peer that is not the server's user is refused unless allowed by user or group. The
+    /// credentials are the kernel's for a real socket pair: here the peer is this test's
+    /// user, so a server "running as" another user must refuse it.
+    #[test]
+    fn a_peer_of_another_user_is_refused() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        let (uid, gid) = peer(&a).unwrap();
+        // SAFETY: no preconditions.
+        assert_eq!(uid, unsafe { libc::geteuid() });
+        assert!(allowed(uid, gid, uid, &Access::default()));
+        let other = uid.wrapping_add(1);
+        assert!(!allowed(uid, gid, other, &Access::default()));
+        assert!(allowed(uid, gid, other, &Access { allow: vec![uid], group: None }));
+        assert!(allowed(uid, gid, other, &Access { allow: vec![], group: Some(gid) }));
+        assert!(!allowed(uid, gid, other, &Access { allow: vec![other], group: Some(gid.wrapping_add(1)) }));
     }
 }

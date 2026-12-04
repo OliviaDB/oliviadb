@@ -17,7 +17,7 @@
 
 use crate::codec::{get_bytes, get_u64, get_varint, put_varint};
 use crate::crc32c::crc32c;
-use crate::error::{Result, corrupt};
+use crate::error::{Error, Result, corrupt};
 use crate::fxhash::FxHashMap;
 use crate::node::Node;
 use crate::vfs::Vfs;
@@ -542,6 +542,13 @@ pub struct Table {
     nblocks: usize,
     pub entries: u64,
     pub max_ts: u64,
+    /// Where the index starts: every block and filter partition lies before it.
+    data_end: u64,
+}
+
+/// Does `len` bytes at `off` end at or before `end` (without overflow)?
+fn within(off: u64, len: u64, end: u64) -> bool {
+    off.checked_add(len).is_some_and(|e| e <= end)
 }
 
 /// One entry of an index partition: (last key, last version, location).
@@ -580,7 +587,8 @@ const FILTER_PRIO: u8 = 4;
 impl Table {
     /// Open a table file.
     pub fn open(id: u64, vfs: Arc<dyn Vfs>, path: &str, node: Arc<Node>) -> Result<Table> {
-        let len = vfs.open(path)?.len()? as usize;
+        let len = vfs.open(path)?.len()?;
+        let len = usize::try_from(len).map_err(|_| Error::Corruption(format!("table {id}: {len} bytes exceed this platform's memory")))?;
         let read = |off: u64, buf: &mut [u8]| node.read(vfs.as_ref(), path, off, buf);
         Table::parse(id, &vfs, path, &node, len, read)
     }
@@ -606,8 +614,8 @@ impl Table {
             return corrupt(format!("table {id}: footer checksum mismatch"));
         }
         let mut p = 0;
-        let index_off = get_u64(&f, &mut p)? as usize;
-        let index_len = get_u64(&f, &mut p)? as usize;
+        let index_off = get_u64(&f, &mut p)?;
+        let index_len = get_u64(&f, &mut p)?;
         let nblocks3 = get_u64(&f, &mut p)? as usize;
         let _ = get_u64(&f, &mut p)?;
         let entries = get_u64(&f, &mut p)?;
@@ -616,11 +624,16 @@ impl Table {
         if magic != MAGIC && magic != MAGIC2 {
             return corrupt(format!("table {id}: bad magic"));
         }
-        if index_off + index_len > len - FOOTER || index_len < 4 {
-            return corrupt(format!("table {id}: bad footer offsets"));
-        }
+        // The footer's checksum only shows it was written whole, not that its numbers are
+        // sane: the index must lie inside the file before the footer, checked without
+        // overflow and before anything is allocated for it.
+        let body = (len - FOOTER) as u64;
+        let (index_off, index_len) = match index_off.checked_add(index_len) {
+            Some(end) if end <= body && index_len >= 4 => (index_off, index_len as usize),
+            _ => return corrupt(format!("table {id}: bad footer offsets (index at {index_off}, {index_len} bytes; {body} bytes before the footer)")),
+        };
         let mut idx = vec![0u8; index_len];
-        read(index_off as u64, &mut idx)?;
+        read(index_off, &mut idx)?;
         let n = idx.len();
         if crc32c(&idx[..n - 4]) != u32::from_le_bytes(idx[n - 4..].try_into().unwrap()) {
             return corrupt(format!("table {id}: index checksum mismatch"));
@@ -637,19 +650,34 @@ impl Table {
                 let len = get_varint(&idx, &mut p)?;
                 let foff = get_varint(&idx, &mut p)?;
                 let flen = get_varint(&idx, &mut p)?;
+                if !within(off, len, index_off) || !within(foff, flen, index_off) {
+                    return corrupt(format!("table {id}: bad index entry"));
+                }
                 flat.push(IndexEntry { last_key, last_ts, off, len, foff, flen });
             } else {
                 let off = get_varint(&idx, &mut p)?;
                 let len = get_varint(&idx, &mut p)?;
                 let first = get_varint(&idx, &mut p)? as usize;
-                if off + len > index_off as u64 || first > nblocks3 || top.last().is_some_and(|t: &TopEntry| t.first >= first) {
+                if !within(off, len, index_off) || first > nblocks3 || top.last().is_some_and(|t: &TopEntry| t.first >= first) {
                     return corrupt(format!("table {id}: bad top-level index entry"));
                 }
                 top.push(TopEntry { last_key, last_ts, off, len, first });
             }
         }
         let nblocks = if magic == MAGIC2 { flat.len() } else { nblocks3 };
-        Ok(Table { id, cache_id: node.cache_id(), path: path.to_string(), vfs: vfs.clone(), node: node.clone(), flat, top, nblocks, entries, max_ts })
+        Ok(Table {
+            id,
+            cache_id: node.cache_id(),
+            path: path.to_string(),
+            vfs: vfs.clone(),
+            node: node.clone(),
+            flat,
+            top,
+            nblocks,
+            entries,
+            max_ts,
+            data_end: index_off,
+        })
     }
 
     /// Bytes of memory held by the open table (its index), not counting cached blocks.
@@ -662,15 +690,22 @@ impl Table {
         if let Some(b) = pool.get(self.cache_id, slot) {
             return Ok(b);
         }
-        let mut data = vec![0u8; len as usize];
-        self.node.read(self.vfs.as_ref(), &self.path, off, &mut data)?;
-        // Filter and index partitions: raw bytes after their checksum check.
-        let parsed = if slot & PART_TAG != 0 && slot & FILTER_TAG == 0 {
-            Block::index_part(data)
-        } else if filter {
-            Block::filter(data)
+        // Locations come from the index (format 3: from an index partition), whose checksum
+        // does not make them sane: one outside the table's data is damage like a bad
+        // checksum, never a read (or an allocation) of that size.
+        let parsed = if !within(off, len, self.data_end) {
+            corrupt(format!("location {off}+{len} outside the table's {} data bytes", self.data_end))
         } else {
-            Block::parse(data)
+            let mut data = vec![0u8; len as usize];
+            self.node.read(self.vfs.as_ref(), &self.path, off, &mut data)?;
+            // Filter and index partitions: raw bytes after their checksum check.
+            if slot & PART_TAG != 0 && slot & FILTER_TAG == 0 {
+                Block::index_part(data)
+            } else if filter {
+                Block::filter(data)
+            } else {
+                Block::parse(data)
+            }
         };
         let b = Arc::new(parsed.map_err(|err| match err {
             crate::Error::Corruption(s) => {
@@ -800,6 +835,9 @@ impl Table {
     pub fn scrub(&self) -> Scrub {
         let mut sc = Scrub::default();
         let raw = |off: u64, len: u64| -> Result<Vec<u8>> {
+            if !within(off, len, self.data_end) {
+                return corrupt(format!("location {off}+{len} outside the table's {} data bytes", self.data_end));
+            }
             let mut d = vec![0u8; len as usize];
             self.node.read(self.vfs.as_ref(), &self.path, off, &mut d)?;
             Ok(d)

@@ -115,8 +115,10 @@ Once the data is in OliviaDB, new code reads it without touching the programs:
 * **AI agents** read through agent PSBs and MCP ([agent data access](agent-data.md));
   field meanings can be derived from the COBOL copybooks ([semantic catalog](semantic-catalog.md)).
 
-!!! tip "Ask your agent"
-    *Using the oliviadb-migrate skill, take the DBDs and PSBs in `ims/lib`, export them to the
-    schema language, load the HD unload in `ims/unload/PARTDB.unl` into a new store, check
-    it, and run the COBOL program `src/PARTUPD.cbl` against it with GnuCOBOL, first in
-    process, then through a local server.*
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-migrate skill, take the DBDs and PSBs in ims/lib, export them to the
+    schema language, load the HD unload in ims/unload/PARTDB.unl into a new store, check it,
+    and run the COBOL program src/PARTUPD.cbl against it with GnuCOBOL, first in process,
+    then through a local server.
+    ```

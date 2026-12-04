@@ -102,13 +102,15 @@ nav:
       - Operations: operations.md
       - High availability: ha.md
   - Reference:
-      - Schema language: spec/schema.md
+      - Schema language: schema-language.md
+      - Schema specification: spec/schema.md
       - Native protocol: spec/native-protocol.md
       - DL/I programs: spec/dli-programs.md
       - Path keys: spec/path-keys.md
       - Storage format: spec/storage-format.md
       - Unload format: spec/unload-format.md
       - Memory index: spec/memory-index.md
+      - Server limits: spec/server-limits.md
       - Compatibility: spec/COMPATIBILITY.md
       - Specification changes: spec/CHANGELOG.md
   - Evidence:

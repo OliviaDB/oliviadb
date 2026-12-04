@@ -13,7 +13,7 @@ oliviadb restore --backup DIR --store DIR [--map DBD=DIR]... [--at VERSION] [--l
 oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE]
 oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii]
             [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
-oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET] [--ascii] [--lock-wait MS]
+oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET [--local-allow-uid UID]... [--local-group GID]] [--ascii] [--lock-wait MS]
             [--schema FILE [--environment production|staging] [--audit FILE]]
 oliviadb stats   --server ADDR [--json] [--reset]
 oliviadb status  --server ADDR
@@ -276,6 +276,14 @@ a Unix socket, and a program that attaches there makes its calls through a share
 call slot (`oliviadb-shm`), as the design's process model has it: the program never maps
 the server's data, only its own slot, so a bad pointer in the program cannot touch the
 buffer pool, and the PSB is checked in the server.
+
+Who may attach: the socket (mode 0600), the slot directory `SOCKET.slots/` (0700) and the
+slots (0600) belong to the server's user alone, whatever the umask, and the server checks
+each connection's peer credentials (`getpeereid`, `SO_PEERCRED`) before reading from it:
+the server's own user may attach, and so may the users named with `--local-allow-uid UID`
+(repeatable) and the processes whose primary group is `--local-group GID`. With a group the
+socket and the slots are given to it (0660, directory 0750). Anyone else is refused with an
+error naming their user id.
 
 * Attach: the program sends `{"op":"attach","session":...,"mode":"poll"|"wake"}` on the
   socket (the first line; it also does what `hello` does); the answer names the slot file

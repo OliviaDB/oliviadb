@@ -272,10 +272,12 @@ that work with any schema; the typed code is built on them.
 
 With the OliviaDB skills installed ([step 0](get-started.md#step-0-give-your-coding-agent-the-oliviadb-skills)), the agent writes such code from one request:
 
-!!! tip "Ask your agent"
-    *Using the oliviadb-develop skill, write a Java service method that posts an entry to an
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, write a Java service method that posts an entry to an
     account of a customer and updates the balance in one OliviaDB transaction, and a test
-    that runs it against a local server.*
+    that runs it against a local server.
+    ```
 
 Next: the [banking application guide](guide-bank.md), or the [protocols](protocols.md) to
 choose between HTTP and the native protocol.

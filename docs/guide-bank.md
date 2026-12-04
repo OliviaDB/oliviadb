@@ -431,7 +431,9 @@ OLIVIADB_CA_FILE=$PWD/server.pem python3 test_bank.py
   (`oliviadb schema client bank.olv --lang rust|java|ts|python --profile core`,
   [typed clients](typed-clients.md)); the payment above shows the Python version.
 
-!!! tip "Ask your agent"
-    *Using the oliviadb-develop skill, add standing orders to this bank: a schema change
-    with a new child type of Account (codes pinned), a profile grant, the code that executes
-    due orders idempotently, and tests against a local server.*
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, add standing orders to this bank: a schema change with
+    a new child type of Account (codes pinned), a profile grant, the code that executes due
+    orders idempotently, and tests against a local server.
+    ```

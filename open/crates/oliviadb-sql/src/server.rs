@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
 //! The SQL server: a listener for the PostgreSQL wire protocol, one thread per
-//! connection. Each user authenticates with SCRAM-SHA-256 (optionally over TLS) and gets
+//! connection, at most [`ConnLimits::max_connections`] of them. Each user authenticates with SCRAM-SHA-256 (optionally over TLS) and gets
 //! a session under the agent PSB configured for it, with its user attributes (ROWS) and
 //! limits.
 //!
@@ -17,9 +17,11 @@ use oliviadb_dli_view::agentpsb::AgentPsb;
 use oliviadb_dli_view::replica::ReplicaSource;
 use oliviadb_memory::text::TextMasker;
 use std::collections::HashMap;
-use std::net::{TcpListener, TcpStream};
+use std::io::{Read, Write};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// The server version reported to clients: the PostgreSQL release whose protocol and
 /// catalog queries the projection answers.
@@ -52,6 +54,63 @@ pub struct Server {
     next_pid: AtomicI32,
     /// Log of statements and errors on standard error.
     pub log: bool,
+    pub conn: ConnLimits,
+    open: Mutex<HashMap<IpAddr, usize>>,
+}
+
+/// What a connection may hold. The defaults are PostgreSQL's (`max_connections` 100,
+/// `authentication_timeout` one minute, `idle_session_timeout` off: PostgreSQL 16
+/// documentation, 20.3 "Connections and Authentication",
+/// https://www.postgresql.org/docs/16/runtime-config-connection.html, and 20.11
+/// https://www.postgresql.org/docs/16/runtime-config-client.html).
+#[derive(Clone, Debug)]
+pub struct ConnLimits {
+    /// Open connections; one more is answered with SQLSTATE 53300 and closed.
+    pub max_connections: usize,
+    /// Open connections from one client address (0: only `max_connections`).
+    pub max_per_address: usize,
+    /// From the connection to the end of authentication; a client that has not
+    /// authenticated by then is disconnected, however slowly it is still sending.
+    pub auth_timeout: Duration,
+    /// An authenticated session that sends nothing for this long is closed (`None`: never).
+    pub idle_timeout: Option<Duration>,
+}
+
+impl Default for ConnLimits {
+    fn default() -> Self {
+        ConnLimits { max_connections: 100, max_per_address: 0, auth_timeout: Duration::from_secs(60), idle_timeout: None }
+    }
+}
+
+/// A connection's stream whose reads end at a deadline: before each read the socket's read
+/// timeout is set to the time left, so a client that sends a byte now and then cannot
+/// stretch it.
+struct Deadline {
+    inner: Box<dyn Stream>,
+    sock: TcpStream,
+    until: Option<Instant>,
+}
+
+impl Read for Deadline {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(u) = self.until {
+            let left = u.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "deadline passed"));
+            }
+            self.sock.set_read_timeout(Some(left))?;
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl Write for Deadline {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.inner.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 fn random_bytes<const N: usize>() -> [u8; N] {
@@ -78,17 +137,47 @@ fn param_count(q: &str) -> usize {
 
 impl Server {
     pub fn new(src: Arc<ReplicaSource>, users: HashMap<String, User>, serving: Serving, key: [u8; 32]) -> Server {
-        Server { src, users, tls: None, serving, key, masker: None, cancels: Mutex::new(HashMap::new()), next_pid: AtomicI32::new(1000), log: false }
+        Server {
+            src,
+            users,
+            tls: None,
+            serving,
+            key,
+            masker: None,
+            cancels: Mutex::new(HashMap::new()),
+            next_pid: AtomicI32::new(1000),
+            log: false,
+            conn: ConnLimits::default(),
+            open: Mutex::new(HashMap::new()),
+        }
     }
 
-    /// Accept connections until the listener fails.
+    /// Accept connections until the listener fails. A connection over a limit of
+    /// [`ConnLimits`] gets an ErrorResponse with SQLSTATE 53300 (too_many_connections:
+    /// PostgreSQL 16 documentation, Appendix A,
+    /// https://www.postgresql.org/docs/16/errcodes-appendix.html) and is closed, without a
+    /// thread.
     pub fn serve(self: Arc<Self>, l: TcpListener) {
         for c in l.incoming() {
             let Ok(c) = c else { continue };
+            let ip = match c.peer_addr() {
+                Ok(a) => a.ip(),
+                Err(_) => continue,
+            };
+            if let Err(m) = self.admit(ip) {
+                let mut out = Out::new();
+                out.error("53300", &m, true);
+                let _ = c.set_write_timeout(Some(Duration::from_secs(1)));
+                let mut c = c;
+                let _ = out.flush(&mut c);
+                continue;
+            }
             let me = self.clone();
             std::thread::spawn(move || {
                 let _ = c.set_nodelay(true);
-                if let Err(e) = me.connection(c)
+                let r = me.connection(c);
+                me.release(ip);
+                if let Err(e) = r
                     && me.log
                 {
                     eprintln!("oliviadb-sql: connection: {e}");
@@ -97,17 +186,50 @@ impl Server {
         }
     }
 
+    /// Counts a connection from `ip` in, or says which limit it is over.
+    fn admit(&self, ip: IpAddr) -> Result<(), String> {
+        let mut open = self.open.lock().unwrap();
+        let total: usize = open.values().sum();
+        if total >= self.conn.max_connections {
+            return Err(format!("sorry, too many clients already (max_connections {})", self.conn.max_connections));
+        }
+        let here = open.entry(ip).or_insert(0);
+        if self.conn.max_per_address > 0 && *here >= self.conn.max_per_address {
+            return Err(format!("sorry, too many clients from {ip} already (max_connections_per_address {})", self.conn.max_per_address));
+        }
+        *here += 1;
+        Ok(())
+    }
+
+    fn release(&self, ip: IpAddr) {
+        let mut open = self.open.lock().unwrap();
+        if let Some(n) = open.get_mut(&ip) {
+            *n -= 1;
+            if *n == 0 {
+                open.remove(&ip);
+            }
+        }
+    }
+
     fn connection(&self, c: TcpStream) -> Result<(), String> {
-        let mut s: Box<dyn Stream> = Box::new(c.try_clone().map_err(|e| e.to_string())?);
+        let sock = c.try_clone().map_err(|e| e.to_string())?;
+        let mut d = Deadline { inner: Box::new(c.try_clone().map_err(|e| e.to_string())?), sock, until: Some(Instant::now() + self.conn.auth_timeout) };
+        let r = self.authenticate(&c, &mut d);
+        let _ = c.shutdown(std::net::Shutdown::Both);
+        r
+    }
+
+    fn authenticate(&self, c: &TcpStream, d: &mut Deadline) -> Result<(), String> {
         let mut out = Out::new();
         let params = loop {
-            let (code, body) = wire::read_startup(&mut *s).map_err(|e| e.to_string())?;
+            let (code, body) = wire::read_startup(d).map_err(|e| e.to_string())?;
+            let s: &mut dyn Stream = d;
             match code {
                 wire::SSL_REQUEST => match &self.tls {
                     Some(cfg) => {
                         s.write_all(b"S").map_err(|e| e.to_string())?;
                         let conn = rustls::ServerConnection::new(cfg.clone()).map_err(|e| e.to_string())?;
-                        s = Box::new(rustls::StreamOwned::new(conn, c.try_clone().map_err(|e| e.to_string())?));
+                        d.inner = Box::new(rustls::StreamOwned::new(conn, c.try_clone().map_err(|e| e.to_string())?));
                     }
                     None => s.write_all(b"N").map_err(|e| e.to_string())?,
                 },
@@ -141,35 +263,35 @@ impl Server {
         let mut mech = b"SCRAM-SHA-256\0".to_vec();
         mech.push(0);
         out.auth(10, &mech);
-        out.flush(&mut *s).map_err(|e| e.to_string())?;
+        out.flush(&mut *d).map_err(|e| e.to_string())?;
         let fail = |out: &mut Out, s: &mut dyn Stream, m: &str| -> Result<(), String> {
             out.error("28P01", m, true);
             out.flush(s).map_err(|e| e.to_string())
         };
-        let (t, body) = wire::read_msg(&mut *s).map_err(|e| e.to_string())?;
+        let (t, body) = wire::read_msg_max(&mut *d, wire::PRE_AUTH_MESSAGE).map_err(|e| e.to_string())?;
         if t != b'p' {
-            return fail(&mut out, &mut *s, "expected a SASL response");
+            return fail(&mut out, &mut *d, "expected a SASL response");
         }
         let mut b = Body::new(&body);
         let mech = b.cstr()?;
         if mech != "SCRAM-SHA-256" {
-            return fail(&mut out, &mut *s, &format!("SASL mechanism {mech} is not supported"));
+            return fail(&mut out, &mut *d, &format!("SASL mechanism {mech} is not supported"));
         }
         let n = b.i32()?;
         let first = String::from_utf8_lossy(b.bytes(n.max(0) as usize)?).into_owned();
         let scram = match Scram::start(verifier, &first, &wire::b64(&random_bytes::<18>())) {
             Ok(x) => x,
-            Err(e) => return fail(&mut out, &mut *s, code_of(&e).1),
+            Err(e) => return fail(&mut out, &mut *d, code_of(&e).1),
         };
         out.auth(11, scram.server_first().as_bytes());
-        out.flush(&mut *s).map_err(|e| e.to_string())?;
-        let (t, body) = wire::read_msg(&mut *s).map_err(|e| e.to_string())?;
+        out.flush(&mut *d).map_err(|e| e.to_string())?;
+        let (t, body) = wire::read_msg_max(&mut *d, wire::PRE_AUTH_MESSAGE).map_err(|e| e.to_string())?;
         if t != b'p' {
-            return fail(&mut out, &mut *s, "expected a SASL response");
+            return fail(&mut out, &mut *d, "expected a SASL response");
         }
         let fin = match scram.finish(&String::from_utf8_lossy(&body)) {
             Ok(f) if known.is_some() => f,
-            _ => return fail(&mut out, &mut *s, &format!("password authentication failed for user \"{user}\"")),
+            _ => return fail(&mut out, &mut *d, &format!("password authentication failed for user \"{user}\"")),
         };
         let u = known.unwrap();
         out.auth(12, fin.as_bytes());
@@ -178,14 +300,14 @@ impl Server {
             Ok(n) => n,
             Err(e) => {
                 out.error("57P03", &e, true);
-                return out.flush(&mut *s).map_err(|e| e.to_string());
+                return out.flush(&mut *d).map_err(|e| e.to_string());
             }
         };
         let (tables, rights) = match crate::model::build(&self.src, &u.psb, u.attrs.clone(), self.key, self.masker.clone()) {
             Ok(x) => x,
             Err(e) => {
                 out.error("28000", &format!("the profile of user {user} cannot be applied: {e}"), true);
-                return out.flush(&mut *s).map_err(|e| e.to_string());
+                return out.flush(&mut *d).map_err(|e| e.to_string());
             }
         };
         out.auth(0, &[]);
@@ -232,8 +354,11 @@ impl Server {
         k.extend(secret.to_be_bytes());
         out.msg(b'K', &k);
         out.ready(b'I');
-        out.flush(&mut *s).map_err(|e| e.to_string())?;
-        let r = self.messages(&mut *s, &mut out, &mut sess);
+        out.flush(&mut *d).map_err(|e| e.to_string())?;
+        // Authenticated: no deadline, and the idle timeout from here on.
+        d.until = None;
+        d.sock.set_read_timeout(self.conn.idle_timeout).map_err(|e| e.to_string())?;
+        let r = self.messages(&mut *d, &mut out, &mut sess);
         self.cancels.lock().unwrap().remove(&pid);
         r
     }
@@ -645,6 +770,30 @@ pub fn from_config_with(path: &std::path::Path, serving: Serving, ingest: &olivi
     };
     let mut server = Server::new(src, users, serving, key);
     server.log = std::env::var_os("OLIVIADB_SQL_LOG").is_some();
+    let num = |k: &str| -> Result<Option<u64>, String> {
+        match &raw[k] {
+            serde_json::Value::Null => Ok(None),
+            v => v.as_u64().map(Some).ok_or_else(|| format!("{k}: a non-negative integer expected")),
+        }
+    };
+    if let Some(n) = num("max_connections")? {
+        if n == 0 {
+            return Err("max_connections: at least 1".into());
+        }
+        server.conn.max_connections = n as usize;
+    }
+    if let Some(n) = num("max_connections_per_address")? {
+        server.conn.max_per_address = n as usize;
+    }
+    if let Some(n) = num("auth_timeout_ms")? {
+        if n == 0 {
+            return Err("auth_timeout_ms: at least 1".into());
+        }
+        server.conn.auth_timeout = Duration::from_millis(n);
+    }
+    if let Some(n) = num("idle_timeout_ms")? {
+        server.conn.idle_timeout = (n > 0).then(|| Duration::from_millis(n));
+    }
     if let Some(t) = raw["tls"].as_object() {
         let rd = |k: &str| -> Result<Vec<u8>, String> {
             let f = t.get(k).and_then(|v| v.as_str()).ok_or_else(|| format!("tls.{k} missing"))?;

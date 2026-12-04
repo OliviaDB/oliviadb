@@ -46,7 +46,21 @@ pub struct JwtConfig {
     pub teams_claim: String,
     /// Claims copied to user attributes: claim name -> attribute name.
     pub attr_claims: HashMap<String, String>,
+    /// The file `jwks` was read from. It is read again when a second has passed since it
+    /// was last read, so a key removed from it (revoked, rotated out) stops being accepted
+    /// within about a second, and a key added to it (a rotation) is accepted as soon. A file
+    /// that cannot be read or parsed leaves the keys as they were (and says so on standard
+    /// error).
+    pub jwks_file: Option<std::path::PathBuf>,
+    pub jwks_cache: JwksCache,
 }
+
+/// The keys last read from [`JwtConfig::jwks_file`], shared by the clones of a configuration.
+#[derive(Debug, Clone, Default)]
+pub struct JwksCache(std::sync::Arc<std::sync::Mutex<Option<(Value, std::time::Instant)>>>);
+
+/// How often the JWKS file is read again, at most.
+pub const JWKS_REREAD: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// One API key: the hex SHA-256 of the key and the identity it stands for.
 #[derive(Debug, Clone)]
@@ -128,10 +142,33 @@ fn key_bytes(k: &Value, name: &str) -> Result<Vec<u8>, Unauthorized> {
 }
 
 impl JwtConfig {
+    /// The keys now: `jwks`, or the file's as last read (read again when due).
+    fn keys(&self) -> Value {
+        let Some(f) = &self.jwks_file else { return self.jwks.clone() };
+        let mut c = self.jwks_cache.0.lock().unwrap();
+        let due = c.as_ref().is_none_or(|(_, at)| at.elapsed() >= JWKS_REREAD);
+        if due {
+            let old = c.as_ref().map_or_else(|| self.jwks.clone(), |(v, _)| v.clone());
+            let new = match std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string())) {
+                Ok(v) if v["keys"].is_array() => v,
+                Ok(_) => {
+                    eprintln!("oliviadb-server: {}: no keys array; the keys stay as they were", f.display());
+                    old
+                }
+                Err(e) => {
+                    eprintln!("oliviadb-server: {}: {e}; the keys stay as they were", f.display());
+                    old
+                }
+            };
+            *c = Some((new, std::time::Instant::now()));
+        }
+        c.as_ref().map(|(v, _)| v.clone()).unwrap()
+    }
+
     fn verify_sig(&self, header: &Value, msg: &[u8], sig: &[u8]) -> Result<(), Unauthorized> {
         let alg = header["alg"].as_str().unwrap_or("");
         let kid = header["kid"].as_str();
-        let keys = self.jwks["keys"].as_array().cloned().unwrap_or_default();
+        let keys = self.keys()["keys"].as_array().cloned().unwrap_or_default();
         let candidates: Vec<&Value> = keys.iter().filter(|k| kid.is_none_or(|id| k["kid"].as_str() == Some(id))).collect();
         if candidates.is_empty() {
             return Err(Unauthorized("no key of the issuer matches the token".into()));

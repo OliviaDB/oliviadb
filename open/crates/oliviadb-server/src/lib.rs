@@ -35,7 +35,7 @@ use hyper::body::{Frame, Incoming};
 use hyper::{Request, Response};
 use oliviadb_mcp::{Core, Server};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -127,6 +127,63 @@ pub struct App {
     pub backoff: wire::Backoff,
     /// The DL/I databases served read only (`GET /v1/dli/...`), when configured.
     pub dli: Option<Arc<dli::Dli>>,
+    /// Open event streams (`/v1/watches/{id}/events`, `/v1/changes` as SSE).
+    pub streams: StreamLimits,
+    open_streams: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+/// Event streams a server keeps open (spec `server-limits.md`, "Event streams"): one more is
+/// answered 429.
+#[derive(Clone, Debug)]
+pub struct StreamLimits {
+    pub max_total: usize,
+    pub max_per_principal: usize,
+}
+
+impl Default for StreamLimits {
+    fn default() -> Self {
+        StreamLimits { max_total: 256, max_per_principal: 8 }
+    }
+}
+
+/// A place among the open streams, given back when the stream ends.
+struct StreamSlot {
+    open: Arc<Mutex<HashMap<String, usize>>>,
+    who: String,
+}
+
+impl Drop for StreamSlot {
+    fn drop(&mut self) {
+        let mut o = self.open.lock().unwrap();
+        if let Some(n) = o.get_mut(&self.who) {
+            *n -= 1;
+            if *n == 0 {
+                o.remove(&self.who);
+            }
+        }
+    }
+}
+
+impl App {
+    /// A place for one more event stream of `caller`, or 429.
+    fn stream_slot(&self, caller: &Caller) -> Result<StreamSlot, Problem> {
+        let who = format!("{}/{}", caller.identity.tenant, caller.identity.principal);
+        let mut o = self.open_streams.lock().unwrap();
+        let total: usize = o.values().sum();
+        if total >= self.streams.max_total {
+            return Err(Problem::new(429, "too-many-requests", format!("{total} event streams are open on this server (at most {})", self.streams.max_total)));
+        }
+        let n = o.entry(who.clone()).or_insert(0);
+        if *n >= self.streams.max_per_principal {
+            return Err(Problem::new(
+                429,
+                "too-many-requests",
+                format!("{n} event streams of this principal are open (at most {})", self.streams.max_per_principal),
+            ));
+        }
+        *n += 1;
+        Ok(StreamSlot { open: self.open_streams.clone(), who })
+    }
 }
 
 impl App {
@@ -142,6 +199,8 @@ impl App {
             native: None,
             backoff: wire::Backoff::default(),
             dli: None,
+            streams: StreamLimits::default(),
+            open_streams: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -571,9 +630,6 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
             return Response::builder().status(200).header("content-type", "application/json").body(full(OPENAPI)).unwrap();
         }
         ("GET", "/console") | ("GET", "/console/") | ("GET", "/console/app.js") | ("GET", "/console/app.css") => return console::asset(&path),
-        ("GET", "/metrics") => {
-            return Response::builder().status(200).header("content-type", "text/plain; version=0.0.4").body(full(metrics_text(app))).unwrap();
-        }
         _ => {}
     }
     if path == "/mcp" {
@@ -600,6 +656,17 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
             return problem(&Problem::new(401, "unauthorized", e.0));
         }
     };
+    // The request counters show which APIs are used and how much: an operator's
+    // (the admin profile), as the other operator reports (spec server-limits.md, "Metrics").
+    if method == "GET" && path == "/metrics" {
+        let r = if caller.identity.profiles.contains(&oliviadb_mcp::Profile::Admin) {
+            Response::builder().status(200).header("content-type", "text/plain; version=0.0.4").body(full(metrics_text(app))).unwrap()
+        } else {
+            problem(&Problem::new(403, "forbidden", "the metrics are given to callers with the admin profile"))
+        };
+        audit(app, Some(&caller), &method, &path, r.status().as_u16(), trace.as_deref());
+        return r;
+    }
     let q = query(req.uri().query());
     if method == "GET"
         && let Some(id) = path.strip_prefix("/v1/watches/").and_then(|r| r.strip_suffix("/events"))
@@ -656,6 +723,10 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
 /// `GET /v1/watches/{id}/events`: server-sent events, one per change the watch saw
 /// (`id:` its position, so a client resumes with `Last-Event-ID`), a comment every 15 s.
 async fn watch_stream(app: Arc<App>, caller: Caller, id: String, last: Option<usize>) -> Response<Body> {
+    let slot = match app.stream_slot(&caller) {
+        Ok(s) => s,
+        Err(p) => return problem(&p),
+    };
     let a = app.clone();
     let (c, i) = (caller.clone(), id.clone());
     let first = tokio::task::spawn_blocking(move || -> Result<(), Problem> {
@@ -670,21 +741,25 @@ async fn watch_stream(app: Arc<App>, caller: Caller, id: String, last: Option<us
     }
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(64);
     tokio::spawn(async move {
+        let _slot = slot;
         let mut sent = last.map_or(0, |l| l + 1);
         let mut beat = tokio::time::Instant::now();
         loop {
             let (a, c, i) = (app.clone(), caller.clone(), id.clone());
-            let evs = tokio::task::spawn_blocking(move || -> Option<Vec<Value>> {
+            let evs = tokio::task::spawn_blocking(move || -> Option<(usize, Vec<Value>)> {
                 let srv = a.session(&c).ok()?;
                 srv.poll();
                 let w = srv.read_path(&format!("watch/{i}")).ok()?;
-                Some(w["events"].as_array().cloned().unwrap_or_default())
+                Some((w["first"].as_u64().unwrap_or(0) as usize, w["events"].as_array().cloned().unwrap_or_default()))
             })
             .await
             .ok()
             .flatten();
-            let Some(evs) = evs else { break };
-            for (n, e) in evs.iter().enumerate().skip(sent) {
+            let Some((first, evs)) = evs else { break };
+            // Events before `first` were dropped (the watch keeps its latest ones): the stream
+            // goes on from the oldest kept, and the ids show the gap.
+            let from = sent;
+            for (n, e) in evs.iter().enumerate().map(|(k, e)| (first + k, e)).filter(|(n, _)| *n >= from) {
                 let frame = format!("id: {n}\nevent: change\ndata: {e}\n\n");
                 if tx.send(Ok(Frame::data(Bytes::from(frame)))).await.is_err() {
                     return;
@@ -709,6 +784,14 @@ async fn watch_stream(app: Arc<App>, caller: Caller, id: String, last: Option<us
 
 /// `GET /v1/changes` ([`cdc`]): a JSON batch, or server-sent events that go on.
 async fn changes(app: Arc<App>, caller: Caller, paths: Vec<String>, from: String, limit: usize, sse: bool) -> Response<Body> {
+    let slot = if sse {
+        match app.stream_slot(&caller) {
+            Ok(s) => Some(s),
+            Err(p) => return problem(&p),
+        }
+    } else {
+        None
+    };
     let (a, c, p, f) = (app.clone(), caller.clone(), paths.clone(), from.clone());
     let first = tokio::task::spawn_blocking(move || cdc::batch(&a, &c, &p, &f, limit)).await;
     let (recs, mut pos) = match first {
@@ -721,6 +804,7 @@ async fn changes(app: Arc<App>, caller: Caller, paths: Vec<String>, from: String
     }
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(64);
     tokio::spawn(async move {
+        let _slot = slot;
         let mut recs = recs;
         let mut beat = tokio::time::Instant::now();
         loop {

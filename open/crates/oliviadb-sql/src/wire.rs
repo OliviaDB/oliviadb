@@ -95,21 +95,35 @@ pub fn cstr(s: &str) -> Vec<u8> {
     b
 }
 
+/// `n` bytes. The buffer grows with the bytes that arrive, so a length a client declares and
+/// does not send costs no memory.
 pub fn read_exact(s: &mut dyn Stream, n: usize) -> std::io::Result<Vec<u8>> {
-    let mut b = vec![0u8; n];
-    s.read_exact(&mut b)?;
+    let mut b = Vec::with_capacity(n.min(64 << 10));
+    s.take(n as u64).read_to_end(&mut b)?;
+    if b.len() != n {
+        return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("{} of {n} bytes", b.len())));
+    }
     Ok(b)
 }
 
 /// Messages larger than this are refused (a protocol violation).
 pub const MAX_MESSAGE: usize = 64 << 20;
 
+/// Messages before authentication completes (the SASL responses) larger than this are
+/// refused: the same bound as the startup message.
+pub const PRE_AUTH_MESSAGE: usize = 10_000;
+
 /// One message after startup: its type byte and body.
 pub fn read_msg(s: &mut dyn Stream) -> std::io::Result<(u8, Vec<u8>)> {
+    read_msg_max(s, MAX_MESSAGE)
+}
+
+/// One message of at most `max` bytes (its length field included).
+pub fn read_msg_max(s: &mut dyn Stream, max: usize) -> std::io::Result<(u8, Vec<u8>)> {
     let h = read_exact(s, 5)?;
     let len = i32::from_be_bytes([h[1], h[2], h[3], h[4]]);
-    if !(4..=MAX_MESSAGE as i32).contains(&len) {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("message length {len}")));
+    if len < 4 || len as usize > max {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("message length {len} (at most {max} here)")));
     }
     Ok((h[0], read_exact(s, len as usize - 4)?))
 }

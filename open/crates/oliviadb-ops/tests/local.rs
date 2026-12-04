@@ -252,3 +252,28 @@ fn a_corrupted_slot_is_refused_and_the_server_goes_on() {
     c.schedule("SRVPSB").unwrap();
     assert_eq!(isrt(&mut c, "OK").unwrap(), "  ");
 }
+
+/// The socket, the slot directory and the slots are the server user's alone, whatever the
+/// umask: under umask 000 a program of another user could otherwise attach and call, or
+/// write into another program's slot.
+#[test]
+fn the_socket_and_slots_are_private_under_any_umask() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: umask has no preconditions; this test binary's other tests do not depend on it.
+    let old = unsafe { libc::umask(0) };
+    let root = tmp("mode");
+    let (_srv, sock) = start(&root);
+    let mut c = Client::connect_local(&sock, LocalMode::Wake).unwrap();
+    c.schedule("SRVPSB").unwrap();
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let slots = PathBuf::from(format!("{}.slots", sock.display()));
+    assert_eq!(mode(&sock), 0o600, "socket");
+    assert_eq!(mode(&slots), 0o700, "slot directory");
+    let files: Vec<PathBuf> = std::fs::read_dir(&slots).unwrap().map(|e| e.unwrap().path()).collect();
+    assert!(!files.is_empty());
+    for f in files {
+        assert_eq!(mode(&f), 0o600, "{}", f.display());
+    }
+    // SAFETY: as above.
+    unsafe { libc::umask(old) };
+}

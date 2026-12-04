@@ -19,7 +19,7 @@ pub const USAGE: &str = "usage:
   oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii]
               [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
               (F: a format of the build's readers; oliviadb-migrate: hd, hisam, shisam, dedb)
-  oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET] [--randomizer NAME=LIB]... [--ascii] [--lock-wait MS]
+  oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET [--local-allow-uid UID]... [--local-group GID]] [--randomizer NAME=LIB]... [--ascii] [--lock-wait MS]
               [--schema FILE [--environment production|staging] [--audit FILE]]
   oliviadb stats   --server ADDR [--json] [--reset]
   oliviadb status  --server ADDR
@@ -51,6 +51,8 @@ struct Args {
     dbd: Option<String>,
     listen: Option<String>,
     local: Option<PathBuf>,
+    local_allow: Vec<u32>,
+    local_group: Option<u32>,
     randomizers: Vec<(String, PathBuf)>,
     server: Option<String>,
     lock_wait: Option<u64>,
@@ -94,6 +96,14 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--dbd" => a.dbd = Some(val()?),
             "--listen" => a.listen = Some(val()?),
             "--local" => a.local = Some(PathBuf::from(val()?)),
+            "--local-allow-uid" => {
+                let v = val()?;
+                a.local_allow.push(v.parse().map_err(|_| format!("--local-allow-uid {v}: a user id"))?);
+            }
+            "--local-group" => {
+                let v = val()?;
+                a.local_group = Some(v.parse().map_err(|_| format!("--local-group {v}: a group id"))?);
+            }
             "--randomizer" => {
                 let v = val()?;
                 let (n, l) = v.split_once('=').ok_or_else(|| format!("--randomizer {v}: NAME=LIBRARY"))?;
@@ -352,6 +362,11 @@ fn serve(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
         cfg.listen = l.clone();
     }
     cfg.local = a.local.clone();
+    cfg.local_allow = a.local_allow.clone();
+    cfg.local_group = a.local_group;
+    if a.local.is_none() && (!a.local_allow.is_empty() || a.local_group.is_some()) {
+        return Err("--local-allow-uid and --local-group go with --local".into());
+    }
     cfg.randomizers = a.randomizers.clone();
     if a.ascii {
         cfg.runtime = Runtime::ASCII_BE;

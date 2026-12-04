@@ -16,9 +16,10 @@
 //! written (`Error::Invalid`); no record longer than that is ever in a log, so recovery
 //! never has to tell such a record from a torn tail.
 
-use crate::codec::{get_bytes, get_lp, get_u32, get_u64, get_varint, put_lp, put_varint};
+use crate::codec::{get_bytes, get_lp, get_u64, get_varint, put_lp, put_varint};
 use crate::crc32c::crc32c;
 use crate::error::{Error, Result, corrupt};
+use crate::frame::Frames;
 use crate::vfs::VFile;
 
 pub const KIND_DEL: u8 = 0;
@@ -109,58 +110,55 @@ fn decode_payload(p: &[u8]) -> Result<Record> {
     Ok(Record { ts, ops })
 }
 
-/// Try to read one record at `pos` of `buf`: `Ok(Some((record, next)))`, or `Ok(None)` if
-/// the bytes there are not a valid record.
-fn try_record(buf: &[u8], pos: usize) -> Option<(Record, usize)> {
-    let mut p = pos;
-    let crc = get_u32(buf, &mut p).ok()?;
-    let len = get_u32(buf, &mut p).ok()? as usize;
-    let end = (p).checked_add(len)?;
-    if end > buf.len() || len < 9 {
-        return None;
-    }
-    if crc32c(&buf[pos + 4..end]) != crc {
-        return None;
-    }
-    decode_payload(&buf[p..end]).ok().map(|r| (r, end))
-}
-
 /// Read every valid record of a log. Returns the records and the length of the valid
-/// prefix (the caller truncates the file there).
+/// prefix (the caller truncates the file there). The file is read record by record
+/// ([`crate::frame`]), so its size, real or claimed by a damaged header, is never an
+/// allocation.
 pub fn read_all(f: &dyn VFile) -> Result<(Vec<Record>, u64)> {
-    let len = f.len()? as usize;
-    let mut buf = vec![0u8; len];
-    f.read_at(0, &mut buf)?;
+    let frames = Frames::new(f, 9)?;
+    let len = frames.len();
     let mut out = vec![];
-    let mut pos = 0;
+    let mut pos = 0u64;
     while pos < len {
-        match try_record(&buf, pos) {
-            Some((r, next)) => {
+        let rec = frames.payload_at(pos)?.and_then(|p| decode_payload(&p).ok().map(|r| (r, p.len() as u64)));
+        match rec {
+            Some((r, n)) => {
                 out.push(r);
-                pos = next;
+                pos += 8 + n;
             }
             None => {
                 // Torn tail or corruption? A valid record anywhere after this point means
                 // the damage is in the middle of acknowledged data.
-                let tail = &buf[pos..];
-                if tail.iter().all(|&b| b == 0) {
-                    break;
-                }
-                for q in pos + 1..len.saturating_sub(16) {
-                    if let Some((_, _)) = try_record(&buf, q) {
-                        return corrupt(format!("wal: damaged record at offset {pos} followed by valid records"));
-                    }
+                if frames.any_record(pos + 1, len.saturating_sub(16), |p| decode_payload(p).is_ok())? {
+                    return corrupt(format!("wal: damaged record at offset {pos} followed by valid records"));
                 }
                 break;
             }
         }
     }
-    Ok((out, pos as u64))
+    Ok((out, pos))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::get_u32;
+
+    /// Try to read one record at `pos` of `buf`: `Ok(Some((record, next)))`, or `Ok(None)` if
+    /// the bytes there are not a valid record.
+    fn try_record(buf: &[u8], pos: usize) -> Option<(Record, usize)> {
+        let mut p = pos;
+        let crc = get_u32(buf, &mut p).ok()?;
+        let len = get_u32(buf, &mut p).ok()? as usize;
+        let end = (p).checked_add(len)?;
+        if end > buf.len() || len < 9 {
+            return None;
+        }
+        if crc32c(&buf[pos + 4..end]) != crc {
+            return None;
+        }
+        decode_payload(&buf[p..end]).ok().map(|r| (r, end))
+    }
 
     #[test]
     fn round_trip() {

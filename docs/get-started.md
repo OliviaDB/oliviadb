@@ -59,10 +59,12 @@ mkdir -p ~/.claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/arc
 For other agents (Codex, Cursor, Gemini CLI, ...), and for a project-level installation:
 [skills for coding agents](skills.md). Then ask, for instance:
 
-!!! tip "Ask your agent"
-    *Using the oliviadb-develop skill, run an OliviaDB server locally with a bank schema
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, run an OliviaDB server locally with a bank schema
     (customers, accounts, entries) and write a Python program that posts an entry to an
-    account and updates its balance in one transaction.*
+    account and updates its balance in one transaction.
+    ```
 
 Each page below says what to ask at that step, and shows the commands the agent will run,
 so you can check its work.

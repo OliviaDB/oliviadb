@@ -46,7 +46,8 @@ attributes).
 | `POST /mcp` | MCP over HTTP (Streamable HTTP, revision 2026-07-28; `docs/mcp.md`) | as the tool called |
 | `GET /v1/admin/stats`, `/v1/admin/check` | operator reports: the server's own storage (each tree of memory, agent state and native aggregates: counters, last version, write freeze; the storage check of `oliviadb check`, same JSON shape, code `storage`; `src/reports.rs`), or the provider's when it has them (`oliviadb-agent-server`: the replica's statistics and integrity check) | admin |
 | `GET /console` | the read-only web console's page and script (no data; `docs/docker.md`) | unauthenticated |
-| `GET /healthz`, `/readyz`, `/metrics`, `/v1/openapi.json` | unauthenticated | – |
+| `GET /metrics` | request counters by route and status, requests in flight (Prometheus text format) | admin |
+| `GET /healthz`, `/readyz`, `/v1/openapi.json` | unauthenticated | – |
 
 Integers above 2^53 - 1 (transaction times such as `wts`, fact ids, cursors) are sent as
 decimal strings in results: a client whose numbers are doubles (JavaScript) would round

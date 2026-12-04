@@ -65,8 +65,10 @@ The last call answers 404 with a problem document, the shape of every error:
 
 With the OliviaDB skills installed ([step 0](get-started.md#step-0-give-your-coding-agent-the-oliviadb-skills)), the agent does this step from one request, and runs the commands above:
 
-!!! tip "Ask your agent"
-    *Using the oliviadb-develop skill, check that the OliviaDB server is up, that my API key
-    is accepted, and write the connection settings to `oliviadb.env`.*
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, check that the OliviaDB server is up, that my API key
+    is accepted, and write the connection settings to oliviadb.env.
+    ```
 
 Next: [databases and tenants](databases.md).

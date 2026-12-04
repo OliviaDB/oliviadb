@@ -4,13 +4,13 @@
 # public registries and run as a user runs them. See README.md here.
 #
 # usage: smoke.sh VERSION WORKDIR [STEP...]
-#   steps (default all, in this order): release dli image clients adapters sql getstarted skills
+#   steps (default all, in this order): release dli image clients adapters sql getstarted skills site
 # Prints "ok"/"FAIL" lines; exit status 1 when anything failed.
 set -uo pipefail
 VERSION=$1
 WORK=$2
 shift 2
-STEPS=${*:-release dli image clients adapters sql getstarted skills}
+STEPS=${*:-release dli image clients adapters sql getstarted skills site}
 HERE=$(cd "$(dirname "$0")" && pwd)
 P=$HERE/programs
 DOCS=${OLIVIADB_DOCS:-https://docs.olivia-db.com/latest}
@@ -230,6 +230,11 @@ step_skills() {
   [ -n "$cmd" ] || { fail "skills: no install command in the README"; return; }
   run skills-install env HOME="$d/home" bash -euo pipefail -c "$cmd"
   run skills-present sh -c "test -f '$d/home/.claude/skills/oliviadb-develop/SKILL.md' && test -f '$d/home/.claude/skills/oliviadb-migrate/SKILL.md'"
+}
+
+# --- site: olivia-db.com, its links and the image its install command names -----------------
+step_site() {
+  run site python3 -I "$HERE/site.py" --version "$VERSION"
 }
 
 trap cleanup_image EXIT

@@ -33,6 +33,12 @@ FILE in GROUP's directory; each group is then run:
   OLIVIADB_SDK_* (else SKIPPED, said loudly) and run against that server: Rust with the crate as a
   path dependency, TypeScript type-checked with the SDK workspace's `tsc --strict` and run by
   Node, Python on PYTHONPATH, Java compiled with javac.
+* schema-*: the schema language's examples (concepts.md, schema-language.md). Every `*.olv` is
+  checked with `oliviadb schema check`, and with `oliviadb profile check` when it declares a
+  profile; both must pass. A `NAME.bad.olv` is an example the page shows as invalid: one of the
+  two checks must fail, and its output must contain every line of the page's `NAME.bad.err`.
+  Then every `*.sh` runs in name order with `sh -eu`, `oliviadb` of the target directory first
+  on PATH, its output compared with the page's `.out` when there is one.
 * dli-rust, dli-java, dli-python: the DL/I bindings' examples, on liboliviadb_dli
   (liboliviadb_dli_jni) of the target directory and the dli group's `lib/`, with the binding of
   the OLIVIADB_SDK_RUST / _JAVA / _PYTHON checkout (else SKIPPED, said loudly); the output compared with `capi.out`: the same
@@ -412,6 +418,47 @@ def group_typed(lang, files, d, server, start_dir, target):
     return True
 
 
+def group_schema(name, files, d, target):
+    """The schema language's examples: each `.olv` checked, the invalid ones refused with the
+    error the page shows, then the group's scripts."""
+    oliviadb = str(target / "release" / "oliviadb")
+    profile = re.compile(r"^\s*(profile|psb)\s", re.M)
+    for f in sorted(x for x in files if x.endswith(".olv")):
+        outs = []
+        ok = True
+        for cmd in (["schema", "check"], ["profile", "check"]):
+            if cmd[0] == "profile" and not profile.search(files[f]):
+                continue
+            r = subprocess.run([oliviadb, *cmd, f], cwd=d, capture_output=True, text=True)
+            outs.append(r.stdout + r.stderr)
+            if r.returncode != 0:
+                ok = False
+                break
+        out = "".join(outs)
+        if f.endswith(".bad.olv"):
+            want = files.get(f[: -len(".olv")] + ".err")
+            if want is None:
+                sys.exit(f"docs-snippets: {name}/{f}: an invalid example without its {f[:-4]}.err")
+            if ok:
+                sys.exit(f"docs-snippets: {name}/{f} is shown as invalid but passes the checks:\n{out}")
+            missing = [x.strip() for x in want.splitlines() if x.strip() and x.strip() not in out]
+            if missing:
+                sys.exit(f"docs-snippets: {name}/{f} failed with\n{out}\nwithout the page's error {missing}")
+        elif not ok:
+            sys.exit(f"docs-snippets: {name}/{f} does not pass the checks:\n{out}")
+        print(f"docs-snippets: {name}/{f} passed")
+    env = dict(os.environ)
+    env["PATH"] = f"{target / 'release'}{os.pathsep}{env['PATH']}"
+    for f in sorted(x for x in files if x.endswith(".sh")):
+        r = subprocess.run(["sh", "-eu", f], cwd=d, env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit(f"docs-snippets: {name}/{f} failed ({r.returncode}):\n{r.stdout}\n{r.stderr}")
+        want = files.get(f[:-3] + ".out")
+        if want is not None and not same_output(r.stdout, want):
+            sys.exit(f"docs-snippets: {name}/{f} printed\n{r.stdout}\nthe page says\n{want}")
+        print(f"docs-snippets: {name}/{f} passed")
+
+
 def group_dli_binding(lang, files, d, target, dli_dir, dli_files):
     sdk = os.environ.get(f"OLIVIADB_SDK_{lang.upper()}")
     if not sdk:
@@ -515,6 +562,13 @@ def main():
                         skipped.append(a)
         finally:
             ss.stop()
+    # The schema language's examples: the command-line checks only, no server.
+    for g in sorted(x for x in groups if x.startswith("schema-")):
+        if only and only != g:
+            continue
+        group_schema(g, groups[g], dirs[g], target)
+    if only and only.startswith("schema-") and only not in groups:
+        sys.exit(f"docs-snippets: no examples of group {only} in docs/")
     if skipped:
         print(f"docs-snippets: passed, with the {', '.join(skipped)} examples SKIPPED (not run here)")
     else:
