@@ -197,6 +197,22 @@ Rust `Error::Api` (`e.status()`), Java `OliviaDbException`, TS/Python `OliviaDbE
 (`status`). Rust: `Db::new(Native::connect_tls(..)?)`; Java `new BankDb(nativeClient)`;
 TS `new Db(await NativeClient.connectTls(..))`; Python `Db(NativeClient.connect_tls(..))`.
 
+**Clients are shared, never pooled (rule).** Create ONE client per process (per server) at
+start-up and close it at shutdown; every thread or request handler uses it. Rust `Client`,
+`Native`, `Db` are `Send + Sync` (share `Arc<Db>`); Java `OliviaDbClient`, `NativeClient`, `Db`
+are thread-safe (singleton beans); TS clients serve any number of requests in flight (one
+`NativeClient` per worker thread); Python clients and `Db` are thread-safe. Never open a client
+per request, never put clients in a connection or object pool: one native connection carries many
+requests at once, each on its own stream (open a few only when many threads issue small reads in
+a tight loop). Not shared: the transaction object (use it only inside the `txn` function/block),
+change streams (one reader), DL/I programs (`Program`, `DliProgram`: one thread each; the
+`System` / `OliviaDbSystem` is shared). A native connection that ended (restart, failover) is not
+reconnected: on a connection error check `is_closed()` / `isClosed()` / `closed`, connect again,
+resend reads, and read before resending a write. Close the native client at shutdown (Node.js
+keeps running while it is open). Blocking calls from async code: Rust `spawn_blocking`, Python
+`asyncio.to_thread`. Spring: a transaction belongs to the thread that began it. Details: docs
+page "Client libraries", "Concurrency and lifecycle".
+
 Untyped access, for tools and dynamic schemas:
 
 Paths alternate types and keys: `Customer/C1/Account/A1/Entry/2026-12-01T10:00:00Z,1` (key

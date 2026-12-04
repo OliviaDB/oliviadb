@@ -38,6 +38,103 @@ DL/I layer is embedded through its C ABI, the Rust API or the Java binding:
 [embedding the DL/I layer](integration.md). DL/I calls from Rust, Java and Python programs: the
 packages `oliviadb-dli` of each, in [DL/I from COBOL, C, Rust, Java and Python](dli-quickstart.md). Editors: [editors](editors.md).
 
+## Concurrency and lifecycle
+
+**One client per process, shared by every thread.** Each library's clients are safe to use from
+many threads (or, in JavaScript, from many requests in flight at once). The native client is one
+connection that carries many requests at once: each request travels on a stream of its own and
+its answer comes back on that stream, so answers never cross between threads. The HTTP clients
+keep and reuse their connections themselves. So do not open a client per request, and do not
+put clients in a pool.
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/client-connection.svg"
+
+<figcaption>Threads of one process share one client: each request travels on a stream of its own over one connection, and its answer comes back on that stream</figcaption>
+</figure>
+
+| Question | Answer, in every language |
+|---|---|
+| Thread-safe? | The HTTP client, the native client and the typed `Db` are. A transaction object, a change stream and a DL/I program belong to one thread (below). |
+| One per process or one per request? | One per process (per server), created at start and closed at shutdown. |
+| Several native connections? | One carries up to the server's `max_streams` requests in flight (1024 by default; one more is answered 429). The server serves one connection's small reads (one node, a unique-key lookup) one after another, so a process whose many threads issue small reads in a tight loop can open a few connections and spread its threads over them. |
+| Pooling? | No. Neither a connection pool nor an object pool: the HTTP client pools its connections, and one native connection is already shared. |
+| Idle connections? | A quiet native connection sends a PING every 60 s, so the server's `idle_timeout` (300 s by default, `native_limits.idle_timeout_ms`) does not close it. Set a shorter interval for a server configured below 60 s. |
+| Server restart, failover? | The HTTP clients connect again on the next request and, given every node of an HA pair, move to the primary. A native connection that ended is not reconnected: its requests fail with a connection error and `closed` / `is_closed()` says so. Connect again (to the new primary after a failover). Send a read again. For a write whose answer you did not get, read before you write again: it may or may not have been applied. |
+| Close? | Close the native client when the application stops: an open connection holds a socket and a reader thread (in Node.js it keeps the process running). The HTTP clients have nothing to close. |
+
+The tests that back this table run, in each library, many threads (or requests in flight) on one
+client doing transactions and reads at once, each on records of its own, and check that every
+answer is its own request's; and, against a small server of their own, the PING, `close` and a
+request on a connection the server closed (`tests/concurrency.rs`, `ConcurrencyTest.java`,
+`test/concurrency.test.ts`, `tests/test_concurrency.py`).
+
+=== "Rust"
+
+    | Type | Threads | How many | Lifecycle |
+    |---|---|---|---|
+    | `Client` (HTTP) | `Send + Sync`, `Clone` (clones share it) | one per process | nothing to close |
+    | `native::Native` | `Send + Sync`, `Clone` (clones are the same connection) | one per process | `close()`, or dropped with its last clone; `set_keepalive`, `is_closed()` |
+    | `dsl::Db` (typed) | `Send + Sync`: share it as `Arc<Db>` | one per process | its connection's |
+    | `dsl::Txn` | `&mut` inside the closure of `Db::txn` | one per transaction | sent when the closure returns |
+    | `native::Changes`, `EventStream` | `Send`; one thread reads it | one per watch | dropped: cancelled |
+    | `oliviadb_dli::System` | `Send + Sync` | one per store or DL/I server | dropped: closed |
+    | `oliviadb_dli::Program` | `Send`, not `Sync`; calls take `&mut self` | one per thread or unit of work | `terminate()` commits, `abort()` or drop backs out |
+
+    The calls block. In async code (tokio) run them in `tokio::task::spawn_blocking`.
+
+=== "Java"
+
+    | Class | Thread-safe | How many | Lifecycle |
+    |---|---|---|---|
+    | `OliviaDbClient` (HTTP) | yes (immutable after `build()`) | one per process, e.g. a singleton bean | nothing to close |
+    | `NativeClient` | yes | one per process, e.g. a singleton bean | `close()` (try-with-resources) at shutdown; closed when garbage-collected otherwise; `keepalive(Duration)`, `isClosed()` |
+    | `dsl.Db` (typed) | yes | one per process | its client's |
+    | `dsl.Txn` | no: inside the function of `Db.txn` only | one per transaction | sent when the function returns |
+    | `NativeClient.Changes` | no: one thread reads it | one per watch | `close()` cancels it |
+    | `OliviaDbSystem` (DL/I) | yes | one per store or DL/I server | `close()` after its programs ended |
+    | `DliProgram` | no: one thread at a time | one per thread or unit of work | `close()` commits, `abort()` backs out |
+
+    Calls block; virtual threads are fine. **Spring:** `OliviaDbTransactionManager` binds a
+    transaction to the thread that began it (Spring's `TransactionSynchronizationManager`), so a
+    transaction's DL/I programs are used by that thread only. Work handed to another thread (an
+    `@Async` method, a parallel stream) runs outside the caller's transaction.
+
+=== "TypeScript"
+
+    JavaScript runs your code on one thread; "concurrent" means many requests in flight at once.
+
+    | Object | Shared | How many | Lifecycle |
+    |---|---|---|---|
+    | `OliviaDbClient` (HTTP) | yes | one per process | nothing to close |
+    | `NativeClient` | yes: start requests without awaiting the previous one (`Promise.all`) | one per process; one per worker thread (it cannot cross `worker_threads`) | `close()` at shutdown (an open connection keeps Node.js running); `keepalive(ms)`, `closed` |
+    | `Db` (typed) | yes | one per process | its client's |
+    | the argument of a `txn` callback | inside the callback only | one per transaction | sent when the callback returns |
+    | `watchStream`, `changes` iterators | one consumer each | one per watch | stopping the iteration cancels it |
+
+=== "Python"
+
+    | Class | Thread-safe | How many | Lifecycle |
+    |---|---|---|---|
+    | `OliviaDbClient` (HTTP) | yes | one per process | nothing to close (one HTTPS connection per request) |
+    | `native.NativeClient` | yes | one per process | `close()` or `with`; closed when garbage-collected otherwise; `keepalive(seconds)`, `closed` |
+    | `dsl.Db` (typed) | yes | one per process | its client's |
+    | the `Txn` of `Db.txn` / `run_txn` | no: inside the `with` block or function only | one per transaction | sent at its end |
+    | `native.Changes`, `watch_stream` | no: one thread reads it | one per watch | `close()` cancels it |
+    | `oliviadb_dli.System` | yes (calls release the GIL: programs run in parallel) | one per store or DL/I server | `close()` or `with` |
+    | `oliviadb_dli.Program` | no: one thread at a time | one per thread or unit of work | `terminate()` commits, `abort()` backs out |
+
+    Calls block. From asyncio run them with `asyncio.to_thread`.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, make the OliviaDB client of this service one shared
+    instance created at start-up and closed at shutdown, used by every request handler; add a
+    test that runs 8 handlers at once against a local server and checks each gets its own
+    answer.
+    ```
+
 ## Examples
 
 Each example connects over the native protocol (aggregates: a write, acknowledged in JSON,

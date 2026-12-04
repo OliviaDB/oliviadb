@@ -527,6 +527,25 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
 * **Untyped access** stays for tools and dynamic paths: `get_untyped`, `list_untyped`
   (`getUntyped`, `listUntyped`) on a `Path`, with the fields as JSON.
 
+## Concurrency and lifecycle
+
+A `Db` is made once, over one shared client, and used by every thread or request handler at the
+same time: requests of different threads run at once and each gets its own answer. A
+transaction is not an object you keep or share: `txn` collects one on the calling thread, from
+one call of your function (or one `with` block in Python), and sends it as one request when the
+function returns, retrying the function on a 412. There is no transaction bound to a thread
+and nothing to commit or roll back by hand.
+
+| | Rust | Java | TypeScript | Python |
+|---|---|---|---|---|
+| the `Db` | `Send + Sync`: one per process, `Arc<Db>` or `&Db` in threads | thread-safe: one per process (a singleton bean) | one per process, any number of requests in flight | thread-safe: one per process |
+| a transaction (`txn`) | `&mut Txn` inside the closure only | `Txn` inside the function only | the callback's argument, inside the callback only | inside the `with db.txn()` block or the `run_txn` function only |
+| a watch stream | `Send`, read by one thread; dropped: cancelled | one thread reads it; `close()` | one consumer; stopping the iteration cancels it | one thread reads it; `close()` |
+| the connection under it | `Native` or `Client`: share one, close the native one at shutdown | `NativeClient` or `OliviaDbClient`: share one, close the native one at shutdown | `NativeClient` or `OliviaDbClient`: share one, `close()` the native one at shutdown | `NativeClient` or `OliviaDbClient`: share one, close the native one at shutdown |
+
+Reconnecting, several connections, keep-alive and async code are the client's business:
+[concurrency and lifecycle of the clients](sdks.md#concurrency-and-lifecycle).
+
 ## After a schema change
 
 Every stored node keeps the layout it was written with. Code generated from the schema the
