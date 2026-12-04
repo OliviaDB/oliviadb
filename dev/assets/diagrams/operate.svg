@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 330" role="img" aria-label="Applications, agents and DL/I programs reach oliviadb-server over HTTPS, the native protocol or a Unix socket; the server keeps everything in its data directory; backups copy that directory elsewhere; monitoring reads health routes and metrics"><title>Applications, agents and DL/I programs reach oliviadb-server over HTTPS, the native protocol or a Unix socket; the server keeps everything in its data directory; backups copy that directory elsewhere; monitoring reads health routes and metrics</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="200" height="56" rx="6"/>
+<text x="120.0" y="64.0" font-size="13" text-anchor="middle">Applications, agents</text>
+<text x="120.0" y="81.0" font-size="13" text-anchor="middle">HTTPS 8443, native 7655</text>
+</g>
+<g class="d-g"><rect x="20" y="140" width="200" height="56" rx="6"/>
+<text x="120.0" y="164.1" font-size="13" text-anchor="middle">DL/I programs</text>
+<text x="120.0" y="181.1" font-size="13" text-anchor="middle">native or Unix socket</text>
+</g>
+<g class="d-s"><rect x="320" y="90" width="200" height="56" rx="6"/>
+<text x="420.0" y="114.0" font-size="13" text-anchor="middle">oliviadb-server</text>
+<text x="420.0" y="131.1" font-size="13" text-anchor="middle">one process</text>
+</g>
+<g class="d-o"><rect x="640" y="90" width="220" height="56" rx="6"/>
+<text x="750.0" y="114.0" font-size="13" text-anchor="middle">Data directory</text>
+<text x="750.0" y="131.1" font-size="13" text-anchor="middle">trees, keys, master key</text>
+</g>
+<g class="d-g"><rect x="640" y="230" width="220" height="56" rx="6"/>
+<text x="750.0" y="254.1" font-size="13" text-anchor="middle">Backups</text>
+<text x="750.0" y="271.1" font-size="13" text-anchor="middle">another disk or site</text>
+</g>
+<g class="d-g"><rect x="320" y="230" width="200" height="56" rx="6"/>
+<text x="420.0" y="254.1" font-size="13" text-anchor="middle">Monitoring</text>
+<text x="420.0" y="271.1" font-size="13" text-anchor="middle">/readyz, /metrics</text>
+</g>
+<path class="d-l" d="M220,68.0 L270,68 L270,118 L320,118.0" marker-end="url(#a)"/>
+<path class="d-l" d="M220,168.0 L270,168 L270,118"/>
+<path class="d-l" d="M520,118.0 L640,118.0" marker-end="url(#a)"/>
+<path class="d-l" d="M750.0,146 L750.0,230" marker-end="url(#a)"/>
+<text class="d-n" x="760" y="192" font-size="12" text-anchor="start">oliviadb backup</text>
+<path class="d-l" d="M420.0,230 L420.0,146" marker-end="url(#a)"/>
+<text class="d-n" x="430" y="192" font-size="12" text-anchor="start">polls</text>
+</svg>
