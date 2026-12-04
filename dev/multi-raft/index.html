@@ -25,7 +25,7 @@
     
     
       
-        <title>Distributed: multi-Raft plan - OliviaDB</title>
+        <title>Distributed: multi-Raft plan (Enterprise) - OliviaDB</title>
       
     
     
@@ -78,7 +78,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#phase-2-multi-raft-by-ranges-plan" class="md-skip">
+        <a href="#phase-2-multi-raft-by-ranges-plan-oliviadb-enterprise" class="md-skip">
           Skip to content
         </a>
       
@@ -117,7 +117,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Distributed: multi-Raft plan
+              Distributed: multi-Raft plan (Enterprise)
             
           </span>
         </div>
@@ -2459,7 +2459,7 @@
   <span class="md-ellipsis">
     
   
-    Distributed: multi-Raft plan
+    Distributed: multi-Raft plan (Enterprise)
   
 
     
@@ -2477,7 +2477,7 @@
   <span class="md-ellipsis">
     
   
-    Distributed: multi-Raft plan
+    Distributed: multi-Raft plan (Enterprise)
   
 
     
@@ -2846,7 +2846,7 @@
 
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<h1 id="phase-2-multi-raft-by-ranges-plan">Phase 2: multi-Raft by ranges (plan)<a class="headerlink" href="#phase-2-multi-raft-by-ranges-plan" title="Permanent link">&para;</a></h1>
+<h1 id="phase-2-multi-raft-by-ranges-plan-oliviadb-enterprise">Phase 2: multi-Raft by ranges (plan, OliviaDB Enterprise)<a class="headerlink" href="#phase-2-multi-raft-by-ranges-plan-oliviadb-enterprise" title="Permanent link">&para;</a></h1>
 <p>Phase 1 is one node with a warm standby and a witness (<code>docs/ha.md</code>); it stays the first
 product. Phase 2 grows past one node: the ordered path-key space is cut into ranges, each
 range is a Raft group with its own LSM tree, and a node holds replicas of many ranges.
@@ -2862,7 +2862,10 @@ accepted core with its own tests. Steps 2 to 4 are built (below); the rest is no
   forwards to the leader.</li>
 <li>Transactions within one range commit in one Raft round; a unit of work across ranges
   (the usual batch unit of work) commits with two-phase commit and hybrid logical clocks.</li>
-<li>Open core (AGPL), as the engine is: Raft, path keys, LSM and MVCC are core.</li>
+<li>Edition: the distributed engine (scale-out across nodes, ACID across ranges, failover) is in
+  development for OliviaDB Enterprise, as high availability is. The single-node engine (path
+  keys, LSM, MVCC) stays AGPL-3.0 or commercial. The Raft building blocks already in the
+  repository (<code>oliviadb-raft</code>, <code>oliviadb-raftlog</code>, steps 2 to 4) keep the licence they carry.</li>
 </ul>
 <p>Not in phase 2: geo-replication across regions (DR), placement by jurisdiction beyond
 zone labels, online schema change across ranges.</p>

@@ -2450,7 +2450,7 @@
   <span class="md-ellipsis">
     
   
-    Distributed: multi-Raft plan
+    Distributed: multi-Raft plan (Enterprise)
   
 
     
@@ -3431,7 +3431,8 @@ test suite.</p>
 <p>The first product to sell is <strong>one node with a warm standby and a witness</strong> (phase 1,
 built: <code>docs/ha.md</code>), not a development mode: on it run the IMS replica for agents, the SQL
 projection and agent memory. Multi-Raft (phase 2) is its growth, for databases and loads
-that do not fit one node. Nothing below is built unless "What works" above says so. Work
+that do not fit one node; it is in development for OliviaDB Enterprise (the single-node engine
+stays AGPL-3.0 or commercial). Nothing below is built unless "What works" above says so. Work
 in this order:</p>
 <ol>
 <li><strong>Schema foundation.</strong> One intermediate representation for <code>aggregate</code> (the modern DBD)
@@ -3464,9 +3465,10 @@ in this order:</p>
    delete, <code>/v1/txn</code> as optimistic transactions bounded by <code>txn scope</code>), layouts of the
    schema language registered by the first write and decoded by an open codec
    (<code>oliviadb_schema::codec</code>), their change stream decoded by writer layout, the OpenAPI. Typed
-   clients generated from a profile (dev4q, <code>oliviadb schema client --lang rust|ts</code>,
-   <code>docs/network-api.md</code> "Generated clients"), tested against a live server. Open: Java
-   and Python clients, views and OpenAPI from profiles, <code>profile suggest</code>. Since dev4p the
+   models and queries generated from the schema or a profile in Rust, Java, TypeScript and
+   Python (<code>oliviadb codegen</code>, <code>oliviadb schema client</code>; <code>docs/typed-clients.md</code>), reading
+   nodes of older layouts by field number, tested against a live server. Open: views and
+   OpenAPI from profiles, <code>profile suggest</code>. Since dev4p the
    example <code>spec/schema/examples/bank.olv</code> is served whole: twins by ordinal, references
    with <code>on delete</code> rules, text in variants, data subjects (crypto-shredding), indexes
    (synchronous, asynchronous), <code>lookup</code>, <code>search</code>, defaults of new fields, history
@@ -3551,7 +3553,7 @@ in this order:</p>
 </ol>
 <p>Alongside, for the first pilot: a benchmark harness for "open a customer with cards and
 the last 100 transactions" on OliviaDB against the customer's current path.</p>
-<p>Later phases: multi-Raft (planned step by step in <code>docs/multi-raft.md</code>; steps 2 to 4 built: the
+<p>Later phases, in development for OliviaDB Enterprise: multi-Raft (planned step by step in <code>docs/multi-raft.md</code>; steps 2 to 4 built: the
 <code>oliviadb-raft</code> crate, one Raft group as a pure state machine with its simulator and
 linearizability checker; single-server membership changes, learners, snapshots and log
 truncation; the <code>oliviadb-raftlog</code> crate, one log per node for all its groups with one sync

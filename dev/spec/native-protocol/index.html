@@ -2668,7 +2668,7 @@
   <span class="md-ellipsis">
     
   
-    Distributed: multi-Raft plan
+    Distributed: multi-Raft plan (Enterprise)
   
 
     
@@ -3598,9 +3598,9 @@ running.</p>
   streams. A result's frames are kept as received, and each node is a view that borrows from
   them (<code>&amp;[u8]</code> key and value). Accessors are resolved once per descriptor
   (<code>desc.field("amount")</code> gives an offset and a type), and a string is a <code>&amp;str</code> into the frame
-  with the padding trimmed. A decimal is read from its packed bytes without allocating. The
-  generated clients (<code>oliviadb schema client --lang rust</code>) use typed accessors that check the
-  descriptor's layout id. The Java, Python and JS SDKs follow with the same decoder.</li>
+  with the padding trimmed. A decimal is read from its packed bytes without allocating. Typed
+  code (<code>oliviadb codegen</code>, <code>sdk-dsl.md</code>) reads a node whose descriptor names another layout of
+  its type by the descriptor's numbered fields. The Java, Python and JS SDKs follow with the same decoder.</li>
 <li><strong>The bench</strong> measures OliviaDB through the native protocol, as PostgreSQL is measured
   through its own. The JSON over HTTP numbers stay as a second row.</li>
 </ul>

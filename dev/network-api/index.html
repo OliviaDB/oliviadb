@@ -2662,7 +2662,7 @@
   <span class="md-ellipsis">
     
   
-    Distributed: multi-Raft plan
+    Distributed: multi-Raft plan (Enterprise)
   
 
     
@@ -3086,6 +3086,11 @@ attributes).</p>
 <td>read</td>
 </tr>
 <tr>
+<td><code>GET /v1/layouts/&lt;id&gt;</code></td>
+<td>a layout of the registry by the id a node answer names: its numbered fields with their types (typed clients read older versions by it)</td>
+<td>read</td>
+</tr>
+<tr>
 <td><code>POST /v1/admin/aggregates/erase</code></td>
 <td>native aggregates: erase a data subject (crypto-shredding)</td>
 <td>admin</td>
@@ -3495,64 +3500,26 @@ errors and closing, the timeouts, the back-off, the connection limit).</p>
 goes through the calls above under the caller's profile. Commands, the differences from
 Redis and the tests: <code>docs/facades.md</code>.</p>
 <h2 id="generated-clients">Generated clients<a class="headerlink" href="#generated-clients" title="Permanent link">&para;</a></h2>
-<p><code>oliviadb schema client FILE --lang rust|ts --profile NAME --out DIR [--sdk ...]</code> writes a typed client of
-one access profile (code: <code>open/crates/oliviadb-schema/src/codegen/</code>). The profile is the
-contract: every grant becomes one method, every node type it reaches a typed structure of
-the fields it shows, and nothing the profile does not grant has a method or a field.</p>
-<ul>
-<li><strong>Methods.</strong> <code>get A/{id}</code> -&gt; <code>get_a(id)</code> (a node); <code>get A/{id}/**</code> -&gt; <code>get_a_tree(id)</code>
-  (the node and the subtree it may list, typed per child type); <code>list</code>/<code>range</code> -&gt; a page
-  (<code>limit</code>, by default the grant's limit; <code>after</code> the previous page's <code>next</code>; <code>prefix</code>
-  the first key parts); <code>insert</code> -&gt; the new node's key and all its fields (<code>position</code> for
-  twins: last, first, before or after a twin's ordinal); <code>update ... fields(...)</code> -&gt; a
-  patch with those fields alone (minus <code>except</code>); <code>delete</code>; <code>lookup &lt;index&gt;</code> -&gt; the
-  index's parts (the first required) and the record roots as the profile's get shows
-  them; <code>search &lt;aggregate&gt;</code> -&gt; ranked hits within the grant's budget, typed by node type;
-  <code>watch &lt;path&gt;</code> -&gt; a batch of change records under the path (<code>from</code>: <code>start</code>, <code>now</code> or
-  a position), typed by node type. A level of a path is its key parts as parameters, and
-  for twin types a <code>Twin</code> (the ordinal a read returned, or a position); <code>*</code> in a read
-  grant is a parameter too, in a watch the literal <code>*</code>. <code>propose</code> grants have no method
-  (a person confirms them); the generated file lists them. <code>as_of</code> is a parameter of the
-  reads when the profile says <code>as_of allowed</code>.</li>
-<li><strong>Types.</strong> Fields as the native API shows them: strings, text, decimals at their
-  scale, dates, timestamps, bytes in hexadecimal and references are strings; integers up
-  to 32 bits numbers; 64-bit integers and versions numbers or decimal strings beyond 2^53</li>
-<li>1 (Rust <code>Int64</code>/<code>Uint64</code>/<code>Version</code>, TypeScript <code>number | string</code>); enums their member
-  names (a Rust enum, a TypeScript union of names). A field the profile masks (<code>mask</code>, or
-  personal data under <code>pii masked</code>) is a string; a variant's fields are optional; a field
-  some read of the type does not show (another grant's <code>fields(...)</code>) is optional; a field
-  taken out by <code>except</code> is absent. Search hits and change records of several node types
-  are a union by <code>type</code> (a Rust enum tagged by <code>type</code>, a TypeScript discriminated union).</li>
-<li><strong>Paths</strong> are encoded as the server reads them (<code>native/keys.rs</code>): each key part
-  percent-encoded except letters, digits and <code>-._:</code>, the parts of a key joined by <code>,</code>, a
-  twin's ordinal after <code>~</code>; query values (<code>after</code>, <code>prefix</code>, <code>key</code>, <code>path</code>) encoded once
-  more.</li>
-<li><strong>Rust</strong>: a crate on the Rust SDK (crate <code>oliviadb</code>, repository <code>oliviadb-rust</code>, Apache-2.0),
-  its runtime: <code>pub use oliviadb::typed::*</code> gives the <code>Transport</code> trait requests go through
-  (<code>send(method, path, body) -&gt; (status, body)</code>, so any HTTP stack fits), <code>Node</code>, <code>Page</code>,
-  <code>Change</code>, <code>Twin</code>, <code>Position</code>, the 64-bit types and path encoding; with the feature <code>http</code>
-  (default) the client sends through <code>oliviadb::Client</code> (a list of nodes, failover to the
-  primary, retries only of answers marked <code>retryable</code>): <code>Client::connect(url, token)</code>, or
-  <code>Client::new(oliviadb_client)</code> for several nodes and a CA file. <code>--sdk version:REQ</code>
-  (default <code>0.1</code>), <code>path:DIR</code> or <code>git:URL[#REV]</code> says where the crate takes the SDK from.
-  Errors: <code>Error::Api(Problem)</code> with the status, <code>retryable</code> and an outcome-unknown write's
-  <code>version</code>; <code>Connect</code> (not sent), <code>Io</code> (lost after sending), <code>Decode</code>.</li>
-<li><strong>TypeScript</strong>: one module, <code>client.ts</code>, on <code>fetch</code> (or a <code>Transport</code> function), no
-  dependencies, erasable syntax only (Node.js runs it as it is). Errors: <code>OliviaDbError</code> with
-  <code>status</code> and <code>problem</code>.</li>
-</ul>
-<p>The server enforces the profile whatever the client; the types only say what it will
-answer. Tests: <code>open/crates/oliviadb-schema/tests/codegen.rs</code> (the model of <code>teller</code> and
-<code>kyc_agent</code>, worked out by hand), <code>open/crates/oliviadb-server/tests/generated_clients.rs</code> (both
-profiles generated in both languages, the Rust crates built clippy-clean with their
-dependencies through <code>tools/licenses.py --manifest-path</code>, the TypeScript type-checked with
-<code>tsc --strict</code> (TypeScript 5.9.3 through <code>npx</code>), and the programs in <code>tests/generated/</code>
-run against a live server; a patch with an ungranted field and a call of a proposal do not
-compile; the Rust part needs the SDK: <code>OLIVIADB_RUST_SDK</code>, or <code>oliviadb-rust</code> under
-<code>OLIVIADB_REPOS</code>, default <code>..</code>; skipped without it, a failure under
-<code>OLIVIADB_REQUIRE_CLIENTS=1</code>), <code>open/crates/oliviadb-ops/tests/schema.rs</code>
-(<code>client_generation</code>, <code>--sdk</code>); in <code>oliviadb-rust</code>, <code>oliviadb/tests/generated.rs</code> (a client of
-its test schema on the SDK against a live server).</p>
+<p><code>oliviadb codegen FILE --lang rust|java|ts|python --out DIR [--profile NAME]</code> writes typed
+models and queries on the client of each language (<code>oliviadb schema client</code> is the same for one
+profile and requires <code>--profile</code>); <a href="../typed-clients/">typed clients</a> shows them on the Get
+started schema, the specification's <code>sdk-dsl.md</code> defines them. What they send is the requests of
+this page: reads and listings of <code>/v1/aggregates</code>, <code>/v1/lookup</code>, <code>/v1/search</code>, writes and
+<code>/v1/txn</code> (with <code>unchanged</code> preconditions for <code>update_checked</code>), <code>/v1/changes</code> for watches, over
+HTTP or the native protocol. A node written with an older layout of its type is read by field
+number, from the native protocol's type descriptor or from <code>GET /v1/layouts/{id}</code>
+(<code>{"id", "node_type", "fields": [{"number", "name", "type"}]}</code>, the type as descriptors write
+it; 404 for an id the registry does not hold).</p>
+<p>The server enforces the profile whatever the client; the types only say what it will answer.
+Code: <code>open/crates/oliviadb-schema/src/codegen/</code> (<code>dsl.rs</code> the model, <code>dsl_rust.rs</code>,
+<code>dsl_java.rs</code>, <code>dsl_ts.rs</code>, <code>dsl_python.rs</code> the writers). Tests:
+<code>open/crates/oliviadb-server/tests/codegen_{rust,java,ts,python}.rs</code> generate the bank example
+whole and for its profiles, build it on the SDK checkouts (<code>OLIVIADB_RUST_SDK</code>,
+<code>OLIVIADB_JAVA_SDK</code>, <code>OLIVIADB_JS_SDK</code>, <code>OLIVIADB_PY_SDK</code>, or the repositories under
+<code>OLIVIADB_REPOS</code>; skipped without them, a failure under <code>OLIVIADB_REQUIRE_CLIENTS=1</code>) and run the
+programs in <code>tests/dsl/</code> against a live server, including code of the next schema version on a
+server restarted with it (<code>evolve.*</code>) and code of a conflicting version (<code>mismatch.*</code>); what a
+profile does not grant must not compile (<code>bad_*</code>).</p>
 <h2 id="access-profiles">Access profiles<a class="headerlink" href="#access-profiles" title="Permanent link">&para;</a></h2>
 <p>With <code>"schema": "FILE"</code> in the configuration (a schema in the <code>.olv</code> language or its JSON
 form, <code>spec/schema.md</code>), every operational-data call is checked against the access profile

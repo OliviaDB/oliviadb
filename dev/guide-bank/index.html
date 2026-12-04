@@ -991,6 +991,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#the-same-with-typed-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The same with typed code
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2580,7 +2591,7 @@
   <span class="md-ellipsis">
     
   
-    Distributed: multi-Raft plan
+    Distributed: multi-Raft plan (Enterprise)
   
 
     
@@ -2760,6 +2771,17 @@
     <span class="md-ellipsis">
       
         Transfers between customers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-same-with-typed-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The same with typed code
       
     </span>
   </a>
@@ -3103,8 +3125,71 @@ oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.js
 services and agents today). Two customers are two records, so a transfer cannot be one
 transaction; the pattern above (a record of the transfer, idempotent postings, a state) is
 the standard answer, and is what the test exercises by running the transfer twice.
-Transactions across records are part of the distributed engine in development
-(<a href="../multi-raft/">multi-Raft plan</a>).</p>
+Transactions across records are part of the distributed engine, in development for OliviaDB
+Enterprise (<a href="../multi-raft/">multi-Raft plan</a>).</p>
+<h3 id="the-same-with-typed-code">The same with typed code<a class="headerlink" href="#the-same-with-typed-code" title="Permanent link">&para;</a></h3>
+<p>The application above works on paths and JSON, which keeps every request visible. With code
+generated for the <code>core</code> profile, the same payment is written against models: the account is
+read as an <code>Account</code>, the entry is an <code>Entry.New</code>, and <code>run_txn</code> repeats the read and the
+writes when another writer came first (the 412 of the <code>unchanged</code> precondition), which the loop
+above does by hand. An operation the profile does not grant does not type-check (mypy).</p>
+<!-- test: guide-bank/typed_post.py -->
+<div class="highlight"><pre><span></span><code><span class="sd">"""A card payment with the code generated for profile core (docs/guide-bank.md)."""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">datetime</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">decimal</span><span class="w"> </span><span class="kn">import</span> <span class="n">Decimal</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">bank_core</span><span class="w"> </span><span class="kn">import</span> <span class="n">Account</span><span class="p">,</span> <span class="n">AccountStatus</span><span class="p">,</span> <span class="n">Customer</span><span class="p">,</span> <span class="n">Db</span><span class="p">,</span> <span class="n">Entry</span><span class="p">,</span> <span class="n">Index</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.dsl</span><span class="w"> </span><span class="kn">import</span> <span class="n">Txn</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.native</span><span class="w"> </span><span class="kn">import</span> <span class="n">NativeClient</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Refused</span><span class="p">(</span><span class="ne">Exception</span><span class="p">):</span>
+    <span class="k">pass</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">post</span><span class="p">(</span><span class="n">db</span><span class="p">:</span> <span class="n">Db</span><span class="p">,</span> <span class="n">cid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">number</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">ref</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">memo</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">posted</span><span class="p">:</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""One entry and the balance in one transaction, once per ref, never below zero."""</span>
+    <span class="k">if</span> <span class="n">db</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span><span class="n">Index</span><span class="o">.</span><span class="n">entry_by_ref</span><span class="p">(</span><span class="n">ref</span><span class="p">))</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">False</span>                      <span class="c1"># applied before</span>
+    <span class="n">acct</span> <span class="o">=</span> <span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="n">cid</span><span class="p">)</span><span class="o">.</span><span class="n">account</span><span class="p">(</span><span class="n">number</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">work</span><span class="p">(</span><span class="n">t</span><span class="p">:</span> <span class="n">Txn</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">a</span><span class="p">,</span> <span class="n">version</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">acct</span><span class="p">)</span>          <span class="c1"># the account as a model, and the version it was read at</span>
+        <span class="k">if</span> <span class="n">a</span><span class="o">.</span><span class="n">status</span> <span class="o">!=</span> <span class="n">AccountStatus</span><span class="o">.</span><span class="n">OPEN</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2"> is closed"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">a</span><span class="o">.</span><span class="n">balance</span> <span class="o">+</span> <span class="n">amount</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">: insufficient funds"</span><span class="p">)</span>
+        <span class="n">t</span><span class="o">.</span><span class="n">unchanged_since</span><span class="p">(</span><span class="n">acct</span><span class="p">,</span> <span class="n">version</span><span class="p">)</span>  <span class="c1"># 412 if anyone wrote it since: run_txn runs work again</span>
+        <span class="n">t</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">acct</span><span class="o">.</span><span class="n">entries</span><span class="p">(),</span> <span class="n">Entry</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="n">posted</span><span class="o">=</span><span class="n">posted</span><span class="p">,</span> <span class="n">seq</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">amount</span><span class="o">=</span><span class="n">amount</span><span class="p">,</span> <span class="n">ref</span><span class="o">=</span><span class="n">ref</span><span class="p">,</span> <span class="n">memo</span><span class="o">=</span><span class="n">memo</span><span class="p">))</span>
+        <span class="n">t</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">acct</span><span class="p">,</span> <span class="n">Account</span><span class="o">.</span><span class="n">Patch</span><span class="p">(</span><span class="n">add_balance</span><span class="o">=</span><span class="n">amount</span><span class="p">))</span>
+
+    <span class="n">db</span><span class="o">.</span><span class="n">run_txn</span><span class="p">(</span><span class="n">work</span><span class="p">)</span>
+    <span class="k">return</span> <span class="kc">True</span>
+
+
+<span class="k">with</span> <span class="n">NativeClient</span><span class="o">.</span><span class="n">connect_tls</span><span class="p">(</span><span class="s2">"localhost"</span><span class="p">,</span> <span class="mi">7655</span><span class="p">,</span> <span class="s2">"token"</span><span class="p">,</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"api-key-core"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()</span><span class="o">.</span><span class="n">strip</span><span class="p">(),</span>
+                              <span class="n">ca_file</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">"OLIVIADB_CA_FILE"</span><span class="p">])</span> <span class="k">as</span> <span class="n">native</span><span class="p">:</span>
+    <span class="n">db</span> <span class="o">=</span> <span class="n">Db</span><span class="p">(</span><span class="n">native</span><span class="p">)</span>
+    <span class="n">db</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">all</span><span class="p">(),</span> <span class="n">Customer</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="nb">id</span><span class="o">=</span><span class="s2">"T1"</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"Ada Lovelace"</span><span class="p">,</span> <span class="n">tax_id</span><span class="o">=</span><span class="s2">"1"</span><span class="p">,</span> <span class="n">branch</span><span class="o">=</span><span class="s2">"B1"</span><span class="p">))</span>
+    <span class="n">db</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"T1"</span><span class="p">)</span><span class="o">.</span><span class="n">accounts</span><span class="p">(),</span>
+              <span class="n">Account</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="n">number</span><span class="o">=</span><span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">currency</span><span class="o">=</span><span class="s2">"EUR"</span><span class="p">,</span> <span class="n">balance</span><span class="o">=</span><span class="n">Decimal</span><span class="p">(</span><span class="s2">"20.00"</span><span class="p">),</span> <span class="n">status</span><span class="o">=</span><span class="n">AccountStatus</span><span class="o">.</span><span class="n">OPEN</span><span class="p">))</span>
+    <span class="n">at</span> <span class="o">=</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">(</span><span class="mi">2026</span><span class="p">,</span> <span class="mi">12</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">9</span><span class="p">,</span> <span class="n">tzinfo</span><span class="o">=</span><span class="n">datetime</span><span class="o">.</span><span class="n">timezone</span><span class="o">.</span><span class="n">utc</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">post</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"-12.50"</span><span class="p">),</span> <span class="s2">"pay-T1-1"</span><span class="p">,</span> <span class="s2">"coffee"</span><span class="p">,</span> <span class="n">at</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="ow">not</span> <span class="n">post</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"-12.50"</span><span class="p">),</span> <span class="s2">"pay-T1-1"</span><span class="p">,</span> <span class="s2">"coffee"</span><span class="p">,</span> <span class="n">at</span><span class="p">)</span>  <span class="c1"># the same ref</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">post</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"-50.00"</span><span class="p">),</span> <span class="s2">"pay-T1-2"</span><span class="p">,</span> <span class="s2">"rent"</span><span class="p">,</span> <span class="n">at</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"overdrawn"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">Refused</span><span class="p">:</span>
+        <span class="k">pass</span>
+    <span class="k">assert</span> <span class="n">db</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"T1"</span><span class="p">)</span><span class="o">.</span><span class="n">account</span><span class="p">(</span><span class="s2">"T1-EUR"</span><span class="p">))</span><span class="o">.</span><span class="n">balance</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"7.50"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"typed payment: ok"</span><span class="p">)</span>
+</code></pre></div>
+<!-- test: guide-bank/03-typed.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>client<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>python<span class="w"> </span>--profile<span class="w"> </span>core<span class="w"> </span>--out<span class="w"> </span>.
+<span class="nv">OLIVIADB_CA_FILE</span><span class="o">=</span><span class="nv">$PWD</span>/server.pem<span class="w"> </span>python3<span class="w"> </span>typed_post.py
+</code></pre></div>
 <h2 id="5-the-tests">5. The tests<a class="headerlink" href="#5-the-tests" title="Permanent link">&para;</a></h2>
 <p>The expected balances are worked out by hand from the operations; the support agent's
 checks follow from its profile.</p>
@@ -3184,8 +3269,9 @@ checks follow from its profile.</p>
   in order, resumable (<code>GET /v1/changes</code>, <a href="../network-api/#change-stream-cdc">change stream</a>).</li>
 <li><strong>Agents</strong>: the <code>support</code> profile is enforced the same way over MCP
   (<a href="../mcp/">MCP server</a>).</li>
-<li><strong>Typed code</strong>: generate the <code>core</code> profile's client (<code>oliviadb schema client bank.olv
-  --lang rust --profile core</code>, <a href="../typed-clients/">typed clients</a>).</li>
+<li><strong>Typed code</strong>: the <code>core</code> profile's models and queries in Rust, Java, TypeScript or Python
+  (<code>oliviadb schema client bank.olv --lang rust|java|ts|python --profile core</code>,
+  <a href="../typed-clients/">typed clients</a>); the payment above shows the Python version.</li>
 </ul>
 <div class="admonition tip">
 <p class="admonition-title">Ask your agent</p>

@@ -2552,7 +2552,7 @@
   <span class="md-ellipsis">
     
   
-    Distributed: multi-Raft plan
+    Distributed: multi-Raft plan (Enterprise)
   
 
     
@@ -2837,7 +2837,8 @@ oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.js
 </code></pre></div>
 <p>With the container image: mount the file and name it, and name the principal whose profile
 it is:</p>
-<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span>--name<span class="w"> </span>oliviadb<span class="w"> </span>-p<span class="w"> </span><span class="m">8443</span>:8443<span class="w"> </span>-p<span class="w"> </span><span class="m">7655</span>:7655<span class="w"> </span><span class="se">\</span>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>rm<span class="w"> </span>-f<span class="w"> </span>oliviadb<span class="w">    </span><span class="c1"># the container of step 1; its data stay in the volume oliviadb-data</span>
+docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span>--name<span class="w"> </span>oliviadb<span class="w"> </span>-p<span class="w"> </span><span class="m">8443</span>:8443<span class="w"> </span>-p<span class="w"> </span><span class="m">7655</span>:7655<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_NATIVE</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_PRINCIPAL</span><span class="o">=</span>app<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_TENANT</span><span class="o">=</span>acme<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_SCHEMA</span><span class="o">=</span>/etc/oliviadb/bank.olv<span class="w"> </span>-v<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/bank.olv:/etc/oliviadb/bank.olv:ro"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-v<span class="w"> </span>oliviadb-data:/data<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.1
@@ -2864,7 +2865,8 @@ fields a newer layout adds with their defaults. Before restarting with the new f
 it against the deployed one; the plan refuses changes that would break stored data or
 callers, and a server started with such a schema refuses to start, naming them (<a href="../spec/schema/#45-schema-evolution-checks">schema evolution</a>): changing a key, reusing
 a field number with another type, removing a field a profile grants, moving a type.</p>
-<p>Version 2 adds the customer's e-mail address and a <code>Card</code> type, before <code>Account</code>. A new type
+<p>Version 2 adds the customer's e-mail address (which the <code>app</code> profile may update), a <code>Card</code>
+type before <code>Account</code>, and lets <code>app</code> watch the accounts' changes. A new type
 may go anywhere:
 the server records the codes the deployed types' keys were written with (every node type has
 one, part of every stored key) and keeps them, giving a new type a free code between its
@@ -2910,6 +2912,7 @@ profile app for service "app" {
   update Customer/{id}               fields(email)
   update Customer/{id}/Account/{n}  fields(balance, status)
   lookup account_by_number -&gt; Customer
+  watch  Customer/*/Account
 }
 </code></pre></div>
 <!-- test: start/07-change.sh -->

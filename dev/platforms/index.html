@@ -2541,7 +2541,7 @@
   <span class="md-ellipsis">
     
   
-    Distributed: multi-Raft plan
+    Distributed: multi-Raft plan (Enterprise)
   
 
     
@@ -2810,6 +2810,9 @@ that platform; "tested" that CI runs the test suites there.</p>
   version pinned in <code>rust-toolchain.toml</code>).</li>
 <li><strong>High availability</strong> (a primary and a standby) is part of OliviaDB Enterprise
   (<a href="../ha/">high availability</a>).</li>
+<li><strong>Distributed</strong> (scale-out across nodes, ACID across ranges, failover) is in development for
+  OliviaDB Enterprise (<a href="../multi-raft/">multi-Raft plan</a>). The single-node engine stays
+  AGPL-3.0 or commercial.</li>
 </ul>
 <h2 id="client-libraries">Client libraries<a class="headerlink" href="#client-libraries" title="Permanent link">&para;</a></h2>
 <table>
@@ -2862,7 +2865,7 @@ that platform; "tested" that CI runs the test suites there.</p>
 client, and on HTTP in the Rust client; from any other language, HTTP and JSON
 (<a href="../network-api/">network API</a>). Python also has adapters for agent frameworks (LangGraph,
 LlamaIndex, CrewAI, Google ADK, OpenAI Agents, Microsoft Agent Framework) and a Mem0-compatible
-API. Typed clients are generated for Rust and TypeScript today
+API. Typed models and queries are generated for all four languages
 (<a href="../typed-clients/">typed clients</a>). Editors: a language server for the schema language
 (<a href="../editors/">editors</a>).</p>
 <h2 id="dli-programs">DL/I programs<a class="headerlink" href="#dli-programs" title="Permanent link">&para;</a></h2>
