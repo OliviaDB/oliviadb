@@ -377,7 +377,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../docker/" class="md-tabs__link">
+        <a href="../operate/" class="md-tabs__link">
           
   
   
@@ -1844,6 +1844,8 @@
       
         
       
+        
+      
     
     
     
@@ -1888,6 +1890,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -1959,7 +1989,7 @@
   <span class="md-ellipsis">
     
   
-    High availability
+    High availability (Enterprise)
   
 
     
@@ -1988,6 +2018,8 @@
   
     
     
+      
+        
       
         
       
@@ -2269,6 +2301,34 @@
     
   
     Agent memory internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability internals
   
 
     
@@ -3503,7 +3563,7 @@ latency percentiles; <code>oliviadb stats</code>); the DL/I server <code>oliviad
 it dies (in-flight units of work rolled back with a retryable error, unanswered sync points
 resolved by an outcome record written with the commit); on an HA pair a frozen primary
 gives up its role (no lease renewals or heartbeats, <code>/readyz</code> 503, fail-stop once the
-role is lost) and the standby serves within about the lease (<code>docs/ha.md</code>, simulator
+role is lost) and the standby serves within about the lease (<code>docs/ha-internals.md</code>, simulator
 invariant 13, three processes with an injected disk failure). Evidence: injected faults are
 found by the check; backups under a concurrent writer match a model of acknowledged
 commits; disk faults injected by the simulator; kill -9 of the server under load.</p>
