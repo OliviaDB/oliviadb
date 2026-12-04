@@ -58,7 +58,7 @@ string; the schema types them `["integer", "string"]`. The clients pass them thr
 TypeScript client's `U64` (number, string or bigint, a bigint sent as a string; `u64()`
 gives the exact bigint), Python's `int(x)`, Java's `JsonNode.asLong()`.
 
-High availability (`docs/ha.md`, "Network API on the nodes"): each node of an HA pair
+High availability (`docs/ha-internals.md`, "Network API on the nodes"): each node of an HA pair
 listens; only the primary serves, the other answers 503 (retryable, naming the primary).
 The clients take every node's URL (`OliviaDbClient(["https://a:8443", "https://b:8443"], ...)`,
 `baseUrl: [..]`, `OliviaDbClient.builder(List.of(..))`) and follow the primary by themselves.

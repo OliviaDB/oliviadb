@@ -100,9 +100,10 @@ nav:
       - Semantic catalog from COBOL: semantic-catalog.md
       - Embedding the DL/I layer: integration.md
   - Operate:
+      - Overview: operate.md
       - The container image: docker.md
       - Operations: operations.md
-      - High availability: ha.md
+      - "High availability (Enterprise)": ha.md
   - Reference:
       - Schema language: schema-language.md
       - Schema specification: spec/schema.md
@@ -112,6 +113,7 @@ nav:
       - Storage format: spec/storage-format.md
       - Unload format: spec/unload-format.md
       - Agent memory internals: agent-memory-internals.md
+      - High availability internals: ha-internals.md
       - Memory index: spec/memory-index.md
       - Server limits: spec/server-limits.md
       - Compatibility: spec/COMPATIBILITY.md

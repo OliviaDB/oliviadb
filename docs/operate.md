@@ -1,0 +1,88 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+# Operate
+
+This section is for the person who keeps OliviaDB running: what to run in production, how
+big to make it, how to back it up and watch it, and how to upgrade it. Each page is written
+by task: when you need it, the exact command, what it prints, and what to do when it fails.
+
+## What runs in production
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/operate.svg"
+
+<figcaption>One server process, one data directory; backups go elsewhere; monitoring polls the health routes and metrics</figcaption>
+</figure>
+
+* **`oliviadb-server`**, one process: the network API (HTTPS, port 8443), the native protocol
+  (port 7655), MCP for agents, the console, and DL/I programs and read views when its
+  configuration has a `dli` section. Run it from a release archive under your service manager
+  (systemd and the like), or as the [container image](docker.md).
+* **Its data directory** (`dir` in the configuration; `/data/state` in the image) holds
+  everything it keeps: the trees of agent memory, agent state and native aggregates, the
+  per-tenant keys and the master key that wraps them. Put it on a local SSD with a file
+  system that honours `fsync`; never on a network file system shared by two servers.
+* **DL/I stores** (directories of DL/I databases), when you migrated IMS data: held by the
+  server that serves them, or opened by one batch program at a time
+  ([migrate from the mainframe](guide-mainframe.md)).
+* **`oliviadb-sql-server`**, optional: the SQL projection of DL/I databases for reports.
+* **High availability** (OliviaDB Enterprise): two data nodes and a witness, one primary at a
+  time ([high availability](ha.md)).
+
+## Sizing
+
+| Resource | What decides it | Setting |
+|---|---|---|
+| Memory | a block cache per tree (64 MiB each by default), the agent memory's recall index (256 MiB), the built-in models when enabled (the embedder about 134 MB on disk, the guard and the masker about 500 MB of memory each: [built-in models](models.md)), and the requests in flight | `cache_mb` (one cache for every tree), `recall_index_mb`; in the image `OLIVIADB_CACHE_MB`, `OLIVIADB_RECALL_INDEX_MB` |
+| Disk | the data, its history (versions kept for reads "as of" a past time), the write-ahead logs, and room for compaction | at least twice the data; watch the trees' bytes in `/v1/admin/stats` |
+| CPU | requests, compaction, and the models (embeddings on the CPU) | more cores for more clients; the models are the heaviest part |
+| Connections and requests | limits per connection, per watch, per transaction | [limits](limits.md), [server limits](spec/server-limits.md) |
+
+Measured numbers for one node against PostgreSQL are on [performance](performance.md).
+
+## Backups
+
+Back up the data directory with `oliviadb backup` while the server runs, then the keys
+directory and the master key, and keep them on another disk or site. Restore into a new
+directory and start the server on it. The exact commands, and how a backup interacts with
+erasure: [operations, back up and restore](operations.md#back-up-and-restore).
+
+## Monitoring
+
+| Watch | Route | Who may call it |
+|---|---|---|
+| Is the process alive | `GET /healthz` | anyone |
+| Should it get traffic | `GET /readyz` (no answer while starting; on an HA node 503 unless it is the primary and not frozen) | anyone |
+| Requests, statuses, transactions | `GET /metrics` (Prometheus text) | a key with the `admin` profile |
+| Trees, caches, write freeze | `GET /v1/admin/stats` | `admin` |
+| Storage integrity | `GET /v1/admin/check` | `admin` |
+| Who did what | the audit log (`audit_log` in the configuration) | the file's readers |
+
+What each prints and what to alert on: [operations, monitor](operations.md#monitor).
+
+## Upgrades
+
+Releases add to the network API without breaking it (`/v1/`), and the C ABI only grows
+([compatibility](spec/COMPATIBILITY.md)). To upgrade: back up, stop the server, replace the
+binaries (or pull the new image), start, and check. Some upgrades ask for one more step,
+named in the release notes and in the server's refusal when it is skipped (for example
+`oliviadb-server memory-index reindex` after a change of embedder).
+[Operations, upgrade](operations.md#upgrade-a-version).
+
+## Which page do I need
+
+| I want to | Page |
+|---|---|
+| Run the container image, with every variable and volume | [The container image](docker.md) |
+| Back up, restore, check, rotate keys, monitor, upgrade | [Operations](operations.md) |
+| Keep serving when a machine fails | [High availability](ha.md) (Enterprise) |
+| Know the limits and how to change them | [Limits](limits.md) |
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, write a production runbook for our OliviaDB server:
+    a systemd unit, the data directory on /srv/oliviadb, a nightly backup with oliviadb
+    backup plus the keys and master key to /backup, Prometheus scraping /metrics with an
+    admin key, and alerts on /readyz and on writes frozen. Test the backup by restoring it
+    into a scratch directory and starting a server on it.
+    ```

@@ -332,7 +332,7 @@ latency percentiles; `oliviadb stats`); the DL/I server `oliviadb serve` with wh
 it dies (in-flight units of work rolled back with a retryable error, unanswered sync points
 resolved by an outcome record written with the commit); on an HA pair a frozen primary
 gives up its role (no lease renewals or heartbeats, `/readyz` 503, fail-stop once the
-role is lost) and the standby serves within about the lease (`docs/ha.md`, simulator
+role is lost) and the standby serves within about the lease (`docs/ha-internals.md`, simulator
 invariant 13, three processes with an injected disk failure). Evidence: injected faults are
 found by the check; backups under a concurrent writer match a model of acknowledged
 commits; disk faults injected by the simulator; kill -9 of the server under load.

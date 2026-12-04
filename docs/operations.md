@@ -1,6 +1,336 @@
 <!-- SPDX-License-Identifier: LicenseRef-OliviaDB-Commercial -->
 # Operations
 
+Day-to-day tasks for the person who runs OliviaDB, one section each: when you need it, the
+exact command, what it prints, and what to do when it fails. The first sections are about
+`oliviadb-server` and its data directory; the later ones about DL/I stores. Sizing,
+monitoring and upgrades at a glance: [Operate](operate.md).
+
+| When | Task |
+|---|---|
+| a load balancer or Prometheus needs a target | [Monitor](#monitor) |
+| you suspect damage, after a crash, before and after an upgrade | [Check the storage](#check-the-storage) |
+| every night, and before any change | [Back up and restore](#back-up-and-restore) |
+| a key leaked, a person left, a certificate expires | [Rotate keys and certificates](#rotate-keys-and-certificates) |
+| someone asks who read or changed what | [The audit log](#the-audit-log) |
+| writes are refused with "frozen" | [Write freeze](#write-freeze-what-to-do) |
+| a new release | [Upgrade a version](#upgrade-a-version) |
+| moving DL/I data, checking DL/I stores, DL/I call statistics | [DL/I stores](#dli-stores) |
+
+Every command block below is run in CI, in order, in one directory (`tools/docs-snippets.py`,
+group `guide-ops`), with the server on `127.0.0.1:8080` over plain HTTP to keep them short;
+in production use TLS as in [run the server](run.md).
+
+## A server to work on
+
+An operator key (profiles `read`, `memory` and `admin`; `admin` is what operator reports
+need), a configuration with an audit log, two helper scripts the later steps use to start and
+stop the server, and one fact in agent memory to protect:
+
+<!-- test: guide-ops/01-start.sh -->
+```sh
+# An operator key (profiles read, memory, admin): you keep the key, the server gets its hash.
+(umask 077; openssl rand -hex 24 > ops-key)
+cat > config.json <<EOF
+{"listen": "127.0.0.1:8080", "dir": "data", "audit_log": "audit.log",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")",
+               "tenant": "acme", "principal": "ops", "profiles": ["read", "memory", "admin"]}]}
+EOF
+# start.sh starts the server and waits until it is ready; stop.sh stops it.
+cat > start.sh <<'EOF'
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+for i in $(seq 150); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && exit 0; sleep 0.2; done
+echo "the server did not start: see server.log" >&2; exit 1
+EOF
+cat > stop.sh <<'EOF'
+kill "$(cat oliviadb.pid)"
+for i in $(seq 150); do kill -0 "$(cat oliviadb.pid)" 2>/dev/null || exit 0; sleep 0.2; done
+echo "the server did not stop" >&2; exit 1
+EOF
+sh start.sh
+# Something to protect: a fact in agent memory.
+curl -fsS -H "Authorization: Bearer $(cat ops-key)" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8080/v1/memory/remember -d '{"step_id": "s1", "thread": "t1",
+  "text": "Ann Lee moved to Lyon.", "entities": ["Ann Lee"],
+  "facts": [{"entity": "Ann Lee", "attr": "city", "value": "Lyon"}]}' > /dev/null
+```
+
+## Monitor
+
+**When**: always. A load balancer asks `/readyz`, a supervisor `/healthz`, Prometheus scrapes
+`/metrics`.
+
+<!-- test: guide-ops/02-health.sh -->
+```sh
+curl -fsS http://127.0.0.1:8080/healthz; echo
+curl -fsS http://127.0.0.1:8080/readyz; echo
+curl -fsS -H "Authorization: Bearer $(cat ops-key)" http://127.0.0.1:8080/metrics | grep '^oliviadb_http_requests_total'
+```
+
+```text
+{"status":"ok"}
+{"status":"ok"}
+oliviadb_http_requests_total{route="/healthz",status="200"} 1
+oliviadb_http_requests_total{route="/readyz",status="200"} 2
+oliviadb_http_requests_total{route="/v1/memory/remember",status="200"} 1
+```
+
+* `/healthz` and `/readyz` need no key. On a single server both answer as soon as it
+  listens; on an HA node `/readyz` is 503 unless the node is the primary and its storage is
+  not frozen ([high availability](ha.md)).
+* `/metrics` needs a key with the `admin` profile (403 otherwise). It gives
+  `oliviadb_http_requests_total` by route and status, `oliviadb_http_in_flight`, and the
+  transaction counters `oliviadb_txn_commits_total`, `oliviadb_txn_attempts_total`,
+  `oliviadb_txn_pessimistic_total` (labels `records="one"|"several"`),
+  `oliviadb_txn_records_total` and `oliviadb_txn_refused_total` (`status="403"|"413"`).
+* **Alert on**: `/readyz` failing; a rising share of 5xx statuses; `"frozen": true` in
+  `/v1/admin/stats` (below); disk space of the data directory.
+* **If it fails**: no answer at all means the process is down or not listening: read its
+  standard error (the server prints why it stopped or did not start: a configuration
+  error, a store held by another process, a port in use).
+
+## Check the storage
+
+**When**: after a crash or a disk incident, before and after an upgrade, and on a schedule
+(weekly is plenty: every block also checks itself when it is read).
+
+<!-- test: guide-ops/03-check.sh -->
+```sh
+curl -fsS -H "Authorization: Bearer $(cat ops-key)" http://127.0.0.1:8080/v1/admin/check > check.json
+grep -q '"result":"clean"' check.json && echo "storage check: clean"
+curl -fsS -H "Authorization: Bearer $(cat ops-key)" http://127.0.0.1:8080/v1/admin/stats > stats.json
+grep -q '"frozen":false' stats.json && echo "writes: not frozen"
+```
+
+```text
+storage check: clean
+writes: not frozen
+```
+
+`GET /v1/admin/check` reads every block of every tree at one version, beside the running
+server, and answers the report of `oliviadb check` (`result`: `clean`, or the findings with
+their codes, listed in "Reference: integrity check" below). `GET /v1/admin/stats` gives per
+tree its commits, bytes logged, flushed and compacted, last version, block cache hits and
+misses, and `frozen`.
+
+**If it fails**: findings with severity `error` mean damaged data. Stop writing to it
+(take the server out of the load balancer), keep the directory as it is for analysis,
+restore the last good backup into a new directory (next section) and check that.
+
+## Back up and restore
+
+**When**: every night, before an upgrade, before any manual change to the data directory.
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/backup.svg"
+
+<figcaption>The trees are copied while the server runs; then the keys; a restore goes to a new directory, which the server is started on</figcaption>
+</figure>
+
+The server's data directory holds three trees (`memory/durable`, `memory/session`,
+`memory/state`: agent memory, agent state and native aggregates), the per-tenant keys
+(`memory/keys`) and the master key (`master.key`) that wraps them. `oliviadb backup` copies
+the trees while the server writes, consistent at one version; `--map NAME=DIR` adds each
+further tree to the same backup (the name is a label). Copy the keys after the trees, so
+every key the copied data needs is in the backup:
+
+<!-- test: guide-ops/04-backup.sh -->
+```sh
+# The trees first, while the server runs; then the keys they need.
+oliviadb backup --store data/memory/durable \
+  --map session=data/memory/session --map state=data/memory/state --out backup
+cp -Rp data/memory/keys backup/keys
+cp -p data/master.key backup/master.key
+```
+
+```text
+store data/memory/durable -> backup/0: 0 tables, 25 entries, last version 117729148226568192
+store data/memory/session -> backup/1: 0 tables, 1 entries, last version 117729148213460992
+store data/memory/state -> backup/2: 0 tables, 0 entries, last version 0
+backup at version 117729148231155711 in 1 ms
+```
+
+The backup is checked as it is taken (`BACKUP.json` records its version and any problem; a
+backup with problems is refused by `restore`). Keep it on another disk or site.
+
+**Restore** into a new directory, then stop the server, put the copy in place and start:
+
+<!-- test: guide-ops/05-restore.sh -->
+```sh
+mkdir -p restored/memory
+oliviadb restore --backup backup --store restored/memory/durable \
+  --map session=restored/memory/session --map state=restored/memory/state
+cp -Rp backup/keys restored/memory/keys
+cp -p backup/master.key restored/master.key
+# Put the restored copy in place of the server's directory and start on it.
+sh stop.sh
+mv data data.old && mv restored data
+sh start.sh
+curl -fsS -H "Authorization: Bearer $(cat ops-key)" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8080/v1/memory/recall -d '{"query": "Where does Ann Lee live?", "budget": 200}' \
+  | grep -o 'Ann Lee location: Lyon'
+```
+
+```text
+restored restored/memory/durable at version 117729148231155711 (0 newer versions left out)
+restored restored/memory/session at version 117729148231155711 (0 newer versions left out)
+restored restored/memory/state at version 117729148231155711 (0 newer versions left out)
+Ann Lee location: Lyon
+```
+
+`--at VERSION` restores an older version than the backup's, as far as the trees kept
+history.
+
+* **The keys and erasure.** Erasing a data subject destroys its key, which makes every copy
+  of its data unreadable, in backups too, as long as no backup of the keys still holds that
+  key. Keep the keys' backups no longer than your erasure promise allows (for example 30
+  days), and the master key apart from the data, readable only by the operators.
+* **If it fails**: `the copy failed its check` names the store and the problem: the source
+  has damage; check it (previous section) and use an older backup. `store DIR is open in
+  process PID` on restore: the target directory is in use; restore into a new one. A server
+  that starts on a restore but cannot read records lacks the keys: copy `keys` and
+  `master.key` from the same backup.
+* **Not built yet**: one command for the whole data directory (today: the trees with
+  `--map`, then the keys, as above), point-in-time recovery beyond the history the trees
+  keep, incremental backups.
+
+## Rotate keys and certificates
+
+**When**: a key may have leaked, a person or service no longer needs access, a certificate
+nears its expiry, or on your regular schedule.
+
+**API keys.** The server keeps the hashes of the keys in `api_keys`; a key is replaced by
+adding the new one beside the old, restarting, moving the callers, then removing the old one
+and restarting again:
+
+<!-- test: guide-ops/06-rotate.sh -->
+```sh
+# A new key next to the old one; restart; move the callers; remove the old one; restart.
+(umask 077; openssl rand -hex 24 > ops-key.new)
+python3 - <<'EOF'
+import json, subprocess
+c = json.load(open("config.json"))
+new = subprocess.run(["oliviadb-server", "--hash-key", open("ops-key.new").read().strip()],
+                     capture_output=True, text=True, check=True).stdout.strip()
+c["api_keys"].append(dict(c["api_keys"][0], sha256=new))
+json.dump(c, open("config.json", "w"), indent=1)
+EOF
+sh stop.sh && sh start.sh
+curl -fsS -o /dev/null -w 'new key: %{http_code}\n' -H "Authorization: Bearer $(cat ops-key.new)" http://127.0.0.1:8080/v1/admin/stats
+python3 - <<'EOF'
+import json
+c = json.load(open("config.json"))
+c["api_keys"] = c["api_keys"][1:]
+json.dump(c, open("config.json", "w"), indent=1)
+EOF
+sh stop.sh && sh start.sh
+curl -sS -o /dev/null -w 'old key: %{http_code}\n' -H "Authorization: Bearer $(cat ops-key)" http://127.0.0.1:8080/v1/admin/stats
+mv ops-key.new ops-key
+```
+
+```text
+new key: 200
+old key: 401
+```
+
+The configuration is read at start, so each change needs a restart (a few milliseconds of
+refused connections; clients retry). A key sent wrongly is answered 401 after a growing
+pause per address.
+
+**JWT signing keys** (`jwt.jwks_file`): the file is read again when a second has passed since
+it was last read, so writing a new key set into it rotates or revokes keys without a
+restart.
+
+**TLS certificates** (`tls.cert`, `tls.key`; in the image `/data/tls`): read at start. Put the
+new files in place and restart; check with `openssl s_client -connect HOST:8443` that the new
+certificate is served. For HA nodes' mutual TLS certificates see [high availability](ha.md).
+
+**The master key** (`master.key`) wraps every tenant's keys. It cannot be rotated in place
+yet; protect it as you protect the backups, and keep it out of the backups of the data.
+
+## The audit log
+
+**When**: someone asks who read or changed what, and as evidence for a review.
+
+With `"audit_log": "FILE"` in the configuration the server appends one JSON line per
+request: the time (`ts_ms`), `tenant`, `principal`, `user` (from a JWT), `auth` (how the
+caller authenticated), `method`, `path`, `status` and the caller's `traceparent`. Refused
+requests are logged too, with `null` identity when the credential did not authenticate:
+
+<!-- test: guide-ops/07-audit.sh -->
+```sh
+tail -n 1 audit.log
+```
+
+```text
+{"auth":null,"method":"GET","path":"/v1/admin/stats","principal":null,"status":401,"tenant":null,"traceparent":null,"ts_ms":1796404239674,"user":null}
+```
+
+Transactions that write several records add a line of their own, and profiles in observe
+mode a line per call they would have refused. Ship the file to your log system and rotate it
+with its tools (`copytruncate`: the server keeps the file open).
+
+## Write freeze: what to do
+
+**When**: writes are refused with a message naming a freeze, `/v1/admin/stats` shows
+`"frozen": true`, or the DL/I server printed a freeze line. The node stopped writing after
+an I/O error or a checksum failure, so nothing more is written to a disk that lost data;
+reads go on.
+
+1. Read the cause: `/v1/admin/stats` (`frozen` per tree: the kind, the file, the error) or
+   `oliviadb status --server ADDR` for the DL/I server.
+2. Fix the disk (space, the device, the file system).
+3. Check the storage (above). Clean: restart the server (the freeze is not kept across a
+   restart), or for the DL/I server `oliviadb unfreeze --server ADDR`. Not clean: restore.
+
+Details: "Reference: write freeze" below.
+
+## Upgrade a version
+
+**When**: a new release. Read its notes ([release notes](release-notes.md)) first.
+
+1. Back up (above).
+2. Stop the server, replace the binaries (or the image), start it.
+3. Check: `/readyz`, `GET /v1/admin/check`, and one read your applications depend on.
+
+Releases keep the network API (`/v1/`) and the C ABI compatible
+([compatibility](spec/COMPATIBILITY.md)). When a release needs a step of its own, the
+server refuses to start and names it: for example a recall index built by an older release,
+or built with another embedder, is refused naming `oliviadb-server memory-index build` or
+`memory-index reindex --config FILE` (run with the server stopped). **If it fails**: start
+the previous binaries on the backup you took in step 1.
+
+## DL/I stores
+
+DL/I databases live in stores of their own, opened by one process at a time: a DL/I batch
+program, `oliviadb-server` (its `dli` section) or the DL/I server `oliviadb serve`. The
+`oliviadb` command works on them:
+
+| Task | Command | Details |
+|---|---|---|
+| check a store | `oliviadb check --store DIR --lib DIR [--online] [--ascii]` | "Reference: integrity check" below; a run is on [the DL/I start page](dli-quickstart.md#5-read-the-results-and-check-the-store) |
+| back up and restore | `oliviadb backup --store DIR [--map DBD=DIR]... --out DIR`, `oliviadb restore` | "Reference: backup and restore" below |
+| extract and load | `oliviadb extract ... --out FILE`, `oliviadb load ... --in FILE` | [the DL/I start page](dli-quickstart.md#6-extract-and-load) |
+| load an IMS unload | `oliviadb-migrate load --format hd ...` (Enterprise) | "Reference: IMS unloads" below |
+| DL/I call statistics | `oliviadb stats --server ADDR [--json] [--reset]` | "Reference: statistics" below |
+
+`--online` reads a copy beside the store's opener; without it the store must be free. Exit
+codes: 0 done (check: clean), 1 warnings (`status`: frozen), 2 errors found, 3 the command
+failed.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, write scripts/backup.sh for our OliviaDB server in
+    /srv/oliviadb: oliviadb backup of the three trees, then the keys and master.key, into a
+    dated directory on /backup, keeping 30 days. Then test it: restore last night's backup
+    into a scratch directory, start a server on it on another port, and run GET
+    /v1/admin/check against it.
+    ```
+
+## Reference: the `oliviadb` command
+
 The `oliviadb` command (crate `open/crates/oliviadb-ops`, AGPL-3.0-only or commercial) holds the utilities a
 DBA needs on the first day: an online integrity check, online backup and restore, a text
 extract and load, and the DL/I server with its statistics and write-freeze commands. The
@@ -42,7 +372,7 @@ Exit codes: 0 done (check: clean, or information only), 1 the check found warnin
 (`status`: the node is frozen), 2 the check found errors, 3 the command failed (usage,
 I/O, a refused request).
 
-## Integrity check: `oliviadb check`
+## Reference: integrity check (`oliviadb check`) { #integrity-check-oliviadb-check }
 
 Read-only, at one version (an MVCC snapshot). `--online` first takes a snapshot of the
 live stores (the backup's copy, below, into a temporary directory) and checks it, so it
@@ -84,7 +414,7 @@ sequential dependents, HALDB partition boundaries against the partition definiti
 version headers' variant numbers against the layout's variants, the write-ahead log's
 records beyond what opening the store replays.
 
-## Backup and restore: `oliviadb backup`, `oliviadb restore`
+## Reference: backup and restore (`oliviadb backup`, `oliviadb restore`) { #backup-and-restore-oliviadb-backup-oliviadb-restore }
 
 `oliviadb backup` copies each store while its owner keeps writing, without asking it: tables
 never change once written and are hard-linked (copied where links are impossible), the
@@ -122,7 +452,7 @@ Not built: an archive of the write-ahead log (point-in-time recovery beyond the 
 store keeps), incremental backups, a cut that streams (the rebuild holds the store's
 versions in memory).
 
-## Text extract and load: `oliviadb extract`, `oliviadb load`
+## Reference: text extract and load (`oliviadb extract`, `oliviadb load`) { #text-extract-and-load-oliviadb-extract-oliviadb-load }
 
 The extract is the JSON export (`spec/schema.md` 4.6) as lines: a header
 `{"dbd":..,"oliviadb_extract":1,"version":".."}`, each layout's definition on a line of its own
@@ -144,7 +474,7 @@ every segment recording its layout and variant.
 Limits: the load holds the database in memory (as the unload's reload does); field values
 must fit their fields (an error names the field).
 
-## IMS unloads and data sets: `oliviadb-migrate load --format`
+## Reference: IMS unloads (`oliviadb-migrate load --format`) { #ims-unloads-and-data-sets-oliviadb-migrate-load-format }
 
 `oliviadb load` reads OliviaDB's own text format (`--format text`, the default) in every build;
 other formats are read by the build's readers (`oliviadb_dli::ingest`), which the open `oliviadb`
@@ -183,7 +513,7 @@ Evidence: hand-built HISAM chains, deleted segments and DEDB unloads with their 
 results derived by hand, and every refusal (in OliviaDB Enterprise, which holds the
 readers).
 
-## Write freeze
+## Reference: write freeze { #write-freeze }
 
 After an I/O error on a log, table or manifest (append or sync), or a block read back that
 fails its checksum, the node stops writing: every tree of the node (every store of a DL/I
@@ -216,11 +546,11 @@ write and sync errors and now freeze on each.
 
 On an HA pair a frozen primary gives up its role: it stops renewing its lease and
 heartbeating, the standby takes over within about the lease, and the frozen node stops
-once it has lost the role (`docs/ha.md`, "A primary whose storage freezes").
+once it has lost the role (`docs/ha-internals.md`, "A primary whose storage freezes").
 
 Open: the freeze is not persisted (a restart starts unfrozen, after recovery).
 
-## Statistics: `oliviadb stats`
+## Reference: statistics (`oliviadb stats`) { #statistics-oliviadb-stats }
 
 Every DL/I call is counted per program (PSB), PCB (`IO`, or its number and database) and
 function: the number of calls, the status codes they ended with (`WAIT` for a call that
@@ -240,7 +570,7 @@ Open: time spent waiting for locks, block reads per call (cache or disk), OpenTe
 export, the counters in the C ABI and the Java binding (the Spring starter's
 `oliviadb.dli.calls` counts calls on the Java side).
 
-## The DL/I server: `oliviadb serve`
+## Reference: the DL/I server (`oliviadb serve`) { #the-dli-server-oliviadb-serve }
 
 One DL/I system per process; clients connect over TCP and each connection schedules one
 program. The protocol is one JSON object per line each way (I/O areas, SSAs and PCB masks
@@ -368,7 +698,7 @@ Evidence: `oliviadb-ops/tests/profiles_dli.rs` (a narrowing profile against the 
 PSB written out by hand; the statuses and the GN sequence derived by hand from it; observe
 records; what is refused at start).
 
-## When the server process dies
+## Reference: when the DL/I server process dies { #when-the-server-process-dies }
 
 The design's answer to "what happens if the server process dies",
 built for the DL/I server:
@@ -405,7 +735,7 @@ Open: the Java binding still runs DL/I in the calling process (the C ABI reaches
 through the local call path, `docs/integration.md`, "C ABI version 10"); the outcome record is one per session and is not removed (a
 few dozen bytes per session ever seen).
 
-## Schemas and profiles: `oliviadb schema`, `oliviadb profile`
+## Reference: schemas and profiles (`oliviadb schema`, `oliviadb profile`) { #schemas-and-profiles-oliviadb-schema-oliviadb-profile }
 
 The schema language (`aggregate`, the analogue of a DBD; `profile`, the analogue of a PSB)
 and its JSON form are described in `spec/schema.md`. `oliviadb database` and `oliviadb psb` are
