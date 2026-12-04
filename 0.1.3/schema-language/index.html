@@ -3240,6 +3240,46 @@ page and the specification differ, the specification wins.</p>
 <p>Every example on this page is a complete schema file that passes <code>oliviadb schema check</code> (and
 <code>oliviadb profile check</code> when it has profiles); the documentation's test suite runs them. The
 examples shown as invalid are checked to fail with the error shown.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 345" role="img" aria-label="The parts of a schema file and what each becomes: the header versions the layouts, an aggregate becomes one contiguous range of path keys, an index its entries, a profile the checks on every request and the typed client&#x27;s methods"><title>The parts of a schema file and what each becomes: the header versions the layouts, an aggregate becomes one contiguous range of path keys, an index its entries, a profile the checks on every request and the typed client&#x27;s methods</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="24" font-size="12" text-anchor="start" font-weight="650">in the .olv file</text>
+<text class="d-h" x="400" y="24" font-size="12" text-anchor="start" font-weight="650">what it becomes</text>
+<g class="d-s"><rect x="20" y="40" width="320" height="56" rx="6"/>
+<text x="180.0" y="72.2" font-size="12" text-anchor="middle">schema bank version 1</text>
+</g>
+<g class="d-g"><rect x="400" y="40" width="460" height="56" rx="6"/>
+<text x="630.0" y="64.2" font-size="12" text-anchor="middle" font-weight="650">layout registry</text>
+<text x="630.0" y="80.2" font-size="12" text-anchor="middle">every stored version names its layout</text>
+</g>
+<path class="d-l" d="M340,68.0 L400,68.0" marker-end="url(#a)"/>
+<g class="d-s"><rect x="20" y="110" width="320" height="56" rx="6"/>
+<text x="180.0" y="142.2" font-size="12" text-anchor="middle">aggregate Customer { key, fields, child }</text>
+</g>
+<g class="d-o"><rect x="400" y="110" width="460" height="56" rx="6"/>
+<text x="630.0" y="134.2" font-size="12" text-anchor="middle" font-weight="650">path keys, one range per customer</text>
+<text x="630.0" y="150.2" font-size="12" text-anchor="middle">Customer/C1, .../Account/A1, ...</text>
+</g>
+<path class="d-l" d="M340,138.0 L400,138.0" marker-end="url(#a)"/>
+<g class="d-s"><rect x="20" y="180" width="320" height="56" rx="6"/>
+<text x="180.0" y="212.2" font-size="12" text-anchor="middle">index account_by_number on ...</text>
+</g>
+<g class="d-g"><rect x="400" y="180" width="460" height="56" rx="6"/>
+<text x="630.0" y="204.2" font-size="12" text-anchor="middle" font-weight="650">index entries</text>
+<text x="630.0" y="220.2" font-size="12" text-anchor="middle">written in the same transaction</text>
+</g>
+<path class="d-l" d="M340,208.0 L400,208.0" marker-end="url(#a)"/>
+<g class="d-s"><rect x="20" y="250" width="320" height="56" rx="6"/>
+<text x="180.0" y="282.2" font-size="12" text-anchor="middle">profile app for service &quot;app&quot; { ... }</text>
+</g>
+<g class="d-g"><rect x="400" y="250" width="460" height="56" rx="6"/>
+<text x="630.0" y="274.2" font-size="12" text-anchor="middle" font-weight="650">what principal app may do</text>
+<text x="630.0" y="290.2" font-size="12" text-anchor="middle">checked on every request; codegen</text>
+</g>
+<path class="d-l" d="M340,278.0 L400,278.0" marker-end="url(#a)"/>
+<text class="d-n" x="20" y="332" font-size="12" text-anchor="start">Field numbers (1 name, 2 branch) are each field&#x27;s identity in storage across versions.</text>
+</svg></p>
+<figcaption>The parts of a schema file and what each becomes in the database</figcaption>
+</figure>
 <p>Commands that read schema files:</p>
 <table>
 <thead>
@@ -3271,6 +3311,14 @@ examples shown as invalid are checked to fail with the error shown.</p>
 </tr>
 </tbody>
 </table>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, write an OliviaDB schema for our domain in schema/app.olv
+(the tables in db/schema.sql show what we store; the transactions in src/ show what changes
+together), with one profile per service that grants only what it uses. Run
+oliviadb schema check and oliviadb profile check, and explain each aggregate's boundary.
+</code></pre></div>
+</div>
 <h2 id="the-file">The file<a class="headerlink" href="#the-file" title="Permanent link">&para;</a></h2>
 <!-- test: schema-language/01-file.olv -->
 <div class="highlight"><pre><span></span><code>// A schema file starts with its name and version.
