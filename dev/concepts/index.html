@@ -1176,6 +1176,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#with-your-coding-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        With your coding agent
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3043,6 +3054,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#with-your-coding-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        With your coding agent
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3327,6 +3349,17 @@ ranges at aggregate boundaries. Today a server runs on one node, with a standby 
 availability (<a href="../ha/">high availability</a>). Ranges replicated with Raft, with transactions
 across ranges, are the plan for the distributed engine, in development for OliviaDB Enterprise
 (<a href="../multi-raft/">multi-Raft plan</a>).</p>
+<h2 id="with-your-coding-agent">With your coding agent<a class="headerlink" href="#with-your-coding-agent" title="Permanent link">&para;</a></h2>
+<p>The <a href="../skills/">skills</a> carry this model: ask an agent to find the aggregates of your own
+data, and to show you why each boundary is where it is.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, propose OliviaDB aggregates for the tables in
+db/schema.sql: for each aggregate the root, its children and their keys, and the
+transactions in src/ that decided its boundary. Write it as schema/app.olv and check it
+with oliviadb schema check and oliviadb profile check.
+</code></pre></div>
+</div>
 
 
 

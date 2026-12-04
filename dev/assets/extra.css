@@ -96,6 +96,11 @@
 .md-typeset .olv-diagram svg { display: block; width: 100%; height: auto; max-width: 900px;
   font-family: var(--md-text-font-family), "Schibsted Grotesk", Helvetica, Arial, sans-serif; }
 .md-typeset .olv-diagram figcaption { font-size: .72rem; color: var(--md-default-fg-color--light); }
+/* on a phone a diagram keeps a legible size and scrolls sideways inside its figure */
+@media screen and (max-width: 44.9375em) {
+  .md-typeset figure.olv-diagram { overflow-x: auto; }
+  .md-typeset .olv-diagram svg { min-width: 640px; }
+}
 .olv-diagram-svg .d-o rect { fill: #7F8F3A; stroke: #7F8F3A; }
 .olv-diagram-svg .d-o text, .olv-diagram-svg .d-w { fill: #FFFFFF; }
 .olv-diagram-svg .d-s rect { fill: #EEF2DA; stroke: #7F8F3A; stroke-width: 1.2; }

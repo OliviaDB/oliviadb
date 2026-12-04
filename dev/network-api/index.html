@@ -3850,8 +3850,10 @@ Their tests are contract tests in their repositories: each repository's <code>ch
 them against a server built from this repository (or its Docker image); <code>COMPATIBILITY.md</code>
 of <code>oliviadb-spec</code> lists which versions work together.</p>
 <h2 id="not-built-yet">Not built yet<a class="headerlink" href="#not-built-yet" title="Permanent link">&para;</a></h2>
-<p>JWKS fetched from the issuer's URL (the file is read at start), MCP Streamable HTTP on the
-same listener, rate limits, mTLS client identities, gRPC.</p>
+<p>JWKS fetched from the issuer's URL (today the keys come from the file <code>jwt.jwks_file</code>, read
+again on use once a second has passed since the last read, so a rotation or a revocation takes
+effect within about a second), MCP Streamable HTTP on the same listener, rate limits, mTLS
+client identities, gRPC.</p>
 
 
 

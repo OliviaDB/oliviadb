@@ -2977,6 +2977,47 @@
 <p>Each is a <code>SKILL.md</code> file: a short description an agent uses to decide when it applies, then
 the instructions, commands and code it follows. They carry what the <a href="../get-started/">Get started</a>
 path and the <a href="../guide-bank/">guides</a> teach, in the form an agent works from.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 290" role="img" aria-label="Skills: the SKILL.md files tell a coding agent how to work with OliviaDB; from one request it writes the schema and code, runs the oliviadb commands and tests against a server; you review what it produced"><title>Skills: the SKILL.md files tell a coding agent how to work with OliviaDB; from one request it writes the schema and code, runs the oliviadb commands and tests against a server; you review what it produced</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="210" height="70" rx="6"/>
+<text x="125.0" y="63.2" font-size="12" text-anchor="middle" font-weight="650">SKILL.md files</text>
+<text x="125.0" y="79.2" font-size="12" text-anchor="middle">oliviadb-develop,</text>
+<text x="125.0" y="95.2" font-size="12" text-anchor="middle">oliviadb-migrate</text>
+</g>
+<g class="d-g"><rect x="20" y="170" width="210" height="56" rx="6"/>
+<text x="125.0" y="194.2" font-size="12" text-anchor="middle" font-weight="650">You</text>
+<text x="125.0" y="210.2" font-size="12" text-anchor="middle">one request</text>
+</g>
+<g class="d-o"><rect x="320" y="98" width="210" height="70" rx="6"/>
+<text x="425.0" y="121.2" font-size="12" text-anchor="middle" font-weight="650">Coding agent</text>
+<text x="425.0" y="137.2" font-size="12" text-anchor="middle">Claude Code, Codex,</text>
+<text x="425.0" y="153.2" font-size="12" text-anchor="middle">Cursor, Gemini CLI ...</text>
+</g>
+<g class="d-g"><rect x="640" y="20" width="220" height="56" rx="6"/>
+<text x="750.0" y="44.2" font-size="12" text-anchor="middle" font-weight="650">Your project</text>
+<text x="750.0" y="60.2" font-size="12" text-anchor="middle">.olv schema, code, tests</text>
+</g>
+<g class="d-g"><rect x="640" y="105" width="220" height="56" rx="6"/>
+<text x="750.0" y="129.2" font-size="12" text-anchor="middle" font-weight="650">oliviadb commands</text>
+<text x="750.0" y="145.2" font-size="12" text-anchor="middle">check, plan, codegen</text>
+</g>
+<g class="d-s"><rect x="640" y="190" width="220" height="56" rx="6"/>
+<text x="750.0" y="214.2" font-size="12" text-anchor="middle" font-weight="650">A local server</text>
+<text x="750.0" y="230.2" font-size="12" text-anchor="middle">the tests run against it</text>
+</g>
+<path class="d-l" d="M230,75.0 L275,75.0"/>
+<path class="d-l" d="M230,198.0 L275,198.0"/>
+<path class="d-l" d="M275,75.0 L275,198.0"/>
+<path class="d-l" d="M275,133.0 L320,133.0" marker-end="url(#a)"/>
+<path class="d-l" d="M530,133.0 L590,133.0"/>
+<path class="d-l" d="M590,48.0 L590,218.0"/>
+<path class="d-l" d="M590,48.0 L640,48.0" marker-end="url(#a)"/>
+<path class="d-l" d="M590,133.0 L640,133.0" marker-end="url(#a)"/>
+<path class="d-l" d="M590,218.0 L640,218.0" marker-end="url(#a)"/>
+<text class="d-n" x="20" y="276" font-size="12" text-anchor="start">Review: the plan&#x27;s output, the profile check, tests against an outside reference</text>
+</svg></p>
+<figcaption>What a skill gives a coding agent, and what you check</figcaption>
+</figure>
 <h2 id="claude-code">Claude Code<a class="headerlink" href="#claude-code" title="Permanent link">&para;</a></h2>
 <p>Claude Code loads skills from <code>~/.claude/skills/&lt;name&gt;/SKILL.md</code> (for you, in every project)
 and from <code>.claude/skills/&lt;name&gt;/SKILL.md</code> in a project (for everyone working on it).</p>
@@ -3004,6 +3045,16 @@ cat<span class="w"> </span>&gt;&gt;<span class="w"> </span>AGENTS.md<span class=
 </code></pre></div>
 <h2 id="what-to-ask">What to ask<a class="headerlink" href="#what-to-ask" title="Permanent link">&para;</a></h2>
 <p>Every Get started page ends with the request for its step. A few more:</p>
+<p>To check that the skills are installed and picked up, ask for something small whose result
+you can see:</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, start a local OliviaDB server, write a schema with one
+aggregate Note (key id, a title) and a profile for our service app, check it with
+oliviadb schema check and oliviadb profile check, deploy it, and show me one note written
+and read back with curl.
+</code></pre></div>
+</div>
 <ul>
 <li><em>Using the oliviadb-develop skill, add an index on the customer's tax id to bank.olv, plan
   it against the deployed schema, deploy it, and add a lookup to our service with a test.</em></li>
