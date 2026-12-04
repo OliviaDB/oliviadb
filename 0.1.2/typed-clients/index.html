@@ -3104,8 +3104,15 @@ native protocol; the change stream's batches are HTTP requests, so <code>watch</
 <span class="w">    </span><span class="p">}</span>
 <span class="p">}</span>
 </code></pre></div></p>
-<p>Compile the generated sources and <code>Main.java</code> with the client on the class path, then run
-<code>Main</code>.</p>
+<p>Compile the generated sources and <code>Main.java</code> with the client on the class path (<code>$CLASSPATH</code>:
+the client and its dependencies) into <code>classes</code>, then run <code>Main</code>. The HTTP client (the <code>Db</code>
+the watch uses) trusts the server through Java's trust store, made from the certificate of
+<a href="../run/">step 1</a> as in <a href="../applications/#install-the-client">step 5</a>; the native connection
+takes the CA file itself:</p>
+<p><!-- test: typed-java/run.sh -->
+<div class="highlight"><pre><span></span><code>keytool<span class="w"> </span>-importcert<span class="w"> </span>-noprompt<span class="w"> </span>-alias<span class="w"> </span>oliviadb<span class="w"> </span>-file<span class="w"> </span>server.pem<span class="w"> </span>-keystore<span class="w"> </span>oliviadb.jks<span class="w"> </span>-storepass<span class="w"> </span>changeit
+java<span class="w"> </span>-Djavax.net.ssl.trustStore<span class="o">=</span>oliviadb.jks<span class="w"> </span>-Djavax.net.ssl.trustStorePassword<span class="o">=</span>changeit<span class="w"> </span>-cp<span class="w"> </span><span class="s2">"classes:</span><span class="nv">$CLASSPATH</span><span class="s2">"</span><span class="w"> </span>Main
+</code></pre></div></p>
 </div>
 <div class="tabbed-block">
 <p><!-- test: typed-js/main.ts -->
