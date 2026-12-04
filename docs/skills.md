@@ -12,6 +12,13 @@ Each is a `SKILL.md` file: a short description an agent uses to decide when it a
 the instructions, commands and code it follows. They carry what the [Get started](get-started.md)
 path and the [guides](guide-bank.md) teach, in the form an agent works from.
 
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/skills.svg"
+
+<figcaption>What a skill gives a coding agent, and what you check</figcaption>
+</figure>
+
 ## Claude Code
 
 Claude Code loads skills from `~/.claude/skills/<name>/SKILL.md` (for you, in every project)
@@ -53,6 +60,18 @@ EOF
 ## What to ask
 
 Every Get started page ends with the request for its step. A few more:
+
+To check that the skills are installed and picked up, ask for something small whose result
+you can see:
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, start a local OliviaDB server, write a schema with one
+    aggregate Note (key id, a title) and a profile for our service app, check it with
+    oliviadb schema check and oliviadb profile check, deploy it, and show me one note written
+    and read back with curl.
+    ```
+
 
 * *Using the oliviadb-develop skill, add an index on the customer's tax id to bank.olv, plan
   it against the deployed schema, deploy it, and add a lookup to our service with a test.*

@@ -213,3 +213,16 @@ ranges at aggregate boundaries. Today a server runs on one node, with a standby 
 availability ([high availability](ha.md)). Ranges replicated with Raft, with transactions
 across ranges, are the plan for the distributed engine, in development for OliviaDB Enterprise
 ([multi-Raft plan](multi-raft.md)).
+
+## With your coding agent
+
+The [skills](skills.md) carry this model: ask an agent to find the aggregates of your own
+data, and to show you why each boundary is where it is.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-migrate skill, propose OliviaDB aggregates for the tables in
+    db/schema.sql: for each aggregate the root, its children and their keys, and the
+    transactions in src/ that decided its boundary. Write it as schema/app.olv and check it
+    with oliviadb schema check and oliviadb profile check.
+    ```

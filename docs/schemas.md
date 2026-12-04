@@ -6,6 +6,13 @@ A schema is one `.olv` file: the aggregates (what the data is), indexes, and the
 language](schema-language.md) (the specification: [schemas](spec/schema.md)); this page writes
 a small bank, deploys it, and changes it.
 
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/schemas.svg"
+
+<figcaption>Deploying a schema, and changing it later through a plan</figcaption>
+</figure>
+
 ## The schema
 
 <!-- test: start/bank.olv -->
@@ -152,7 +159,8 @@ a field number with another type, removing a field a profile grants, moving a ty
 Version 2 adds the customer's e-mail address (which the `app` profile may update), a `Card`
 type before `Account`, lets `app` watch the accounts' changes, and lets one transaction of
 `app` write up to four customers (`txn scope cross max 4 records`: a transfer between two
-customers is one transaction, [concepts](concepts.md#transactions)). A new type
+customers is one transaction, [concepts](concepts.md#transactions); this is newer than release
+0.1.3, whose binaries and `:0.1` image refuse the line: leave it out there). A new type
 may go anywhere:
 the server records the codes the deployed types' keys were written with (every node type has
 one, part of every stored key) and keeps them, giving a new type a free code between its

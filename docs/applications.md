@@ -9,6 +9,13 @@ client of its language, over the **native protocol**: one long-lived TLS connect
 many requests at once, reads answered in rows that are decoded field by field
 ([protocols](protocols.md)).
 
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/applications.svg"
+
+<figcaption>From the schema to typed code, and from the application to the server in one transaction</figcaption>
+</figure>
+
 ## Install the client
 
 !!! note "Client versions"

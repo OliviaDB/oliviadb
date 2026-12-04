@@ -6,6 +6,13 @@ identity provider, [authentication](network-api.md#authentication)), and trust i
 server's certificate. Step 1 left the key in `api-key` and the certificate in `server.pem`,
 for the container and for the binary alike.
 
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/connect.svg"
+
+<figcaption>A client reads the settings from <code>oliviadb.env</code>, connects over TLS with the key, and gets one of these answers</figcaption>
+</figure>
+
 ## The settings, once
 
 Every later step and program reads these variables:

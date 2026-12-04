@@ -538,5 +538,7 @@ of `oliviadb-spec` lists which versions work together.
 
 ## Not built yet
 
-JWKS fetched from the issuer's URL (the file is read at start), MCP Streamable HTTP on the
-same listener, rate limits, mTLS client identities, gRPC.
+JWKS fetched from the issuer's URL (today the keys come from the file `jwt.jwks_file`, read
+again on use once a second has passed since the last read, so a rotation or a revocation takes
+effect within about a second), MCP Streamable HTTP on the same listener, rate limits, mTLS
+client identities, gRPC.

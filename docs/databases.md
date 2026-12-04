@@ -23,6 +23,13 @@ So: separate applications with separate schemas get separate databases (servers,
 its own `dir` and ports); one application serving several customers of its own uses one
 database with a tenant per customer.
 
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/databases.svg"
+
+<figcaption>One server, one database; each API key names a tenant and a principal</figcaption>
+</figure>
+
 ## A second tenant
 
 Each key is one entry of `api_keys`: its hash, tenant, principal (who it is; the principal

@@ -13,6 +13,11 @@ Principles: migrate in steps that can each be checked; prove each step by compar
 OliviaDB's answers with the source system's (never with OliviaDB's own earlier output);
 anything the target does not support must fail loudly, not be emulated quietly.
 
+Versions: release 0.1.3 (archives, the `:0.1` image, clients 0.1.3) has everything below
+except transactions across records: its `oliviadb schema check` refuses `txn scope cross` in
+a profile for a service or an agent (imported PSBs keep it). Those need a server built from
+the main branch; with 0.1.x keep each transaction to one aggregate record.
+
 ## A. From a relational database
 
 ### 1. Model
@@ -118,7 +123,9 @@ DL/I format: these databases are served by the DL/I layer (programs, the read-on
 ### 2. Data
 
 * IMS unloads (HD Reorganization Unload, HISAM, SHISAM, DEDB): `oliviadb-migrate load --format
-  hd|hisam|shisam|dedb --dbd NAME --in FILE --store DIR --lib DIR` (OliviaDB Enterprise).
+  hd|hisam|shisam|dedb --dbd NAME --in FILE --store DIR --lib DIR` (OliviaDB Enterprise);
+  HISAM and SHISAM also take the record length, `--lrecl N`, and a HISAM overflow data set
+  `--overflow FILE --overflow-lrecl N`.
 * OliviaDB text extracts: `oliviadb load --store DIR --lib DIR --in FILE [--ascii]`;
   `oliviadb extract` writes them.
 * Data stays in its encoding: EBCDIC by default, `--ascii` when the programs use ASCII.

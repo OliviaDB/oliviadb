@@ -12,6 +12,13 @@ Every example on this page is a complete schema file that passes `oliviadb schem
 `oliviadb profile check` when it has profiles); the documentation's test suite runs them. The
 examples shown as invalid are checked to fail with the error shown.
 
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/schema-parts.svg"
+
+<figcaption>The parts of a schema file and what each becomes in the database</figcaption>
+</figure>
+
 Commands that read schema files:
 
 | Command | Does |
@@ -21,6 +28,14 @@ Commands that read schema files:
 | `oliviadb schema fmt FILE [--write]` | writes the file in the one canonical layout |
 | `oliviadb schema json FILE` | prints the schema's canonical JSON (the intermediate representation) |
 | `oliviadb schema plan NEW --against OLD` | compares two versions and refuses breaking changes ([below](#changing-a-schema)) |
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, write an OliviaDB schema for our domain in schema/app.olv
+    (the tables in db/schema.sql show what we store; the transactions in src/ show what changes
+    together), with one profile per service that grants only what it uses. Run
+    oliviadb schema check and oliviadb profile check, and explain each aggregate's boundary.
+    ```
 
 ## The file
 

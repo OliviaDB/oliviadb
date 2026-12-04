@@ -155,7 +155,9 @@ Rules that matter when modelling:
   records] [on (A, B)]` lets a service write several (a transfer between two customers is
   one transaction). Agents get `cross` only for `propose` writes. Use a saga (a record of the
   operation with a state, idempotent steps keyed by the operation id) only for work that
-  leaves the database, such as a transfer to another bank.
+  leaves the database, such as a transfer to another bank. `txn scope cross` for services is
+  newer than release 0.1.3: the 0.1.x binaries and the `:0.1` image refuse it in `oliviadb
+  schema check`; it needs a server built from the main branch.
 * Keep balances and counters as fields changed with `add` in the same transaction as the
   entry that moves them.
 * Every path a profile grants should be a key range or an index: `oliviadb profile check`.

@@ -5,6 +5,13 @@ The server is `oliviadb-server`: one process serving the network API (HTTPS), an
 configured the native protocol, MCP and the web console. The command-line tool `oliviadb`
 checks schemas and runs maintenance. Pick one of three ways to get them.
 
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/run.svg"
+
+<figcaption>Three ways to get the server, one configuration, two ports and the data directory</figcaption>
+</figure>
+
 === "Container image"
 
     Linux `amd64` and `arm64`, on GitHub's registry and Docker Hub. The image makes a
