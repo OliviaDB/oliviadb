@@ -69,6 +69,9 @@ page() { # page; runs its programs in $WORK/<page>/<lang>
   fi
   grep -q "bank_app" "$d/main.rs" && typed=1
   B "$pg" "public class Main" > "$d/Main.java"
+  # Java's HTTP client trusts the server through a trust store: the page's run block when it
+  # has one (keytool and the java line), else java alone.
+  B "$pg" "javax.net.ssl.trustStore=" 2>/dev/null | grep -E "^(keytool|java) " > "$d/java-run.sh" || true
   if [ $typed = 1 ]; then
     B "$pg" 'from "./bank_app.ts"' > "$d/main.ts"
     B "$pg" "from bank_app import" > "$d/main.py"
@@ -88,7 +91,8 @@ page() { # page; runs its programs in $WORK/<page>/<lang>
     cat "$WORK/java-dep.xml" >> pom.xml && echo "</dependencies></project>" >> pom.xml &&
     mvn -q -Dmaven.repo.local="$WORK/m2" dependency:build-classpath -Dmdep.outputFile=cp.txt &&
     mkdir -p out && javac -d out -cp "$(cat cp.txt)" ../Main.java $(find ../src -name "*.java" 2>/dev/null) &&
-    java -cp "out:$(cat cp.txt)" Main'
+    if [ -s ../java-run.sh ]; then cp "$OLIVIADB_CA_FILE" server.pem && sed "s/classes:/out:/" ../java-run.sh > run.sh &&
+      CLASSPATH="$(cat cp.txt)" sh -eu run.sh; else java -cp "out:$(cat cp.txt)" Main; fi'
   # TypeScript: run by Node (type stripping) and checked by tsc --strict, as the pages say.
   try "$pg: typescript" "$d/js" "npm init -y >/dev/null && npm pkg set type=module && sh -e '$WORK/js-install.sh' &&
     npm install --silent typescript@5 @types/node && cp ../main.ts . ${gen:+&& cp ../bank_app.ts .} &&

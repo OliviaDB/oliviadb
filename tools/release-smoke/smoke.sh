@@ -80,8 +80,12 @@ step_dli() {
   run dli-c-build cc -Wall -o dli_smoke "$P/c/dli_smoke.c" -I "$REL" -L "$REL" -loliviadb_dli -Wl,-rpath,"$REL"
   run dli-c-local ./dli_smoke store lib LP
   # Through oliviadb-server (C ABI 14 client mode), on ports of its own.
+  # The server's own certificate as docs/run.md makes it: an end-entity certificate (CA:FALSE).
+  # openssl req -x509 alone makes a CA certificate, which TLS clients rightly refuse as a
+  # server's certificate (rustls: CaUsedAsEndEntity; RFC 5280 4.2.1.9).
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost \
-    -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -keyout server.key -out server.pem 2>/dev/null
+    -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -addext basicConstraints=critical,CA:FALSE \
+    -addext extendedKeyUsage=serverAuth -keyout server.key -out server.pem 2>/dev/null
   (umask 077; openssl rand -hex 24 > api-key)
   cat > srv.json <<EOF
 {"listen": "127.0.0.1:18443", "native_listen": "127.0.0.1:17655", "dir": "srv/data",

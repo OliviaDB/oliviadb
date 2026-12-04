@@ -135,6 +135,16 @@ public class Main {
 }
 ```
 
+Compile `Main.java` with the client on the class path (`$CLASSPATH`: the client and its
+dependencies) into `classes`. The HTTP client trusts the server through Java's trust store,
+made from the server's certificate (`server.pem`); the native connection takes the CA file itself:
+
+<!-- test: java/run.sh -->
+```sh
+keytool -importcert -noprompt -alias oliviadb -file server.pem -keystore oliviadb.jks -storepass changeit
+java -Djavax.net.ssl.trustStore=oliviadb.jks -Djavax.net.ssl.trustStorePassword=changeit -cp "classes:$CLASSPATH" Main
+```
+
 ### JavaScript (Node.js)
 
 <!-- test: js/main.mjs -->

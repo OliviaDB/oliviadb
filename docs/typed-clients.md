@@ -272,8 +272,17 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
     }
     ```
 
-    Compile the generated sources and `Main.java` with the client on the class path, then run
-    `Main`.
+    Compile the generated sources and `Main.java` with the client on the class path (`$CLASSPATH`:
+    the client and its dependencies) into `classes`, then run `Main`. The HTTP client (the `Db`
+    the watch uses) trusts the server through Java's trust store, made from the certificate of
+    [step 1](run.md) as in [step 5](applications.md#install-the-client); the native connection
+    takes the CA file itself:
+
+    <!-- test: typed-java/run.sh -->
+    ```sh
+    keytool -importcert -noprompt -alias oliviadb -file server.pem -keystore oliviadb.jks -storepass changeit
+    java -Djavax.net.ssl.trustStore=oliviadb.jks -Djavax.net.ssl.trustStorePassword=changeit -cp "classes:$CLASSPATH" Main
+    ```
 
 === "TypeScript / JavaScript"
 

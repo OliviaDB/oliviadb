@@ -175,12 +175,13 @@ def client_env(url, key, ca, nport, trust):
         OLIVIADB_KEY=key,
         OLIVIADB_NATIVE_HOST="localhost",
         OLIVIADB_NATIVE_PORT=str(nport),
-        # The examples' CA file; curl, Python, Node and Java trust it through their variables.
+        # The examples' CA file; curl, Python and Node trust it through their variables, as the
+        # step 2 page's oliviadb.env sets them. Java trusts it only as a page says (run.sh: a
+        # trust store), never through a variable injected here.
         OLIVIADB_CA_FILE=ca,
         CURL_CA_BUNDLE=ca,
         SSL_CERT_FILE=ca,
         NODE_EXTRA_CA_CERTS=ca,
-        JAVA_TOOL_OPTIONS=f"-Djavax.net.ssl.trustStore={trust} -Djavax.net.ssl.trustStorePassword=changeit",
     )
     return e
 
@@ -332,9 +333,20 @@ def group_sdk(lang, files, d, server):
         run(["mvn", "-B", "-q", "-f", str(pom), "dependency:build-classpath", f"-Dmdep.outputFile={cp_file}"])
         jar = next((sdk / "oliviadb-client/target").glob("oliviadb-client-*[0-9].jar"))
         cp = f"{jar}{os.pathsep}{cp_file.read_text().strip()}"
-        run(["java", "-cp", cp, "Main.java"], cwd=d, env=env)
+        run(["javac", "--release", "17", "-d", "classes", "-cp", cp, "Main.java"], cwd=d)
+        java_run(files, d, env, cp)
     print(f"docs-snippets: {lang} passed")
     return True
+
+
+def java_run(files, d, env, cp):
+    """Run the compiled Main as the page says: its run.sh (the trust store from the server's
+    certificate, server.pem, and the JVM's options) with $CLASSPATH the client and its
+    dependencies; a page without one runs `java -cp classes:CP Main`. Returns stdout."""
+    if "run.sh" in files:
+        shutil.copy(env["OLIVIADB_CA_FILE"], d / "server.pem")
+        return run(["sh", "-eu", "run.sh"], cwd=d, env=dict(env, CLASSPATH=cp), stdout=subprocess.PIPE, text=True).stdout
+    return run(["java", "-cp", f"classes{os.pathsep}{cp}", "Main"], cwd=d, env=env, stdout=subprocess.PIPE, text=True).stdout
 
 
 def group_typed(lang, files, d, server, start_dir, target):
@@ -392,7 +404,7 @@ def group_typed(lang, files, d, server, start_dir, target):
         cp = f"{jar}{os.pathsep}{cp_file.read_text().strip()}"
         srcs = [str(p) for p in sorted((d / "src").rglob("*.java"))] + ["Main.java"]
         run(["javac", "--release", "17", "-d", "classes", "-cp", cp] + srcs, cwd=d)
-        got = run(["java", "-cp", f"classes{os.pathsep}{cp}", "Main"], cwd=d, env=env, capture_output=True, text=True).stdout
+        got = java_run(files, d, env, cp)
     want = files.get("main.out")
     if want is not None and not same_output(got, want):
         sys.exit(f"docs-snippets: {d.name} printed\n{got}\nthe page says\n{want}")
