@@ -176,9 +176,11 @@ refuses to start and names it. Plan, then restart the server with the new file.
 **Prefer generated typed code for application code** (docs page "Typed clients"):
 
 ```sh
-oliviadb schema client bank.olv --lang rust|java|ts|python --profile app --out DIR   # one profile
-oliviadb codegen bank.olv --lang L --out DIR                                     # whole schema
+oliviadb codegen bank.olv --lang rust|java|ts|python --profile app --out DIR   # one profile's code
+oliviadb codegen bank.olv --lang L --out DIR                                   # the whole schema
 ```
+
+`oliviadb schema client FILE ... --profile NAME` is the same command (it requires `--profile`).
 
 Generate from the schema the server serves, again after every schema change. Per node type a
 model (`Customer`, `Account`), a new-node type (Rust `NewCustomer`, Java/Python
@@ -340,13 +342,36 @@ Every server has agent memory; no setting switches it on. Page: Agent memory.
   `request_state`; another principal with `admin` in the same tenant POSTs the URL; the
   requester repeats the call with `request_state`. Pass `"purge": true` on the first call to
   compact deleted index entries out of the live files.
-* Clients: Python `db.remember(thread=, text=, step_id=, entities=, facts=)`,
-  `db.recall(query, budget=, known_at=, valid_at=)`; TypeScript `db.remember({...})`,
-  `db.recall({query, budget, known_at})`; Java and Rust likewise. MCP: the same members as
+* Clients (every one also has `expand`, `feedback`, assert-fact, `retract`, export and
+  erase-subject):
+  * Python: `db.remember(thread=, text=, step_id=, entities=, facts=)`,
+    `db.recall(query, budget=, known_at=, valid_at=)`, `db.assert_fact(...)`,
+    `db.retract(fact_id, reason)`, `db.erase_subject(entity, request_state=None)`.
+  * TypeScript: `db.remember({thread, text, step_id, entities, facts})`,
+    `db.recall({query, budget, known_at})`, `db.assertFact({...})`,
+    `db.retract(fact_id, reason)`, `db.eraseSubject(entity, request_state)`.
+  * Java (`OliviaDbClient`): `remember(thread, text, stepId, entities, List<Fact> facts)`,
+    `recall(query, budget)` or `recall(Map.of("query", q, "budget", 200, "known_at", wts))`,
+    `assertFact(entity, attr, value, evidence, expectedVersion)`, `retract(factId, reason)`,
+    `exportSubject(entity)`, `eraseSubject(entity, requestState)`.
+  * Rust (`oliviadb::Client`, structs in `oliviadb::memory`): `client.remember(&Remember {
+    thread, text, step_id, entities, facts, ..Default::default() })`, `client.recall(&Recall {
+    query, budget: Some(200), known_at: Some(wts), ..Default::default() })`,
+    `assert_fact(entity, attr, value, evidence, expected_version)`, `retract(fact_id, reason)`,
+    `export_subject(entity)`, `erase_subject(entity, request_state)`. MCP: the same members as
   tool arguments (`memory_remember`, `memory_recall`, ...) at `POST /mcp` or `oliviadb-mcp`.
-* Framework adapters (LangGraph, LlamaIndex, CrewAI, Agent Framework, Google ADK, OpenAI Agents,
-  AI SDK, Mastra, Spring AI, LangChain4j): table on the Agent memory page; use them when the
-  application already uses that framework.
+* Framework adapters: use one when the application already uses that framework (table on the
+  Agent memory page). How to install each today (0.1.3):
+  * PyPI: `pip install oliviadb-langgraph`, `oliviadb-llamaindex`, `oliviadb-crewai`,
+    `oliviadb-agent-framework`.
+  * npm: `npm install @olivia-db/ai-sdk`, `@olivia-db/mastra`.
+  * GitHub Release only (not on the registry yet): Google ADK and OpenAI Agents SDK, the wheels
+    `oliviadb_google_adk-0.1.3-py3-none-any.whl` and `oliviadb_openai_agents-0.1.3-py3-none-any.whl`
+    of github.com/OliviaDB/oliviadb-python/releases (`pip install <wheel URL>`); on PyPI from the
+    next release. Spring AI and LangChain4j: the jars `oliviadb-spring-ai-0.1.3.jar` and
+    `oliviadb-langchain4j-0.1.3.jar` of github.com/OliviaDB/oliviadb-java/releases (install into
+    the local repository with `mvn install:install-file`); not on Maven Central. Check
+    `SHA256SUMS` of the release.
 * Search by meaning needs the built-in models (`models` block, page Built-in models); after
   changing the embedder or masker, stop the server and run
   `oliviadb-server memory-index reindex --config FILE`.

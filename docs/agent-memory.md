@@ -165,7 +165,7 @@ cat lyon.json
 | Member | Means |
 |---|---|
 | `step_id` | the agent's step: the same step sent again is not written twice (required) |
-| `thread` | the conversation; recall favours the recent episodes of the thread you name |
+| `thread` | the conversation (required); recall favours the recent episodes of the thread you name |
 | `text` | the episode, as said or written |
 | `entities` | who or what the episode is about: memory links the episode to them (and erases it with them) |
 | `facts` | what the agent took from the text: `entity`, `attr`, `value`, optional `valid_from` (ms since 1970). The value must appear in the text |
@@ -405,18 +405,18 @@ Stop the server with `kill $(cat oliviadb.pid)`; its memory stays in `data/`.
 | **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
 | **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
 
-| Framework | Package | What it stores in OliviaDB |
-|---|---|---|
-| LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) |
-| LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) |
-| CrewAI | `oliviadb-crewai` (Python) | memory storage (`OliviaDBStorage`) for CrewAI's unified `Memory` |
-| Microsoft Agent Framework | `oliviadb-agent-framework` (Python) | session history (`OliviaDBHistoryProvider`) and long-term memory recalled before a run, remembered after it |
-| Google ADK | `oliviadb-google-adk` (Python) | sessions with events and state (`OliviaDBSessionService`), long-term memory (`OliviaDBMemoryService`) |
-| OpenAI Agents SDK | `oliviadb-openai-agents` (Python) | a session (`OliviaDBSession`): a conversation's items in order |
-| Vercel AI SDK | `@olivia-db/ai-sdk` (TypeScript) | memory tools the model calls (`oliviaDbMemoryTools`) and a middleware that recalls into the system prompt and remembers each exchange (`withOliviaDbMemory`) |
-| Mastra | `@olivia-db/mastra` (TypeScript) | Mastra's `MemoryStorage` (`OliviaDBMemoryStorage`): threads, messages, resources, working memory |
-| Spring AI | `com.olivia-db:oliviadb-spring-ai` (Java) | a chat memory repository (`OliviaDbChatMemoryRepository`) and a vector store (`OliviaDbVectorStore`) |
-| LangChain4j | `com.olivia-db:oliviadb-langchain4j` (Java) | a chat memory store (`OliviaDbChatMemoryStore`) and an embedding store (`OliviaDbEmbeddingStore`) |
+| Framework | Package | What it stores in OliviaDB | Install (0.1.3) |
+|---|---|---|---|
+| LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) | PyPI |
+| LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) | PyPI |
+| CrewAI | `oliviadb-crewai` (Python) | memory storage (`OliviaDBStorage`) for CrewAI's unified `Memory` | PyPI |
+| Microsoft Agent Framework | `oliviadb-agent-framework` (Python) | session history (`OliviaDBHistoryProvider`) and long-term memory recalled before a run, remembered after it | PyPI |
+| Google ADK | `oliviadb-google-adk` (Python) | sessions with events and state (`OliviaDBSessionService`), long-term memory (`OliviaDBMemoryService`) | the wheel of the [GitHub Release](https://github.com/OliviaDB/oliviadb-python/releases) (PyPI from the next release) |
+| OpenAI Agents SDK | `oliviadb-openai-agents` (Python) | a session (`OliviaDBSession`): a conversation's items in order | the wheel of the [GitHub Release](https://github.com/OliviaDB/oliviadb-python/releases) (PyPI from the next release) |
+| Vercel AI SDK | `@olivia-db/ai-sdk` (TypeScript) | memory tools the model calls (`oliviaDbMemoryTools`) and a middleware that recalls into the system prompt and remembers each exchange (`withOliviaDbMemory`) | npm |
+| Mastra | `@olivia-db/mastra` (TypeScript) | Mastra's `MemoryStorage` (`OliviaDBMemoryStorage`): threads, messages, resources, working memory | npm |
+| Spring AI | `com.olivia-db:oliviadb-spring-ai` (Java) | a chat memory repository (`OliviaDbChatMemoryRepository`) and a vector store (`OliviaDbVectorStore`) | the jar of the [GitHub Release](https://github.com/OliviaDB/oliviadb-java/releases) (not on Maven Central yet) |
+| LangChain4j | `com.olivia-db:oliviadb-langchain4j` (Java) | a chat memory store (`OliviaDbChatMemoryStore`) and an embedding store (`OliviaDbEmbeddingStore`) | the jar of the [GitHub Release](https://github.com/OliviaDB/oliviadb-java/releases) (not on Maven Central yet) |
 
 Each adapter's README, in the `adapters/` directory of its client repository, has a worked
 example. Adapters that keep histories, sessions and checkpoints use the **agent state** calls

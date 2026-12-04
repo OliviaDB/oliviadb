@@ -27,16 +27,17 @@ settings of [step 2](connect.md).
 
 ## Generate the code
 
-`oliviadb schema client` is `oliviadb codegen` for one profile (it requires `--profile`);
-`oliviadb codegen FILE --lang L --out DIR` without `--profile` writes the whole schema, for
-services that read under several profiles. Generate from the schema the server serves, and
+`oliviadb codegen FILE --lang L --profile NAME --out DIR` writes the code of one profile, the
+one your application holds a key of; without `--profile` it writes the whole schema, for
+services that read under several profiles. (`oliviadb schema client` is the same command and
+requires `--profile`.) Generate from the schema the server serves, and
 again whenever it changes.
 
 === "Rust"
 
     <!-- test: typed-rust/gen.sh -->
     ```sh
-    oliviadb schema client bank.olv --lang rust --profile app --out bank-app
+    oliviadb codegen bank.olv --lang rust --profile app --out bank-app
     ```
 
     A crate `bank-app` on the `oliviadb` crate. Add it to your application's `Cargo.toml`:
@@ -47,7 +48,7 @@ again whenever it changes.
 
     <!-- test: typed-java/gen.sh -->
     ```sh
-    oliviadb schema client bank.olv --lang java --profile app --out src
+    oliviadb codegen bank.olv --lang java --profile app --out src
     ```
 
     Sources in the package `com.oliviadb.gen.bank.app` (`--package` names another): one record
@@ -58,7 +59,7 @@ again whenever it changes.
 
     <!-- test: typed-js/gen.sh -->
     ```sh
-    oliviadb schema client bank.olv --lang ts --profile app --out .
+    oliviadb codegen bank.olv --lang ts --profile app --out .
     ```
 
     One module, `bank_app.ts`, on `@olivia-db/client`. Node.js 22.18 or later runs it as it
@@ -68,7 +69,7 @@ again whenever it changes.
 
     <!-- test: typed-python/gen.sh -->
     ```sh
-    oliviadb schema client bank.olv --lang python --profile app --out .
+    oliviadb codegen bank.olv --lang python --profile app --out .
     ```
 
     A package `bank_app` (typed, with `py.typed`) on the `oliviadb` client. Run `mypy

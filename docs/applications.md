@@ -62,10 +62,10 @@ holds a key of (`app`); generate again whenever the schema changes:
 
 <!-- test: start/08-typed.sh -->
 ```sh
-oliviadb schema client bank.olv --lang rust   --profile app --out bank-app   # a crate
-oliviadb schema client bank.olv --lang java   --profile app --out src        # package com.oliviadb.gen.bank.app
-oliviadb schema client bank.olv --lang ts     --profile app --out .          # bank_app.ts
-oliviadb schema client bank.olv --lang python --profile app --out .          # package bank_app
+oliviadb codegen bank.olv --lang rust   --profile app --out bank-app   # a crate
+oliviadb codegen bank.olv --lang java   --profile app --out src        # package com.oliviadb.gen.bank.app
+oliviadb codegen bank.olv --lang ts     --profile app --out .          # bank_app.ts
+oliviadb codegen bank.olv --lang python --profile app --out .          # package bank_app
 ls bank-app/src src/com/oliviadb/gen/bank/app bank_app.ts bank_app
 ```
 
