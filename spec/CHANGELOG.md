@@ -6,6 +6,14 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-04
+
+No changes to the documents; released in lockstep with the Java client fix (an insert of a
+node with a composite key sent the key parts out of their declared order).
+
+### Changed
+- `COMPATIBILITY.md`: the 0.1.3 row.
+
 ## [0.1.2] - 2026-12-04
 
 ### Added

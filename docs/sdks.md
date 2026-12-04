@@ -28,7 +28,7 @@ pip install oliviadb
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-client</artifactId>
-  <version>0.1.2</version>
+  <version>0.1.3</version>
 </dependency>
 ```
 

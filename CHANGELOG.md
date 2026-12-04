@@ -7,6 +7,21 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-04
+
+No changes to the server, the `oliviadb` command or `liboliviadb_dli` (C ABI 14); released in
+lockstep with the Java client fix (`oliviadb-client` 0.1.3: an insert of a node whose key has
+several parts sent the parts out of their declared order in about every other JVM run, and the
+server refused it with 422).
+
+### Changed
+- Docs: typed Java code needs `oliviadb-client` 0.1.3 or later; install pages, Maven
+  coordinates and archive names at 0.1.3; the Java examples whose HTTP client needs a trust
+  store say how to make it.
+- `spec/` re-pinned at oliviadb-spec release-0.1.3 (the compatibility row).
+- `tools/release-smoke`: the DL/I server's certificate is an end-entity one, and the Java
+  examples run as the page says.
+
 ## [0.1.2] - 2026-12-04
 
 ### Added

@@ -12,8 +12,9 @@ many requests at once, reads answered in rows that are decoded field by field
 ## Install the client
 
 !!! note "Client versions"
-    The typed code below needs the clients of release 0.1.2 or later, and the `oliviadb`
-    command of the same release to generate it.
+    The typed code below needs the clients of release 0.1.2 or later (for Java 0.1.3 or later:
+    `oliviadb-client` 0.1.2 can send the parts of a key such as `Entry`'s out of order, and the
+    server refuses the insert), and the `oliviadb` command of the same release to generate it.
 
 === "Rust"
 
@@ -29,7 +30,7 @@ many requests at once, reads answered in rows that are decoded field by field
     <dependency>
       <groupId>com.olivia-db</groupId>
       <artifactId>oliviadb-client</artifactId>
-      <version>0.1.2</version>
+      <version>0.1.3</version>
     </dependency>
     ```
 

@@ -7,9 +7,9 @@ the published docs (docs.olivia-db.com), never from a checkout or a local build.
 each release, once every registry has the version.
 
 ```sh
-tools/release-smoke/smoke.sh 0.1.2 /tmp/oliviadb-smoke            # every step
-tools/release-smoke/smoke.sh 0.1.2 /tmp/oliviadb-smoke image clients
-OLIVIADB_DOCS=https://docs.olivia-db.com/0.1.2 tools/release-smoke/smoke.sh 0.1.2 /tmp/s getstarted
+tools/release-smoke/smoke.sh 0.1.3 /tmp/oliviadb-smoke            # every step
+tools/release-smoke/smoke.sh 0.1.3 /tmp/oliviadb-smoke image clients
+OLIVIADB_DOCS=https://docs.olivia-db.com/0.1.3 tools/release-smoke/smoke.sh 0.1.3 /tmp/s getstarted
 ```
 
 Each check prints `ok` or `FAIL` with its log; the exit status is 1 when any failed.

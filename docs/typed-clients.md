@@ -21,8 +21,9 @@ settings of [step 2](connect.md).
 
 !!! note "Client versions"
     Typed code needs the clients of release 0.1.2 or later (`oliviadb` crate, `oliviadb-client`
-    for Java, `@olivia-db/client`, `oliviadb` for Python); generate it with the `oliviadb` of the
-    same release.
+    for Java, `@olivia-db/client`, `oliviadb` for Python); for Java 0.1.3 or later, since
+    `oliviadb-client` 0.1.2 can send the parts of a key with several parts out of order and the
+    server refuses the insert. Generate it with the `oliviadb` of the same release.
 
 ## Generate the code
 
