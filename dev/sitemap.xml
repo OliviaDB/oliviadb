@@ -137,6 +137,10 @@
          <lastmod>2026-12-04</lastmod>
     </url>
     <url>
+         <loc>https://docs.olivia-db.com/dev/schema-language/</loc>
+         <lastmod>2026-12-04</lastmod>
+    </url>
+    <url>
          <loc>https://docs.olivia-db.com/dev/schemas/</loc>
          <lastmod>2026-12-04</lastmod>
     </url>
@@ -194,6 +198,10 @@
     </url>
     <url>
          <loc>https://docs.olivia-db.com/dev/spec/sdk-dsl/</loc>
+         <lastmod>2026-12-04</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.olivia-db.com/dev/spec/server-limits/</loc>
          <lastmod>2026-12-04</lastmod>
     </url>
     <url>

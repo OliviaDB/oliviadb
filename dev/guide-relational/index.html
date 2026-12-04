@@ -401,7 +401,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../spec/schema/" class="md-tabs__link">
+        <a href="../schema-language/" class="md-tabs__link">
           
   
   
@@ -2043,6 +2043,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2095,7 +2099,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../spec/schema/" class="md-nav__link">
+      <a href="../schema-language/" class="md-nav__link">
         
   
   
@@ -2103,6 +2107,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
   
 
     
@@ -2271,6 +2303,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
   
 
     
@@ -3018,13 +3078,14 @@ its change log after the bulk load, then the application switches over.</p>
 PostgreSQL wire protocol (psql, JDBC, BI tools), today for DL/I databases (an IMS replica,
 the image's demo bank). Aggregates of the schema language are not projected to SQL yet:
 read them over the network API, or feed reporting from the change stream.</p>
-<div class="admonition tip">
+<div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
-<p><em>Using the oliviadb-migrate skill, read the DDL of our PostgreSQL schema in <code>db/schema.sql</code>,
-propose OliviaDB aggregates (which tables nest, which stay separate, enums, indexes) with
-the reasons, write the <code>.olv</code> file and a loader that copies the data customer by customer,
-and rewrite the queries in <code>src/repo/</code> with tests that compare the answers with the
-source.</em></p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, read the DDL of our PostgreSQL schema in
+db/schema.sql, propose OliviaDB aggregates (which tables nest, which stay separate,
+enums, indexes) with the reasons, write the .olv file and a loader that copies the data
+customer by customer, and rewrite the queries in src/repo/ with tests that compare the
+answers with the source.
+</code></pre></div>
 </div>
 
 

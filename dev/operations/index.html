@@ -401,7 +401,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../spec/schema/" class="md-tabs__link">
+        <a href="../schema-language/" class="md-tabs__link">
           
   
   
@@ -2137,6 +2137,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2189,7 +2193,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../spec/schema/" class="md-nav__link">
+      <a href="../schema-language/" class="md-nav__link">
         
   
   
@@ -2197,6 +2201,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
   
 
     
@@ -2365,6 +2397,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
   
 
     
@@ -2935,7 +2995,7 @@ oliviadb restore --backup DIR --store DIR [--map DBD=DIR]... [--at VERSION] [--l
 oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE]
 oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii]
             [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
-oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET] [--ascii] [--lock-wait MS]
+oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET [--local-allow-uid UID]... [--local-group GID]] [--ascii] [--lock-wait MS]
             [--schema FILE [--environment production|staging] [--audit FILE]]
 oliviadb stats   --server ADDR [--json] [--reset]
 oliviadb status  --server ADDR
@@ -3251,6 +3311,13 @@ a Unix socket, and a program that attaches there makes its calls through a share
 call slot (<code>oliviadb-shm</code>), as the design's process model has it: the program never maps
 the server's data, only its own slot, so a bad pointer in the program cannot touch the
 buffer pool, and the PSB is checked in the server.</p>
+<p>Who may attach: the socket (mode 0600), the slot directory <code>SOCKET.slots/</code> (0700) and the
+slots (0600) belong to the server's user alone, whatever the umask, and the server checks
+each connection's peer credentials (<code>getpeereid</code>, <code>SO_PEERCRED</code>) before reading from it:
+the server's own user may attach, and so may the users named with <code>--local-allow-uid UID</code>
+(repeatable) and the processes whose primary group is <code>--local-group GID</code>. With a group the
+socket and the slots are given to it (0660, directory 0750). Anyone else is refused with an
+error naming their user id.</p>
 <ul>
 <li>Attach: the program sends <code>{"op":"attach","session":...,"mode":"poll"|"wake"}</code> on the
   socket (the first line; it also does what <code>hello</code> does); the answer names the slot file

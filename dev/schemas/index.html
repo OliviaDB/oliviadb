@@ -401,7 +401,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../spec/schema/" class="md-tabs__link">
+        <a href="../schema-language/" class="md-tabs__link">
           
   
   
@@ -792,6 +792,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="The schema">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#field-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Field numbers
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -2054,6 +2071,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2106,7 +2127,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../spec/schema/" class="md-nav__link">
+      <a href="../schema-language/" class="md-nav__link">
         
   
   
@@ -2114,6 +2135,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
   
 
     
@@ -2282,6 +2331,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
   
 
     
@@ -2691,6 +2768,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="The schema">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#field-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Field numbers
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2760,8 +2854,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
 <h1 id="4-write-a-schema">4. Write a schema<a class="headerlink" href="#4-write-a-schema" title="Permanent link">&para;</a></h1>
 <p>A schema is one <code>.olv</code> file: the aggregates (what the data is), indexes, and the profiles
-(who may do what with it). The language is specified in <a href="../spec/schema/">the schema language</a>;
-this page writes a small bank, deploys it, and changes it.</p>
+(who may do what with it). Every construct of the language, with examples, is in <a href="../schema-language/">the schema
+language</a> (the specification: <a href="../spec/schema/">schemas</a>); this page writes
+a small bank, deploys it, and changes it.</p>
 <h2 id="the-schema">The schema<a class="headerlink" href="#the-schema" title="Permanent link">&para;</a></h2>
 <!-- test: start/bank.olv -->
 <div class="highlight"><pre><span></span><code>schema bank version 1
@@ -2802,7 +2897,7 @@ profile app for service "app" {
 <p>What each part says:</p>
 <ul>
 <li><code>aggregate Customer</code>: the root type and its key; numbered, typed fields (the number is
-  the field's identity across versions); <code>child</code> types with their own keys. <code>Entry</code> has a
+  the field's identity across versions, <a href="#field-numbers">below</a>); <code>child</code> types with their own keys. <code>Entry</code> has a
   two-part key whose first part sorts newest first.</li>
 <li><code>index</code>: an entry per account by its number, kept in the same transaction as the account
   (add <code>async</code> for one written after the commit).</li>
@@ -2815,6 +2910,28 @@ profile app for service "app" {
   the fuller example is the specification's
   <a href="https://github.com/OliviaDB/oliviadb-spec/blob/main/schema/examples/bank.olv"><code>bank.olv</code></a>.</li>
 </ul>
+<h3 id="field-numbers">Field numbers<a class="headerlink" href="#field-numbers" title="Permanent link">&para;</a></h3>
+<p>Every field has a number in front of it, unique within its type: <code>1 name</code>, <code>2 branch</code>.
+The number is the field's identity, as a tag is in Protocol Buffers; the name is only what
+code and profiles call it.</p>
+<ul>
+<li><strong>Storage.</strong> A record stores each value under its field's number, and every stored
+  version records the layout it was written with. Reads match fields by number.</li>
+<li><strong>Renaming</strong> a field keeps its number and its data (profiles that name the field must use
+  the new name).</li>
+<li><strong>Adding</strong> a field takes a number no field of the type has used; records written before
+  it read it as its type's default: empty text, zero, <code>false</code>, the first value of an <code>enum</code>.</li>
+<li><strong>Removing</strong> a field retires its number (a field a profile still grants cannot be
+  removed). Do not give the number to a new field of another type: the plan of the change
+  refuses it, and a server started with such a schema refuses to start.</li>
+<li><strong>Order</strong> in the file does not matter, and numbers need not be contiguous: a type whose
+  fields are <code>1</code>, <code>2</code> and <code>5</code> is fine (for example after <code>3</code> and <code>4</code> were removed).</li>
+<li><strong>Keys</strong> (<code>[number: string(20)]</code>) have no number: they are part of the record's path key,
+  not fields, and cannot change by a schema change.</li>
+<li><strong>Typed clients</strong> generated by <code>oliviadb codegen</code> read records of older layouts by these
+  numbers (<a href="../typed-clients/">typed clients</a>).</li>
+</ul>
+<p>The rules are the specification's <a href="../spec/schema/#45-schema-evolution-checks">schema evolution</a>.</p>
 <h2 id="check-it-and-deploy-it">Check it and deploy it<a class="headerlink" href="#check-it-and-deploy-it" title="Permanent link">&para;</a></h2>
 <p><code>oliviadb schema check</code> validates the file; <code>oliviadb profile check</code> verifies that every
 path a profile grants is served by a key range or an index rather than a scan. Deploying is
@@ -2935,12 +3052,13 @@ changes (exit code 2). Keep the deployed file under version control: it is what 
 plan compares against.</p>
 <h2 id="with-your-coding-agent">With your coding agent<a class="headerlink" href="#with-your-coding-agent" title="Permanent link">&para;</a></h2>
 <p>With the OliviaDB skills installed (<a href="../get-started/#step-0-give-your-coding-agent-the-oliviadb-skills">step 0</a>), the agent does this step from one request, and runs the commands above:</p>
-<div class="admonition tip">
+<div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
-<p><em>Using the oliviadb-develop skill, write an OliviaDB schema for customers with accounts
-and account entries, an index on the account number, and a profile for our service
-<code>app</code> that may read customers whole, open accounts and post entries; check it and deploy
-it to the running server.</em></p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, write an OliviaDB schema for customers with accounts
+and account entries, an index on the account number, and a profile for our service app
+that may read customers whole, open accounts and post entries; check it and deploy it to
+the running server.
+</code></pre></div>
 </div>
 <p>Next: <a href="../applications/">connect an application</a>.</p>
 

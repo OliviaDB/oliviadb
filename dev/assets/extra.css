@@ -123,3 +123,35 @@
 .md-typeset .md-button--primary { background: var(--olv-grove); border-color: var(--olv-grove); color: #F4FAF6; }
 [data-md-color-scheme="slate"] .md-typeset .md-button { color: #CFE7D9; border-color: #8CCBA8; }
 [data-md-color-scheme="slate"] .md-typeset .md-button--primary { background: #8CCBA8; border-color: #8CCBA8; color: #0F1E18; }
+
+/* "Ask your agent": a prompt to paste into a coding agent. Its own admonition type with a robot
+   icon (Material Design Icons robot-outline, Apache-2.0, as bundled with mkdocs-material), the
+   prompt in a code block so it gets the copy button and the "Copied to clipboard" notice. */
+:root {
+  --md-admonition-icon--agent: url('data:image/svg+xml;charset=utf-8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17.5 15.5c0 1.11-.89 2-2 2s-2-.89-2-2 .9-2 2-2 2 .9 2 2m-9-2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.89 2-2-.89-2-2-2M23 15v3c0 .55-.45 1-1 1h-1v1c0 1.11-.89 2-2 2H5a2 2 0 0 1-2-2v-1H2c-.55 0-1-.45-1-1v-3c0-.55.45-1 1-1h1c0-3.87 3.13-7 7-7h1V5.73c-.6-.34-1-.99-1-1.73 0-1.1.9-2 2-2s2 .9 2 2c0 .74-.4 1.39-1 1.73V7h1c3.87 0 7 3.13 7 7h1c.55 0 1 .45 1 1m-2 1h-2v-2c0-2.76-2.24-5-5-5h-4c-2.76 0-5 2.24-5 5v2H3v1h2v3h14v-3h2z"/></svg>');
+}
+.md-typeset .admonition.agent,
+.md-typeset details.agent {
+  border-color: var(--olv-olive);
+}
+.md-typeset .agent > .admonition-title,
+.md-typeset .agent > summary {
+  background-color: color-mix(in srgb, var(--olv-olive) 12%, transparent);
+}
+.md-typeset .agent > .admonition-title::before,
+.md-typeset .agent > summary::before {
+  background-color: var(--olv-olive);
+  -webkit-mask-image: var(--md-admonition-icon--agent);
+          mask-image: var(--md-admonition-icon--agent);
+}
+/* The prompt reads as text: wrapped, not scrolled sideways. */
+.md-typeset .agent pre > code {
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+/* The copy button of a prompt is always visible, in the box's colour. */
+.md-typeset .agent .md-clipboard,
+.md-typeset .agent .md-code__button { color: var(--olv-olive); opacity: 1; }
+.md-typeset .agent .md-clipboard:hover,
+.md-typeset .agent .md-code__button:hover { color: var(--md-accent-fg-color); }
