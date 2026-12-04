@@ -681,6 +681,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="What kind of database OliviaDB is">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-oliviadb-gives-ai-agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What OliviaDB gives AI agents
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2036,6 +2053,8 @@
       
         
       
+        
+      
     
     
     
@@ -2284,6 +2303,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../agent-memory-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../spec/memory-index/" class="md-nav__link">
         
   
@@ -2419,6 +2466,8 @@
       
         
       
+        
+      
     
     
     
@@ -2535,6 +2584,34 @@
     
   
     End-to-end answer accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in models: evaluation
   
 
     
@@ -2729,6 +2806,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="What kind of database OliviaDB is">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-oliviadb-gives-ai-agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What OliviaDB gives AI agents
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2779,7 +2873,7 @@
 OliviaDB: run the server, connect, create a database, write its schema, connect an
 application in Rust, Java, TypeScript or Python. Each step is one page; every command and
 program on them runs in CI, in this order (<code>tools/docs-snippets.py</code>, groups <code>start</code> and
-<code>app-*</code>).</p>
+<code>app-*</code>; the optional step 6, <code>guide-memory</code>).</p>
 <h2 id="what-kind-of-database-oliviadb-is">What kind of database OliviaDB is<a class="headerlink" href="#what-kind-of-database-oliviadb-is" title="Permanent link">&para;</a></h2>
 <p>OliviaDB is a <strong>hierarchical database</strong>. You describe your data as <strong>aggregates</strong>: a root
 record (a customer) with its children (accounts), their children (account entries), and so
@@ -2865,6 +2959,20 @@ range read, not a join per table (<a href="../concepts/">how OliviaDB stores dat
 </table>
 <p>Existing IMS programs keep calling DL/I: <code>liboliviadb_dli</code> takes <code>CBLTDLI</code> calls against
 OliviaDB databases (<a href="../guide-mainframe/">migrate from the mainframe</a>).</p>
+<h3 id="what-oliviadb-gives-ai-agents">What OliviaDB gives AI agents<a class="headerlink" href="#what-oliviadb-gives-ai-agents" title="Permanent link">&para;</a></h3>
+<p>The same server is also a memory for AI agents, with nothing to install:</p>
+<ul>
+<li><strong>Agent memory.</strong> An agent remembers what was said (episodes) and the facts it took from it,
+  and recalls, for a question, the best of it within a token budget. Corrections keep their
+  history; it can answer as memory knew things on an earlier date; one person can be erased
+  completely, confirmed by a second administrator (<a href="../agent-memory/">Agent memory</a>).</li>
+<li><strong>MCP.</strong> Agents connect with the Model Context Protocol at <code>POST /mcp</code> and get the memory
+  tools their key allows (<a href="../mcp/">MCP server</a>); framework adapters plug it into LangGraph,
+  LlamaIndex, CrewAI, the AI SDK, Spring AI and others.</li>
+<li><strong>Profiles for agents.</strong> A profile <code>for agent</code> limits what an agent reads in your
+  aggregates, as for any service, and IMS data can be served to agents through agent PSBs
+  (Enterprise, <a href="../agent-data/">Agent data access</a>).</li>
+</ul>
 <h2 id="step-0-give-your-coding-agent-the-oliviadb-skills">Step 0: give your coding agent the OliviaDB skills<a class="headerlink" href="#step-0-give-your-coding-agent-the-oliviadb-skills" title="Permanent link">&para;</a></h2>
 <p>Most code is written through a coding agent today. OliviaDB ships two skills for them:
 <strong>oliviadb-develop</strong> (run the server, model aggregates, write schemas and profiles, use the
@@ -2885,7 +2993,7 @@ account and updates its balance in one transaction.
 so you can check its work.</p>
 <h2 id="the-path">The path<a class="headerlink" href="#the-path" title="Permanent link">&para;</a></h2>
 <figure class="olv-diagram">
-<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 860 150" role="img" aria-label="The Get started path: skills, run, connect, database, schema, application"><title>The Get started path: skills, run, connect, database, schema, application</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 860 220" role="img" aria-label="The Get started path: skills, run, connect, database, schema, application, and optionally memory for your agents"><title>The Get started path: skills, run, connect, database, schema, application, and optionally memory for your agents</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
 <g class="d-o"><rect x="20" y="20" width="250" height="44" rx="6"/>
 <text x="145.0" y="46.5" font-size="13" text-anchor="middle">0  Skills for your agent</text>
 </g>
@@ -2909,8 +3017,13 @@ so you can check its work.</p>
 <path class="d-l" d="M715.0,64 L715.0,77 L145.0,77 L145.0,90" marker-end="url(#a)"/>
 <path class="d-l" d="M270,112.0 L305,112.0" marker-end="url(#a)"/>
 <path class="d-l" d="M555,112.0 L590,112.0" marker-end="url(#a)"/>
+<g class="d-g"><rect x="590" y="160" width="250" height="44" rx="6"/>
+<text x="715.0" y="186.6" font-size="13" text-anchor="middle">6  Memory for your agents</text>
+</g>
+<path class="d-l d-dash" d="M715.0,134 L715.0,160" marker-end="url(#a)"/>
+<text class="d-n" x="570" y="187" font-size="12" text-anchor="end">optional</text>
 </svg></p>
-<figcaption>The Get started path</figcaption>
+<figcaption>The Get started path; step 6 is optional</figcaption>
 </figure>
 <p>Each step says what it does, how to do it by hand (every command, file and program), and
 what to ask your coding agent.</p>
@@ -2921,6 +3034,8 @@ what to ask your coding agent.</p>
 <li><a href="../schemas/">Write a schema</a>: aggregates, an index, a profile; deploy it; change it later.</li>
 <li><a href="../applications/">Connect an application</a>: Rust, Java, TypeScript and Python, reading a
    tree, writing, a transaction; typed clients.</li>
+<li>Optional: <a href="../agent-memory/#start-remember-recall-correct-ask-the-past-forget">give your agents memory</a>:
+   remember, recall, correct, ask the past, erase a person; curl, Python, TypeScript and MCP.</li>
 </ol>
 <p>Then: the <a href="../guide-bank/">guides</a> (a banking application end to end, migrating from a
 relational database or from the mainframe), the <a href="../platforms/">platforms and languages</a>

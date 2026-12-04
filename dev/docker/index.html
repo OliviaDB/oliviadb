@@ -2086,6 +2086,8 @@
       
         
       
+        
+      
     
     
     
@@ -2334,6 +2336,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../agent-memory-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../spec/memory-index/" class="md-nav__link">
         
   
@@ -2469,6 +2499,8 @@
       
         
       
+        
+      
     
     
     
@@ -2585,6 +2617,34 @@
     
   
     End-to-end answer accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in models: evaluation
   
 
     
@@ -3013,7 +3073,22 @@ used for HTTPS and for SQL; the self-signed one is made only when either file is
 <tr>
 <td><code>OLIVIADB_RECALL_INDEX_MB</code></td>
 <td>none</td>
-<td>the agent memory's recall index budget in MiB (<code>recall_index_mb</code>, docs/agent-memory.md "Recall index"); without it 256 MiB</td>
+<td>the agent memory's recall index budget in MiB (<code>recall_index_mb</code>, docs/agent-memory-internals.md "Recall index"); without it 256 MiB</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_MODELS</code></td>
+<td>none</td>
+<td>the built-in CPU models of the agent memory (docs/models.md, "In the server"): the directory in the container that holds their weights, a volume filled by <code>tools/fetch-models.sh --server</code>; the server's <code>models</code> block with that <code>dir</code>. Without it the lexical embedder and no model</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_MODELS_EMBEDDER</code></td>
+<td><code>bge-small-en-v1.5</code></td>
+<td>with <code>OLIVIADB_MODELS</code>: <code>bge-small-en-v1.5</code>, <code>all-MiniLM-L6-v2</code> or <code>lexical</code></td>
+</tr>
+<tr>
+<td><code>OLIVIADB_MODELS_RERANKER</code>, <code>OLIVIADB_MODELS_GUARD</code>, <code>OLIVIADB_MODELS_MASKER</code></td>
+<td><code>1</code></td>
+<td>with <code>OLIVIADB_MODELS</code>: <code>0</code> switches the cross-encoder reranker, the prompt-injection guard or the personal-data masker off</td>
 </tr>
 <tr>
 <td><code>OLIVIADB_NATIVE</code></td>

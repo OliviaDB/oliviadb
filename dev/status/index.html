@@ -1951,6 +1951,8 @@
       
         
       
+        
+      
     
     
     
@@ -2199,6 +2201,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../agent-memory-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../spec/memory-index/" class="md-nav__link">
         
   
@@ -2336,6 +2366,8 @@
       
         
       
+        
+      
     
     
     
@@ -2455,6 +2487,34 @@
     
   
     End-to-end answer accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in models: evaluation
   
 
     
@@ -3401,7 +3461,7 @@ attribute version, read-your-writes), RECALL under a token budget with level-of-
 choice, FEEDBACK, CONSOLIDATE, FORGET (decay, retraction, subject erasure by destroying
 the subject key; legal hold; export and rectification), durability classes, bitemporal
 facts. Evidence: OliviaDB's own tests (<code>oliviadb-memory/tests/memory.rs</code>), measured latency and
-the list of what is not built in <code>docs/agent-memory.md</code>. No public benchmark run yet.</p>
+the list of what is not built in <code>docs/agent-memory-internals.md</code>. No public benchmark run yet.</p>
 <p>Public benchmarks (<code>docs/benchmarks.md</code>), retrieval against labelled evidence, no answer
 accuracy claimed: LoCoMo evidence recall at 1000/4000 tokens 0.701/0.866 (hybrid
 baseline 0.706/0.864); LongMemEval-S recall_all in full text 0.032/0.298 (hybrid
@@ -3519,7 +3579,7 @@ in this order:</p>
    The change stream (CDC) of layer 1 (<code>GET /v1/changes</code>, SSE and file sinks; records
    decoded by writer layout, masked per consumer, idempotency keys, positions valid on
    both copies; <code>docs/network-api.md</code>), and of agent memory (<code>GET /v1/changes?path=MEMORY</code>,
-   <code>docs/agent-memory.md</code>, "Change stream"). The native data plane (dev4o,
+   <code>docs/agent-memory-internals.md</code>, "Change stream"). The native data plane (dev4o,
    <code>docs/network-api.md</code> "Native aggregates"): aggregates of the schema language served by
    <code>oliviadb-server</code> and HA nodes under profiles (get, list, as of, trees; insert, update,
    delete, <code>/v1/txn</code> as optimistic transactions bounded by <code>txn scope</code>), layouts of the
@@ -3597,7 +3657,7 @@ in this order:</p>
    test of the console.</li>
 <li><strong>Optimistic transactions</strong> for the native and agent APIs (not DL/I): retried on
    conflict, pessimistic after N restarts; a lock timeout.
-   Built (dev4h, <code>docs/agent-memory.md</code> "Transactions over agent state"):
+   Built (dev4h, <code>docs/agent-memory-internals.md</code> "Transactions over agent state"):
    <code>oliviadb_core::otx::TxDb::transact</code> (serializable, reads and range scans validated at
    commit, pessimistic after 3 restarts, lock timeout and attempt limit as a retryable
    <code>Error::Busy</code>), agent state transactions (<code>StateStore::transact</code>, the <code>state_update</code>
