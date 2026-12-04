@@ -626,7 +626,7 @@ impl Memory {
                 let want = self.marker(true);
                 if (m.format, &m.model, m.dims, &m.masker, &m.analyzer) != (want.format, &want.model, want.dims, &want.masker, &want.analyzer) {
                     return Err(MemError::Invalid(format!(
-                        "the recall index of {dir} ({name} tree) was written with embedder {} ({} dimensions), masker {:?}, analyzer {}; this memory has {} ({}), {:?}, {}: {build} after removing the index (`oliviadb-server memory-index drop --dir {dir}`)",
+                        "the recall index of {dir} ({name} tree) was written with embedder {} ({} dimensions), masker {:?}, analyzer {}; this memory has {} ({}), {:?}, {}: move the store to this memory's models with `oliviadb-server memory-index reindex --config FILE` (the server's configuration; the server stopped), or `memory-index drop` and then `build`",
                         m.model, m.dims, m.masker, m.analyzer, want.model, want.dims, want.masker, want.analyzer
                     )));
                 }

@@ -19,35 +19,66 @@ fn die(m: String) -> ! {
     std::process::exit(2)
 }
 
-/// `oliviadb-server memory-index build|drop|purge --dir DIR [--master-key FILE]`: the recall
-/// index of the agent memory in DIR (the server's `<dir>/memory`; the master key defaults
-/// to `DIR/../master.key`, where the server keeps it). Spec memory-index.md, "Upgrade" and
-/// "Erasure". The server must not be running on DIR.
+/// `oliviadb-server memory-index build|drop|purge|reindex (--config FILE | --dir DIR [--master-key FILE])`:
+/// the recall index of the agent memory. With `--config` the memory is the server's (`<dir>/memory`,
+/// its master key) and the index is built with the configuration's `models` block, as the server
+/// would; with `--dir` the memory in DIR (the server's `<dir>/memory`; the master key defaults to
+/// `DIR/../master.key`) with the lexical embedder and no masker. `reindex` is `drop` and then
+/// `build`: it moves a store to the configuration's embedder and masker (docs/models.md, "Switching
+/// the embedder"). Spec memory-index.md, "Upgrade" and "Erasure". The server must not be running
+/// on the memory: the trees are opened for writing.
 fn memory_index(args: &[String]) {
     let get = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
-    let usage = "usage: oliviadb-server memory-index build|drop|purge --dir DIR [--master-key FILE]";
+    let usage = "usage: oliviadb-server memory-index build|drop|purge|reindex (--config FILE | --dir DIR [--master-key FILE])";
     let op = args.first().cloned().unwrap_or_else(|| die(usage.into()));
-    let dir = std::path::PathBuf::from(get("--dir").unwrap_or_else(|| die(usage.into())));
-    let key = get("--master-key").map(std::path::PathBuf::from).unwrap_or_else(|| dir.join("..").join("master.key"));
-    let master = KeyStore::master_from_file(&key).unwrap_or_else(|e| die(format!("master key {}: {e}", key.display())));
-    let mc = MemConfig::new(&dir, master);
-    match op.as_str() {
-        "build" => {
-            let n = Memory::build_index(mc, |tree, n| eprintln!("memory-index build: {tree} tree, {n} records"))
-                .unwrap_or_else(|e| die(format!("memory-index build: {e}")));
-            println!("memory-index build: {n} records indexed; the index is complete");
+    let mc = || -> MemConfig {
+        if let Some(c) = get("--config") {
+            let cfg = Config::load(std::path::Path::new(&c)).unwrap_or_else(|e| die(e));
+            memory_config(&cfg).unwrap_or_else(|e| die(e))
+        } else {
+            let dir = std::path::PathBuf::from(get("--dir").unwrap_or_else(|| die(usage.into())));
+            let key = get("--master-key").map(std::path::PathBuf::from).unwrap_or_else(|| dir.join("..").join("master.key"));
+            let master = KeyStore::master_from_file(&key).unwrap_or_else(|e| die(format!("master key {}: {e}", key.display())));
+            MemConfig::new(&dir, master)
         }
+    };
+    let build = |mc: MemConfig| {
+        let n = Memory::build_index(mc, |tree, n| eprintln!("memory-index build: {tree} tree, {n} records"))
+            .unwrap_or_else(|e| die(format!("memory-index build: {e}")));
+        println!("memory-index build: {n} records indexed; the index is complete");
+    };
+    match op.as_str() {
+        "build" => build(mc()),
         "drop" => {
-            let n = Memory::drop_index(mc).unwrap_or_else(|e| die(format!("memory-index drop: {e}")));
+            let n = Memory::drop_index(mc()).unwrap_or_else(|e| die(format!("memory-index drop: {e}")));
             println!("memory-index drop: {n} entries removed; run memory-index build");
         }
+        "reindex" => {
+            let n = Memory::drop_index(mc()).unwrap_or_else(|e| die(format!("memory-index reindex: {e}")));
+            eprintln!("memory-index reindex: {n} entries of the old index removed");
+            build(mc());
+        }
         "purge" => {
-            let m = Memory::open(mc).unwrap_or_else(|e| die(format!("memory: {e}")));
+            let m = Memory::open(mc()).unwrap_or_else(|e| die(format!("memory: {e}")));
             m.purge_index().unwrap_or_else(|e| die(format!("memory-index purge: {e}")));
             println!("memory-index purge: done");
         }
         _ => die(usage.into()),
     }
+}
+
+/// The agent memory's configuration of a server configuration: its directory, master key,
+/// caches and the `models` block's models.
+fn memory_config(cfg: &Config) -> Result<MemConfig, String> {
+    std::fs::create_dir_all(&cfg.dir).map_err(|e| format!("{}: {e}", cfg.dir.display()))?;
+    let master = KeyStore::master_from_file(&cfg.dir.join("master.key")).map_err(|e| format!("master key: {e}"))?;
+    let mut mc = MemConfig::new(cfg.dir.join("memory"), master);
+    mc.cache_bytes = cfg.cache_bytes;
+    if let Some(b) = cfg.recall_index_bytes {
+        mc.index_budget_bytes = b;
+    }
+    oliviadb_server::models::apply(cfg.models.as_ref(), &mut mc)?;
+    Ok(mc)
 }
 
 fn main() {
@@ -61,15 +92,22 @@ fn main() {
         println!("{}", oliviadb_server::auth::sha256(k.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>());
         return;
     }
-    let mut cfg = Config::load(std::path::Path::new(&get("--config").unwrap_or_else(|| die("--config FILE is required".into())))).unwrap_or_else(|e| die(e));
-    std::fs::create_dir_all(&cfg.dir).unwrap_or_else(|e| die(format!("{}: {e}", cfg.dir.display())));
-    let master = KeyStore::master_from_file(&cfg.dir.join("master.key")).unwrap_or_else(|e| die(format!("master key: {e}")));
-    let mut mc = MemConfig::new(cfg.dir.join("memory"), master);
-    mc.cache_bytes = cfg.cache_bytes;
-    if let Some(b) = cfg.recall_index_bytes {
-        mc.index_budget_bytes = b;
+    let cfg_path = get("--config").unwrap_or_else(|| die("--config FILE is required".into()));
+    let mut cfg = Config::load(std::path::Path::new(&cfg_path)).unwrap_or_else(|e| die(e));
+    if let Some(m) = &cfg.models {
+        eprintln!("oliviadb-server: {}", m.summary());
     }
-    let mem = Arc::new(Memory::open(mc).unwrap_or_else(|e| die(format!("memory: {e}"))));
+    let mc = memory_config(&cfg).unwrap_or_else(|e| die(e));
+    let mem = Arc::new(Memory::open(mc).unwrap_or_else(|e| {
+        // A store indexed with another embedder or masker than this configuration's: the
+        // command that moves it (docs/models.md).
+        let hint = if e.to_string().contains("was written with embedder") {
+            format!("\nto move the store to this configuration's models, stop the server and run: oliviadb-server memory-index reindex --config {cfg_path}")
+        } else {
+            String::new()
+        };
+        die(format!("memory: {e}{hint}"))
+    }));
     let access = cfg.access_profiles().unwrap_or_else(|e| die(e));
     let sinks = std::mem::take(&mut cfg.cdc_sinks);
     let core = oliviadb_mcp::Core::new(mem);

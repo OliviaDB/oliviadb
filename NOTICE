@@ -2,3 +2,17 @@ OliviaDB
 Copyright 2026 The OliviaDB Authors.
 
 The licences of each part of this repository are listed in LICENSE.md.
+
+oliviadb-server and the Docker image can run built-in CPU models (the configuration's
+`models` block, OLIVIADB_MODELS; docs/models.md). Their weights are not part of OliviaDB and
+not in the image: tools/fetch-models.sh downloads them from their authors at pinned revisions,
+checks their SHA-256 and writes a NOTICE beside them. They are licensed by their authors:
+
+  BAAI/bge-small-en-v1.5                          MIT
+  sentence-transformers/all-MiniLM-L6-v2          Apache-2.0
+  cross-encoder/ms-marco-MiniLM-L6-v2             Apache-2.0
+  dslim/bert-base-NER                             MIT
+  protectai/deberta-v3-base-prompt-injection-v2   Apache-2.0
+
+(each at https://huggingface.co/<name>)
+Every model OliviaDB can load, with its revision and checksums: THIRD_PARTY.md, "Models".

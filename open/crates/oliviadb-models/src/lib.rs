@@ -856,6 +856,22 @@ impl InjectionDetector {
     }
 }
 
+/// The masker of the personal-data sensitivity class (`Config::masker` of the agent memory,
+/// the `masker` switch of oliviadb-server's `models` block): every span [`PiiDetector::detect`]
+/// finds (the rules, and the model's people, places and organisations) is replaced by its
+/// kind. Its id names the model's revision, so a store's masked index is rebuilt when it
+/// changes (spec memory-index.md, the marker).
+impl oliviadb_memory::text::TextMasker for PiiDetector {
+    fn spans(&self, text: &str) -> Vec<(usize, usize, String)> {
+        // A model failure is a broken installation: fail loudly rather than leave data unmasked.
+        let spans = self.detect(text).expect("personal-data model failed");
+        spans.into_iter().map(|s| (s.start, s.end, s.kind.to_string())).collect()
+    }
+    fn masker_id(&self) -> &str {
+        if self.ner.is_some() { "dslim/bert-base-NER@d1a3e8f+rules-1" } else { "rules-1" }
+    }
+}
+
 impl oliviadb_memory::text::MentionFinder for PiiDetector {
     /// People the named-entity model finds with confidence 0.8 or more.
     fn persons(&self, text: &str) -> Vec<String> {

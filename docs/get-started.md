@@ -5,7 +5,7 @@ This path takes you from nothing to an application that reads and writes its dat
 OliviaDB: run the server, connect, create a database, write its schema, connect an
 application in Rust, Java, TypeScript or Python. Each step is one page; every command and
 program on them runs in CI, in this order (`tools/docs-snippets.py`, groups `start` and
-`app-*`).
+`app-*`; the optional step 6, `guide-memory`).
 
 ## What kind of database OliviaDB is
 
@@ -46,6 +46,21 @@ If you know IMS: **the aggregate is the DBD, the profile is the PSB.**
 Existing IMS programs keep calling DL/I: `liboliviadb_dli` takes `CBLTDLI` calls against
 OliviaDB databases ([migrate from the mainframe](guide-mainframe.md)).
 
+### What OliviaDB gives AI agents
+
+The same server is also a memory for AI agents, with nothing to install:
+
+* **Agent memory.** An agent remembers what was said (episodes) and the facts it took from it,
+  and recalls, for a question, the best of it within a token budget. Corrections keep their
+  history; it can answer as memory knew things on an earlier date; one person can be erased
+  completely, confirmed by a second administrator ([Agent memory](agent-memory.md)).
+* **MCP.** Agents connect with the Model Context Protocol at `POST /mcp` and get the memory
+  tools their key allows ([MCP server](mcp.md)); framework adapters plug it into LangGraph,
+  LlamaIndex, CrewAI, the AI SDK, Spring AI and others.
+* **Profiles for agents.** A profile `for agent` limits what an agent reads in your
+  aggregates, as for any service, and IMS data can be served to agents through agent PSBs
+  (Enterprise, [Agent data access](agent-data.md)).
+
 ## Step 0: give your coding agent the OliviaDB skills
 
 Most code is written through a coding agent today. OliviaDB ships two skills for them:
@@ -76,7 +91,7 @@ so you can check its work.
 
 --8<-- "docs/assets/diagrams/get-started-flow.svg"
 
-<figcaption>The Get started path</figcaption>
+<figcaption>The Get started path; step 6 is optional</figcaption>
 </figure>
 
 Each step says what it does, how to do it by hand (every command, file and program), and
@@ -88,6 +103,8 @@ what to ask your coding agent.
 4. [Write a schema](schemas.md): aggregates, an index, a profile; deploy it; change it later.
 5. [Connect an application](applications.md): Rust, Java, TypeScript and Python, reading a
    tree, writing, a transaction; typed clients.
+6. Optional: [give your agents memory](agent-memory.md#start-remember-recall-correct-ask-the-past-forget):
+   remember, recall, correct, ask the past, erase a person; curl, Python, TypeScript and MCP.
 
 Then: the [guides](guide-bank.md) (a banking application end to end, migrating from a
 relational database or from the mainframe), the [platforms and languages](platforms.md)

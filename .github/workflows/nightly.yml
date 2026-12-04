@@ -36,6 +36,24 @@ jobs:
         run: sh tools/elle/run.sh
       - name: Elle, the mutation proof
         run: sh tools/elle/run.sh --mutation
+  # The server with the built-in models (open/crates/oliviadb-server/tests/models.rs): the
+  # weights of tools/fetch-models.sh --server at their pinned revisions and checksums; with
+  # OLIVIADB_REQUIRE_MODELS=1 a missing model fails the job instead of skipping the test.
+  models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Fetch the server's models
+        run: sh tools/fetch-models.sh --server "$RUNNER_TEMP/models"
+      - name: The server with the models on
+        env:
+          OLIVIADB_MODELS: ${{ runner.temp }}/models
+          OLIVIADB_REQUIRE_MODELS: "1"
+        run: cargo test --release --locked -p oliviadb-server --features oliviadb-server/models --test models --lib
   advisories:
     runs-on: ubuntu-24.04
     steps:

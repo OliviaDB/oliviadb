@@ -12,7 +12,7 @@ WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p oliviadb-server -p oliviadb-ops -p oliviadb-sql \
+    cargo build --release --locked -p oliviadb-server -p oliviadb-ops -p oliviadb-sql --features oliviadb-server/models \
  && mkdir -p /out \
  && cp target/release/oliviadb-server target/release/oliviadb target/release/oliviadb-sql-server /out/
 
@@ -32,7 +32,8 @@ USER 10001:10001
 WORKDIR /data
 VOLUME ["/data"]
 # 8443: HTTPS (network API, /console, /mcp); 5432: the SQL projection (PostgreSQL wire);
-# 7655: the native protocol (OLIVIADB_NATIVE=1).
+# 7655: the native protocol (OLIVIADB_NATIVE=1). The built-in models' weights are not in the
+# image: mount them at a directory named by OLIVIADB_MODELS (docs/models.md).
 EXPOSE 8443 5432 7655
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
   CMD curl -fsk https://127.0.0.1:8443/readyz || exit 1

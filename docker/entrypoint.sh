@@ -103,6 +103,19 @@ if [ -n "${OLIVIADB_DLI_STORE:-}" ]; then
   fi
   SCHEMA="$SCHEMA, \"dli\": {\"store\": \"$OLIVIADB_DLI_STORE\", \"library\": \"$OLIVIADB_DLI_LIBRARY\", \"runtime\": \"${OLIVIADB_DLI_RUNTIME:-ebcdic}\", \"databases\": {$DBS}, \"views\": {$VIEWS}$PROGRAMS}"
 fi
+# The built-in CPU models of the agent memory (docs/models.md): OLIVIADB_MODELS, the directory
+# in the container that holds the weights (a volume filled by tools/fetch-models.sh --server);
+# OLIVIADB_MODELS_EMBEDDER (bge-small-en-v1.5, all-MiniLM-L6-v2 or lexical) and
+# OLIVIADB_MODELS_RERANKER, _GUARD, _MASKER (1 on, the default; 0 off). Without OLIVIADB_MODELS
+# the lexical embedder and no model.
+if [ -n "${OLIVIADB_MODELS:-}" ]; then
+  for _v in OLIVIADB_MODELS_RERANKER OLIVIADB_MODELS_GUARD OLIVIADB_MODELS_MASKER; do
+    eval "_x=\${$_v:-1}"
+    case "$_x" in 0|1) ;; *) echo "$_v: 1 or 0, not $_x" >&2; exit 2 ;; esac
+  done
+  onoff() { if [ "${1:-1}" = 1 ]; then echo true; else echo false; fi; }
+  SCHEMA="$SCHEMA, \"models\": {\"dir\": \"$OLIVIADB_MODELS\", \"embedder\": \"${OLIVIADB_MODELS_EMBEDDER:-bge-small-en-v1.5}\", \"reranker\": $(onoff "${OLIVIADB_MODELS_RERANKER:-1}" OLIVIADB_MODELS_RERANKER), \"guard\": $(onoff "${OLIVIADB_MODELS_GUARD:-1}" OLIVIADB_MODELS_GUARD), \"masker\": $(onoff "${OLIVIADB_MODELS_MASKER:-1}" OLIVIADB_MODELS_MASKER)}"
+fi
 cat > "$D/server.json" <<JSON
 {"listen": "0.0.0.0:8443", "dir": "state"$SCHEMA,
  "tls": {"cert": "tls/server.pem", "key": "tls/server.key"},

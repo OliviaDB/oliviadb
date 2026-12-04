@@ -23,7 +23,9 @@ FILE in GROUP's directory; each group is then run:
   PATH (`oliviadb`, `oliviadb-server`). The scripts start their own server (on 127.0.0.1:8443
   and 7655) and write its process id to `oliviadb.pid`; the runner stops it after the group (for
   `start`, after the app-* groups). A guide whose scripts run Python needs OLIVIADB_SDK_PYTHON
-  (the Python client on PYTHONPATH), else it is SKIPPED, said loudly.
+  (the Python client on PYTHONPATH), one with `*.ts` programs OLIVIADB_SDK_JS (the client as
+  @olivia-db/client, the programs type-checked with `tsc --strict`, run by Node), else it is
+  SKIPPED, said loudly.
 * app-rust, app-java, app-js, app-python: the Get started application in each language, on the
   typed code the `start` group's 08-typed.sh generated, built and run as the typed-* groups
   (below) against the server the `start` group left running.
@@ -235,6 +237,26 @@ def group_script(name, files, d, target):
     if name != "start" and any(f.endswith(".py") for f in files) and not py:
         print(f"docs-snippets: *** {name} SKIPPED: its scripts run Python on the client, OLIVIADB_SDK_PYTHON is not set ***")
         return False
+    ts = sorted(f for f in files if f.endswith(".ts"))
+    if ts:
+        # TypeScript programs: the JS SDK checkout as @olivia-db/client, type-checked with its
+        # `tsc --strict`, then run by Node (which strips the types) from the scripts.
+        js = os.environ.get("OLIVIADB_SDK_JS")
+        if not js:
+            print(f"docs-snippets: *** {name} SKIPPED: its scripts run TypeScript, OLIVIADB_SDK_JS is not set ***")
+            return False
+        sdk = pathlib.Path(js).resolve()
+        run(["npm", "run", "-s", "build", "--workspace", "oliviadb-client"], cwd=sdk)
+        nm = d / "node_modules/@olivia-db"
+        nm.mkdir(parents=True, exist_ok=True)
+        (nm / "client").symlink_to(sdk / "oliviadb-client")
+        (d / "package.json").write_text('{"type": "module", "private": true}\n')
+        (d / "tsconfig.json").write_text(json.dumps({"compilerOptions": {
+            "strict": True, "noEmit": True, "target": "es2022", "module": "nodenext", "moduleResolution": "nodenext",
+            "lib": ["es2022"], "allowImportingTsExtensions": True, "verbatimModuleSyntax": True,
+            "erasableSyntaxOnly": True, "skipLibCheck": True, "types": ["node"],
+            "typeRoots": [str(sdk / "node_modules/@types")]}, "files": ts}))
+        run([str(sdk / "node_modules/.bin/tsc"), "-p", "tsconfig.json"], cwd=d)
     for f in sorted(x for x in files if x.endswith(".sh")):
         r = subprocess.run(["sh", "-eu", f], cwd=d, env=env, capture_output=True, text=True)
         if r.returncode != 0:

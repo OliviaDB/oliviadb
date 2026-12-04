@@ -109,6 +109,7 @@ nav:
       - Path keys: spec/path-keys.md
       - Storage format: spec/storage-format.md
       - Unload format: spec/unload-format.md
+      - Agent memory internals: agent-memory-internals.md
       - Memory index: spec/memory-index.md
       - Server limits: spec/server-limits.md
       - Compatibility: spec/COMPATIBILITY.md
@@ -117,6 +118,7 @@ nav:
       - Against PostgreSQL: performance.md
       - Lab notes: benchmarks.md
       - End-to-end answer accuracy: e2e-eval.md
+      - "Built-in models: evaluation": models-evaluation.md
       - Memory cost of many trees: memory-model.md
       - "Distributed: multi-Raft plan (Enterprise)": multi-raft.md
       - Designs considered: considered.md

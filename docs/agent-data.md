@@ -1,12 +1,79 @@
 <!-- SPDX-License-Identifier: LicenseRef-OliviaDB-Commercial -->
-# Layer 1 for agents: the replica's databases through agent PSBs
+# Agent data access
 
-Crate `oliviadb-enterprise/crates/oliviadb-agent` (proprietary), on top of the open layer-1 view
-(`oliviadb_memory::operational`, see [`mcp.md`](mcp.md)). Tests:
-`cargo test -p oliviadb-agent` (`tests/layer1.rs`) and `cargo test -p oliviadb-memory --test
-operational`.
+!!! note "Enterprise"
+    Agent data access is part of OliviaDB Enterprise (`oliviadb-agent`, proprietary). The open
+    part it builds on, the agent view with its policies, is in `oliviadb-memory`.
 
-## What an agent gets
+**Agent data access** lets AI agents read a bank's or insurer's IMS databases safely. The
+databases are replicated into OliviaDB from the mainframe; an agent reads the replica through
+an **agent PSB**, the same kind of definition that limits a COBOL program, extended with row
+filters and masks. The agent can browse, search and watch the data it is allowed to see, and
+nothing else: it cannot write, and rows and values outside its PSB do not exist for it.
+
+## What it is for
+
+* **A branch assistant** that answers "which accounts of this customer are overdrawn?" from the
+  live IMS data, for the customers of its own branch only, with tax ids masked.
+* **A fraud or operations agent** that watches changes to accounts and is told when a segment it
+  may see changes, without polling the mainframe.
+* **Questions about the past**: the data as the source had it at a time (from the replica's
+  version window).
+* **Keeping load off the mainframe**: agents read the replica, never the source.
+
+## How it works
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/agent-data.svg"
+
+<figcaption>The replica is loaded from an unload and kept current from the source's change log;
+each agent reads it through its own agent PSB.</figcaption>
+</figure>
+
+1. The IMS databases are loaded into OliviaDB from an HD unload, then kept current by applying
+   the source's data capture log ([Embedding the DL/I layer](integration.md)).
+2. Each agent gets an agent PSB: the segments and fields it sees (`SENSEG`, `SENFLD`), which rows
+   (`ROWS`, for example its own branch, taken from the user's token), and which values are
+   masked (`MASK`, `PDATA`).
+3. The agent connects over MCP ([MCP server](mcp.md)) and uses the tools `oliviadb_path`
+   (catalog and navigation), `data_recall` (search) and `data_watch` (changes). Values come
+   back decoded: EBCDIC as text, packed and zoned decimal as numbers.
+
+## Start
+
+The Enterprise binary `oliviadb-agent-mcp` serves one agent over stdio:
+
+```text
+oliviadb-agent-mcp --replica DIR --library DIR --agent-psb FILE --dir DIR --tenant T \
+  --principal P [--user branch=NORTH,...] [--profiles read,memory]
+```
+
+| Flag | Means |
+|---|---|
+| `--replica` | the replica's store (the DL/I databases loaded and kept current) |
+| `--library` | the DBD and PSB library the databases were defined with |
+| `--agent-psb` | the agent PSB (below) |
+| `--dir` | the agent's own memory directory |
+| `--tenant`, `--principal` | the agent's identity |
+| `--user` | the acting user's attributes, for `$USER.<attribute>` in `ROWS` |
+| `--profiles` | the tool groups offered |
+
+Over the network, `oliviadb-agent-server` serves the same tools at `POST /mcp` with the user's
+attributes taken from the exchanged OAuth token.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-migrate skill, write an agent PSB for a branch assistant over my CUSTDB
+    DBD: the CUST and ACCT segments, rows limited to the user's branch, the tax id redacted and
+    the name shown partly. Then run oliviadb-agent-mcp with it and check, for two users of
+    different branches, that each sees only its own customers and never a full tax id.
+    ```
+
+## Reference
+
+### What an agent gets
+
 
 The IMS databases replicated into OliviaDB (initial load from an HD unload, then the data
 capture log applied, [`integration.md`](integration.md)) are served read-only through the
@@ -27,7 +94,7 @@ back to the same bytes, else in `x:` form.
 Binary: `oliviadb-agent-mcp --replica DIR --library DIR --agent-psb FILE --dir DIR --tenant T
 --principal P [--user branch=NORTH,...] [--profiles read,memory]` (stdio).
 
-## Agent PSBs
+### Agent PSBs
 
 An agent PSB is PSBGEN source plus three OliviaDB statements in the same format:
 
@@ -68,7 +135,7 @@ The statements compile to the open part's policy model: one `Policy` per databas
 types `SEG`, fields `SEG.FIELD`, the same predicates, visibility and masks as agent
 memory uses.
 
-## What does not leak (tested)
+### What does not leak (tested)
 
 `tests/layer1.rs` checks, for agents of two branches and an operations agent:
 
@@ -89,7 +156,7 @@ memory uses.
   an insert or a delete, other branches' changes are not reported;
 * completion offers database and segment names, never values.
 
-## Lag
+### Lag
 
 The replica measures how far it is behind its source from the change stream itself. Each
 unit of work applied records its source time (the commit time in the data capture record)
@@ -114,7 +181,7 @@ the newest unit's delay, when it was applied and when the feed was last read in 
 /v1/admin/stats` (`replica_lag`) and on the console's statistics tab. Test:
 `oliviadb-enterprise/crates/oliviadb-agent-server/tests/lag.rs`.
 
-## Open
+### Open
 
 * The search index lives in process memory per agent view (rebuilt at start by a scan,
   then kept current from the change journal); lexical (BM25) only.

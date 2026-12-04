@@ -1,270 +1,475 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
-# Agent memory (phase 1, step 1): what is built
+# Agent memory
 
-Crate `open/crates/oliviadb-memory` (AGPL-3.0-only or commercial). Single node, on the OliviaDB
-engine (`oliviadb-core`). Tests: `cargo test -p oliviadb-memory`; latency:
-`cargo bench -p oliviadb-memory --bench memory`.
+**Agent memory** is the part of OliviaDB that remembers for an AI agent. The agent tells it
+what happened in a conversation (an **episode**) and the facts it took from it ("Ann Lee lives
+in Lyon"); later it asks a question and gets back, within a token budget it names, the facts
+and episodes that answer it, as text ready to put into the model's prompt. Memory keeps every
+version of every fact with two times (when it held, and when memory learned it), and it can
+forget one person completely when the law asks for it.
 
-## Data model
+It is part of every `oliviadb-server`: there is nothing to install or switch on. A key with
+the `memory` profile writes, a key with the `read` profile recalls.
 
-Every key starts with the tenant; keys hold only surrogate ids, HMAC pseudonyms and
-fixed labels, never personal data (`src/key.rs`, layout in `src/memory.rs`).
+## What it is for
 
-| record | key | tree | body |
+* **An assistant that remembers a customer across sessions.** A support agent talks to Ann on
+  Monday and again on Friday, maybe in another process or on another machine. On Friday it
+  recalls what Ann said on Monday, instead of asking again.
+* **Corrections that keep their history.** Ann moves from Lyon to Paris. Memory answers
+  "Paris" from then on, and still knows she lived in Lyon, and since when.
+* **"What did we know on date X?"** A complaint says the agent sent a card to the wrong city
+  last week. Recall *as memory knew it then* shows what the agent had in front of it at the
+  time, even though the fact was corrected since.
+* **Erasing one person.** Ann asks to be forgotten (GDPR article 17). One erasure, confirmed by
+  a second administrator, makes everything about her unreadable: facts, episodes, index
+  entries, and the copies in logs and backups.
+* **Agents limited by profiles.** A summarising agent may only read; a support agent may read
+  and write; only administrators export or erase. Each API key or OAuth token carries its
+  profiles.
+
+## How it works
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/memory-flow.svg"
+
+<figcaption>Remember writes the episode, its facts and their index entries in one commit; recall
+searches the index and returns a pack of text with references.</figcaption>
+</figure>
+
+**Remember.** A call carries the text of an episode, the people or things it is about
+(`entities`) and the facts the agent took from it (`facts`: entity, attribute, value). Memory
+checks each fact against the text (its value and entity must appear in it), then decides: a
+new fact, the same value again (it gains support), or a new value (it **supersedes** the old
+one, which is kept with an end date). The episode, the facts and their entries in the recall
+index are written in one commit. A call names a `step_id`: sending the same step again (a retry
+after a timeout) writes nothing twice and returns the first answer.
+
+**Recall.** A question and a budget in tokens. Memory searches five ways at once: by the
+entities the question names, by its words, by meaning (vectors), by the recent episodes of the
+same conversation thread, and one hop through related entities. It ranks what it finds, fits the
+best of it into the budget, and returns a **pack**: text in which each item carries a reference
+such as `[m151488]`, the list of items, and a handle for the pack. An agent that tells memory
+which references its answer used (`feedback`) makes the next recall rank better.
+
+**Who sees what.** Every record belongs to a tenant and is written by a principal (the
+identity of the key or token). Episodes and facts are visible to the whole tenant unless
+written with `"visibility": "private"`. Profiles decide the calls: `read` recalls, expands
+and navigates; `memory` also writes (remember, correct, retract, feedback, watches, agent state);
+`admin` exports and erases data subjects and maintains the index.
+
+### Two times of every fact
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/memory-time.svg"
+
+<figcaption>Valid time says when a fact held; transaction time says when memory recorded it. A fact
+told late about the past fills its place in valid time without replacing the current one.</figcaption>
+</figure>
+
+* **Valid time** is when a fact held in the world. A fact holds from its `valid_from` (by
+  default, the moment it was remembered) until the next fact about the same attribute starts.
+  A fact told late about the past (`valid_from` in 2020) takes its place in that history and
+  does not replace the current value. Ask with `valid_at`: what held at that moment.
+* **Transaction time** is when memory recorded a fact. Every write answers its `wts`, a
+  timestamp of the commit (milliseconds since 1970 times 65 536, plus a counter). Ask with
+  `known_at`: what memory knew at that moment, as it knew it then.
+
+### Forgetting a person
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/memory-erasure.svg"
+
+<figcaption>An erasure cannot be undone, so a second administrator confirms it at the server's own
+link before it runs.</figcaption>
+</figure>
+
+Everything memory writes about a person is encrypted under that person's own key. Erasing the
+person destroys the key first, so every copy (in the log, in tables, in backups) becomes
+unreadable at once; then the records and their index entries are deleted, and with `purge` the
+storage is compacted so no live file still holds them. Because this cannot be undone, the first
+request only answers `202` with a confirmation link on the server (`public_url`
+`/v1/admin/confirmations/<nonce>`, valid 15 minutes). Another principal of the same tenant with
+the `admin` profile reads it (GET) and confirms it (POST); then the requester repeats the request
+with the `request_state` it got, and the erasure runs. A data subject's export (GDPR articles
+15 and 20) is one call too.
+
+## Start: remember, recall, correct, ask the past, forget
+
+These steps run on your machine in a few minutes. You need `oliviadb-server` on your `PATH`
+([Run the server](run.md)), `curl`, `openssl` and `python3`.
+
+### 1. Run a server with three keys
+
+One key for the assistant (`read`, `memory`), one for the data protection officer
+(`read`, `admin`), one for a second administrator who confirms erasures (`admin`):
+
+<!-- test: guide-memory/01-run.sh -->
+```sh
+# A certificate for localhost, as in Get started step 1.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
+  -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
+  -keyout server.key -out server.pem 2>/dev/null
+# Three API keys: the assistant, the data protection officer, a second administrator.
+(umask 077; for k in assistant dpo security; do openssl rand -hex 24 > $k.key; done)
+hash() { oliviadb-server --hash-key "$(cat $1.key)"; }
+cat > config.json <<JSON
+{"listen": "127.0.0.1:8443", "dir": "data",
+ "tls": {"cert": "server.pem", "key": "server.key"},
+ "api_keys": [
+  {"sha256": "$(hash assistant)", "tenant": "acme", "principal": "assistant", "profiles": ["read", "memory"]},
+  {"sha256": "$(hash dpo)", "tenant": "acme", "principal": "dpo", "profiles": ["read", "admin"]},
+  {"sha256": "$(hash security)", "tenant": "acme", "principal": "security", "profiles": ["admin"]}]}
+JSON
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+# The settings and two helpers every later step reads.
+cat > memory.env <<ENV
+export OLIVIADB_URL=https://localhost:8443 OLIVIADB_CA_FILE=$PWD/server.pem
+export CURL_CA_BUNDLE=$PWD/server.pem SSL_CERT_FILE=$PWD/server.pem NODE_EXTRA_CA_CERTS=$PWD/server.pem
+export OLIVIADB_KEY=\$(cat $PWD/assistant.key)
+ENV
+cat >> memory.env <<'ENV'
+# post ROUTE JSON: one call of the HTTP API with the key in $KEY (default: the assistant's).
+post() { curl -fsS -H "Authorization: Token ${KEY:-$OLIVIADB_KEY}" -H 'Content-Type: application/json' \
+  "$OLIVIADB_URL$1" -d "$2"; }
+# field NAME: one member of the JSON object on standard input.
+field() { python3 -c 'import json,sys; v = json.load(sys.stdin)[sys.argv[1]]; print(v if isinstance(v, str) else json.dumps(v))' "$1"; }
+ENV
+```
+
+Memory needs no setting of its own: its data lives in `dir` with everything else. The
+members of `api_keys` are explained in [Run the server](run.md#start-the-binary-with-a-configuration).
+
+### 2. Remember
+
+The assistant writes what Ann said, and the fact it took from it:
+
+<!-- test: guide-memory/02-remember.sh -->
+```sh
+. ./memory.env
+post /v1/memory/remember '{
+  "step_id": "support-ann-1",
+  "thread": "support-ann",
+  "text": "Ann Lee called: she moved to Lyon and wants her card sent there.",
+  "entities": ["Ann Lee"],
+  "facts": [{"entity": "Ann Lee", "attr": "city", "value": "Lyon"}]}' > lyon.json
+cat lyon.json
+```
+
+| Member | Means |
+|---|---|
+| `step_id` | the agent's step: the same step sent again is not written twice (required) |
+| `thread` | the conversation; recall favours the recent episodes of the thread you name |
+| `text` | the episode, as said or written |
+| `entities` | who or what the episode is about: memory links the episode to them (and erases it with them) |
+| `facts` | what the agent took from the text: `entity`, `attr`, `value`, optional `valid_from` (ms since 1970). The value must appear in the text |
+| `durability` | `durable` (default; synced to disk before the answer) or `session` (no sync per write: a machine crash may lose the last moments) |
+| `visibility` | `tenant` (default: every principal of the tenant) or `private` (the writer only) |
+
+The answer names the decision for each fact (`New`, `Reinforce`, `Supersede`, `Dispute`), the
+episode's id and `wts`, the transaction time of the write:
+
+```json
+{"decisions":[{"New":"117728857593151488"}],"episode":"117728857592496128",
+ "replayed":false,"wts":"117728857593151488", "text":"remembered episode ..."}
+```
+
+Ids and times are 64-bit numbers, sent as decimal strings so that JavaScript keeps them exact.
+
+### 3. Recall
+
+<!-- test: guide-memory/03-recall.sh -->
+```sh
+. ./memory.env
+post /v1/memory/recall '{"query": "Where does Ann Lee live?", "budget": 300}' > recall.json
+field text < recall.json
+field text < recall.json | grep -q 'Ann Lee location: Lyon'
+```
+
+```text
+## Memory
+[m830848] Ann Lee location: Lyon [since 2026-12-04]
+[m306560] 2026-12-04 assistant: Ann Lee called: she moved to Lyon and wants her card sent there.
+```
+
+`text` is what you put into the model's prompt. Each line starts with its reference; ask the
+model to cite them, and pass the answer to `POST /v1/memory/feedback` with the pack handle
+(`pack`) so that memory learns what helped. A few attribute names are folded into one
+(`city`, `home`, `residence`, `lives_in` become `location`; `company`, `workplace`, `works_at`
+become `employer`), so the same fact told in different words stays one fact. `budget` is
+a number of tokens (at least 16); the pack never exceeds it.
+
+### 4. Correct
+
+Ann moves again. The new value supersedes the old one:
+
+<!-- test: guide-memory/04-correct.sh -->
+```sh
+. ./memory.env
+post /v1/memory/remember '{
+  "step_id": "support-ann-2",
+  "thread": "support-ann",
+  "text": "Ann Lee wrote that she has moved again, to Paris.",
+  "entities": ["Ann Lee"],
+  "facts": [{"entity": "Ann Lee", "attr": "city", "value": "Paris"}]}' | field decisions
+post /v1/memory/recall '{"query": "Where does Ann Lee live?", "budget": 300}' | field text | tee now.txt
+grep -q 'Ann Lee location: Paris' now.txt
+```
+
+The decision is `Supersede` with the old and the new fact's ids; recall now answers Paris. A
+fact that was simply wrong (not a change in the world) is retracted instead:
+`POST /v1/memory/facts/retract` with `fact_id` and `reason` keeps it for audit and never
+recalls it again.
+
+### 5. Ask the past
+
+<!-- test: guide-memory/05-as-of.sh -->
+```sh
+. ./memory.env
+# What memory knew right after the first call: its wts is that moment in transaction time.
+WTS=$(field wts < lyon.json)
+post /v1/memory/recall "{\"query\": \"Where does Ann Lee live?\", \"budget\": 300, \"known_at\": \"$WTS\"}" \
+  | field text | tee then.txt
+grep -q 'Ann Lee location: Lyon' then.txt && ! grep -q Paris then.txt
+# A fact about the past: Ann lived in Nice from 1 January 2020 (valid_from, ms since 1970).
+post /v1/memory/remember '{
+  "step_id": "support-ann-3",
+  "thread": "support-ann",
+  "text": "Ann Lee mentioned she lived in Nice from 2020 before Lyon.",
+  "entities": ["Ann Lee"],
+  "facts": [{"entity": "Ann Lee", "attr": "city", "value": "Nice", "valid_from": 1577836800000}]}' >/dev/null
+# What held on 1 January 2021 (valid time), and what holds now.
+post /v1/memory/recall '{"query": "Where does Ann Lee live?", "budget": 300, "valid_at": 1609459200000}' \
+  | field text | tee 2021.txt
+grep -q 'Ann Lee location: Nice' 2021.txt
+post /v1/memory/recall '{"query": "Where does Ann Lee live?", "budget": 300}' | field text | grep 'location'
+# Every version of the fact, with its valid time:
+curl -fsS -G -H "Authorization: Token $OLIVIADB_KEY" "$OLIVIADB_URL/v1/path" \
+  --data-urlencode 'p=ENTITY=Ann Lee/ATTR=location?history=true' \
+  | python3 -c 'import json,sys
+for f in json.load(sys.stdin)["facts"]: print(f["value"], f["status"], f["valid_from"], f["valid_to"])'
+```
+
+`known_at` shows Lyon and no Paris: at that moment memory knew nothing else. `valid_at` 2021
+shows Nice; without it, Paris still holds, because a fact about the past never replaces a
+later one. The history lists all three, each with the interval it held (`valid_to` empty:
+until further notice):
+
+```text
+Nice Superseded 1577836800000 1796399904210
+Lyon Superseded 1796399904210 1796399922689
+Paris Active 1796399922689 None
+```
+
+`known_at` and `valid_at` combine: what memory knew at one moment about another.
+
+### 6. Erase and confirm
+
+<!-- test: guide-memory/06-erase.sh -->
+```sh
+. ./memory.env
+# 1. The DPO asks; the server answers 202 with a confirmation link and a request state.
+KEY=$(cat dpo.key) post /v1/admin/subjects/erase '{"entity": "Ann Lee", "purge": true}' > erase.json
+URL=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["input_required"]["confirm"]["params"]["url"])' < erase.json)
+echo "$URL"
+# 2. Another admin reads what waits at the link, then confirms it (POST).
+curl -fsS -H "Authorization: Token $(cat security.key)" "$URL"; echo
+curl -fsS -X POST -H "Authorization: Token $(cat security.key)" "$URL" | field confirmed_by
+# 3. The DPO repeats the request with the request state: now it is done.
+RS=$(field request_state < erase.json)
+KEY=$(cat dpo.key) post /v1/admin/subjects/erase "{\"entity\": \"Ann Lee\", \"request_state\": \"$RS\"}" \
+  | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["key_destroyed"], r["claims_deleted"], r["episodes_shredded"])'
+# Memory has nothing about Ann any more.
+test -z "$(post /v1/memory/recall '{"query": "Where does Ann Lee live?", "budget": 300}' | field text)"
+```
+
+The link is built from the server's `public_url` (default: its `listen` address). The
+confirmation is refused for the requester itself, for a key without `admin`, and for another
+tenant; it is used once. `"purge": true` (given with the first request) also compacts the
+storage afterwards. Before erasing, `POST /v1/admin/subjects/export` with `{"entity": ...}`
+gives everything memory holds about the person.
+
+### 7. The same from Python and TypeScript
+
+The clients ([Client libraries](sdks.md)) have one method per call. A second customer, from
+each language: remember, correct, and recall now and as memory knew it after the first write.
+
+=== "Python"
+
+    <!-- test: guide-memory/memory.py -->
+    ```python
+    import os
+
+    from oliviadb import OliviaDbClient
+
+    db = OliviaDbClient(os.environ["OLIVIADB_URL"], api_key=os.environ["OLIVIADB_KEY"],
+                        ca_file=os.environ.get("OLIVIADB_CA_FILE"))
+    question = "Which plan is Bo Chen on?"
+
+    # Remember: an episode (what was said) and the fact taken from it.
+    first = db.remember(thread="support-bo", step_id="support-bo-1",
+                        text="Bo Chen signed up for the Basic plan.", entities=["Bo Chen"],
+                        facts=[{"entity": "Bo Chen", "attr": "plan", "value": "Basic"}])
+    # Correct: a new value for the same fact supersedes the old one, which is kept.
+    db.remember(thread="support-bo", step_id="support-bo-2",
+                text="Bo Chen upgraded to the Pro plan.", entities=["Bo Chen"],
+                facts=[{"entity": "Bo Chen", "attr": "plan", "value": "Pro"}])
+
+    now = db.recall(question, budget=300)
+    then = db.recall(question, budget=300, known_at=first["wts"])
+    print("now: ", [line for line in now["text"].splitlines() if "plan:" in line][0].split("] ")[1])
+    print("then:", [line for line in then["text"].splitlines() if "plan:" in line][0].split("] ")[1])
+    ```
+
+    <!-- test: guide-memory/07-python.sh -->
+    ```sh
+    . ./memory.env
+    python3 memory.py
+    ```
+
+=== "TypeScript"
+
+    <!-- test: guide-memory/memory.ts -->
+    ```typescript
+    import { OliviaDbClient } from "@olivia-db/client";
+
+    const db = new OliviaDbClient({ baseUrl: process.env.OLIVIADB_URL!, apiKey: process.env.OLIVIADB_KEY! });
+    const question = "Which plan is Cy Diaz on?";
+    const planLine = (text: string) => text.split("\n").find((l) => l.includes("plan:"))!.split("] ")[1];
+
+    // Remember: an episode (what was said) and the fact taken from it.
+    const first = await db.remember({
+      thread: "support-cy", step_id: "support-cy-1", text: "Cy Diaz signed up for the Basic plan.",
+      entities: ["Cy Diaz"], facts: [{ entity: "Cy Diaz", attr: "plan", value: "Basic" }],
+    });
+    // Correct: a new value for the same fact supersedes the old one, which is kept.
+    await db.remember({
+      thread: "support-cy", step_id: "support-cy-2", text: "Cy Diaz upgraded to the Pro plan.",
+      entities: ["Cy Diaz"], facts: [{ entity: "Cy Diaz", attr: "plan", value: "Pro" }],
+    });
+
+    const now = await db.recall({ query: question, budget: 300 });
+    const then = await db.recall({ query: question, budget: 300, known_at: first.wts as string });
+    console.log("now: ", planLine(now.text));
+    console.log("then:", planLine(then.text));
+    ```
+
+    <!-- test: guide-memory/08-typescript.sh -->
+    ```sh
+    . ./memory.env
+    node memory.ts
+    ```
+
+    Node.js 23.6 or later runs TypeScript directly; the client trusts the test certificate
+    through `NODE_EXTRA_CA_CERTS` from `memory.env`.
+
+Both print:
+
+```text
+now:  ... plan: Pro [since ...]
+then: ... plan: Basic [since ...]
+```
+
+Stop the server with `kill $(cat oliviadb.pid)`; its memory stays in `data/`.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, give my support assistant long-term memory in OliviaDB:
+    after each turn call remember with a step id, the turn's text, the customer as entity and
+    the facts you extracted; before each answer recall with the question and a 1000-token
+    budget, put the pack's text into the prompt and report the refs the answer cites with
+    feedback. Check it by remembering a fact, correcting it, and recalling as of the first
+    write's wts: the old value must come back.
+    ```
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, add a GDPR erasure flow for agent memory: an admin endpoint
+    that exports a customer with /v1/admin/subjects/export, then requests the erasure, shows the
+    confirmation link to a second administrator, and completes the erasure with the request state
+    after the confirmation. Test that the requester cannot confirm its own request and that recall
+    finds nothing about the customer afterwards.
+    ```
+
+## The ways in
+
+| Way | For | Where |
+|---|---|---|
+| **MCP** | agents that speak the Model Context Protocol: Claude Code, desktop apps, agent runtimes | `oliviadb-mcp` (stdio) or `POST /mcp` on the server: [MCP server](mcp.md) |
+| **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
+| **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
+
+| Framework | Package | What it stores in OliviaDB |
+|---|---|---|
+| LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) |
+| LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) |
+| CrewAI | `oliviadb-crewai` (Python) | memory storage (`OliviaDBStorage`) for CrewAI's unified `Memory` |
+| Microsoft Agent Framework | `oliviadb-agent-framework` (Python) | session history (`OliviaDBHistoryProvider`) and long-term memory recalled before a run, remembered after it |
+| Google ADK | `oliviadb-google-adk` (Python) | sessions with events and state (`OliviaDBSessionService`), long-term memory (`OliviaDBMemoryService`) |
+| OpenAI Agents SDK | `oliviadb-openai-agents` (Python) | a session (`OliviaDBSession`): a conversation's items in order |
+| Vercel AI SDK | `@olivia-db/ai-sdk` (TypeScript) | memory tools the model calls (`oliviaDbMemoryTools`) and a middleware that recalls into the system prompt and remembers each exchange (`withOliviaDbMemory`) |
+| Mastra | `@olivia-db/mastra` (TypeScript) | Mastra's `MemoryStorage` (`OliviaDBMemoryStorage`): threads, messages, resources, working memory |
+| Spring AI | `com.olivia-db:oliviadb-spring-ai` (Java) | a chat memory repository (`OliviaDbChatMemoryRepository`) and a vector store (`OliviaDbVectorStore`) |
+| LangChain4j | `com.olivia-db:oliviadb-langchain4j` (Java) | a chat memory store (`OliviaDbChatMemoryStore`) and an embedding store (`OliviaDbEmbeddingStore`) |
+
+Each adapter's README, in the `adapters/` directory of its client repository, has a worked
+example. Adapters that keep histories, sessions and checkpoints use the **agent state** calls
+(`/v1/state/...`: JSON documents under a namespace and key, with versions, TTL and search; the
+internals page has the details).
+
+The memory routes of the HTTP API (all `POST`, JSON in and out; the tool of the same name in
+MCP takes the same members):
+
+| Route | MCP tool | Profile | Does |
 |---|---|---|---|
-| entity | `tenant/E/eid` | durable | display name sealed under the subject key; operational attributes for row predicates; legal hold |
-| alias | `tenant/A/HMAC(tenant key, normalized name)/eid` | durable | — |
-| claim | `tenant/C/eid/attribute/id` | durable | value sealed under the subject key; valid time `[valid_from, valid_to)`; transaction time `recorded_ts` / `superseded_ts`; status, source, trust, confidence, support count, evidence, author, visibility, inferred flag |
-| attribute version | `tenant/H/eid/attribute` | durable | number of decisions on it (compare-and-set) |
-| episode | `tenant/T/principal/thread/time/id` | durable or session | text sealed under every subject key and the thread key |
-| core, policy | `tenant/K/principal`, `tenant/P/name` | durable | core sealed under the principal key; policy text |
-| step, pack, utility | `tenant/I/step`, `tenant/X/pack`, `tenant/U/id` | session | idempotency result; what a pack contained; learned utility |
-| weights | `tenant/W` | durable | recall weights and their version |
+| `/v1/memory/remember` | `memory_remember` | memory | write an episode and its facts |
+| `/v1/memory/recall` | `memory_recall` | read | a pack for a question within a budget; `valid_at`, `known_at`, `thread`, `already` (refs the agent has), `min_ts` (a `wts` the recall must include) |
+| `/v1/memory/expand` | `memory_expand` | read | the full text of one ref of a pack |
+| `/v1/memory/feedback` | `memory_feedback` | memory | the refs an answer used and its outcome |
+| `/v1/memory/facts` | `memory_assert` | memory | a fact without an episode, with evidence; `expected_version` for compare-and-set |
+| `/v1/memory/facts/retract` | `memory_retract` | memory | mark a fact as wrong (kept, never recalled) |
+| `/v1/memory/consolidate` | `memory_consolidate` | admin | maintenance: decay, cooling of old episodes |
+| `/v1/admin/subjects/export` | `memory_export_subject` | admin | everything about a person |
+| `/v1/admin/subjects/erase` | `memory_erase_subject` | admin | erase a person (confirmed, above) |
+| `/v1/admin/confirmations/{nonce}` | | admin | GET what waits, POST to confirm |
+| `/v1/admin/memory/index/purge` | `memory_index_purge` | admin | compact deleted index entries out of the live files |
+| `GET /v1/path?p=ENTITY=<name>[/ATTR=<attr>][?history=true]` | `oliviadb_path` | read | navigate memory by entity and attribute |
 
-The recall index (BM25 postings, vectors, mention, thread and day lists, per-record
-metadata) is stored in the trees next to the records it describes and written in the same
-commit (spec `memory-index.md`; section "Recall index" below). Only the entity tables
-(names, aliases, row attributes, restrictions) and per-tenant BM25 statistics are built in
-memory at open.
+The full list with every member: [Network API](network-api.md).
 
-## Operations
+## Settings
 
-* **REMEMBER**: idempotent per agent step id (a repeat returns the first result and
-  writes nothing). Entities are found by alias pseudonym or created. Each extracted
-  claim is verified against the episode text (value and entity must appear; inferred
-  claims are allowed with lower trust), then decided: new, reinforce (same value: support
-  + 1, evidence added), supersede (other value: the claim that held at the new
-  valid_from is closed there; a fact about the past never replaces a later one, it holds
-  until the next claim's valid_from), dispute (an active claim of higher trust, e.g. a system-of-record value,
-  stays; the new one is stored as disputed and recalled next to it). The decision and
-  the write are one compare-and-set on the attribute's version, under the tree's single
-  writer: 8 threads × 10 conflicting writes on one attribute leave version 80 and exactly
-  one active claim (test `no_races_on_one_attribute`). A durable episode and its claims
-  are one synced commit whose records carry the commit timestamp as transaction time
-  (`Db::commit_with`). Each call returns `wts`; RECALL with `min_ts` newer than anything
-  applied fails instead of silently missing writes. `assert_fact` writes a fact without
-  extraction, with `expected_version`.
-* **RECALL**: policies first (never truncated; a budget below them is an error), core
-  memory if it fits a quarter of the budget, then five channels filtered by visibility,
-  restriction, row predicate and time before ranking (structural: entities named in the
-  query; BM25; vectors; the thread's recent episodes; one hop through entities named in
-  facts), reciprocal rank fusion with learned channel weights, score
-  `w1·ln rrf + w2·ln trust + w3·ln conf − w4·ln(1 + age/h) + w5·utility` (h: 365 days
-  for facts, 30 for episodes). Level of detail: an entity with three or more candidate
-  facts enters as one digest line (its current facts) when that fits; episodes enter
-  as a summary sentence and are expanded to full text by gain per token while budget
-  remains. Near-duplicates are dropped, refs the agent already has are left out (delta
-  mode). Output: canonical text with stable refs `[mN]`, `prefix_hash` of the pinned
-  part (stable across calls → prompt cache hits), token count within budget. The pack's
-  composition is stored for feedback and audit.
-* **Time**: `valid_at` asks what held at a moment (claims by valid time, episodes up to
-  it); `known_at` asks what memory knew at a transaction time (records written by then,
-  each claim with the validity the claims recorded by then gave it; spec
-  `memory-index.md`, "Valid time and transaction time"). Claims keep every version, so
-  both work for all history; tree
-  history for other records is kept for `history_ms` (30 days by default).
-* **FEEDBACK**: refs the agent used (given, or cited in its answer; a ref counts only if
-  the answer contains it) gain utility (bounded); on failure unused items lose a little;
-  the channels that ranked used items gain weight (bounded, normalized), weights are
-  versioned per tenant.
-* **CONSOLIDATE**: utility decays; old, unused episodes are cooled (body replaced by its
-  summary sentence, ids and evidence links unchanged); contradictions are counted; tree
-  history older than the window is released.
-* **FORGET**: decay (above), retraction (status retracted with reason: kept, never
-  recalled), subject erasure: the subject's key is destroyed first (every sealed copy in
-  logs, tables and backups becomes unreadable, including episodes shared with others),
-  then its claims, aliases, entity record and episodes are deleted and the derived
-  indexes cleaned; claims about others whose only evidence was an erased episode are
-  reported for review. Under legal hold erasure becomes restriction (hidden from agents,
-  kept). Export of everything about a subject (GDPR art. 15/20) and rectification by the
-  subject (art. 16, a superseding claim with source "subject") are calls.
-* **Durability classes**: durable (synced per commit), session (separate tree, no sync
-  per commit: a machine crash may lose the last moments, a process crash nothing),
-  scratch (process memory with a time to live, never written).
+| Setting | Where | Default | Effect |
+|---|---|---|---|
+| profiles `read`, `memory`, `admin` | `api_keys[].profiles` or the token's scopes | | which calls a caller may make (above); a key without `memory` cannot write |
+| `recall_index_mb` | server configuration | 256 | memory for the recall index's caches, in MiB; answers do not depend on it, only speed |
+| `models` | server configuration | none: lexical search | the built-in models (search by meaning, reranking, injection guard, personal-data detector): [Built-in models](models.md) |
+| `public_url` | server configuration | the `listen` address | the address in confirmation links |
+| `cache_mb` | server configuration | 64 MiB per tree | one block cache for all trees |
 
-## Recall index
+In the container image the same settings are environment variables ([The container
+image](docker.md)). Memory itself cannot be switched off; a server whose keys have neither
+`read` nor `memory` serves no memory calls.
 
-Spec `spec/memory-index.md`, code `src/rindex.rs` (formats) and `src/diskix.rs` (writes,
-reads, caches).
+## Limits and what is not built
 
-* **On disk, one commit.** Each claim and episode writes its document entry, postings (term
-  tokens: HMAC under the tenant key, never the term), vector entry (sealed like the record's
-  text, so destroying a subject key makes it unreadable everywhere), mention, thread and day
-  entries and a statistics delta in the commit that writes the record. Nothing is rebuilt at
-  open. Index keys keep a short history (`oliviadb_core::Options::short_history`: the tree's
-  history window does not apply to them) and are not in the change journal.
-* **Memory budget.** `Config::index_budget_bytes`, server setting `recall_index_mb`
-  (default 256 MiB): document entries (10 %), posting lists (20 %), mention lists (5 %),
-  utilities (5 %), texts (5 %) and a tenant's vectors when they all fit (55 %; else a search
-  scans them, with the same result). Caches evict by CLOCK (a hit sets a bit, no reordering).
-  The built-in embedder's vectors are not stored: they are computed again from the text when
-  a tenant's vectors are loaded; a model embedder's are stored sealed. `GET /v1/admin/stats` reports `memory.index.budget_bytes` and
-  `resident_bytes`. Answers do not depend on the budget.
-* **Writes.** A claim decision reads the attribute's active-claim entries, not its history.
-  Measured in process (`examples/remember_cpu.rs`, 20 000 episodes with one claim each, this
-  laptop, 2026-12-03): bytes logged per REMEMBER 6.0 KB against 4.4 KB with the in-memory
-  index; REMEMBER p50 equal (4.1 ms, one log sync each), p99 7.3-8.2 ms against 5.8-7.1 ms
-  (the log syncs share the disk with more flushing); a warm RECALL p50 2.5-2.8 ms against
-  2.9-3.4 ms, p99 3.7-4.1 ms against 3.7-4.7 ms.
-* **Reads and locks.** A call that reads the index holds the index's read lock for its run
-  and locks each tree for each read; writers take the index's, the durable tree's and the
-  session tree's write locks in that order: index, durable tree, session tree. `src/lockorder.rs`
-  checks the order at every lock as an invariant check, on in every build: a breach panics
-  (it is a bug that could deadlock); `tests/lock_stress.rs` runs every kind of call at once
-  under a deadlock watchdog, and the HA simulator drives memory across failovers. A commit that changes the index holds the index's write lock, so a call
-  reads one state, the latest. A row predicate given to RECALL may call memory again.
-* **Open (HA):** in the HA simulator's asynchronous-mode mix with the deliberate exposure
-  bug, a fact another reader saw was later missing on the serving node in 15 of 400 seeds
-  with the in-memory index and in none with this one; the simulator now checks the exposure
-  itself (a record another principal sees must be held by the standby), which catches the
-  bug in 116 of 160 seeds on this index. Why the after-failover loss became rarer is not
-  explained yet (exposure is as frequent on both; replication timing is the suspect).
-* **Erasure.** The subject's key is destroyed first, then its records and every index entry
-  of them are deleted in the same commits. Deleted index entries leave the live files at the
-  next compaction of each level that holds them; `oliviadb-server memory-index purge --dir
-  DIR`, `POST /v1/admin/memory/index/purge` or `"purge": true` on subject erasure flushes and
-  fully compacts both trees at once. Backups keep what they hold until their retention ends.
-* **Upgrade.** A store written before the format is refused at open with an error naming
-  `oliviadb-server memory-index build --dir DIR` (resumable: 1024 records per commit, the
-  cursor in the marker). Another embedder, masker or analyzer is refused too:
-  `memory-index drop`, then `build`.
-* **Tests.** `tests/index_model.rs` (random histories against the crate as of c111746,
-  `model/`, a test fixture: same packs, decisions, navigation; reopens; a 64 KiB budget;
-  the build tool on a store that crate wrote), `src/diskix.rs` (BM25 scores worked by hand,
-  cooling), `tests/index_erasure.rs` (erasure and purge leave no stored version and no log
-  entry; recalls during writes and erasure), `tests/index_budget.rs` (five times the budget
-  of episodes: index within the budget, heap in use within budget + cache + memtables + 16
-  MiB, transients included).
+* One node (or a high-availability pair, Enterprise). Recall searches every record of the
+  tenant; vector search is an exact scan.
+* Facts come from the caller: memory does not extract them from text with a language model.
+  "Verified" means the value and the entity appear in the episode's text.
+* Without the built-in models, search by meaning is word hashing: "Which city?" finds "Lyon"
+  only through the entity and the fact, not by meaning. Switch the models on for that.
+* Entities are the ones the caller declares, unless the personal-data detector of the built-in
+  models is on: then people named in an episode are found too, and erased with it.
+* The stdio MCP server (`oliviadb-mcp`) has no confirmation route: subject erasure is completed
+  on `oliviadb-server`.
 
-## Change stream
-
-The durable tree keeps a change journal (`oliviadb_core::journal`: the keys each commit
-changed, written in the same atomic batch, keys only). `Memory::changes_as(viewer,
-policy, user, from, limit)` reads it after a position and gives the claims and episodes
-each commit touched, in commit order, as the viewer may see them now (row predicates,
-attribute visibility, masks, private records of others, restriction, replication); an
-erasure is a delete record with only the id. Whole commits per call. CONSOLIDATE trims the
-journal together with the tree history it releases. Network API: `GET
-/v1/changes?path=MEMORY` (`docs/network-api.md`). Open: the agent-state documents and
-session-class records are not streamed; a record shows the present state, not the state
-at its commit.
-
-Native aggregates (typed-node trees, `oliviadb_core::typednodes`) have the same journal:
-`TypedTree::changes` gives each node inserted, replaced or deleted (typed path, data
-before and after) after a version. No server hosts native aggregates yet, so there is no
-network route for them; decoding their data by a layout is the consumer's step for now.
-
-## Keys (crypto-shredding)
-
-Master key (key file; the interface takes 32 bytes, an external KMS can supply them) →
-KEK per tenant (alias HMAC key), subject, thread and principal, each a file in the key
-directory wrapped by the master key, outside the trees and backups → DEK per record,
-wrapped by its KEKs as XOR shares (all are needed to open). XChaCha20-Poly1305 with the
-record id as associated data; HMAC-SHA-256 for pseudonyms (RustCrypto crates, MIT or
-Apache-2.0). Destroying a KEK overwrites and unlinks its file, leaves a tombstone without
-key material and syncs the directory; a destroyed key is never recreated. Test
-`forget_retract_erase_export_and_hold` checks that no plaintext reaches any file of the
-trees and that an erased subject stays erased after a restart.
-
-## Measured
-
-Apple M3 Max, internal SSD, macOS 27.2, release build, 5000 episodes per class, each
-with one claim (`cargo bench -p oliviadb-memory --bench memory`), 2026-11-30:
-
-| call | p50 | p99 |
-|---|---:|---:|
-| REMEMBER, session episode + 1 durable claim | 4.0 ms | 11.9 ms |
-| REMEMBER, durable episode + 1 claim | 4.9 ms | 9.2 ms |
-| RECALL, 1000-token budget, 20 000 records | 5.1 ms | 6.6 ms |
-
-REMEMBER is bound by the synced commit of this disk (~4 ms per log sync here; the
-design's 0.5–1 ms assumes server NVMe). Group commit: decisions and commits happen under
-the tree's writer lock, the log is synced outside it (`Db::log_syncer`), and a call is
-acknowledged once a sync covers its commit; concurrent writers share syncs:
-
-| durable REMEMBER, 2000 calls | throughput | log syncs | calls per sync |
-|---|---:|---:|---:|
-| 1 writer | 213/s | 2000 | 1.0 |
-| 8 concurrent writers | 383/s | 751 | 2.7 |
-| 32 concurrent writers | 314/s | 297 | 6.7 |
-
-Above 8 writers the serialized part of a call (decision, sealing, index update) is the
-limit, not the disk. Readers may see a write up to one sync before its writer is
-acknowledged (a crash in between loses it, and its writer never got an answer). RECALL is
-dominated by the exact vector scan and BM25 over all records of the tenant.
-
-## Not built yet (honest list)
-
-* No language model anywhere: claims must come from the caller (extraction is the
-  agent's job or a later step); "verification against the source" is textual containment;
-  contested decisions are rules (trust), not model judgement; consolidation does not
-  promote episodes into facts or procedures and stores no model-written digests (the
-  digest is assembled from current facts at recall time).
-* Without models the embedder is lexical feature hashing (`oliviadb-hash-v1`); with the CPU
-  models (`oliviadb-mcp --models`) it is bge-small-en-v1.5, with an ms-marco-MiniLM-L6
-  cross-encoder reranking the best 80 candidates (about 1.1 s of CPU per recall;
-  `--no-rerank` switches it off; docs/models.md). Time in questions (`Config::temporal`): the
-  days a question points at ("about two weeks ago", "in March") and the events it compares
-  ("which happened first, A or B") are searched for (docs/benchmarks.md). Vector search is an exact scan, not HNSW (over the cached vectors, or over the
-  sealed vector entries when a tenant's vectors exceed the budget's share: correct but slow).
-* Entities in episodes are the ones the caller declares; no PII/NER detection yet
-  (step 2), so the mention index (erasure search) covers declared entities only. An
-  episode about several subjects is erased whole when any of them is erased (no
-  skeleton/sub-segment split yet).
-* No plans, steps, leases, branches, BLOBs, CTXPACK Merkle audit, memory_eval gate,
-  positional-bias correction in feedback; no KMS/HSM integration or HMAC key rotation.
-* Single node: durability classes are trees with and without per-commit sync, not
-  zone and cross-zone quorums.
-
-## Agent state (namespaced documents)
-
-`oliviadb_memory::state` (`Memory::state`), tools `state_put`, `state_append`, `state_get`,
-`state_delete`, `state_list`, `state_namespaces`, `state_search`: what agent frameworks
-keep besides facts and episodes (conversation items, graph checkpoints, key-value stores,
-documents with vectors). An item is (namespace path, key) → JSON value with a version
-(a counter of its writes; compare-and-set, 0 = only if absent), creation and update times and an
-optional TTL; private to its principal unless written with tenant visibility. Listing in
-key order either way and after a key; `append` writes under a fresh increasing key;
-namespaces under a prefix with suffix and depth; search under a namespace prefix with
-filters (`$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in` on fields) and ranking by a
-query (BM25 and the embedder, fused) or by a vector given with the items. Values are
-sealed under a key per tenant; the search structures are rebuilt in memory at open.
-Tests: `oliviadb-memory/tests/state.rs`. Not built: TTL refresh on read, "as of" reads of
-state, subject erasure reaching into state (items are not linked to entities).
-
-### Transactions over agent state
-
-`StateStore::transact(tenant, principal, policy, body)` runs `body` as an optimistic
-transaction (`oliviadb_core::otx`, below) over the principal's and the tenant's items:
-`StateTx::get`, `put` (with the same options as `state_put`, compare-and-set included)
-and `delete`. The body may run more than once, so it must be repeatable and do nothing
-outside the transaction; its writes commit together once nothing it read has changed;
-the search index and the group commit follow the commit. The tool `state_update`
-(REST `POST /v1/state/update`) is such a transaction with a fixed body: operations on one
-document (`inc` at a JSON pointer, exact for integers; `set`; `remove`; `merge` of
-top-level fields), for hot counters and shared tallies that several agents change at
-once; it answers the new value, its version, the attempts and whether it went
-pessimistic. Plain writes (`state_put`, `state_delete`) wait for items a pessimistic
-transaction holds (up to 5 s, then a retryable refusal). Tests:
-`oliviadb-memory/tests/state_tx.rs` (eight threads counting one tenant tally, transfers
-between documents conserving the total, a failing body writing nothing, the operations),
-`oliviadb-server/tests/mcp_http.rs` (concurrent `state_update` over REST),
-`oliviadb-mcp/tests/conformance.rs` (its messages against the protocol schema).
-
-The engine (`oliviadb_core::otx::TxDb`, native API, open source): an attempt reads at a
-snapshot (the newest commit when it starts) and records its reads (keys with their
-values, scanned ranges with what they held); its writes are buffered. At commit, under
-the tree's write lock, the reads are checked against the newest state (a changed value,
-a key that appeared or vanished in a scanned range, or a key another transaction has
-locked is a conflict) and the writes go in as one batch: serializable (write skew and
-phantoms are tested). After `TxPolicy::optimistic` failed attempts (3) the next attempt
-first locks everything the previous one read or wrote (all at once, so pessimistic
-transactions do not deadlock each other) and so completes unless it reads something new.
-A lock not granted within `TxPolicy::lock_timeout` (5 s), or no completion within
-`max_attempts` (10), is `Error::Busy`, retryable. Not for DL/I: programs keep program
-isolation and the lock manager (docs/status.md). Tests: `oliviadb-core/tests/otx.rs`.
-
-Open: what a DL/I program gets when a lock wait times out (status code or abnormal end)
-is to be taken from the IMS messages and codes documentation and is not decided; DL/I
-waits have no timeout in the engine (the DL/I server `oliviadb serve` refuses a call after
-`--lock-wait`, retryably). The defaults and their setting per profile are open too.
+How it is built (keys, trees, the recall index, locks, measurements): [Agent memory
+internals](agent-memory-internals.md). The format of the recall index: [Memory
+index](spec/memory-index.md).

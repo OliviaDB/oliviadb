@@ -61,6 +61,9 @@
 //! `https://` with `tls`; `0.0.0.0` as `localhost`). Confirmation links (subject erasure)
 //! are `<public_url>/v1/admin/confirmations/<nonce>`.
 //!
+//! `models` (optional): the built-in CPU models of the agent memory (embedder, reranker,
+//! injection guard, personal-data masker), `crate::models`; without it the lexical embedder.
+//!
 //! API keys are stored as the hex SHA-256 of the key (`oliviadb-server --hash-key KEY`).
 
 use crate::auth::{ApiKey, AuthConfig, JwtConfig};
@@ -103,6 +106,8 @@ pub struct Config {
     pub recall_index_bytes: Option<usize>,
     /// DL/I databases served read only.
     pub dli: Option<crate::dli::DliConfig>,
+    /// The built-in models of the agent memory (`models`; `crate::models`).
+    pub models: Option<crate::models::ModelsConfig>,
 }
 
 impl Config {
@@ -305,6 +310,7 @@ impl Config {
             d => Some(crate::dli::DliConfig::from_json(d, &|p| rel(p))?),
         };
         Ok(Config {
+            models: crate::models::ModelsConfig::parse(&v["models"], base)?,
             dli,
             native_listen: s("native_listen"),
             native_socket: s("native_socket").map(|p| rel(&p)),

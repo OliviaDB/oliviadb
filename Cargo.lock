@@ -1811,6 +1811,7 @@ dependencies = [
  "oliviadb-dli-view",
  "oliviadb-mcp",
  "oliviadb-memory",
+ "oliviadb-models",
  "oliviadb-schema",
  "rcgen",
  "ring",

@@ -354,7 +354,7 @@ attribute version, read-your-writes), RECALL under a token budget with level-of-
 choice, FEEDBACK, CONSOLIDATE, FORGET (decay, retraction, subject erasure by destroying
 the subject key; legal hold; export and rectification), durability classes, bitemporal
 facts. Evidence: OliviaDB's own tests (`oliviadb-memory/tests/memory.rs`), measured latency and
-the list of what is not built in `docs/agent-memory.md`. No public benchmark run yet.
+the list of what is not built in `docs/agent-memory-internals.md`. No public benchmark run yet.
 
 Public benchmarks (`docs/benchmarks.md`), retrieval against labelled evidence, no answer
 accuracy claimed: LoCoMo evidence recall at 1000/4000 tokens 0.701/0.866 (hybrid
@@ -476,7 +476,7 @@ in this order:
    The change stream (CDC) of layer 1 (`GET /v1/changes`, SSE and file sinks; records
    decoded by writer layout, masked per consumer, idempotency keys, positions valid on
    both copies; `docs/network-api.md`), and of agent memory (`GET /v1/changes?path=MEMORY`,
-   `docs/agent-memory.md`, "Change stream"). The native data plane (dev4o,
+   `docs/agent-memory-internals.md`, "Change stream"). The native data plane (dev4o,
    `docs/network-api.md` "Native aggregates"): aggregates of the schema language served by
    `oliviadb-server` and HA nodes under profiles (get, list, as of, trees; insert, update,
    delete, `/v1/txn` as optimistic transactions bounded by `txn scope`), layouts of the
@@ -554,7 +554,7 @@ in this order:
    test of the console.
 6. **Optimistic transactions** for the native and agent APIs (not DL/I): retried on
    conflict, pessimistic after N restarts; a lock timeout.
-   Built (dev4h, `docs/agent-memory.md` "Transactions over agent state"):
+   Built (dev4h, `docs/agent-memory-internals.md` "Transactions over agent state"):
    `oliviadb_core::otx::TxDb::transact` (serializable, reads and range scans validated at
    commit, pessimistic after 3 restarts, lock timeout and attempt limit as a retryable
    `Error::Busy`), agent state transactions (`StateStore::transact`, the `state_update`

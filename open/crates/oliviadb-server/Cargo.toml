@@ -16,6 +16,7 @@ oliviadb-dli-view = { path = "../oliviadb-dli-view" }
 oliviadb-mcp = { path = "../oliviadb-mcp" }
 oliviadb-memory = { path = "../oliviadb-memory" }
 oliviadb-schema = { path = "../oliviadb-schema" }
+oliviadb-models = { path = "../oliviadb-models", optional = true }
 serde_json = "1.0.128"
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "macros", "time", "sync", "io-util"] }
 tokio-stream = "0.1"
@@ -27,6 +28,12 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 ring = "0.17"
 mimalloc = { version = "0.1.52", default-features = false }
+
+[features]
+# The built-in CPU models of the agent memory (embedder, reranker, injection guard,
+# personal-data masker; candle, in process), switched on by the configuration's `models`
+# block (src/models.rs, docs/models.md). The Docker image is built with it.
+models = ["dep:oliviadb-models"]
 
 [dev-dependencies]
 rcgen = "0.14"

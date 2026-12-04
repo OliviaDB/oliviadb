@@ -1,6 +1,6 @@
 ---
 name: oliviadb-develop
-description: Build applications on OliviaDB, the hierarchical database. Use when running an OliviaDB server (Docker or binaries), connecting to it, creating a database or tenant, writing or changing a .olv schema (aggregates, indexes, access profiles), writing application code in Rust, Java, TypeScript/JavaScript or Python against it (reads of whole trees, writes, transactions, lookups), generating typed clients, or testing such code against a live server.
+description: Build applications on OliviaDB, the hierarchical database. Use when running an OliviaDB server (Docker or binaries), connecting to it, creating a database or tenant, writing or changing a .olv schema (aggregates, indexes, access profiles), writing application code in Rust, Java, TypeScript/JavaScript or Python against it (reads of whole trees, writes, transactions, lookups), generating typed clients, giving AI agents memory (remember, recall, corrections, as-of recall, erasure, MCP, framework adapters), or testing such code against a live server.
 ---
 
 # Developing with OliviaDB
@@ -318,8 +318,45 @@ transaction function that `run_txn` / `txn` repeats on 412).
 * Check the schema in CI: `oliviadb schema check`, `oliviadb profile check`, and
   `oliviadb schema plan new.olv --against deployed.olv` on every schema change.
 
+## 7. Agent memory (AI agents)
+
+Every server has agent memory; no setting switches it on. Page: Agent memory.
+
+* Keys: `read` recalls (`/v1/memory/recall`, `/expand`, `GET /v1/path?p=ENTITY=...`),
+  `memory` writes (`/remember`, `/facts`, `/facts/retract`, `/feedback`), `admin` exports and
+  erases (`/v1/admin/subjects/export`, `/erase`). All routes are POST with JSON, except path.
+* Remember: `{"step_id", "thread", "text", "entities": [...], "facts": [{"entity", "attr",
+  "value", "valid_from"?}]}`. `step_id` is required and makes a retry harmless; a fact's value
+  and entity must appear in `text` or the fact is rejected. A new value for the same
+  entity and attribute supersedes the old one (kept). Some attributes are folded:
+  city/home/residence/lives_in -> `location`, company/workplace/works_at -> `employer`.
+  The answer's `wts` is the write's transaction time.
+* Recall: `{"query", "budget"}` (tokens, at least 16) -> `text` (lines `[mNNN] ...` to put in
+  the prompt), `pack` (handle for `feedback` and `expand`), `items`. `valid_at` (ms since
+  1970): what held then. `known_at` (a `wts`): what memory knew then. `min_ts` (a `wts`):
+  include that write. Ids and times are 64-bit: keep them as strings in JavaScript.
+* Wrong fact (not a change in the world): retract with `fact_id` and `reason`.
+* Erasure: first call answers 202 with `input_required.confirm.params.url` and
+  `request_state`; another principal with `admin` in the same tenant POSTs the URL; the
+  requester repeats the call with `request_state`. Pass `"purge": true` on the first call to
+  compact deleted index entries out of the live files.
+* Clients: Python `db.remember(thread=, text=, step_id=, entities=, facts=)`,
+  `db.recall(query, budget=, known_at=, valid_at=)`; TypeScript `db.remember({...})`,
+  `db.recall({query, budget, known_at})`; Java and Rust likewise. MCP: the same members as
+  tool arguments (`memory_remember`, `memory_recall`, ...) at `POST /mcp` or `oliviadb-mcp`.
+* Framework adapters (LangGraph, LlamaIndex, CrewAI, Agent Framework, Google ADK, OpenAI Agents,
+  AI SDK, Mastra, Spring AI, LangChain4j): table on the Agent memory page; use them when the
+  application already uses that framework.
+* Search by meaning needs the built-in models (`models` block, page Built-in models); after
+  changing the embedder or masker, stop the server and run
+  `oliviadb-server memory-index reindex --config FILE`.
+* Test memory code against a real server: remember, recall (assert the fact line), correct
+  (assert `Supersede` and the new value), recall with `known_at` = the first `wts` (assert the
+  old value), and for erasure that the requester cannot confirm its own request.
+
 ## Where things are documented
 
 Get started (run, connect, databases, schemas, applications), the banking guide (a full
 application with tests), network API (every route and rule), native protocol specification,
-schema language specification, protocols (what to use when), platforms (versions).
+schema language specification, protocols (what to use when), platforms (versions), agent
+memory, MCP server, built-in models.

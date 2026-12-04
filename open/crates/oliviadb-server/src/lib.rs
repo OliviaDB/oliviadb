@@ -22,6 +22,7 @@ pub mod dli;
 pub mod dli_programs;
 pub mod mcp;
 pub mod mem0;
+pub mod models;
 pub mod native;
 pub mod openapi;
 pub mod reports;
