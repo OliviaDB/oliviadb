@@ -2983,7 +2983,9 @@ it against the deployed one; the plan refuses changes that would break stored da
 callers, and a server started with such a schema refuses to start, naming them (<a href="../spec/schema/#45-schema-evolution-checks">schema evolution</a>): changing a key, reusing
 a field number with another type, removing a field a profile grants, moving a type.</p>
 <p>Version 2 adds the customer's e-mail address (which the <code>app</code> profile may update), a <code>Card</code>
-type before <code>Account</code>, and lets <code>app</code> watch the accounts' changes. A new type
+type before <code>Account</code>, lets <code>app</code> watch the accounts' changes, and lets one transaction of
+<code>app</code> write up to four customers (<code>txn scope cross max 4 records</code>: a transfer between two
+customers is one transaction, <a href="../concepts/#transactions">concepts</a>). A new type
 may go anywhere:
 the server records the codes the deployed types' keys were written with (every node type has
 one, part of every stored key) and keeps them, giving a new type a free code between its
@@ -3017,6 +3019,7 @@ index account_by_number on Customer/Account(number) unique
 
 profile app for service "app" {
   consistency strong
+  txn scope cross max 4 records
 
   get    Customer/{id}/**
   list   Customer limit 100

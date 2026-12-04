@@ -2357,6 +2357,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#7-transactions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Transactions
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2819,6 +2830,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#7-transactions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Transactions
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3029,6 +3051,63 @@ accepted algorithms are a fixed allow list either way.</p>
 admin profile (OAuth scope <code>oliviadb.admin</code>). Without a credential it is <strong>401</strong>, with a
 credential without the admin profile <strong>403</strong>. <code>/healthz</code>, <code>/readyz</code> and <code>/v1/openapi.json</code>
 need no credential.</p>
+<h2 id="7-transactions">7. Transactions<a class="headerlink" href="#7-transactions" title="Permanent link">&para;</a></h2>
+<p>A transaction (<code>POST /v1/txn</code>, a single write, the typed clients' <code>txn</code>, <code>MULTI</code>/<code>EXEC</code> of the
+Redis facade, a write over the native protocol) is all or none and serialisable over any records
+its caller's profile may write (<code>schema.md</code> 6.2). The server bounds what one transaction may
+hold:</p>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Default</th>
+<th>Setting (<code>txn_limits</code> in the server's configuration)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Records of one transaction under <code>txn scope cross</code> without <code>max</code></td>
+<td>16</td>
+<td><code>default_records</code></td>
+</tr>
+<tr>
+<td>Records of one transaction, whatever the profile says</td>
+<td>256</td>
+<td><code>max_records</code></td>
+</tr>
+<tr>
+<td>Bytes one transaction writes (keys and values, index and reference entries included)</td>
+<td>4 MiB (4,194,304)</td>
+<td><code>max_bytes</code></td>
+</tr>
+</tbody>
+</table>
+<p>Each setting is optional and, when present, a positive integer; <code>default_records</code> may not
+exceed <code>max_records</code>. Anything else is a configuration error and the server does not start.
+A profile whose <code>max N records</code> exceeds <code>max_records</code> is a configuration error too: the server
+does not start and names the profile.</p>
+<ul>
+<li><strong>Over a bound.</strong> A transaction over its profile's bound, over <code>max_records</code> or over
+  <code>max_bytes</code> is refused with <strong>413</strong> (problem type <code>txn-too-large</code>, <code>retryable</code> false); the
+  <code>detail</code> names the limit and how far the transaction went. Nothing is written. Records are
+  counted as distinct (aggregate, root key) pairs, including those that cascades and
+  reference rules write.</li>
+<li><strong>Kill switch.</strong> <code>"cross_txn": false</code> in the server's configuration (default <code>true</code>): the
+  server does not start with a schema in which a service or agent profile says <code>txn scope
+  cross</code>, and names the profile. An operator removes such profiles, or the setting, to start.
+  Programs (imported PSBs) are not affected: their sync points are DL/I's.</li>
+<li><strong>Audit entry.</strong> Every committed transaction that wrote more than one record writes one line
+  to the audit log (<code>audit_log</code>), besides the request's own line:
+  <code>{"ts_ms", "event": "txn", "tenant", "principal", "profile", "purpose", "records":
+  [[aggregate, root key], ...], "version", "attempts"}</code>, records in key order, <code>version</code> as
+  a decimal string. Without an audit log nothing is written.</li>
+<li><strong>Metrics</strong> (<code>/metrics</code>, section 6), per committed transaction, labelled <code>records="one"</code> or
+  <code>records="several"</code>: <code>oliviadb_txn_commits_total</code> (transactions), <code>oliviadb_txn_attempts_total</code>
+  (attempts they made: 1 when no conflict was met), <code>oliviadb_txn_pessimistic_total</code> (attempts
+  that ran with locks after optimistic attempts conflicted); <code>oliviadb_txn_records_total</code>
+  (records the several-record transactions wrote); <code>oliviadb_txn_refused_total{status}</code>
+  (transactions refused by a scope, a bound or a limit: 403 or 413).</li>
+</ul>
 
 
 

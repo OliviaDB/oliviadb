@@ -3060,6 +3060,22 @@ documents themselves; <code>COMPATIBILITY.md</code> maps them to releases.</p>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li>Agent memory, valid time and transaction time (<code>memory-index.md</code>, "Valid time and
+  transaction time"): a claim holds until the next claim's <code>valid_from</code> in its attribute's
+  timeline; a fact told late about the past closes only the claim that held then and never
+  replaces the current one; <code>known_at</code> answers from the claims recorded by then, with the
+  validity they had then, and hides every record written later.</li>
+<li>Subject erasure's confirmation (<code>memory-index.md</code>, "Erasure"; network API
+  <code>GET</code>/<code>POST /v1/admin/confirmations/{nonce}</code>): the link is the answering server's own
+  route (<code>public_url</code>), confirmed by another principal with the admin profile.</li>
+<li>Transactions across records (<code>schema.md</code> 6.2): a transaction is all or none and
+  serialisable over any records of the database its profile may write; <code>txn scope cross</code> is
+  allowed for services, for agents through <code>propose</code> only, with <code>max N records</code> and
+  <code>on (A, B)</code> (language, IR <code>txn_max_records</code> and <code>txn_on</code>, JSON Schema); the server's
+  <code>txn_limits</code> (16 records by default, at most 256, 4 MiB written; 413 <code>txn-too-large</code>), the
+  <code>cross_txn</code> kill switch, the audit entry of a several-record transaction and the
+  transaction metrics (<code>server-limits.md</code> 7). The example <code>bank.olv</code> has a <code>payments</code>
+  profile; the SDK examples transfer between two customers in one transaction.</li>
 <li>Server limits (<code>server-limits.md</code>): watches (at most 64 entities or paths, 16 per principal,
   1024 per server, the latest 1000 events, deleted after an hour unread; <code>first</code> in a watch's
   answer is the position of its oldest kept event), event streams (8 per principal, 256 per

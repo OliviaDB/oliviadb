@@ -2659,6 +2659,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#added" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#security" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2726,7 +2737,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#added" class="md-nav__link">
+  <a href="#added_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Added
@@ -2776,7 +2787,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#added_1" class="md-nav__link">
+  <a href="#added_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Added
@@ -2826,7 +2837,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#added_2" class="md-nav__link">
+  <a href="#added_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Added
@@ -2899,6 +2910,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#added" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#security" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2966,7 +2988,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#added" class="md-nav__link">
+  <a href="#added_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Added
@@ -3016,7 +3038,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#added_1" class="md-nav__link">
+  <a href="#added_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Added
@@ -3066,7 +3088,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#added_2" class="md-nav__link">
+  <a href="#added_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Added
@@ -3119,6 +3141,28 @@
 <a href="https://semver.org/">Semantic Versioning</a> (before 1.0, minor versions may break
 compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions).</p>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Storage engine (<code>oliviadb-core</code>): a tree's stored versions read in pages of bounded size
+  (<code>VersionCursor</code>, <code>Db::next_versions</code>: key order, each key's versions newest first, up to
+  the version the reading started at, while the tree goes on committing and compacting), and
+  a bulk load of such a reading into an empty tree (<code>Db::bulk_load</code>, <code>BulkLoad::add</code>,
+  <code>Db::finish_bulk_load</code>) that writes last-level tables as they fill and installs them in one
+  manifest edit, with the source's newest version and garbage collection watermark: a
+  tree's history copied in memory bounded by one page and one table, not the history.</li>
+<li>Transactions across records (spec <code>schema.md</code> 6.2): a transaction is all or none and
+  serialisable over any records of the database its profile may write; a transfer between
+  two customers is one transaction. <code>txn scope cross</code> is allowed for services (<code>max N
+  records</code>, <code>on (A, B)</code>), for agents only through <code>propose</code> (<code>schema check</code> names it);
+  <code>Guard::txn</code> enforces the scope (403), the bound (413 <code>txn-too-large</code>) and <code>on</code> (403). The
+  server's <code>txn_limits</code> (16 records by default, at most 256, 4 MiB written; 413) and the
+  <code>cross_txn</code> kill switch (spec <code>server-limits.md</code> 7), an audit entry per committed
+  several-record transaction, and the <code>oliviadb_txn_*</code> metrics. The banking guide makes the
+  transfer between customers one transaction (the saga stays for transfers to other banks).</li>
+<li>Elle (<code>tools/elle</code>): a workload of list-append and rw-register transactions over 1 to 4
+  records through <code>POST /v1/txn</code>, checked by elle-cli at a pinned, checksummed release for
+  serializable and strict serializable, with the mutation proof; nightly.</li>
+</ul>
 <h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
 <ul>
 <li>SQL projection (<code>oliviadb-sql-server</code>): at most <code>max_connections</code> connections (default 100;
@@ -3177,7 +3221,7 @@ server refused it with 422).</p>
   examples run as the page says.</li>
 </ul>
 <h2 id="012-2026-12-04">[0.1.2] - 2026-12-04<a class="headerlink" href="#012-2026-12-04" title="Permanent link">&para;</a></h2>
-<h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
+<h3 id="added_1">Added<a class="headerlink" href="#added_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Typed code (<code>spec/sdk-dsl.md</code>): <code>oliviadb codegen FILE --lang rust|ts|python|java --out DIR
   [--profile NAME]</code> writes a model per node type, keys, typed paths, patches and the
@@ -3223,7 +3267,7 @@ server refused it with 422).</p>
   second <code>docker run --name oliviadb</code> failed on the name.</li>
 </ul>
 <h2 id="011-2026-12-04">[0.1.1] - 2026-12-04<a class="headerlink" href="#011-2026-12-04" title="Permanent link">&para;</a></h2>
-<h3 id="added_1">Added<a class="headerlink" href="#added_1" title="Permanent link">&para;</a></h3>
+<h3 id="added_2">Added<a class="headerlink" href="#added_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>The DL/I engine of a server (<code>oliviadb-dli-serve</code>): the programs of many clients on one DL/I
   system, a call that needs another program's lock waits until it is granted (program
@@ -3261,7 +3305,7 @@ server refused it with 422).</p>
   earlier data as corrupt (500).</li>
 </ul>
 <h2 id="010-2026-12-03">[0.1.0] - 2026-12-03<a class="headerlink" href="#010-2026-12-03" title="Permanent link">&para;</a></h2>
-<h3 id="added_2">Added<a class="headerlink" href="#added_2" title="Permanent link">&para;</a></h3>
+<h3 id="added_3">Added<a class="headerlink" href="#added_3" title="Permanent link">&para;</a></h3>
 <ul>
 <li>DL/I databases over the network API, read only: a <code>dli</code> section in the server's
   configuration (<code>OLIVIADB_DLI_*</code> in the image), <code>GET /v1/dli/{path}</code> and native route

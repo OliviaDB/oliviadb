@@ -3101,6 +3101,11 @@ attributes).</p>
 <td>admin</td>
 </tr>
 <tr>
+<td><code>GET</code>, <code>POST /v1/admin/confirmations/{nonce}</code></td>
+<td>the confirmation URL of an erasure (<code>&lt;public_url&gt;/v1/admin/confirmations/&lt;nonce&gt;</code>, <code>public_url</code> in the configuration, default the listen address): GET shows the waiting request, POST confirms it; another principal than the one that asked (403 for that one), 404 when unknown, expired or used</td>
+<td>admin</td>
+</tr>
+<tr>
 <td><code>POST /v1/admin/memory/index/purge</code></td>
 <td><code>memory_index_purge</code>: flush and full compaction of the memory trees (spec <code>memory-index.md</code>, "Erasure")</td>
 <td>admin</td>
@@ -3342,7 +3347,7 @@ callers' access profiles (<code>spec/schema.md</code> 6). Code: <code>open/crate
   rule applies: <code>restrict</code> (the default) refuses the delete (409, naming the referrer),
   <code>cascade</code> deletes the referrer with its subtree, <code>keep</code> leaves it (the reference then
   names nothing). A cascade into another aggregate record counts for the transaction
-  scope (403 under <code>txn scope aggregate</code>).</li>
+  scope (403 under <code>txn scope aggregate</code>, counted toward the bound under <code>txn scope cross</code>).</li>
 <li><strong>Indexes.</strong> A declared <code>index</code> on a type of a native aggregate has an entry per node
   (its parts, typed and ordered as declared, a reference by its text). A synchronous one
   is written in the writing transaction, and a <code>unique</code> one refuses a second node with
@@ -3388,7 +3393,11 @@ callers' access profiles (<code>spec/schema.md</code> 6). Code: <code>open/crate
   than the history kept). Every write is an optimistic transaction (<code>oliviadb_core::otx</code>):
   serializable, retried on a conflict, pessimistic after three; a lock not granted in 5 s
   is 503 (retryable). Under <code>txn scope aggregate</code> (the default) a transaction writes one
-  aggregate record (the aggregate and its root key), otherwise 403.</li>
+  aggregate record (the aggregate and its root key), otherwise 403; under <code>txn scope cross</code>
+  any records the profile may write, at most <code>max N records</code> (or the server's default, 16)
+  of the aggregates <code>on (...)</code> names, otherwise 413 <code>txn-too-large</code> or 403. Every transaction
+  writes at most the server's <code>txn_limits.max_bytes</code> (4 MiB; 413). A committed transaction of
+  several records has an audit entry (<code>spec/schema.md</code> 6.2, <code>spec/server-limits.md</code> 7).</li>
 <li><strong>Type codes and schema changes.</strong> Every node type has a code, part of every stored key
   (<code>spec/schema.md</code> 3, <code>code</code>). The first write records the deployed schema with every
   type's code in the server's registry; a server started later with another version of the
