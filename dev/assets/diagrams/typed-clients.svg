@@ -4,7 +4,7 @@
 <text x="105.0" y="81.0" font-size="13" text-anchor="middle">schema + profile app</text>
 </g>
 <g class="d-g"><rect x="20" y="150" width="170" height="56" rx="6"/>
-<text x="105.0" y="174.2" font-size="12" text-anchor="middle">oliviadb schema client</text>
+<text x="105.0" y="174.2" font-size="12" text-anchor="middle">oliviadb codegen</text>
 <text x="105.0" y="190.2" font-size="12" text-anchor="middle">--lang L --profile app</text>
 </g>
 <path class="d-l" d="M105.0,96 L105.0,150" marker-end="url(#a)"/>

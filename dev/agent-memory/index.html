@@ -3498,7 +3498,7 @@ cat<span class="w"> </span>lyon.json
 </tr>
 <tr>
 <td><code>thread</code></td>
-<td>the conversation; recall favours the recent episodes of the thread you name</td>
+<td>the conversation (required); recall favours the recent episodes of the thread you name</td>
 </tr>
 <tr>
 <td><code>text</code></td>
@@ -3743,6 +3743,7 @@ finds nothing about the customer afterwards.
 <th>Framework</th>
 <th>Package</th>
 <th>What it stores in OliviaDB</th>
+<th>Install (0.1.3)</th>
 </tr>
 </thead>
 <tbody>
@@ -3750,51 +3751,61 @@ finds nothing about the customer afterwards.
 <td>LangGraph</td>
 <td><code>oliviadb-langgraph</code> (Python)</td>
 <td>a checkpointer (<code>OliviaDBSaver</code>) and a store (<code>OliviaDBStore</code>: long-term memories with TTL, filters, ranked search)</td>
+<td>PyPI</td>
 </tr>
 <tr>
 <td>LlamaIndex</td>
 <td><code>oliviadb-llamaindex</code> (Python)</td>
 <td>a chat store (<code>OliviaDBChatStore</code>) and a memory block (<code>OliviaDBMemoryBlock</code>: flushed messages remembered, recalled for the latest one)</td>
+<td>PyPI</td>
 </tr>
 <tr>
 <td>CrewAI</td>
 <td><code>oliviadb-crewai</code> (Python)</td>
 <td>memory storage (<code>OliviaDBStorage</code>) for CrewAI's unified <code>Memory</code></td>
+<td>PyPI</td>
 </tr>
 <tr>
 <td>Microsoft Agent Framework</td>
 <td><code>oliviadb-agent-framework</code> (Python)</td>
 <td>session history (<code>OliviaDBHistoryProvider</code>) and long-term memory recalled before a run, remembered after it</td>
+<td>PyPI</td>
 </tr>
 <tr>
 <td>Google ADK</td>
 <td><code>oliviadb-google-adk</code> (Python)</td>
 <td>sessions with events and state (<code>OliviaDBSessionService</code>), long-term memory (<code>OliviaDBMemoryService</code>)</td>
+<td>the wheel of the <a href="https://github.com/OliviaDB/oliviadb-python/releases">GitHub Release</a> (PyPI from the next release)</td>
 </tr>
 <tr>
 <td>OpenAI Agents SDK</td>
 <td><code>oliviadb-openai-agents</code> (Python)</td>
 <td>a session (<code>OliviaDBSession</code>): a conversation's items in order</td>
+<td>the wheel of the <a href="https://github.com/OliviaDB/oliviadb-python/releases">GitHub Release</a> (PyPI from the next release)</td>
 </tr>
 <tr>
 <td>Vercel AI SDK</td>
 <td><code>@olivia-db/ai-sdk</code> (TypeScript)</td>
 <td>memory tools the model calls (<code>oliviaDbMemoryTools</code>) and a middleware that recalls into the system prompt and remembers each exchange (<code>withOliviaDbMemory</code>)</td>
+<td>npm</td>
 </tr>
 <tr>
 <td>Mastra</td>
 <td><code>@olivia-db/mastra</code> (TypeScript)</td>
 <td>Mastra's <code>MemoryStorage</code> (<code>OliviaDBMemoryStorage</code>): threads, messages, resources, working memory</td>
+<td>npm</td>
 </tr>
 <tr>
 <td>Spring AI</td>
 <td><code>com.olivia-db:oliviadb-spring-ai</code> (Java)</td>
 <td>a chat memory repository (<code>OliviaDbChatMemoryRepository</code>) and a vector store (<code>OliviaDbVectorStore</code>)</td>
+<td>the jar of the <a href="https://github.com/OliviaDB/oliviadb-java/releases">GitHub Release</a> (not on Maven Central yet)</td>
 </tr>
 <tr>
 <td>LangChain4j</td>
 <td><code>com.olivia-db:oliviadb-langchain4j</code> (Java)</td>
 <td>a chat memory store (<code>OliviaDbChatMemoryStore</code>) and an embedding store (<code>OliviaDbEmbeddingStore</code>)</td>
+<td>the jar of the <a href="https://github.com/OliviaDB/oliviadb-java/releases">GitHub Release</a> (not on Maven Central yet)</td>
 </tr>
 </tbody>
 </table>

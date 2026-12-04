@@ -3056,7 +3056,7 @@ over HTTP or the native protocol, with the same calls on both.</p>
 <text x="105.0" y="81.0" font-size="13" text-anchor="middle">schema + profile app</text>
 </g>
 <g class="d-g"><rect x="20" y="150" width="170" height="56" rx="6"/>
-<text x="105.0" y="174.2" font-size="12" text-anchor="middle">oliviadb schema client</text>
+<text x="105.0" y="174.2" font-size="12" text-anchor="middle">oliviadb codegen</text>
 <text x="105.0" y="190.2" font-size="12" text-anchor="middle">--lang L --profile app</text>
 </g>
 <path class="d-l" d="M105.0,96 L105.0,150" marker-end="url(#a)"/>
@@ -3098,15 +3098,16 @@ for Java, <code>@olivia-db/client</code>, <code>oliviadb</code> for Python); for
 server refuses the insert. Generate it with the <code>oliviadb</code> of the same release.</p>
 </div>
 <h2 id="generate-the-code">Generate the code<a class="headerlink" href="#generate-the-code" title="Permanent link">&para;</a></h2>
-<p><code>oliviadb schema client</code> is <code>oliviadb codegen</code> for one profile (it requires <code>--profile</code>);
-<code>oliviadb codegen FILE --lang L --out DIR</code> without <code>--profile</code> writes the whole schema, for
-services that read under several profiles. Generate from the schema the server serves, and
+<p><code>oliviadb codegen FILE --lang L --profile NAME --out DIR</code> writes the code of one profile, the
+one your application holds a key of; without <code>--profile</code> it writes the whole schema, for
+services that read under several profiles. (<code>oliviadb schema client</code> is the same command and
+requires <code>--profile</code>.) Generate from the schema the server serves, and
 again whenever it changes.</p>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:4"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><input id="__tabbed_1_4" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">Rust</label><label for="__tabbed_1_2">Java</label><label for="__tabbed_1_3">TypeScript / JavaScript</label><label for="__tabbed_1_4">Python</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
 <p><!-- test: typed-rust/gen.sh -->
-<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>client<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>rust<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>bank-app
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>codegen<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>rust<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>bank-app
 </code></pre></div></p>
 <p>A crate <code>bank-app</code> on the <code>oliviadb</code> crate. Add it to your application's <code>Cargo.toml</code>:
 <code>bank-app = { path = "bank-app" }</code>, with the <code>oliviadb</code> crate of the same release. <code>--sdk path:DIR</code> makes the
@@ -3114,7 +3115,7 @@ crate depend on a checkout of the client instead.</p>
 </div>
 <div class="tabbed-block">
 <p><!-- test: typed-java/gen.sh -->
-<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>client<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>java<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>src
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>codegen<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>java<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>src
 </code></pre></div></p>
 <p>Sources in the package <code>com.oliviadb.gen.bank.app</code> (<code>--package</code> names another): one record
 per node type, its paths, <code>Index</code>, and <code>BankDb</code>. Compile them with your code, with
@@ -3122,14 +3123,14 @@ per node type, its paths, <code>Index</code>, and <code>BankDb</code>. Compile t
 </div>
 <div class="tabbed-block">
 <p><!-- test: typed-js/gen.sh -->
-<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>client<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>ts<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>.
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>codegen<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>ts<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>.
 </code></pre></div></p>
 <p>One module, <code>bank_app.ts</code>, on <code>@olivia-db/client</code>. Node.js 22.18 or later runs it as it
 is; <code>tsc --strict</code> checks it with your code.</p>
 </div>
 <div class="tabbed-block">
 <p><!-- test: typed-python/gen.sh -->
-<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>client<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>python<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>.
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>codegen<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>python<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>.
 </code></pre></div></p>
 <p>A package <code>bank_app</code> (typed, with <code>py.typed</code>) on the <code>oliviadb</code> client. Run <code>mypy
 --strict</code> on your code to have the profile checked before it runs.</p>
