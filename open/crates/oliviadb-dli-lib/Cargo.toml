@@ -21,3 +21,8 @@ oliviadb-dli-ffi = { path = "../oliviadb-dli-ffi" }
 [dev-dependencies]
 oliviadb-dli = { path = "../oliviadb-dli" }
 oliviadb-ops = { path = "../oliviadb-ops" }
+oliviadb-mcp = { path = "../oliviadb-mcp" }
+oliviadb-memory = { path = "../oliviadb-memory" }
+oliviadb-server = { path = "../oliviadb-server" }
+tokio = { version = "1.54", features = ["rt-multi-thread", "net"] }
+rcgen = "0.14"

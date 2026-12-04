@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
 # DL/I from COBOL, C, Rust, Java and Python
 
-The DL/I layer is a library, `liboliviadb_dli` (in every [release archive](install.md), with
+The DL/I layer is a library, `liboliviadb_dli` (in every [release archive](run.md), with
 its header `oliviadb_dli.h`): a host program opens a directory as the database store, loads
 the DBD and PSB sources, schedules the PSB and makes DL/I calls through `CBLTDLI` (and
 `AIBTDLI`, `PLITDLI`, ...) or `oliviadb_call`. What the library implements, and the C ABI
@@ -172,7 +172,7 @@ DLET
 ```
 
 A COBOL `CALL` does not use C's variadic convention; `CBLTDLI` takes such calls on every
-platform (C ABI 13; on Apple silicon the header sends C's own variadic calls to
+platform (C ABI 13 and later; on Apple silicon the header sends C's own variadic calls to
 `oliviadb_CBLTDLI_va`), see [embedding the DL/I layer](integration.md).
 
 ## C
@@ -291,7 +291,7 @@ prints.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-dli</artifactId>
-  <version>0.1.0</version>
+  <version>0.1.1</version>
 </dependency>
 ```
 

@@ -6,6 +6,18 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-04
+
+### Added
+- DL/I programs through a server (`dli-programs.md`, draft): program isolation and deadlock
+  outcomes as IMS documents them (BC, U0777; U3310 for an optional lock wait limit), units of
+  work committed at commit points, the client mode of `liboliviadb_dli` (C ABI 14, additive),
+  and the native protocol's DL/I frames (`0x30`-`0x38`, with the library members and the
+  outcome of a commit point whose answer was lost).
+
+### Changed
+- `COMPATIBILITY.md`: a row per release; 0.1.0 had C ABI 13, 0.1.1 has 14.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added

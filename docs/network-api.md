@@ -255,6 +255,14 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   serializable, retried on a conflict, pessimistic after three; a lock not granted in 5 s
   is 503 (retryable). Under `txn scope aggregate` (the default) a transaction writes one
   aggregate record (the aggregate and its root key), otherwise 403.
+* **Type codes and schema changes.** Every node type has a code, part of every stored key
+  (`spec/schema.md` 3, `code`). The first write records the deployed schema with every
+  type's code in the server's registry; a server started later with another version of the
+  schema keeps the recorded codes of existing types, gives a new type a free code between its
+  siblings', and refuses to start when the change is one the stored data cannot follow (the
+  breaking changes of `oliviadb schema plan`, each named). So a type may be added anywhere,
+  without `code` lines. Test: `tests/native.rs`
+  (`a_type_added_between_others_keeps_the_codes_of_the_deployed_types`).
 * **Layouts.** Each node type's layout (`spec/schema.md` 4.1, "Layouts of the schema
   language") is registered in the server's layout registry by the first write that uses it,
   in the same transaction; every version records its writer's layout number, and every
@@ -365,6 +373,38 @@ Tests: `oliviadb-server/tests/dli.rs` (a database written by a DL/I program, typ
 views with SENFLD, ROWS and MASK, rows equal to JSON under every view with small frames and an
 evicting descriptor cap, never-leak over a randomized database, route 0x07 over a socket, the
 store held by the server).
+
+## DL/I programs
+
+With `programs` in the `dli` section, DL/I programs run through the server: `liboliviadb_dli`
+in client mode (`OLIVIADB_DLI_SERVER`, `spec/dli-programs.md` section 2) sends each call of a
+GnuCOBOL, C, Java, Python or Rust program to the server, which runs it on its DL/I system with
+the other programs scheduled there. The frames are the native protocol's `0x30` to `0x38`
+(`spec/dli-programs.md` section 3), on the native listener (TLS) and on a Unix socket.
+
+```json
+"dli": {"store": "dli/system", "library": "dli/library",
+        "programs": {"unix": "/run/oliviadb/dli.sock", "lock_timeout_s": null,
+                     "grants": {"batch-cobol": ["PARTPSB", "PAYPSB"], "parts-api": ["PARTPSB"]}},
+        "views": {"parts-agent": "dli/PARTVIEW.psb"}}
+```
+
+* `grants`: for each principal (an API key's or a token's), the PSBs it may schedule; a
+  principal not named schedules none.
+* `unix` (optional): a Unix socket where the native protocol is served without TLS, for programs
+  on the server's host; its file permissions guard it (authentication still applies).
+* `lock_timeout_s` (optional, off by default): a call that waited this long for a lock ends its
+  program abnormally with U3310, backed out. Without it a call waits until the lock is granted
+  or a deadlock is found.
+* Programs are isolated as IMS's program isolation isolates them: a call that needs a database
+  record another program changed waits until that program's commit point. A deadlock ends one
+  program of the cycle with BC (after INIT STATUS GROUPB) or U0777; OliviaDB's choice of the
+  program is that of the DL/I layer (the program prepared for BC; else the one whose request
+  closed the cycle), not a compatibility promise. A program whose connection ends is backed out
+  to its last commit point and its locks are released.
+* The read-only view (`views`, above) is served beside the programs and reads committed data
+  only: it sees a unit of work whole once it committed, and never waits for a program.
+* `views` may be empty when the server runs programs only.
 
 ## Native protocol
 
@@ -514,12 +554,13 @@ batch, feedback, expiry, the async client, a wrong key refused).
 
 | | package | runtime |
 |---|---|---|
-| Python | `oliviadb-python`: `oliviadb` (`from oliviadb import OliviaDbClient`) | 3.9+, standard library only |
+| Python | `oliviadb-python`: `oliviadb` (`from oliviadb import OliviaDbClient`) | 3.10+, standard library only |
 | TypeScript | `oliviadb-js`: `oliviadb-client` (`@olivia-db/client`) | `fetch` (Node 18+, Deno, Bun, browsers, edge) |
 | Java | `oliviadb-java`: `oliviadb-client` (`com.olivia-db:oliviadb-client`) | JDK 17+, `java.net.http`, Jackson |
 | Rust | `oliviadb-rust`: crate `oliviadb` (also the runtime of generated Rust clients) | blocking, `ureq` with rustls, `serde_json` |
 
-Each has the routes above as methods, problem documents as an exception type with
+Each has the memory, state and watch routes as methods (the Rust client also the aggregate
+routes; the others reach aggregates through their native-protocol client, [platforms](platforms.md)), problem documents as an exception type with
 `retryable` (retried with `Retry-After`), and watch events as an iterator or callback.
 Their tests are contract tests in their repositories: each repository's `check.sh` runs
 them against a server built from this repository (or its Docker image); `COMPATIBILITY.md`

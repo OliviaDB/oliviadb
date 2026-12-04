@@ -480,3 +480,65 @@ async fn listing_to_ends_through_the_given_key_parts() {
     let ids: Vec<&str> = v["nodes"].as_array().unwrap().iter().map(|n| n["key"]["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["C1"], "through C1: C2 sorts after it: {v}");
 }
+
+/// A schema change that adds a node type between existing ones (`spec/schema.md` 4.5:
+/// "a new node type in a code gap" is allowed; the code is "assigned on the first
+/// deployment and then never changes"). Without declared codes the types are numbered in
+/// declaration order, so the new type would take the next one's code; the server keeps the
+/// deployed codes instead, and the data written before reads as written. A change the
+/// stored data cannot follow (a key's type) is refused when the server opens, naming it.
+#[test]
+fn a_type_added_between_others_keeps_the_codes_of_the_deployed_types() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-native-codes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let v1 = "schema s version 1\naggregate Customer {\n  key id: string(12)\n  1 name: string(80)\n  child Order [no: int32] unique {\n    1 total: decimal(12,2)\n  }\n  child Note ordered { 1 text: text }\n}\nprofile p for service \"svc\" {\n  get Customer/{id}/**\n  insert Customer\n  insert Customer/{id}/Order\n  insert Customer/{id}/Note\n}\n";
+    let v2 = v1
+        .replace("version 1", "version 2")
+        .replace("  child Note ordered", "  child Address [kind: string(8)] unique { 1 city: string(40) }\n  child Note ordered")
+        .replace("  insert Customer/{id}/Note\n", "  insert Customer/{id}/Note\n  insert Customer/{id}/Address\n");
+    let caller = oliviadb_server::auth::Caller {
+        identity: Identity { tenant: "acme".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
+        user: None,
+        attrs: HashMap::new(),
+        method: "api-key",
+    };
+    let app = |schema: &str| {
+        let mem = Arc::new(Memory::open(Config::new(&d, [7u8; 32])).unwrap());
+        App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
+            .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
+            .with_native_data()
+    };
+    let q = std::collections::BTreeMap::new();
+    let tree: std::collections::BTreeMap<String, String> = [("tree".to_string(), "true".to_string())].into();
+    let run = |app: &App, m: &str, p: &str, q: &std::collections::BTreeMap<String, String>, body: &str| {
+        oliviadb_server::native::handle(app, &caller, m, p, q, body.as_bytes()).unwrap().map_err(|p| format!("{} {}", p.status, p.detail))
+    };
+    let a1 = app(v1).unwrap();
+    run(&a1, "POST", "/v1/aggregates/Customer/c1", &q, r#"{"fields": {"name": "Ann"}}"#).unwrap();
+    run(&a1, "POST", "/v1/aggregates/Customer/c1/Order/7", &q, r#"{"fields": {"total": "9.50"}}"#).unwrap();
+    run(&a1, "POST", "/v1/aggregates/Customer/c1/Note", &q, r#"{"fields": {"text": "hello"}}"#).unwrap();
+    drop(a1);
+    // Version 2 reads what version 1 wrote: the order, the note, and no address.
+    let a2 = app(&v2).unwrap();
+    let (_, t) = run(&a2, "GET", "/v1/aggregates/Customer/c1", &tree, "").unwrap();
+    assert_eq!(t["children"]["Order"][0]["fields"], json!({"total": "9.50"}), "{t}");
+    assert_eq!(t["children"]["Note"][0]["fields"], json!({"text": "hello"}), "{t}");
+    assert_eq!(t["children"]["Address"], json!([]), "{t}");
+    // The new type is written and read beside them.
+    run(&a2, "POST", "/v1/aggregates/Customer/c1/Address/home", &q, r#"{"fields": {"city": "Oslo"}}"#).unwrap();
+    let (_, t) = run(&a2, "GET", "/v1/aggregates/Customer/c1", &tree, "").unwrap();
+    assert_eq!(t["children"]["Address"][0]["fields"], json!({"city": "Oslo"}), "{t}");
+    assert_eq!(t["children"]["Note"][0]["fields"], json!({"text": "hello"}), "{t}");
+    drop(a2);
+    // Reopened under version 2 again: the codes recorded by version 2's writes hold.
+    let a3 = app(&v2).unwrap();
+    let (_, t) = run(&a3, "GET", "/v1/aggregates/Customer/c1", &tree, "").unwrap();
+    assert_eq!(t["children"]["Note"][0]["fields"], json!({"text": "hello"}), "{t}");
+    assert_eq!(t["children"]["Address"][0]["fields"], json!({"city": "Oslo"}), "{t}");
+    drop(a3);
+    // A key part's type changed: refused when the server opens, naming the change.
+    let v3 = v2.replace("version 2", "version 3").replace("[no: int32]", "[no: string(8)]");
+    let e = app(&v3).err().expect("a breaking schema is refused");
+    assert!(e.contains("Customer/Order") && e.contains("key"), "{e}");
+    let _ = std::fs::remove_dir_all(&d);
+}

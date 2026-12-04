@@ -330,6 +330,24 @@ typedef int (*oliviadb_index_exit_fn)(void *ctx, const char *exit, const char *s
 int oliviadb_register_index_exit(oliviadb_system *sys, const char *name, oliviadb_index_exit_fn fn, void *ctx);
 int oliviadb_declare_compression_only(oliviadb_system *sys, const char *name);
 
+/* ABI version 14: client mode (spec/dli-programs.md). With OLIVIADB_DLI_SERVER set
+ * (host:port: the native protocol over TLS; unix:/path: a Unix socket of the server's host),
+ * oliviadb_open returns a system bound to that DL/I server instead of opening a store: the
+ * programs' calls run in the server, isolated from the other programs there, and the entry
+ * points, schedule, terminate, abort, sync and backout work as in process. The credential is
+ * OLIVIADB_DLI_KEY or OLIVIADB_DLI_KEY_FILE; OLIVIADB_DLI_CA_FILE and OLIVIADB_DLI_SERVER_NAME
+ * for TLS; OLIVIADB_DLI_STORE the store when the server serves several. oliviadb_define and
+ * oliviadb_load_library check the sources against the server's library (the same source
+ * hash; -1 naming the member otherwise). Functions that act on the local engine (randomizers,
+ * exits, resolvers, data sets, mapping, layouts, unload, replicas, HALDB) return -1 in client
+ * mode. A call whose connection ended returns OLIVIADB_LOST: the unit of work since the last
+ * commit point is backed out in the server; after a commit point that answered LOST,
+ * oliviadb_outcome connects again and says whether it committed (1) or not (0). */
+#define OLIVIADB_LOST (-5)
+oliviadb_system *oliviadb_connect(const char *address, const char *options_json);
+int oliviadb_is_remote(const oliviadb_system *sys);
+int oliviadb_outcome(oliviadb_system *sys);
+
 /* Message of the last failure in this thread (valid until the next call). */
 const char *oliviadb_last_error(void);
 

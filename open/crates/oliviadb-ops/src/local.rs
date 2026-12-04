@@ -25,6 +25,7 @@
 use crate::server::{Session, Shared, call_once, handle, refused};
 use crate::wire::{self, obj, s};
 use oliviadb_core::json::Json;
+use oliviadb_dli::ebcdic::Charset;
 use oliviadb_shm::{CLIENT_LEFT, Request, Slot, decode_request, encode_control, encode_reply};
 use std::io::{BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -101,7 +102,7 @@ fn connection(sh: &Arc<Shared>, local: &Arc<Local>, c: UnixStream) -> std::io::R
         Ok(s) => s,
         Err(e) => return wire::send(&mut w, &refused(format!("{}: {e}", path.display()), true, false)),
     };
-    let ses = Session { id: req.get("session").and_then(|v| v.as_str()).unwrap_or("").to_string(), prog: None, observing: None, masks: vec![] };
+    let ses = Session::new(req.get("session").and_then(|v| v.as_str()).unwrap_or("").to_string());
     let answer = obj([
         ("ok", Json::Bool(true)),
         ("instance", s(sh.instance.clone())),
@@ -109,7 +110,7 @@ fn connection(sh: &Arc<Shared>, local: &Arc<Local>, c: UnixStream) -> std::io::R
         ("slot", s(path.display().to_string())),
         ("mode", s(mode.clone())),
         // The character set of program storage (function codes, SSAs, I/O areas).
-        ("charset", s(if sh.rt.charset == oliviadb_dli::ebcdic::Charset::Ebcdic { "ebcdic" } else { "ascii" })),
+        ("charset", s(if sh.rt.charset == Charset::Ebcdic { "ebcdic" } else { "ascii" })),
     ]);
     wire::send(&mut w, &answer)?;
     let served = Served { ses, served: 0, waiting: None, buf: vec![], out: vec![] };
@@ -149,13 +150,10 @@ fn connection(sh: &Arc<Shared>, local: &Arc<Local>, c: UnixStream) -> std::io::R
         local.polled.lock().unwrap().retain(|x| !Arc::ptr_eq(x, &p));
         local.generation.fetch_add(1, Ordering::AcqRel);
         let mut st = p.state.lock().unwrap();
-        std::mem::replace(&mut st.ses, Session { id: String::new(), prog: None, observing: None, masks: vec![] })
+        std::mem::replace(&mut st.ses, Session::new(String::new()))
     };
-    // The program went away: its unit of work is backed out, its locks released.
-    if let Some(mut p) = state.prog {
-        let mut sys = sh.sys.lock().unwrap();
-        p.backout(&mut sys);
-    }
+    // The program went away: dropping it backs its unit of work out and releases its locks.
+    drop(state);
     let _ = std::fs::remove_file(&path);
     let _ = rest.flush();
     Ok(())
@@ -191,7 +189,7 @@ fn serve(sh: &Shared, slot: &Slot, st: &mut Served, seq: u64) -> bool {
                         fail(out, refused(format!("a lock was not granted within {} ms", sh.lock_wait.as_millis()), true, false));
                     }
                     Ok(Some(c)) => {
-                        let mask = &ses.masks[pcb as usize];
+                        let mask = &ses.prog.as_ref().expect("scheduled").masks[pcb as usize];
                         encode_reply(out, c.status.0, c.frozen, &io, mask, c.error.as_deref(), c.observed.as_deref());
                     }
                 }

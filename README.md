@@ -2,7 +2,7 @@
 
 <h1 align="center">OliviaDB</h1>
 
-<p align="center">A hierarchical database with a DL/I interface and memory for AI agents.</p>
+<p align="center"><b>The hierarchical database that stores your business the way your app sees it.</b><br>One read per customer. Not twenty joins.</p>
 
 <p align="center">
   <a href="https://github.com/OliviaDB/oliviadb/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/OliviaDB/oliviadb/actions/workflows/ci.yml/badge.svg"></a>
@@ -20,33 +20,50 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
+OliviaDB keeps each customer, order or policy on disk as one tree: the record, then its
+children, then theirs, as one ordered run of keys. Your application reads a whole customer in
+one call, changes it in serializable transactions, and its AI agents use the same data under
+field-level grants. Programs written for IMS DL/I run against it unchanged.
+
+* **One read per aggregate.** A customer with its accounts, cards and their latest
+  transactions is one key range: read over the native protocol at twice PostgreSQL's
+  throughput on the same machine ([method and raw records](docs/performance.md)).
+* **ACID.** Every write is a serializable transaction; several writes commit all or none.
+* **Your schema is the model.** Aggregates, indexes and access profiles live in one `.olv`
+  file; clients for Rust, Java, TypeScript and Python read typed trees.
+* **Safe for AI agents.** Profiles give each agent the fields and rows it may see, with masks,
+  enforced by the server; agent memory and an MCP server are built in.
+* **Bring the mainframe along.** The aggregate is the DBD, the profile is the PSB: COBOL
+  programs calling `CBLTDLI` run in process or through one server.
+* **Distributed, in development.** The ordered key space splits into ranges at aggregate
+  boundaries; ranges replicated with Raft are the plan ([multi-Raft](docs/multi-raft.md)).
+  Today: one node, with a standby in the enterprise edition.
+
 ## Quick start
 
-```bash
-docker build -f docker/Dockerfile -t oliviadb:dev .
-docker run -d --name oliviadb -p 8443:8443 -p 5432:5432 -v oliviadb-data:/data oliviadb:dev
-until curl -fsk https://localhost:8443/readyz; do sleep 1; done   # ready
-KEY=$(docker exec oliviadb cat /data/api-key)            # the generated API key
-H=(-sk -H "Authorization: Bearer $KEY" -H 'content-type: application/json')
-curl "${H[@]}" https://localhost:8443/v1/memory/remember -d '{"thread": "t1", "step_id": "s1", "text": "Ada prefers email."}'
-curl "${H[@]}" https://localhost:8443/v1/memory/recall -d '{"query": "how does Ada want to be contacted?"}'
+```sh
+docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
+  -e OLIVIADB_NATIVE=1 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
+  -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.1
+docker exec oliviadb cat /data/api-key > api-key        # the generated API key
+docker cp oliviadb:/data/tls/server.pem server.pem       # its certificate, to trust it
 ```
 
-The image serves the network API (agent memory, native aggregates), the web console at
-`https://localhost:8443/console`, MCP over HTTP at `/mcp`, and the SQL projection of a demo
-bank on port 5432; [`docs/docker.md`](docs/docker.md) has the rest. From source:
-`cargo build --release` (the `oliviadb` command, `oliviadb-server`, `liboliviadb_dli`).
+Then follow [Get started](https://docs.olivia-db.com/latest/get-started/): connect, create a
+database, write a schema, and connect an application in your language.
 
-## What it is
+**With a coding agent.** Install the OliviaDB skills into Claude Code and ask it to build or
+migrate; other agents read the same files through `AGENTS.md`
+([skills](https://docs.olivia-db.com/latest/skills/)):
 
-A hierarchical database with a DL/I interface and, later, memory for AI agents. One
-idea carries it: for hierarchical physical databases, hierarchic sequence equals the
-lexicographic order of *path keys* when key fields are stored as raw bytes, so "get next"
-is a cursor step over an ordered store. OliviaDB's engine is an LSM tree with a write-ahead log
-and versions in the key, built to be deterministic (and simulated) from the first day.
+```sh
+mkdir -p ~/.claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 oliviadb-main/skills
+```
 
-Status: **phase 0** (single node, DL/I level 1). What works, with evidence, and what is
-open: [`docs/status.md`](docs/status.md).
+From source: `cargo build --release` (the `oliviadb` command, `oliviadb-server`,
+`liboliviadb_dli`). Supported platforms and languages:
+[platforms](https://docs.olivia-db.com/latest/platforms/); which protocol to use:
+[protocols](https://docs.olivia-db.com/latest/protocols/).
 
 ## Layout and licences
 
@@ -60,6 +77,7 @@ open: [`docs/status.md`](docs/status.md).
 | `open/crates/oliviadb-dli` | DL/I (full function): DBDGEN/PSBGEN import, calls, PCB, SSA, status codes, randomizers; extension points for Fast Path and HALDB | AGPL-3.0-only or commercial |
 | `open/crates/oliviadb-dli-ffi`, `open/crates/oliviadb-dli-lib`, `open/crates/oliviadb-dli-jni` | `liboliviadb_dli` (built by `oliviadb-dli-lib`): CBLTDLI, PLITDLI, AIBTDLI, CEETDLI, ASMTDLI with a C ABI; its JNI binding | AGPL-3.0-only or commercial |
 | `open/crates/oliviadb-dli-view` | DL/I data views: agent PSBs, catalog, copybook layouts, replica reads | AGPL-3.0-only or commercial |
+| `open/crates/oliviadb-dli-serve` | the DL/I engine of a server: programs of many clients on one DL/I system, waits, deadlocks, units of work | AGPL-3.0-only or commercial |
 | `open/crates/oliviadb-sql` | SQL projection over the PostgreSQL wire protocol | AGPL-3.0-only or commercial |
 | `open/crates/oliviadb-lsp` | `oliviadb-lsp`, the language server of `.olv` schemas (the editor plugins in `oliviadb-vscode` and `oliviadb-intellij` start it; `docs/editors.md`) | AGPL-3.0-only or commercial |
 | `open/crates/oliviadb-ops` | the `oliviadb` command: check, backup/restore, extract/load, stats, freeze, demo, the DL/I server | AGPL-3.0-only or commercial |

@@ -627,6 +627,49 @@ fixed-arity prototypes, ten arguments, and the twin) and the GnuCOBOL program of
 [DL/I from COBOL, C, Rust, Java and Python](dli-quickstart.md) (`tools/docs-snippets.py`, on Linux and on
 Apple arm64).
 
+## C ABI version 14: client mode
+
+Many DL/I programs (GnuCOBOL and C programs, the Rust, Java and Python bindings) and network
+clients can work on the same databases at once through one `oliviadb-server`, which holds the
+stores and runs the calls (`spec/dli-programs.md`; the server's side: [the network
+API](network-api.md), "DL/I programs"). The programs do not change: the library sends their
+calls to the server when told to.
+
+| setting | meaning |
+|---|---|
+| `OLIVIADB_DLI_SERVER` | `host:port` (the native protocol over TLS, ALPN `oliviadb/1`) or `unix:/path` (a Unix socket of the server's host) |
+| `OLIVIADB_DLI_KEY`, `OLIVIADB_DLI_KEY_FILE` | the API key; the file form keeps it out of child processes' environments |
+| `OLIVIADB_DLI_CA_FILE`, `OLIVIADB_DLI_SERVER_NAME` | TLS: a CA file instead of the platform's roots; the name the certificate must carry |
+| `OLIVIADB_DLI_STORE` | the store, when the server serves several |
+
+* `oliviadb_open(dir, sync)` returns a system bound to the server (`dir` and `sync` are not
+  used); `oliviadb_connect(address, options)` does the same with an address and a JSON object
+  of the settings (`key`, `key_file`, `ca_file`, `server_name`, `store`; NULL: the
+  environment's). `oliviadb_is_remote(sys)` says which kind a system is. A server that cannot
+  be reached, or refuses the credential, fails the open (NULL, the reason in
+  `oliviadb_last_error()`); the library never opens the store itself instead.
+* `oliviadb_define` and `oliviadb_load_library` check the definitions against the server's
+  library: the same source hash, or -1 naming the member. The library keeps the server's
+  definitions in memory for what the C ABI works out in the host (mask lengths, SSA and I/O
+  area lengths of calls given by address only, the AIB's PCB names).
+* Calls, `oliviadb_terminate` (commit), `oliviadb_abort` (back out), `oliviadb_sync`,
+  `oliviadb_backout` and `oliviadb_abend_code` behave as in process. A call that needs a lock
+  another program holds waits in the server until it is granted (never -3); a deadlock gives
+  BC (INIT STATUS GROUPB) or ends the program with U0777 (-2); the server's lock wait limit,
+  when set, ends it with U3310 (-2).
+* Functions that act on the local engine (randomizers, index exits, resolvers, data sets,
+  `oliviadb_map_database`, layouts, export and import, replicas, HALDB control, reads at a
+  version) return -1 naming the function: the server's configuration holds those.
+* `OLIVIADB_LOST` (-5): the connection ended during the call. The server backs the unit of
+  work since the last commit point out. When the call was a commit point (CHKP, SYNC,
+  `oliviadb_sync`, `oliviadb_terminate`), `oliviadb_outcome(sys)` connects again with the same
+  session and answers 1 when it committed, 0 when it did not; the program restarts from its
+  last checkpoint (XRST) as after an abnormal end. The library repeats no call by itself.
+
+`oliviadb_abi_version()` returns 14; every function of version 13 keeps its behaviour when no
+server is named. Tests: `oliviadb-dli-lib/tests/c_abi_client.rs` (the C programs of
+`tests/c` against a server, and the client mode's own cases).
+
 ## A DL/I backend interface for an existing runtime
 
 A runtime that already parses `CALL 'CBLTDLI'` and has its own DL/I emulation can switch to
@@ -649,6 +692,9 @@ GUR (AD through a PCB, AIB X'104'/X'248': no IMS catalog database); INIT VERSION
 database versioning). See `docs/status.md` and `docs/dli-coverage.md`.
 
 ## Interface changes
+
+C ABI 14: additive (client mode: `oliviadb_connect`, `oliviadb_is_remote`, `oliviadb_outcome`,
+`OLIVIADB_LOST`); `oliviadb_open` binds to a DL/I server when `OLIVIADB_DLI_SERVER` is set.
 
 C ABI 13: on Apple arm64 `CBLTDLI`, `CEETDLI`, `ASMTDLI`, `PLITDLI` and `AIBTDLI` take calls
 that do not use the variadic convention, and C callers reach the variadic twins

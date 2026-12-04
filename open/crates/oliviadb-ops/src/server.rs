@@ -18,13 +18,13 @@
 use crate::wire::{self, obj, s};
 use oliviadb_core::json::Json;
 use oliviadb_core::vfs::OsVfs;
-use oliviadb_dli::enforce::{self, Narrowed};
-use oliviadb_dli::{PcbRef, Program, Runtime, Status, System};
+use oliviadb_dli::{Runtime, System};
+use oliviadb_dli_serve::{Called, Engine, Refusal, Scheduled};
 use std::io::BufReader;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]
@@ -81,7 +81,8 @@ impl Config {
 }
 
 pub(crate) struct Shared {
-    pub(crate) sys: Mutex<System>,
+    /// The DL/I engine (the system, its programs and locks).
+    pub(crate) engine: Arc<Engine>,
     pub(crate) rt: Runtime,
     pub(crate) lock_wait: Duration,
     /// Identifies this run of the server: a client that sees another one knows the server
@@ -91,28 +92,7 @@ pub(crate) struct Shared {
     pub(crate) epoch: u64,
     started: Instant,
     open_millis: u64,
-    announced: AtomicBool,
     pub(crate) sessions: AtomicU64,
-    abort: Option<String>,
-    /// Programs' PSBs under their profiles, by PSB name (`None`: no profiles).
-    profiles: Option<std::collections::HashMap<String, Arc<Narrowed>>>,
-    staging: bool,
-    audit: Option<Mutex<std::fs::File>>,
-}
-
-impl Shared {
-    fn record(&self, v: Json) {
-        let line = v.canonical();
-        match &self.audit {
-            Some(f) => {
-                use std::io::Write;
-                let mut f = f.lock().unwrap();
-                let _ = writeln!(f, "{line}");
-                let _ = f.flush();
-            }
-            None => eprintln!("{line}"),
-        }
-    }
 }
 
 pub struct Server {
@@ -127,7 +107,7 @@ pub struct Server {
 impl Server {
     /// A view of the system (tests, the embedding process).
     pub fn with_system<T>(&self, f: impl FnOnce(&mut System) -> T) -> T {
-        f(&mut self.shared.sys.lock().unwrap())
+        self.shared.engine.with_system(f)
     }
 }
 
@@ -141,39 +121,33 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
         let r = crate::rmlib::load(lib).map_err(|e| format!("--randomizer {name}: {e}"))?;
         sys.randomizers.register(name, r);
     }
-    for l in &cfg.libs {
-        sys.load_library(l).map_err(|e| e.to_string())?;
-    }
+    let opts = oliviadb_dli_serve::Options {
+        libraries: cfg.libs.clone(),
+        lock_timeout: None,
+        schema: cfg.schema.clone(),
+        staging: cfg.staging,
+        audit: cfg.audit.clone(),
+        abort_at: std::env::var("OLIVIADB_SERVE_ABORT").ok(),
+    };
+    let engine = Engine::new(sys, opts)?;
     for (d, p) in &cfg.maps {
-        sys.map_database(d, p.to_str().ok_or("path not UTF-8")?).map_err(|e| e.to_string())?;
+        let p = p.to_str().ok_or("path not UTF-8")?;
+        engine.with_system(|sys| sys.map_database(d, p)).map_err(|e| e.to_string())?;
     }
-    let profiles = match &cfg.schema {
-        Some(sc) => Some(program_profiles(&mut sys, sc, cfg.staging)?),
-        None => None,
-    };
-    let audit = match &cfg.audit {
-        Some(p) => Some(Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?)),
-        None => None,
-    };
     let open_millis = t0.elapsed().as_millis() as u64;
     let listener = TcpListener::bind(&cfg.listen).map_err(|e| format!("{}: {e}", cfg.listen))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let instance = format!("{nanos:x}-{}", std::process::id());
     let shared = Arc::new(Shared {
-        sys: Mutex::new(sys),
+        engine,
         rt: cfg.runtime,
         lock_wait: cfg.lock_wait,
         instance: instance.clone(),
         epoch: nanos as u64,
         started: Instant::now(),
         open_millis,
-        announced: AtomicBool::new(false),
         sessions: AtomicU64::new(0),
-        abort: std::env::var("OLIVIADB_SERVE_ABORT").ok(),
-        profiles,
-        staging: cfg.staging,
-        audit,
     });
     if let Some(p) = &cfg.local {
         crate::local::start(shared.clone(), p)?;
@@ -193,29 +167,6 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
     Ok(Server { addr, instance, open_millis, shared })
 }
 
-/// The PSB of every program profile of `sc`, narrowed by it. Loud about whatever a
-/// profile asks that the DL/I call path cannot enforce.
-fn program_profiles(sys: &mut System, sc: &oliviadb_schema::Schema, staging: bool) -> Result<std::collections::HashMap<String, Arc<Narrowed>>, String> {
-    let mut out = std::collections::HashMap::new();
-    for p in sc.profiles.iter().filter(|p| p.kind == oliviadb_schema::ir::PrincipalKind::Program) {
-        if p.observe && !staging {
-            return Err(format!("profile {} is in observe mode, which a production server refuses (--environment staging)", p.name));
-        }
-        let psb = sys.need_psb(&p.id).map_err(|e| format!("profile {}: {e}", p.name))?;
-        let mut dbds = std::collections::HashMap::new();
-        for c in &psb.pcbs {
-            if let Ok(d) = sys.need_dbd(&c.dbd) {
-                dbds.insert(c.dbd.clone(), d);
-            }
-        }
-        let n = enforce::narrow(&psb, p, sc, &|d: &str| dbds.get(d).cloned())?;
-        if out.insert(p.id.clone(), Arc::new(n)).is_some() {
-            return Err(format!("two profiles for program {}", p.id));
-        }
-    }
-    Ok(out)
-}
-
 fn freeze_json(f: Option<oliviadb_core::Freeze>) -> Json {
     match f {
         None => Json::Null,
@@ -229,55 +180,33 @@ pub(crate) fn refused(error: String, retryable: bool, frozen: bool) -> Json {
     obj([("ok", Json::Bool(false)), ("error", s(error)), ("retryable", Json::Bool(retryable)), ("frozen", Json::Bool(frozen))])
 }
 
-fn engine_retryable(e: &oliviadb_dli::Error) -> bool {
-    matches!(e, oliviadb_dli::Error::Engine(x) if x.is_retryable())
-}
-
-/// Say it loudly, once per freeze.
-fn announce(sh: &Shared, sys: &System) {
-    match sys.frozen() {
-        Some(f) if !sh.announced.swap(true, Ordering::AcqRel) => {
-            eprintln!(
-                "oliviadb serve: WRITES FROZEN after a {} error: {}. Reads go on; writes get a retryable error. Check the storage (oliviadb check), then clear with oliviadb unfreeze.",
-                f.kind.as_str(),
-                f.detail
-            );
-        }
-        None => sh.announced.store(false, Ordering::Release),
-        _ => {}
-    }
-}
-
 pub(crate) struct Session {
     pub(crate) id: String,
-    pub(crate) prog: Option<Program>,
-    /// The program's profile when it is in observe mode (its calls are checked after
-    /// they ran under the whole PSB).
-    pub(crate) observing: Option<Arc<Narrowed>>,
-    /// PCB masks: [0] the I/O PCB, then the database PCBs.
-    pub(crate) masks: Vec<Vec<u8>>,
+    pub(crate) prog: Option<Scheduled>,
+}
+
+impl Session {
+    pub(crate) fn new(id: String) -> Session {
+        Session { id, prog: None }
+    }
 }
 
 fn connection(sh: &Shared, c: TcpStream) -> std::io::Result<()> {
     c.set_nodelay(true)?;
     let mut r = BufReader::new(c.try_clone()?);
     let mut w = c;
-    let mut ses = Session { id: String::new(), prog: None, observing: None, masks: vec![] };
+    let mut ses = Session::new(String::new());
     while let Some(req) = wire::recv(&mut r)? {
         let resp = handle(sh, &mut ses, &req);
         wire::send(&mut w, &resp)?;
     }
-    // The client went away: its unit of work is backed out, its locks released.
-    if let Some(p) = ses.prog.take() {
-        let mut sys = sh.sys.lock().unwrap();
-        let mut p = p;
-        p.backout(&mut sys);
-    }
+    // The client went away: dropping its program backs its unit of work out and releases
+    // its locks.
     Ok(())
 }
 
-fn uow_key(session: &str) -> Vec<u8> {
-    [b"uow:".as_slice(), session.as_bytes()].concat()
+pub(crate) fn refusal(r: Refusal) -> Json {
+    refused(r.error, r.retryable, r.frozen)
 }
 
 pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
@@ -286,21 +215,23 @@ pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
         kv.push(("ok", Json::Bool(true)));
         Json::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     };
-    let mut sys = sh.sys.lock().unwrap();
-    let out = match op {
+    match op {
         "hello" => {
             ses.id = req.get("session").and_then(|v| v.as_str()).unwrap_or("").to_string();
             ok(vec![("instance", s(sh.instance.clone())), ("pid", Json::Int(std::process::id() as i64))])
         }
-        "status" => ok(vec![
-            ("instance", s(sh.instance.clone())),
-            ("frozen", freeze_json(sys.frozen())),
-            ("version", s(sys.db.last_ts().to_string())),
-            ("uptime_ms", Json::Int(sh.started.elapsed().as_millis() as i64)),
-            ("open_ms", Json::Int(sh.open_millis as i64)),
-            ("sessions", Json::Int(sh.sessions.load(Ordering::Relaxed) as i64)),
-        ]),
-        "stats" => {
+        "status" => {
+            let (frozen, version) = sh.engine.with_system(|sys| (freeze_json(sys.frozen()), sys.db.last_ts().to_string()));
+            ok(vec![
+                ("instance", s(sh.instance.clone())),
+                ("frozen", frozen),
+                ("version", s(version)),
+                ("uptime_ms", Json::Int(sh.started.elapsed().as_millis() as i64)),
+                ("open_ms", Json::Int(sh.open_millis as i64)),
+                ("sessions", Json::Int(sh.sessions.load(Ordering::Relaxed) as i64)),
+            ])
+        }
+        "stats" => sh.engine.with_system(|sys| {
             let mut j = sys.stats.to_json();
             let (hits, misses) = sys.db.cache_stats();
             if let Json::Obj(m) = &mut j {
@@ -312,10 +243,10 @@ pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
                 sys.stats.reset();
             }
             j
-        }
-        "unfreeze" => match sys.clear_freeze() {
+        }),
+        "unfreeze" => match sh.engine.with_system(|sys| sys.clear_freeze()) {
             Ok(f) => {
-                sh.announced.store(false, Ordering::Release);
+                sh.engine.freeze_cleared();
                 eprintln!("oliviadb serve: write freeze cleared by the operator");
                 ok(vec![("cleared", freeze_json(f))])
             }
@@ -323,105 +254,58 @@ pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
         },
         "outcome" => {
             let id = req.get("session").and_then(|v| v.as_str()).unwrap_or(&ses.id).to_string();
-            let k = [&[0u8, 0][..], &uow_key(&id)].concat();
-            match sys.db.get(&k, u64::MAX) {
-                Ok(v) => {
-                    let n = v.filter(|v| v.len() == 8).map_or(0, |v| u64::from_be_bytes(v.try_into().unwrap()));
-                    ok(vec![("last_committed", s(n.to_string()))])
-                }
-                Err(e) => refused(e.to_string(), e.is_retryable(), false),
+            match sh.engine.outcome(&id) {
+                Ok(n) => ok(vec![("last_committed", s(n.to_string()))]),
+                Err(r) => refusal(r),
             }
         }
         "schedule" => {
             let psb = req.get("psb").and_then(|v| v.as_str()).unwrap_or("");
-            if let Some(mut p) = ses.prog.take() {
-                p.backout(&mut sys);
-            }
-            ses.observing = None;
-            let mut extra = vec![];
-            let scheduled = match sh.profiles.as_ref().map(|m| m.get(psb).cloned()) {
-                None => sys.schedule(psb, sh.rt),
-                Some(Some(n)) if n.observe => {
-                    extra = vec![("profile", s(n.profile.clone())), ("mode", s("observe"))];
-                    ses.observing = Some(n);
-                    sys.schedule(psb, sh.rt)
-                }
-                Some(Some(n)) => {
-                    extra = vec![("profile", s(n.profile.clone())), ("mode", s("enforce"))];
-                    sys.schedule_psb(Arc::new(n.psb.clone()), sh.rt)
-                }
-                Some(None) if sh.staging => {
-                    sh.record(obj([
-                        ("observe", Json::Bool(true)),
-                        ("profile", Json::Null),
-                        ("principal", s(psb)),
-                        ("reason", s(format!("program {psb} has no profile"))),
-                    ]));
-                    sys.schedule(psb, sh.rt)
-                }
-                Some(None) => {
-                    return refused(format!("program {psb} has no access profile; a production server schedules only programs with one"), false, false);
-                }
-            };
-            match scheduled {
+            // A program scheduled before on this session is backed out (dropped).
+            ses.prog = None;
+            match sh.engine.schedule(psb, sh.rt, oliviadb_dli_serve::Batch::default()) {
                 Ok(p) => {
-                    let mut masks = vec![vec![0u8; p.mask_len(PcbRef::Io).max(1)]];
-                    p.init_mask(PcbRef::Io, &mut masks[0]);
-                    let mut pcbs = vec![];
-                    for i in 0..p.pcb_count() {
-                        let mut m = vec![0u8; p.mask_len(PcbRef::Db(i))];
-                        p.init_mask(PcbRef::Db(i), &mut m);
-                        masks.push(m);
-                        let d = p.pcb_def(i).map_or(String::new(), |d| d.dbd.clone());
-                        pcbs.push(obj([("number", Json::Int(i as i64 + 1)), ("dbd", s(d))]));
+                    let mut extra = vec![];
+                    if let Some((name, mode)) = &p.profile {
+                        extra.push(("profile", s(name.clone())));
+                        extra.push(("mode", s(*mode)));
                     }
-                    ses.prog = Some(p);
+                    let prog = p.program().expect("scheduled");
+                    let pcbs = (0..prog.pcb_count())
+                        .map(|i| obj([("number", Json::Int(i as i64 + 1)), ("dbd", s(prog.pcb_def(i).map_or(String::new(), |d| d.dbd.clone())))]))
+                        .collect();
                     extra.push(("pcbs", Json::Arr(pcbs)));
                     // The masks as the program starts ([0] the I/O PCB), for clients that keep
                     // them in their own storage (the C ABI's local client).
-                    extra.push(("masks", Json::Arr(masks.iter().map(|m| s(wire::hex(m))).collect())));
-                    ses.masks = masks;
+                    extra.push(("masks", Json::Arr(p.masks.iter().map(|m| s(wire::hex(m))).collect())));
+                    ses.prog = Some(p);
                     ok(extra)
                 }
-                Err(e) => refused(e.to_string(), false, false),
+                Err(r) => refusal(r),
             }
         }
-        "call" => {
-            drop(sys);
-            return call(sh, ses, req);
-        }
+        "call" => call(sh, ses, req),
         "sync" | "term" => {
             let Some(p) = ses.prog.as_mut() else { return refused("no program scheduled".into(), false, false) };
             let seq: u64 = req.get("seq").and_then(|v| v.as_str()).and_then(|v| v.parse().ok()).unwrap_or(0);
-            if seq > 0 && !ses.id.is_empty() {
-                p.tag_next_commit(&uow_key(&ses.id), &seq.to_be_bytes());
-            }
-            if sh.abort.as_deref() == Some("before-commit") {
-                std::process::abort();
-            }
-            let r = if op == "sync" { p.sync_point(&mut sys) } else { ses.prog.take().unwrap().terminate(&mut sys) };
-            if sh.abort.as_deref() == Some("after-commit") && r.is_ok() {
-                std::process::abort();
+            let r = sh.engine.commit(p, op == "term", Some((&ses.id, seq)));
+            if op == "term" {
+                ses.prog = None;
             }
             match r {
                 Ok(()) => ok(vec![("committed", s(seq.to_string()))]),
-                Err(e) => {
-                    let frozen = sys.frozen().is_some();
-                    refused(format!("the unit of work was not committed (it is backed out): {e}"), engine_retryable(&e) || frozen, frozen)
-                }
+                Err(r) => refusal(r),
             }
         }
         "rollback" => match ses.prog.as_mut() {
-            Some(p) => {
-                p.backout(&mut sys);
-                ok(vec![])
-            }
+            Some(p) => match sh.engine.backout(p) {
+                Ok(()) => ok(vec![]),
+                Err(r) => refusal(r),
+            },
             None => refused("no program scheduled".into(), false, false),
         },
         _ => refused(format!("unknown request {op:?}"), false, false),
-    };
-    announce(sh, &sys);
-    out
+    }
 }
 
 fn call(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
@@ -454,7 +338,7 @@ fn call(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
                     ("ok", Json::Bool(true)),
                     ("status", s(c.status.as_str())),
                     ("io", s(wire::hex(&io))),
-                    ("mask", s(wire::hex(&ses.masks[pcb_no as usize]))),
+                    ("mask", s(wire::hex(&ses.prog.as_ref().expect("scheduled").masks[pcb_no as usize]))),
                     ("frozen", Json::Bool(c.frozen)),
                 ];
                 if let Some(e) = c.error {
@@ -469,60 +353,13 @@ fn call(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
     }
 }
 
-/// What a call gave (its I/O area and PCB mask are where the caller keeps them).
-pub(crate) struct Called {
-    pub(crate) status: Status,
-    pub(crate) frozen: bool,
-    pub(crate) error: Option<String>,
-    pub(crate) observed: Option<String>,
-}
-
-/// One attempt of a DL/I call of the session's program on PCB `pcb_no` (0: the I/O PCB):
-/// `Ok(None)` when it has to wait for a lock (nothing changed; try again), `Err` a refusal.
+/// One attempt of a DL/I call of the session's program on PCB `pcb_no` (0: the I/O PCB),
+/// the function code as text: `Ok(None)` when it has to wait for a lock (nothing changed;
+/// try again), `Err` a refusal.
 pub(crate) fn call_once(sh: &Shared, ses: &mut Session, func: &str, pcb_no: usize, io: &mut [u8], ssas: &[&[u8]]) -> Result<Option<Called>, Json> {
     let Some(p) = ses.prog.as_mut() else { return Err(refused("no program scheduled".into(), false, false)) };
     let mut fbytes: Vec<u8> = func.bytes().collect();
     fbytes.resize(4, b' ');
     let fbytes = sh.rt.charset.encode(&fbytes);
-    if pcb_no >= ses.masks.len() {
-        return Err(refused(format!("no PCB {pcb_no}"), false, false));
-    }
-    let pcb = if pcb_no == 0 { PcbRef::Io } else { PcbRef::Db(pcb_no - 1) };
-    let mut sys = sh.sys.lock().unwrap();
-    let st = p.call(&mut sys, &fbytes, pcb, &mut ses.masks[pcb_no], io, ssas);
-    if st == Status::WAIT {
-        return Ok(None);
-    }
-    // INIT DBQUERY sets the status of every DB PCB (the session keeps the masks).
-    for u in p.take_mask_updates() {
-        if let Some(m) = ses.masks.get_mut(u.pcb) {
-            p.write_status(u.pcb, m, u.status, u.segname);
-        }
-    }
-    let frozen = sys.frozen().is_some();
-    announce(sh, &sys);
-    drop(sys);
-    let mut out = Called { status: st, frozen, error: p.last_error().map(|e| e.to_string()), observed: None };
-    if let (Some(n), PcbRef::Db(i)) = (&ses.observing, pcb) {
-        let name = |b: &[u8]| String::from_utf8_lossy(&sh.rt.charset.decode(b)).trim_end().to_string();
-        let segs: Vec<String> = ssas.iter().filter(|b| b.len() >= 8).map(|b| name(&b[..8])).collect();
-        let m = &ses.masks[pcb_no];
-        // The segment a call found (a status that reports no segment leaves the mask's
-        // name as it was).
-        let found = matches!(st, Status::OK | Status::GA | Status::GK);
-        let returned = m.get(20..28).map(name).filter(|x| found && !x.is_empty());
-        if let Some(why) = n.observe(i, func, &segs, returned.as_deref()) {
-            let dbd = p.pcb_def(i).map_or(String::new(), |d| d.dbd.clone());
-            sh.record(obj([
-                ("observe", Json::Bool(true)),
-                ("profile", s(n.profile.clone())),
-                ("purpose", n.purpose.clone().map_or(Json::Null, s)),
-                ("principal", s(n.psb.name.clone())),
-                ("path", s(std::iter::once(dbd).chain(segs.iter().cloned()).collect::<Vec<_>>().join("/"))),
-                ("reason", s(why.clone())),
-            ]));
-            out.observed = Some(why);
-        }
-    }
-    Ok(Some(out))
+    sh.engine.try_call(p, &fbytes, pcb_no, io, ssas).map_err(refusal)
 }

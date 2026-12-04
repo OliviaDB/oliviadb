@@ -1,14 +1,130 @@
-# OliviaDB
+---
+title: OliviaDB documentation
+hide:
+  - navigation
+  - toc
+---
 
-A hierarchical database with a DL/I interface and memory for AI agents. Its engine is an
-LSM tree with a write-ahead log and versions in the key; for hierarchical databases the
-hierarchic sequence equals the order of *path keys*, so "get next" is a cursor step over an
-ordered store.
+<div class="olv-hero" markdown>
 
-* **Start**: [install and quick start](install.md), [the container image](docker.md) (the
-  network API, the console, a demo bank), [client libraries](sdks.md) (Rust, Java,
-  JavaScript, Python; HTTP and the native protocol).
-* **Use**: [the network API](network-api.md), [agent memory](agent-memory.md),
-  [MCP](mcp.md), [the SQL projection](sql.md), [embedding the DL/I layer](integration.md).
-* **Run**: [operations](operations.md), [high availability](ha.md), [limits](limits.md).
-* **Evidence**: [what works and what is open](status.md), [benchmarks](benchmarks.md).
+# The hierarchical database that stores your business the way your app sees it.
+
+<p class="olv-kicker">One read per customer. Not twenty joins.</p>
+
+OliviaDB keeps each customer, order or policy on disk as one tree, children right after
+their parent. You read it whole in one call, change it in serializable transactions, and
+let AI agents use the same data under field-level grants. Programs that call IMS DL/I run
+against it unchanged.
+
+[Get started](get-started.md){ .md-button .md-button--primary } [How it stores data](concepts.md){ .md-button }
+
+</div>
+
+<div class="grid cards" markdown>
+
+-   :material-rocket-launch-outline:{ .lg } **Get started**
+
+    ---
+
+    Run the server, connect, create a database, write a schema, connect an application in
+    Rust, Java, TypeScript or Python. Every step by hand, or through your coding agent.
+
+    [:octicons-arrow-right-24: Get started](get-started.md)
+
+-   :material-robot-happy-outline:{ .lg } **Skills for coding agents**
+
+    ---
+
+    Install the OliviaDB skills into Claude Code (or AGENTS.md for other agents) with one
+    command, and let the agent build and migrate with you.
+
+    [:octicons-arrow-right-24: Install the skills](skills.md)
+
+-   :material-bank-outline:{ .lg } **Guides**
+
+    ---
+
+    A banking application end to end; migrating from a relational database; migrating IMS
+    DL/I applications from the mainframe.
+
+    [:octicons-arrow-right-24: A banking application](guide-bank.md)
+
+-   :material-transit-connection-variant:{ .lg } **Platforms and protocols**
+
+    ---
+
+    What runs where, which clients exist, and which protocol to use for what.
+
+    [:octicons-arrow-right-24: Protocols](protocols.md)
+
+-   :material-file-tree-outline:{ .lg } **Concepts**
+
+    ---
+
+    Aggregates, path keys, and why a whole customer is one ordered key range on disk.
+
+    [:octicons-arrow-right-24: How OliviaDB stores data](concepts.md)
+
+-   :material-code-braces:{ .lg } **Build**
+
+    ---
+
+    The network API: aggregates, listings, lookups, search, transactions and the change stream.
+
+    [:octicons-arrow-right-24: Network API](network-api.md)
+
+-   :material-robot-outline:{ .lg } **AI agents**
+
+    ---
+
+    Memory for agents, governed access to the system of record, and an MCP server.
+
+    [:octicons-arrow-right-24: Agent memory](agent-memory.md)
+
+-   :material-package-variant-closed:{ .lg } **SDKs**
+
+    ---
+
+    Rust, Java, TypeScript and Python clients over HTTP or the native binary protocol.
+
+    [:octicons-arrow-right-24: Client libraries](sdks.md)
+
+-   :material-console-line:{ .lg } **Legacy & DL/I**
+
+    ---
+
+    Run COBOL and other programs that call CBLTDLI, locally or through one server.
+
+    [:octicons-arrow-right-24: DL/I quick start](dli-quickstart.md)
+
+-   :material-server-outline:{ .lg } **Operate**
+
+    ---
+
+    The container image, backups, monitoring and high availability.
+
+    [:octicons-arrow-right-24: Operations](operations.md)
+
+-   :material-book-open-variant:{ .lg } **Reference**
+
+    ---
+
+    The native protocol, the schema language, path keys and the storage formats.
+
+    [:octicons-arrow-right-24: Specifications](spec/native-protocol.md)
+
+-   :material-chart-bar:{ .lg } **Evidence**
+
+    ---
+
+    The same workloads against PostgreSQL, with the method and the raw records.
+
+    [:octicons-arrow-right-24: Against PostgreSQL](performance.md)
+
+</div>
+
+<div class="olv-band" markdown>
+**Try it now:** `docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.1`,
+then follow [Get started](get-started.md). What changed lately is in the
+[release notes](release-notes.md).
+</div>

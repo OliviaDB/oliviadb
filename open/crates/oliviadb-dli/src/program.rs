@@ -1172,6 +1172,23 @@ impl Program {
         sys.locks.release_all(self.id);
     }
 
+    /// A server's lock wait limit ran out while this program waited for a lock (an optional
+    /// limit of OliviaDB's DL/I server, off by default): the program ends abnormally with
+    /// U3310, as when IRLM times a lock request out ("A lock request timed out by IRLM ...
+    /// The application program terminates abnormally": Messages and Codes, Volume 3,
+    /// GC27-6791-00, abend 3310, PDF p.632). Its unit of work is backed out and its locks
+    /// released; later calls get AD, as after any abnormal end.
+    pub fn lock_wait_expired(&mut self, sys: &mut System) {
+        self.backout(sys);
+        self.abend = Some("U3310".into());
+    }
+
+    /// Forget an outcome record set with [`Program::tag_next_commit`] that the call it was
+    /// set for did not commit (a server tags only the commit point it was asked for).
+    pub fn clear_commit_tag(&mut self) {
+        self.commit_tag = None;
+    }
+
     /// Version headers: the codec of each store tree for writer `program` (its layout
     /// bindings), set on the program's transactions.
     fn attach_codecs(&mut self, sys: &mut System, program: &str) -> Result<()> {

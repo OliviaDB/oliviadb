@@ -152,6 +152,10 @@ impl Native {
         let r = self.mem.state.native_transact(TxPolicy::default(), |tx| {
             failed = None;
             registered.clear();
+            // The schema the data is written with, so that a later schema keeps its codes.
+            if !self.deployed_recorded.load(Ordering::Relaxed) {
+                tx.put(&super::rk(b"deployed", b""), &self.deployed);
+            }
             let mut b = Batch::default();
             let run = |tx: &mut OTx, b: &mut Batch, reg: &mut Vec<(String, usize)>| -> Result<(), Problem> {
                 for (o, (agg, steps, list)) in ops.iter().zip(&parsed) {
@@ -174,6 +178,7 @@ impl Native {
         });
         match r {
             Ok((results, rep)) => {
+                self.deployed_recorded.store(true, Ordering::Relaxed);
                 // Layouts the transaction registered are known from now on.
                 self.mem.state.native_read(|db, _| {
                     for (aname, ty) in &registered {

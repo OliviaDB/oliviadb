@@ -8,69 +8,118 @@ edit_uri: edit/main/docs/
 copyright: OliviaDB contributors
 theme:
   name: material
-  logo: assets/logo.png
-  favicon: assets/logo.png
+  logo: assets/mark.png
+  favicon: assets/mark.png
+  font:
+    text: Schibsted Grotesk
+    code: JetBrains Mono
   features:
+    - navigation.tabs
+    - navigation.tabs.sticky
     - navigation.sections
+    - navigation.indexes
     - navigation.top
+    - navigation.footer
+    - navigation.instant
     - search.suggest
+    - search.highlight
     - content.code.copy
+    - content.tabs.link
+    - toc.follow
   palette:
-    - scheme: default
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
       toggle: {icon: material/weather-night, name: Dark mode}
-    - scheme: slate
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
       toggle: {icon: material/weather-sunny, name: Light mode}
+extra_css:
+  - assets/extra.css
 extra:
   version:
     provider: mike
+  homepage: https://olivia-db.com/
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/OliviaDB
 markdown_extensions:
   - admonition
   - tables
+  - attr_list
+  - md_in_html
   - toc: {permalink: true}
+  - pymdownx.details
   - pymdownx.superfences
   - pymdownx.highlight
+  - pymdownx.tabbed: {alternate_style: true}
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.snippets: {base_path: ["."], check_paths: true}
 nav:
   - Home: index.md
-  - Getting started:
-      - Install and quick start: install.md
-      - Client libraries and protocols: sdks.md
-      - HTTP API by example: http-examples.md
-      - DL/I from COBOL, C, Rust, Java, Python: dli-quickstart.md
-      - The container image: docker.md
-      - Embedding the DL/I layer: integration.md
-      - DL/I status code coverage: dli-coverage.md
+  - Get started:
+      - get-started.md
+      - 1. Run the server: run.md
+      - 2. Connect: connect.md
+      - 3. Databases and tenants: databases.md
+      - 4. Write a schema: schemas.md
+      - 5. Connect an application: applications.md
+      - Skills for coding agents: skills.md
+  - Guides:
+      - A banking application: guide-bank.md
+      - Migrate from a relational database: guide-relational.md
+      - Migrate from the mainframe: guide-mainframe.md
   - Concepts:
-      - Agent memory: agent-memory.md
-      - Memory model: memory-model.md
-      - Agent data: agent-data.md
-      - Semantic catalog: semantic-catalog.md
-  - Reference:
-      - Network API: network-api.md
-      - MCP: mcp.md
-      - SQL projection: sql.md
-      - Facades: facades.md
-      - Editors: editors.md
-      - Models: models.md
+      - How OliviaDB stores data: concepts.md
+      - Platforms and languages: platforms.md
+      - Protocols: protocols.md
       - Limits: limits.md
-  - Specifications:
-      - Native protocol: spec/native-protocol.md
+  - Build:
+      - Client libraries: sdks.md
+      - Typed clients: typed-clients.md
+      - Network API: network-api.md
+      - HTTP API by example: http-examples.md
+      - SQL projection: sql.md
+      - Protocol facades: facades.md
+      - Editor support: editors.md
+  - AI agents:
+      - Agent memory: agent-memory.md
+      - Agent data access: agent-data.md
+      - MCP server: mcp.md
+      - Built-in models: models.md
+  - Legacy & DL/I:
+      - DL/I from COBOL, C, Rust, Java, Python: dli-quickstart.md
+      - Embedding the DL/I layer: integration.md
+      - Status code coverage: dli-coverage.md
+      - Semantic catalog from COBOL: semantic-catalog.md
+  - Operate:
+      - The container image: docker.md
+      - Operations: operations.md
+      - High availability: ha.md
+  - Reference:
       - Schema language: spec/schema.md
+      - Native protocol: spec/native-protocol.md
+      - DL/I programs: spec/dli-programs.md
       - Path keys: spec/path-keys.md
       - Storage format: spec/storage-format.md
       - Unload format: spec/unload-format.md
       - Memory index: spec/memory-index.md
       - Compatibility: spec/COMPATIBILITY.md
-      - Changes: spec/CHANGELOG.md
-  - Operations:
-      - Operations: operations.md
-      - High availability: ha.md
+      - Specification changes: spec/CHANGELOG.md
   - Evidence:
+      - Against PostgreSQL: performance.md
+      - Lab notes: benchmarks.md
+      - End-to-end answer accuracy: e2e-eval.md
+      - Memory cost of many trees: memory-model.md
+      - "Distributed: multi-Raft plan": multi-raft.md
+      - Designs considered: considered.md
       - Status: status.md
-      - "Phase 2 plan: multi-Raft": multi-raft.md
-      - Benchmarks: benchmarks.md
-      - End-to-end evaluation: e2e-eval.md
-# spec/ is a link to the pinned copy of the specification repository; its own files that are
-# not pages stay out of the site.
+  - Release notes: release-notes.md
 exclude_docs: |
   requirements.txt
   spec/README.md

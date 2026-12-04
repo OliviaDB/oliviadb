@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
-# Getting started: the core image, the console, the demo bank
+# The container image, the console, the demo bank
 
 One container with the network API (agent memory, agent state, native aggregates), the
 read-only web console and MCP over HTTP (`oliviadb-server`), and the SQL projection of a
@@ -60,7 +60,10 @@ used for HTTPS and for SQL; the self-signed one is made only when either file is
 | `OLIVIADB_CACHE_MB` | none | one block cache of that many MiB for every tree (agent memory, agent state, native aggregates); without it each tree has 64 MiB of its own |
 | `OLIVIADB_RECALL_INDEX_MB` | none | the agent memory's recall index budget in MiB (`recall_index_mb`, docs/agent-memory.md "Recall index"); without it 256 MiB |
 | `OLIVIADB_NATIVE` | `0` | `1`: the native protocol (`docs/network-api.md`, "Native protocol") on port 7655, TLS with the server's certificate |
-| `OLIVIADB_DLI_STORE`, `OLIVIADB_DLI_LIBRARY`, `OLIVIADB_DLI_PSB` | none | DL/I databases served read only (`docs/network-api.md`, "DL/I databases"): the DL/I system's directory, the DBD and PSB library, and the view PSB of `OLIVIADB_PRINCIPAL` (paths under `/data` or mounted). The server holds the stores exclusively while it runs: run the DL/I programs that write them first |
+| `OLIVIADB_DLI_STORE`, `OLIVIADB_DLI_LIBRARY`, `OLIVIADB_DLI_PSB` | none | DL/I databases (`docs/network-api.md`, "DL/I databases"): the DL/I system's directory, the DBD and PSB library, and the view PSB of `OLIVIADB_PRINCIPAL` for reads (optional when `OLIVIADB_DLI_PROGRAMS` is set; paths under `/data` or mounted). The server holds the stores exclusively while it runs: DL/I programs reach them through it (`OLIVIADB_DLI_PROGRAMS`) |
+| `OLIVIADB_DLI_PROGRAMS` | none | DL/I programs through the server (`docs/network-api.md`, "DL/I programs"): the PSBs `OLIVIADB_PRINCIPAL` may schedule, separated by spaces or commas; programs connect with `liboliviadb_dli` in client mode over the native protocol (`OLIVIADB_NATIVE=1`, port 7655) |
+| `OLIVIADB_DLI_SOCKET` | none | also serve DL/I programs on this Unix socket (a path under a mounted directory) |
+| `OLIVIADB_DLI_LOCK_TIMEOUT` | none | the lock wait limit in seconds: a call that waited that long ends its program with U3310 |
 | `OLIVIADB_DLI_DATABASES` | none | databases kept in stores of their own, `DBD=directory,...` |
 | `OLIVIADB_DLI_RUNTIME` | `ebcdic` | the DL/I data's representation: `ebcdic`, `ascii-be` or `ascii-le` |
 | `OLIVIADB_SQL` | `1` | `0`: no SQL projection (`oliviadb-sql-server` is not started) |

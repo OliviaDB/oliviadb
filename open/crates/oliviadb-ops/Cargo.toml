@@ -15,6 +15,7 @@ path = "src/bin/oliviadb.rs"
 [dependencies]
 oliviadb-core = { path = "../oliviadb-core" }
 oliviadb-dli = { path = "../oliviadb-dli" }
+oliviadb-dli-serve = { path = "../oliviadb-dli-serve" }
 oliviadb-schema = { path = "../oliviadb-schema" }
 oliviadb-shm = { path = "../oliviadb-shm" }
 libc = "0.2.191"

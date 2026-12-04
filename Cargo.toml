@@ -15,6 +15,7 @@ members = [
     "open/crates/oliviadb-dli-lib",
     "open/crates/oliviadb-dli-jni",
     "open/crates/oliviadb-dli-view",
+    "open/crates/oliviadb-dli-serve",
     "open/crates/oliviadb-sql",
     "open/crates/oliviadb-shm",
     "open/crates/oliviadb-raft",
@@ -24,7 +25,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.99"
 repository = "https://github.com/OliviaDB/oliviadb"

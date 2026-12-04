@@ -70,14 +70,38 @@ fi
 # PSB sources), OLIVIADB_DLI_PSB (the view PSB of the configured principal), OLIVIADB_DLI_DATABASES
 # (DBD=directory,... for databases kept in stores of their own), OLIVIADB_DLI_RUNTIME (ebcdic,
 # ascii-be or ascii-le). The server holds these stores exclusively while it runs.
+# DL/I programs through the server (docs/network-api.md, "DL/I programs"; the client mode of
+# liboliviadb_dli): OLIVIADB_DLI_PROGRAMS, the PSBs the configured principal may schedule
+# (separated by spaces or commas), over the native protocol (OLIVIADB_NATIVE=1); with
+# OLIVIADB_DLI_SOCKET also on that Unix socket; OLIVIADB_DLI_LOCK_TIMEOUT the lock wait limit in
+# seconds (U3310). Either a view PSB or programs, or both.
 if [ -n "${OLIVIADB_DLI_STORE:-}" ]; then
   : "${OLIVIADB_DLI_LIBRARY:?OLIVIADB_DLI_STORE needs OLIVIADB_DLI_LIBRARY}"
-  : "${OLIVIADB_DLI_PSB:?OLIVIADB_DLI_STORE needs OLIVIADB_DLI_PSB (the principal's view PSB)}"
+  if [ -z "${OLIVIADB_DLI_PSB:-}" ] && [ -z "${OLIVIADB_DLI_PROGRAMS:-}" ]; then
+    echo "OLIVIADB_DLI_STORE needs OLIVIADB_DLI_PSB (the principal's view PSB), OLIVIADB_DLI_PROGRAMS, or both" >&2
+    exit 2
+  fi
   DBS=""
   if [ -n "${OLIVIADB_DLI_DATABASES:-}" ]; then
     DBS=$(printf %s "$OLIVIADB_DLI_DATABASES" | tr ',' '\n' | sed 's/^\([^=]*\)=\(.*\)$/"\1": "\2"/' | paste -sd, -)
   fi
-  SCHEMA="$SCHEMA, \"dli\": {\"store\": \"$OLIVIADB_DLI_STORE\", \"library\": \"$OLIVIADB_DLI_LIBRARY\", \"runtime\": \"${OLIVIADB_DLI_RUNTIME:-ebcdic}\", \"databases\": {$DBS}, \"views\": {\"${OLIVIADB_PRINCIPAL:-operator}\": \"$OLIVIADB_DLI_PSB\"}}"
+  VIEWS=""
+  if [ -n "${OLIVIADB_DLI_PSB:-}" ]; then
+    VIEWS="\"${OLIVIADB_PRINCIPAL:-operator}\": \"$OLIVIADB_DLI_PSB\""
+  fi
+  PROGRAMS=""
+  if [ -n "${OLIVIADB_DLI_PROGRAMS:-}" ]; then
+    PSBS=$(printf %s "$OLIVIADB_DLI_PROGRAMS" | tr ', ' '\n\n' | sed '/^$/d; s/.*/"&"/' | paste -sd, -)
+    PROGRAMS=", \"programs\": {\"grants\": {\"${OLIVIADB_PRINCIPAL:-operator}\": [$PSBS]}"
+    if [ -n "${OLIVIADB_DLI_SOCKET:-}" ]; then
+      PROGRAMS="$PROGRAMS, \"unix\": \"$OLIVIADB_DLI_SOCKET\""
+    fi
+    if [ -n "${OLIVIADB_DLI_LOCK_TIMEOUT:-}" ]; then
+      PROGRAMS="$PROGRAMS, \"lock_timeout_s\": $OLIVIADB_DLI_LOCK_TIMEOUT"
+    fi
+    PROGRAMS="$PROGRAMS}"
+  fi
+  SCHEMA="$SCHEMA, \"dli\": {\"store\": \"$OLIVIADB_DLI_STORE\", \"library\": \"$OLIVIADB_DLI_LIBRARY\", \"runtime\": \"${OLIVIADB_DLI_RUNTIME:-ebcdic}\", \"databases\": {$DBS}, \"views\": {$VIEWS}$PROGRAMS}"
 fi
 cat > "$D/server.json" <<JSON
 {"listen": "0.0.0.0:8443", "dir": "state"$SCHEMA,

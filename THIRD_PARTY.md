@@ -20,7 +20,7 @@ Licences checked against the AGPL-3.0 distribution allowlist in `tools/licenses.
 | microsoft/harrier-oss-v1-0.6b | MIT | 596.0M | 1203.6 MB | `config.json` eb15983a1c7f53ec…, `model.safetensors` 6bb124227f33c3db…, `tokenizer.json` def76fb086971c78… | https://huggingface.co/microsoft/harrier-oss-v1-0.6b |
 | Alibaba-NLP/gte-reranker-modernbert-base | Apache-2.0 | 149.6M | 602.0 MB | `config.json` c9316ff715158502…, `model.safetensors` 13c533d902d6a48f…, `tokenizer.json` 2aea6ff4701d063e… | https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base |
 
-## Rust crates (325)
+## Rust crates (332)
 
 | crate | version | licence | repository |
 |---|---|---|---|
@@ -66,6 +66,8 @@ Licences checked against the AGPL-3.0 distribution allowlist in `tools/licenses.
 | const-oid | 0.10.3 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats |
 | const-oid | 0.9.6 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats/tree/master/const-oid |
 | constant_time_eq | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | https://codeberg.org/cesarb/constant_time_eq |
+| core-foundation | 0.10.1 | MIT OR Apache-2.0 | https://github.com/servo/core-foundation-rs |
+| core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | https://github.com/servo/core-foundation-rs |
 | cpufeatures | 0.3.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | crc32fast | 1.5.6 | MIT OR Apache-2.0 | https://github.com/srijs/rust-crc32fast |
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
@@ -189,6 +191,7 @@ Licences checked against the AGPL-3.0 distribution allowlist in `tools/licenses.
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | https://github.com/matklad/once_cell |
 | onig | 6.5.3 | MIT | https://github.com/iwillspeak/rust-onig |
 | onig_sys | 69.9.3 | MIT | https://github.com/rust-onig/rust-onig |
+| openssl-probe | 0.2.2 | MIT OR Apache-2.0 | https://github.com/rustls/openssl-probe |
 | outref | 0.5.2 | MIT | https://github.com/Nugine/outref |
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot |
 | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot |
@@ -235,13 +238,17 @@ Licences checked against the AGPL-3.0 distribution allowlist in `tools/licenses.
 | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | https://github.com/rusticata/rusticata-macros.git |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/rustix |
 | rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls |
+| rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls-native-certs |
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | https://github.com/rustls/pki-types |
 | rustls-webpki | 0.103.17 | ISC | https://github.com/rustls/webpki |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 | https://github.com/dtolnay/rustversion |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | https://github.com/dtolnay/ryu |
 | safetensors | 0.8.0 | Apache-2.0 | https://github.com/huggingface/safetensors |
 | same-file | 1.0.6 | Unlicense/MIT | https://github.com/BurntSushi/same-file |
+| schannel | 0.1.30 | MIT | https://github.com/steffengy/schannel-rs |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | https://github.com/bluss/scopeguard |
+| security-framework | 3.7.0 | MIT OR Apache-2.0 | https://github.com/kornelski/rust-security-framework |
+| security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | https://github.com/kornelski/rust-security-framework |
 | semver | 1.0.28 | MIT OR Apache-2.0 | https://github.com/dtolnay/semver |
 | seq-macro | 0.3.6 | MIT OR Apache-2.0 | https://github.com/dtolnay/seq-macro |
 | serde | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |

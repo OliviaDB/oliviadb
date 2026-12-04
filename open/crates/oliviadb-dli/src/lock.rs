@@ -56,6 +56,10 @@ pub struct LockManager {
     pub groupb: std::collections::HashSet<u64>,
     /// Programs chosen as deadlock victims by another program's request.
     pub victims: std::collections::HashSet<u64>,
+    /// Bumped by every change that can let a waiting request go on: a lock released or
+    /// granted, a victim chosen. A host that sleeps while its requests wait wakes the
+    /// sleepers when it moved, also after a request that itself has to wait.
+    pub generation: u64,
 }
 
 impl LockManager {
@@ -70,6 +74,7 @@ impl LockManager {
     fn purge_dead(&mut self) {
         let dead: Vec<u64> = self.alive.iter().filter(|(_, w)| w.strong_count() == 0).map(|(k, _)| *k).collect();
         for d in dead {
+            self.generation += 1;
             self.release_all(d);
             self.alive.remove(&d);
             self.groupb.remove(&d);
@@ -142,6 +147,7 @@ impl LockManager {
                 // one, the requester.
                 if let Some(&v) = cycle.iter().find(|p| self.groupb.contains(p)) {
                     self.victims.insert(v);
+                    self.generation += 1;
                     self.waits.insert(prog, blockers);
                     return LockOutcome::Wait;
                 }
@@ -151,6 +157,7 @@ impl LockManager {
             return LockOutcome::Wait;
         }
         self.waits.remove(&prog);
+        self.generation += 1;
         for (k, mode) in keys {
             let e = self.locks.entry(k.clone()).or_default().entry(prog).or_insert(*mode);
             if *mode > *e {
@@ -174,6 +181,7 @@ impl LockManager {
         if let Some(h) = self.locks.get_mut(record) {
             if h.get(&prog).is_some_and(|m| *m != LockMode::Exclusive) {
                 h.remove(&prog);
+                self.generation += 1;
             }
             if h.is_empty() {
                 self.locks.remove(record);
@@ -192,6 +200,7 @@ impl LockManager {
 
     /// Sync point or backout: every lock of the program goes.
     pub fn release_all(&mut self, prog: u64) {
+        self.generation += 1;
         self.locks.retain(|_, h| {
             h.remove(&prog);
             !h.is_empty()

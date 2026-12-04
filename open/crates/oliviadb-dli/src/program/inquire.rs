@@ -61,6 +61,64 @@ impl Program {
         }
     }
 
+    /// INQY through the AIB, with the AIB in program storage (`aib`, its 128-byte fixed
+    /// part) and the I/O area of AIBOALEN bytes (`io`, `None` when the call list has none):
+    /// the PCB AIBRSNM1 names (`IOPCB` the I/O PCB), [`Program::inquire`], then AIBRETRN and
+    /// AIBREASN, AIBOALEN and AIBOAUSE, AIBRSA1 (the PCB as its number plus 1: a host
+    /// address does not fit the fullword) and AIBRSA2 written into `aib`. The status goes
+    /// into the PCB the inquiry names as a mask update ([`Program::take_mask_updates`]),
+    /// after those DBQUERY sets. Returns the status as the C ABI does (0, or the two status
+    /// characters), or -1 when the call was not made (AIBRETRN X'104'), with the reason.
+    /// Offsets: Application Programming, SC19-3646-04, "AIB mask", PDF p.250.
+    pub fn inquire_aib(&mut self, sys: &mut System, aib: &mut [u8], io: Option<&mut [u8]>) -> (i32, Option<String>) {
+        const SFUNC: usize = 12;
+        const RSNM1: usize = 20;
+        const OALEN: usize = 44;
+        const OAUSE: usize = 48;
+        const RETRN: usize = 64;
+        const REASN: usize = 68;
+        const RSA1: usize = 76;
+        const RSA2: usize = 80;
+        let rt = self.rt;
+        if aib.len() < 128 {
+            return (-1, Some("INQY: an AIB shorter than its 128-byte fixed part".into()));
+        }
+        let put = |aib: &mut [u8], off: usize, v: i32| aib[off..off + 4].copy_from_slice(&rt.fullword(v));
+        let sfunc: [u8; 8] = aib[SFUNC..SFUNC + 8].try_into().unwrap();
+        let name = String::from_utf8_lossy(&rt.charset.decode(&aib[RSNM1..RSNM1 + 8])).trim_end().to_string();
+        let Some(pi) = (if name == "IOPCB" { Some(0) } else { self.pcb_by_name(&name).map(|i| i + 1) }) else {
+            put(aib, RETRN, 0x104);
+            put(aib, REASN, 0x208);
+            return (-1, Some("AIBTDLI: no PCB has the resource name".into()));
+        };
+        let r = self.inquire(sys, &sfunc, pi, io);
+        put(aib, RETRN, r.retrn as i32);
+        if let Some(x) = r.reasn {
+            put(aib, REASN, x as i32);
+        }
+        if r.retrn == 0x104 {
+            // No call (Messages and Codes, Volume 4, IMS 15.5, chapter 19).
+            return (-1, r.error);
+        }
+        if r.status == Status::AG {
+            put(aib, OALEN, r.returned as i32);
+            put(aib, OAUSE, r.needed as i32);
+        } else {
+            put(aib, OAUSE, r.returned as i32);
+        }
+        if let Some(x) = r.rsa1 {
+            put(aib, RSA1, x as i32 + 1);
+        }
+        if let Some(x) = r.rsa2 {
+            put(aib, RSA2, x);
+        }
+        if let Some(at) = r.status_pcb {
+            self.mask_updates.push(MaskUpdate { pcb: at, status: r.status, segname: None });
+        }
+        let rc = if r.status.is_ok() { 0 } else { ((r.status.0[0] as i32) << 8) | r.status.0[1] as i32 };
+        (rc, r.error)
+    }
+
     /// The statuses a call set in PCB masks other than its own (INIT DBQUERY), oldest first.
     /// A host that owns the masks writes them with [`Program::write_status`].
     pub fn take_mask_updates(&mut self) -> Vec<MaskUpdate> {

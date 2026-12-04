@@ -1,0 +1,14 @@
+[package]
+name = "oliviadb-dli-serve"
+description = "OliviaDB: the DL/I engine of a server: programs of many clients on one DL/I system, program isolation with waits, deadlocks and an optional lock wait limit, units of work and their outcomes"
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+oliviadb-core = { path = "../oliviadb-core" }
+oliviadb-dli = { path = "../oliviadb-dli" }
+oliviadb-schema = { path = "../oliviadb-schema" }

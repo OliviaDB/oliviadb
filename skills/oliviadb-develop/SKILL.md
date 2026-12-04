@@ -1,0 +1,281 @@
+---
+name: oliviadb-develop
+description: Build applications on OliviaDB, the hierarchical database. Use when running an OliviaDB server (Docker or binaries), connecting to it, creating a database or tenant, writing or changing a .olv schema (aggregates, indexes, access profiles), writing application code in Rust, Java, TypeScript/JavaScript or Python against it (reads of whole trees, writes, transactions, lookups), generating typed clients, or testing such code against a live server.
+---
+
+# Developing with OliviaDB
+
+OliviaDB stores data as **aggregates**: a root record (a customer) with child records
+(accounts) and their children (entries), kept on disk as one ordered key range, so a whole
+aggregate is read in one call. Every client works under an **access profile** declared in
+the schema; the server enforces it. Docs: https://docs.olivia-db.com (pages named below).
+
+Work in this order, and verify each step by running it. Never invent API names: the calls
+below are the ones the clients have. If something is not here, read the docs page named, or
+the client's source, before writing code.
+
+## 1. Run a server
+
+Container (Linux amd64/arm64; ports 8443 HTTPS, 7655 native protocol):
+
+```sh
+docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
+  -e OLIVIADB_NATIVE=1 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
+  -e OLIVIADB_SCHEMA=/etc/oliviadb/bank.olv -v "$PWD/bank.olv:/etc/oliviadb/bank.olv:ro" \
+  -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.1
+docker exec oliviadb cat /data/api-key > api-key
+docker cp oliviadb:/data/tls/server.pem server.pem
+```
+
+The image has one identity (`OLIVIADB_PRINCIPAL`, `OLIVIADB_TENANT`, scopes read, memory,
+admin). For several keys, run the binary with your own configuration.
+
+Binary (`oliviadb-server`, `oliviadb` from a release archive
+`oliviadb-v<version>-<target>.tar.gz`, or `cargo build --release -p oliviadb-server -p
+oliviadb-ops` in the repository):
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
+  -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
+  -keyout server.key -out server.pem 2>/dev/null
+(umask 077; openssl rand -hex 24 > api-key)
+cat > config.json <<EOF
+{"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",
+ "tls": {"cert": "server.pem", "key": "server.key"}, "schema": "bank.olv",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
+               "tenant": "acme", "principal": "app", "profiles": ["read", "memory"]}]}
+EOF
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+```
+
+* Key scopes: `read` (reads), `memory` (every write, aggregates included), `admin`.
+* The rustls-based server refuses a certificate with `CA:TRUE` as its own: keep `CA:FALSE`.
+* Start the server with stdout and stderr redirected, or a parent that waits on its pipes
+  hangs. Wait for `/readyz`, never a fixed sleep.
+* Restart to apply configuration or schema changes: `kill "$(cat oliviadb.pid)"`, wait until
+  `kill -0` fails, start again, wait for `/readyz`.
+* No schema configured: aggregate calls answer 404 "this server serves no native aggregates".
+
+## 2. Connect
+
+Settings every program reads:
+
+```sh
+export OLIVIADB_URL=https://localhost:8443 OLIVIADB_KEY=$(cat api-key)
+export OLIVIADB_NATIVE_HOST=localhost OLIVIADB_NATIVE_PORT=7655 OLIVIADB_CA_FILE=$PWD/server.pem
+export CURL_CA_BUNDLE=$PWD/server.pem SSL_CERT_FILE=$PWD/server.pem NODE_EXTRA_CA_CERTS=$PWD/server.pem
+```
+
+Java over HTTP trusts through a trust store (`keytool -importcert -noprompt -alias oliviadb
+-file server.pem -keystore oliviadb.jks -storepass changeit`, then
+`-Djavax.net.ssl.trustStore=oliviadb.jks -Djavax.net.ssl.trustStorePassword=changeit`); the
+native connections take the CA file directly.
+
+Checks: `curl -fsS $OLIVIADB_URL/healthz`, `/readyz`; header `Authorization: Token <key>`;
+a wrong key gives 401. Console: `https://localhost:8443/console` (read only).
+
+## 3. Databases and tenants
+
+* A **database** is one server's `dir` (`/data/state` in the image). Create one by starting a
+  server on an empty directory. One schema per database.
+* A **tenant** is a namespace inside it, named by each API key (`"tenant"`) or JWT claim.
+  Tenants never see each other's data; there is nothing to create besides the key.
+* Separate applications with separate schemas: separate servers (dirs, ports).
+
+## 4. The schema (`.olv`)
+
+```text
+schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)   pii(name)        // field number: identity across versions
+  2 branch: string(4)
+  3 kind:   enum { retail = "R", corporate = "C" }
+  variant on kind {                        // fields that exist per discriminator value
+    retail    { 4 birth_date: date }
+    corporate { 5 reg_no: string(20) }
+  }
+
+  child Account [number: string(20)] unique {
+    1 currency: string(3)
+    2 balance:  decimal(18,2)
+    3 status:   enum { open = "O", closed = "C" }
+
+    child Entry [posted: timestamp desc, seq: int32] {   // two-part key, newest first
+      1 amount: decimal(18,2)
+      2 ref:    string(32)
+      3 memo:   text
+    }
+  }
+  child Card [pan: string(19)] unique { 1 account: ref ../Account }   // ref: checked on write
+  child Note ordered { 1 text: text }      // no key: twins in insertion order
+}
+
+aggregate Merchant { key id: string(15)  1 name: string(60) }
+
+index account_by_number on Customer/Account(number) unique
+index entry_by_ref      on Customer/Account/Entry(ref) unique      // add `async` to index after commit
+
+profile app for service "app" {             // for service|agent|program "<principal>"
+  consistency strong                        // or: follower max_lag 1s; add `, as_of allowed`
+  get    Customer/{id}/**                   // a customer and everything under it
+  list   Customer limit 100
+  list   Customer/{id}/Account
+  range  Customer/{id}/Account/{n}/Entry by posted limit 100
+  insert Customer
+  insert Customer/{id}/Account
+  insert Customer/{id}/Account/{n}/Entry
+  update Customer/{id}/Account/{n}  fields(balance, status)
+  delete Customer/{id}/Note/{n}
+  lookup account_by_number -> Customer
+  search Customer by text budget 2000 tokens
+  watch  Customer/*/Account
+}
+
+profile support for agent "support" {
+  rows Customer where branch = $user.branch   // attribute from the key's "attrs" or the JWT
+  mask Customer.name partial(4)                // redact | token | partial(n)
+  get  Customer/{id}/**  except Customer/Account/Entry.memo
+}
+```
+
+Types: `string(n)`, `text`, `bytes(n)`, `int8..int64`, `uint8..uint64`, `decimal(p,s)`,
+`date`, `timestamp`, `bool`, `float64`, `enum {...}`, `ref Target` / `ref ../Type` (`on delete
+restrict|cascade|keep`). Aggregate options: `subject <root key>` (personal data sealed per
+subject, erasable), `history 7y`, `placement hash(id) buckets N`, `partition by range(id)`.
+
+Rules that matter when modelling:
+
+* **A transaction writes within one aggregate record** (`txn scope aggregate`; `cross` is
+  refused for services and agents). Put what must change atomically in one aggregate. Between
+  records use a saga: a record of the operation with a state, and idempotent steps (an entry
+  keyed or uniquely indexed by the operation id), re-runnable after any failure.
+* Keep balances and counters as fields changed with `add` in the same transaction as the
+  entry that moves them.
+* Every path a profile grants should be a key range or an index: `oliviadb profile check`.
+* The principal of an API key selects the profile whose `for ... "<principal>"` matches.
+
+Commands: `oliviadb schema check FILE`, `oliviadb profile check FILE`, `oliviadb schema fmt
+FILE --write`, `oliviadb schema plan NEW --against OLD` (exit 0 accepted, 2 refused).
+
+**Changing a deployed schema**: keep the deployed file; edit a copy; add fields with new
+numbers (old data reads with defaults: "", 0, false, the first enum member); never change
+keys, reuse a field number with another type, or remove a granted field (the plan refuses).
+A new child type may go anywhere: the server keeps the codes the existing types' keys were
+written with and gives the new one a free code; a server started with a breaking change
+refuses to start and names it. Plan, then restart the server with the new file.
+
+## 5. Application code
+
+Paths alternate types and keys: `Customer/C1/Account/A1/Entry/2026-12-01T10:00:00Z,1` (key
+parts joined by `,`; percent-encode every byte except letters, digits and `-._:`; a twin of an
+ordered type: `Note/~<ordinal hex>` as reads return it, insert at `Customer/C1/Note`).
+
+HTTP routes (any language): `GET /v1/aggregates/<path>` (`?tree=true`, `&each=N`, `as_of`);
+listing `GET .../<Type>?limit=&after=&prefix=&to=` -> `{nodes, next, version}`;
+`POST /v1/aggregates/<path>` `{"fields": {...}}` insert (201; 409 exists; 404 no parent);
+`PATCH` `{"fields": {...}, "add": {"balance": "-12.50"}}`; `DELETE`; `POST /v1/txn`
+`{"ops": [{"op": "insert|update|put|delete|unchanged", "path", "fields", "add", "since",
+"if_exists"}]}` all or none; `GET /v1/lookup/<index>?key=<parts>`; `POST /v1/search/<agg>`
+`{"query", "budget"}`; `GET /v1/changes?path=&from=start|now|<position>`. Decimals,
+dates, timestamps are strings in JSON; integers beyond 2^53-1 strings.
+
+Native protocol clients (reads in rows; writes return status and JSON):
+
+Rust (`cargo add oliviadb serde_json`):
+
+```rust
+use oliviadb::native::{Native, TlsOptions};
+let tls = TlsOptions { ca_file: Some(ca.into()), server_name: None };
+let db = Native::connect_tls("localhost:7655", &tls, "token", &key)?;
+let (status, body) = db.write("POST", "Customer/C1", &json!({"fields": {"name": "Ada", "branch": "B1"}}))?;
+let (status, body) = db.txn(&json!({"ops": [ ... ]}))?;
+for n in db.get("Customer/C1", &[("tree", "true")])?.nodes() {
+    let n = n?; let d = n.desc();
+    // d.type_name(), n.json(&d.field("balance").unwrap()) -> Option<serde_json::Value>, n.segment()?
+}
+let json = db.get("Customer/C1", &[])?.to_json(false)?;     // the HTTP answer's JSON
+let hits = db.lookup("account_by_number", &[("key", "A1")])?; // hits.nodes(), n.hit
+```
+
+HTTP in Rust: `oliviadb::Client::builder([url]).api_key(&key).ca_file(ca)?.build()?`, then
+`agg_get`, `agg_tree`, `agg_list`, `agg_insert`, `agg_update`, `agg_delete`, `txn`, `lookup`,
+`search` with `oliviadb::AggPath::new("Customer").key(["C1"]).child("Account")`.
+
+Java 17+ (`com.olivia-db:oliviadb-client`):
+
+```java
+var tls = new NativeClient.TlsOptions().caFile(Path.of(ca));
+try (NativeClient db = NativeClient.connectTls("localhost", 7655, tls, "token", key)) {
+    NativeClient.Ack ack = db.write("POST", "Customer/C1", json.readTree("{\"fields\": {...}}")); // ack.status, ack.body
+    NativeClient.Ack t = db.txn(json.readTree("{\"ops\": [...]}"));
+    for (NativeClient.Node n : db.get("Customer/C1", Map.of("tree", "true")).nodes()) {
+        n.desc().typeName(); n.json(n.desc().field("balance")); n.decimal(f); n.str(f); n.segment();
+    }
+    db.lookup("account_by_number", Map.of("key", "A1"));
+}
+```
+
+TypeScript/JavaScript, Node.js 18+ (`@olivia-db/client`):
+
+```js
+import { NativeClient } from "@olivia-db/client/native";
+const db = await NativeClient.connectTls("localhost", 7655, "token", key, { caFile: ca });
+const [status, body] = await db.write("POST", "Customer/C1", { fields: { name: "Ada", branch: "B1" } });
+const [tst, tbody] = await db.txn({ ops: [ /* ... */ ] });
+for (const n of (await db.get("Customer/C1", { tree: "true" })).nodes()) {
+  n.desc.typeName; n.json(n.desc.field("balance")); n.segment();
+}
+db.close();
+```
+
+Python 3.10+ (`pip install oliviadb`); errors raise `oliviadb.OliviaDbError` (`.status`,
+`.problem`, `.retryable`):
+
+```python
+from oliviadb import OliviaDbError
+from oliviadb.native import NativeClient
+with NativeClient.connect_tls("localhost", 7655, "token", key, ca_file=ca) as db:
+    status, body = db.write("POST", "Customer/C1", {"fields": {"name": "Ada", "branch": "B1"}})
+    db.txn({"ops": [...]})
+    node = db.get("Customer/C1", {"tree": "true"}).to_json(False)   # dict as the HTTP answer
+    for n in db.get("Customer/C1", {"tree": "true"}).nodes():
+        n.desc.type_name, n.json(n.desc.field("balance")), n.segment()
+    hits = db.lookup("account_by_number", {"key": "A1"}).nodes()    # hits[0].hit: the indexed path
+```
+
+Idiomatic patterns:
+
+* Read-check-write: read the node (its `version`), then a txn with `{"op": "unchanged",
+  "path": p, "since": version}` plus the writes; on 412 read again and retry (bounded).
+* Relative updates: `"add": {"balance": "-12.50"}` instead of read-modify-write.
+* Idempotency: a unique index on an operation id; on 409, look the id up to know it was done.
+* Errors: problem documents with `status` and `retryable`. Retry only `retryable: true`
+  (429, 503). A 504 `outcome-unknown` means the write may have happened: read, then decide.
+* 403: the profile does not grant the call (or `txn scope aggregate` was crossed); 404 also
+  for nodes a `rows` rule hides.
+
+Typed clients today: `oliviadb schema client bank.olv --lang rust|ts --profile app --out DIR`
+(one method per grant; ungranted calls do not compile).
+
+## 6. Tests
+
+* Test against a real server: start `oliviadb-server` (binary, `dir` in a temporary
+  directory, a random key) in the test's setup, wait for `/readyz`, stop it after; or the
+  container. Use one tenant per test run, or distinct keys, to keep runs apart.
+* Derive expected values by hand from the operations (balances, counts), not from what the
+  server printed.
+* Cover: the happy path, the retry of the same operation (no double effect), a refused
+  operation leaves nothing written, a principal without a grant gets 403, row rules hide (404).
+* Check the schema in CI: `oliviadb schema check`, `oliviadb profile check`, and
+  `oliviadb schema plan new.olv --against deployed.olv` on every schema change.
+
+## Where things are documented
+
+Get started (run, connect, databases, schemas, applications), the banking guide (a full
+application with tests), network API (every route and rule), native protocol specification,
+schema language specification, protocols (what to use when), platforms (versions).

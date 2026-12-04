@@ -123,6 +123,7 @@ not apply here.
 | `0x17 UNDESCRIBE` | server → client | `id: varint`: the descriptor is dropped (section 5); a later use of the type comes with a new DESCRIBE and a new id |
 | `0x20 CANCEL` | client → server | `stream: u32`: stops a request in flight or a change stream; answered with END on that stream |
 | `0x21 PING` / `0x22 PONG` | both | `data: lp`, echoed |
+| `0x30`-`0x36` | both | DL/I programs through the server: DLI_SCHEDULE, DLI_SCHEDULED, DLI_CALL, DLI_RESULT, DLI_END, DLI_OUTCOME, DLI_DONE (`dli-programs.md`, section 3; draft) |
 
 Start-up runs HELLO → READY (or ERROR 400 for no common version), then AUTH → AUTH_OK (or
 ERROR 401). The client then sends REQUEST frames. A REQUEST before AUTH_OK gets ERROR 401. A

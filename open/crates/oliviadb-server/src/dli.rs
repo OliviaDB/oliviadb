@@ -28,6 +28,7 @@ use oliviadb_core::json::Json;
 use oliviadb_core::vfs::OsVfs;
 use oliviadb_dli::dbd::Dbd;
 use oliviadb_dli::{Runtime, System};
+use oliviadb_dli_serve::Engine;
 use oliviadb_dli_view::agentpsb::AgentPsb;
 use oliviadb_dli_view::layout::{Enc, FieldLayout, SegLayout, decode};
 use oliviadb_dli_view::replica::{RawNode, ReplicaSource};
@@ -38,7 +39,7 @@ use oliviadb_schema::ir::{Field, NodeType, Type};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// Default and largest page of a listing.
 pub const DEFAULT_LIMIT: usize = 100;
@@ -61,10 +62,14 @@ pub const MAX_TREE: usize = crate::native::MAX_TREE;
 #[derive(Debug, Clone)]
 pub struct DliConfig {
     pub store: PathBuf,
+    /// `store` as the configuration gives it: the name DL/I clients use for it.
+    pub store_name: String,
     pub library: PathBuf,
     pub databases: Vec<(String, PathBuf)>,
     pub runtime: Runtime,
     pub views: Vec<(String, PathBuf)>,
+    /// DL/I programs run through the server ([`crate::dli_programs`]), when configured.
+    pub programs: Option<crate::dli_programs::ProgramsConfig>,
 }
 
 impl DliConfig {
@@ -85,10 +90,15 @@ impl DliConfig {
             }
         };
         let views = pairs("views")?;
-        if views.is_empty() {
-            return Err("dli.views: at least one principal and its view PSB".into());
+        let programs = match &v["programs"] {
+            Value::Null => None,
+            p => Some(crate::dli_programs::ProgramsConfig::from_json(p, rel)?),
+        };
+        if views.is_empty() && programs.is_none() {
+            return Err("dli: views (principals and their view PSBs), programs, or both".into());
         }
-        Ok(DliConfig { store: rel(&s("store")?), library: rel(&s("library")?), databases: pairs("databases")?, runtime, views })
+        let store = s("store")?;
+        Ok(DliConfig { store: rel(&store), store_name: store, library: rel(&s("library")?), databases: pairs("databases")?, runtime, views, programs })
     }
 }
 
@@ -131,8 +141,12 @@ struct Grant {
 /// The served DL/I databases.
 pub struct Dli {
     src: Arc<ReplicaSource>,
-    /// Held for as long as the server runs: the system holds its stores.
-    _sys: Arc<Mutex<System>>,
+    /// The DL/I system, held for as long as the server runs (it holds its stores), with the
+    /// programs scheduled on it.
+    engine: Arc<Engine>,
+    store_name: String,
+    /// DL/I programs run through the server, when configured.
+    pub programs: Option<crate::dli_programs::ProgramsConfig>,
     dbds: HashMap<String, DbdDef>,
     /// Principal to database to grant.
     views: HashMap<String, HashMap<String, Grant>>,
@@ -306,10 +320,19 @@ impl Dli {
     /// exclusively; compile the view PSBs. Fails when a store is held by another process.
     pub fn open(cfg: &DliConfig) -> Result<Dli, String> {
         let store = cfg.store.to_str().ok_or("dli.store: not UTF-8")?;
-        let mut sys = System::open(OsVfs::arc(), store, oliviadb_core::Options::default()).map_err(|e| format!("dli.store {store}: {e}"))?;
-        sys.load_library(&cfg.library).map_err(|e| format!("dli.library {}: {e}", cfg.library.display()))?;
+        let sys = System::open(OsVfs::arc(), store, oliviadb_core::Options::default()).map_err(|e| format!("dli.store {store}: {e}"))?;
+        let opts = oliviadb_dli_serve::Options {
+            libraries: vec![cfg.library.clone()],
+            lock_timeout: cfg.programs.as_ref().and_then(|p| p.lock_timeout),
+            // Test hook (as `oliviadb serve`'s): `before-commit` or `after-commit` ends the
+            // process at the next commit point asked for with a sequence number.
+            abort_at: std::env::var("OLIVIADB_SERVE_ABORT").ok().filter(|v| !v.is_empty()),
+            ..Default::default()
+        };
+        let engine = Engine::new(sys, opts).map_err(|e| format!("dli.library {}: {e}", cfg.library.display()))?;
         for (d, p) in &cfg.databases {
-            sys.map_database(d, p.to_str().ok_or("dli.databases: a path that is not UTF-8")?).map_err(|e| format!("dli.databases.{d}: {e}"))?;
+            let p = p.to_str().ok_or("dli.databases: a path that is not UTF-8")?;
+            engine.with_system(|sys| sys.map_database(d, p)).map_err(|e| format!("dli.databases.{d}: {e}"))?;
         }
         let mut psbs = vec![];
         let mut served: Vec<String> = vec![];
@@ -326,14 +349,14 @@ impl Dli {
         let mut dbds = HashMap::new();
         let mut layouts = HashMap::new();
         for d in &served {
-            let dbd = sys.need_dbd(d).map_err(|e| format!("dli: database {d}: {e}"))?;
+            let dbd = engine.with_system(|sys| sys.need_dbd(d)).map_err(|e| format!("dli: database {d}: {e}"))?;
             let segs = (0..dbd.segments.len()).map(|i| seg_def(&dbd, i)).collect::<Result<Vec<_>, _>>()?;
             for s in &segs {
                 layouts.insert((d.clone(), s.name.clone()), seg_layout(s));
             }
             dbds.insert(d.clone(), DbdDef { segs });
         }
-        let sys = Arc::new(Mutex::new(sys));
+        let sys = engine.system().clone();
         let names: Vec<&str> = served.iter().map(String::as_str).collect();
         // Opens every served database's store now: the hold starts at start-up.
         let src = ReplicaSource::new(sys.clone(), &names, cfg.runtime).map_err(|e| format!("dli: {e}"))?.with_layouts(layouts.clone(), HashMap::new());
@@ -352,7 +375,17 @@ impl Dli {
             }
             views.insert(principal, grants);
         }
-        Ok(Dli { src: Arc::new(src), _sys: sys, dbds, views, rt: cfg.runtime })
+        Ok(Dli { src: Arc::new(src), engine, store_name: cfg.store_name.clone(), programs: cfg.programs.clone(), dbds, views, rt: cfg.runtime })
+    }
+
+    /// The DL/I engine (the system and the programs scheduled on it).
+    pub fn engine(&self) -> &Arc<Engine> {
+        &self.engine
+    }
+
+    /// The store's name for DL/I clients (`dli.store` as configured).
+    pub fn store_name(&self) -> &str {
+        &self.store_name
     }
 
     /// The served databases' names.

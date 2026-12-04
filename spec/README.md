@@ -25,6 +25,9 @@ Licensed under Apache-2.0 (`LICENSE`), so that other systems can read and write 
   (`profile`, the modern PSB), the layout registry and the writer layout id (draft).
 * [`storage-format.md`](storage-format.md): the on-disk files of one LSM tree (write-ahead
   log, tables, manifest).
+* [`dli-programs.md`](dli-programs.md): DL/I programs through a server (program isolation,
+  units of work, the client mode of the DL/I library, the native protocol's DL/I frames;
+  draft for 0.1.1).
 
 Format version: 1 (phase 0). Changes to a format bump its magic or version field.
 

@@ -89,6 +89,11 @@ fn main() {
         // (or another server) holds one.
         let dli = oliviadb_server::dli::Dli::open(d).unwrap_or_else(|e| die(format!("DL/I databases: {e}")));
         eprintln!("oliviadb-server DL/I databases, read only, held exclusively: {}", dli.databases().join(", "));
+        if let Some(p) = &dli.programs {
+            let mut g: Vec<String> = p.grants.iter().map(|(k, v)| format!("{k}: {}", v.join(" "))).collect();
+            g.sort();
+            eprintln!("oliviadb-server DL/I programs through the native protocol; grants {}", g.join("; "));
+        }
         app.dli = Some(Arc::new(dli));
     }
     let app = Arc::new(app);
@@ -127,6 +132,16 @@ fn main() {
             let _ = std::fs::remove_file(path);
             let l = tokio::net::UnixListener::bind(path).unwrap_or_else(|e| die(format!("{}: {e}", path.display())));
             eprintln!("oliviadb-server native protocol on {}", path.display());
+            let (app, limits) = (app.clone(), cfg.native_limits.clone());
+            tokio::spawn(async move { oliviadb_server::wire::serve_unix(app, l, limits).await.unwrap_or_else(|e| die(e.to_string())) });
+        }
+        // The Unix socket of DL/I programs on this host (the native protocol without TLS; the
+        // socket's permissions guard it).
+        #[cfg(unix)]
+        if let Some(path) = cfg.dli.as_ref().and_then(|d| d.programs.as_ref()).and_then(|p| p.unix.clone()) {
+            let _ = std::fs::remove_file(&path);
+            let l = tokio::net::UnixListener::bind(&path).unwrap_or_else(|e| die(format!("{}: {e}", path.display())));
+            eprintln!("oliviadb-server DL/I programs on {}", path.display());
             let (app, limits) = (app.clone(), cfg.native_limits.clone());
             tokio::spawn(async move { oliviadb_server::wire::serve_unix(app, l, limits).await.unwrap_or_else(|e| die(e.to_string())) });
         }

@@ -18,6 +18,14 @@ FILE in GROUP's directory; each group is then run:
 * rust, java, js, python: the SDK examples, run against the same server when
   OLIVIADB_SDK_RUST / _JAVA / _JS / _PYTHON name a checkout of that SDK; otherwise SKIPPED,
   said loudly (they run against the registries' packages in the release smoke test).
+* start, guide-*: the Get started path and the guides, as a reader runs them: every `*.sh` in
+  name order with `sh -eu` in the group's directory, with `$OLIVIADB_TARGET/release` first on
+  PATH (`oliviadb`, `oliviadb-server`). The scripts start their own server (on 127.0.0.1:8443
+  and 7655) and write its process id to `oliviadb.pid`; the runner stops it after the group (for
+  `start`, after the app-* groups). A guide whose scripts run Python needs OLIVIADB_SDK_PYTHON
+  (the Python client on PYTHONPATH), else it is SKIPPED, said loudly.
+* app-rust, app-java, app-js, app-python: the Get started application in each language, run
+  as rust/java/js/python are, against the server the `start` group left running.
 * dli-rust, dli-java, dli-python: the DL/I bindings' examples, on liboliviadb_dli
   (liboliviadb_dli_jni) of the target directory and the dli group's `lib/`, with the binding of
   the OLIVIADB_SDK_RUST / _JAVA / _PYTHON checkout (else SKIPPED, said loudly); the output compared with `capi.out`: the same
@@ -48,15 +56,18 @@ def blocks():
         lines = md.read_text().splitlines()
         i = 0
         while i < len(lines):
-            m = MARK.match(lines[i])
+            m = MARK.match(lines[i].strip())
             if m:
+                # Markers and blocks may be indented (inside content tabs): the block's text is
+                # taken without the fence's indentation.
                 j = i + 1
-                if j >= len(lines) or not lines[j].startswith("```"):
+                ind = len(lines[j]) - len(lines[j].lstrip()) if j < len(lines) else 0
+                if j >= len(lines) or not lines[j].lstrip().startswith("```"):
                     sys.exit(f"{md.name}:{i + 1}: a test marker not followed by a fenced block")
                 k = j + 1
-                while k < len(lines) and not lines[k].startswith("```"):
+                while k < len(lines) and not lines[k].lstrip().startswith("```"):
                     k += 1
-                out.setdefault(m.group(1), {})[m.group(2)] = "\n".join(lines[j + 1 : k]) + "\n"
+                out.setdefault(m.group(1), {})[m.group(2)] = "\n".join(x[ind:] for x in lines[j + 1 : k]) + "\n"
                 i = k
             i += 1
     return out
@@ -141,25 +152,87 @@ class Server:
         sys.exit("docs-snippets: the server did not start:\n" + (self.dir / "server.log").read_text())
 
     def env(self):
-        e = dict(os.environ)
-        ca = str(self.dir / "ca.pem")
-        e.update(
-            OLIVIADB_URL=f"https://localhost:{self.port}",
-            OLIVIADB_KEY=self.key,
-            OLIVIADB_NATIVE_HOST="localhost",
-            OLIVIADB_NATIVE_PORT=str(self.nport),
-            # The examples' CA file; curl, Python, Node and Java trust it through their variables.
-            OLIVIADB_CA_FILE=ca,
-            CURL_CA_BUNDLE=ca,
-            SSL_CERT_FILE=ca,
-            NODE_EXTRA_CA_CERTS=ca,
-            JAVA_TOOL_OPTIONS=f"-Djavax.net.ssl.trustStore={self.dir / 'trust.jks'} -Djavax.net.ssl.trustStorePassword=changeit",
-        )
-        return e
+        return client_env(f"https://localhost:{self.port}", self.key, self.dir / "ca.pem", self.nport, self.dir / "trust.jks")
 
     def stop(self):
         self.proc.terminate()
         self.proc.wait()
+
+
+def client_env(url, key, ca, nport, trust):
+    """The variables the examples read: the server, its key, its CA file for every client."""
+    e = dict(os.environ)
+    ca = str(ca)
+    e.update(
+        OLIVIADB_URL=url,
+        OLIVIADB_KEY=key,
+        OLIVIADB_NATIVE_HOST="localhost",
+        OLIVIADB_NATIVE_PORT=str(nport),
+        # The examples' CA file; curl, Python, Node and Java trust it through their variables.
+        OLIVIADB_CA_FILE=ca,
+        CURL_CA_BUNDLE=ca,
+        SSL_CERT_FILE=ca,
+        NODE_EXTRA_CA_CERTS=ca,
+        JAVA_TOOL_OPTIONS=f"-Djavax.net.ssl.trustStore={trust} -Djavax.net.ssl.trustStorePassword=changeit",
+    )
+    return e
+
+
+class ScriptServer:
+    """The server a `start` or guide group's scripts started (oliviadb.pid in its directory;
+    api-key and server.pem beside it, as the pages write them)."""
+
+    def __init__(self, d):
+        self.d = d
+
+    def env(self):
+        trust = self.d / "trust.jks"
+        if not trust.exists():
+            subprocess.run(["keytool", "-importcert", "-noprompt", "-alias", "docs", "-file", str(self.d / "server.pem"),
+                            "-keystore", str(trust), "-storepass", "changeit"], check=True, capture_output=True)
+        return client_env("https://localhost:8443", (self.d / "api-key").read_text().strip(), self.d / "server.pem", 7655, trust)
+
+    def stop(self):
+        pid = self.d / "oliviadb.pid"
+        if pid.exists():
+            n = int(pid.read_text().strip())
+            try:
+                os.kill(n, 15)
+            except ProcessLookupError:
+                return
+            # Wait until the process is gone (the next group binds the same ports).
+            for _ in range(600):
+                try:
+                    os.kill(n, 0)
+                except ProcessLookupError:
+                    return
+                time.sleep(0.1)
+            sys.exit(f"docs-snippets: the server of {self.d.name} did not stop")
+
+
+def group_script(name, files, d, target):
+    """Run a group's scripts as a reader would, in order; the server they start is left running
+    (the caller stops it)."""
+    env = dict(os.environ)
+    env["PATH"] = f"{target / 'release'}{os.pathsep}{env['PATH']}"
+    py = os.environ.get("OLIVIADB_SDK_PYTHON")
+    if py:
+        env["PYTHONPATH"] = str(pathlib.Path(py).resolve() / "oliviadb-client/src")
+    if name != "start" and any(f.endswith(".py") for f in files) and not py:
+        print(f"docs-snippets: *** {name} SKIPPED: its scripts run Python on the client, OLIVIADB_SDK_PYTHON is not set ***")
+        return False
+    for f in sorted(x for x in files if x.endswith(".sh")):
+        r = subprocess.run(["sh", "-eu", f], cwd=d, env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            log = (d / "server.log").read_text() if (d / "server.log").exists() else ""
+            ScriptServer(d).stop()
+            sys.exit(f"docs-snippets: {name}/{f} failed ({r.returncode}):\n{r.stdout}\n{r.stderr}\nserver log:\n{log}")
+        want = files.get(f[:-3] + ".out")
+        if want is not None and not same_output(r.stdout, want):
+            ScriptServer(d).stop()
+            sys.exit(f"docs-snippets: {name}/{f} printed\n{r.stdout}\nthe page says\n{want}")
+        print(f"docs-snippets: {name}/{f} passed")
+    return True
 
 
 def group_http(files, d, server):
@@ -330,6 +403,29 @@ def main():
     finally:
         if server:
             server.stop()
+    # The Get started path, its applications, then the guides: servers started by the pages' own
+    # scripts, one at a time (they listen on the same ports).
+    scripted = ["start"] + sorted(g for g in groups if g.startswith("guide-"))
+    for g in scripted:
+        if only and only != g and not (g == "start" and only.startswith("app-")):
+            continue
+        if g not in groups:
+            sys.exit(f"docs-snippets: no examples of group {g} in docs/")
+        ss = ScriptServer(dirs[g])
+        try:
+            if not group_script(g, groups[g], dirs[g], target):
+                skipped.append(g)
+                continue
+            if g == "start":
+                for a in ["app-rust", "app-java", "app-js", "app-python"]:
+                    if only and only not in (a, "start"):
+                        continue
+                    if a not in groups:
+                        sys.exit(f"docs-snippets: no examples of group {a} in docs/")
+                    if not group_sdk(a[4:], groups[a], dirs[a], ss):
+                        skipped.append(a)
+        finally:
+            ss.stop()
     if skipped:
         print(f"docs-snippets: passed, with the {', '.join(skipped)} examples SKIPPED (not run here)")
     else:

@@ -60,6 +60,31 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_open<'l>(mut e: EnvUnown
     })
 }
 
+/// C ABI 14: `oliviadb_connect` (client mode).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_connect<'l>(
+    mut e: EnvUnowned<'l>,
+    _c: JClass<'l>,
+    address: JString<'l>,
+    options: JString<'l>,
+) -> jlong {
+    with(&mut e, |env| {
+        let Some(a) = cstr(env, &address) else { return 0 };
+        let Some(o) = cstr(env, &options) else { return 0 };
+        unsafe { oliviadb_connect(a.as_ptr(), o.as_ptr()) as jlong }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_isRemote(_e: EnvUnowned, _c: JClass, sys: jlong) -> jint {
+    unsafe { oliviadb_is_remote(sys as *const OliviaDbSystem) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_outcome(_e: EnvUnowned, _c: JClass, sys: jlong) -> jint {
+    unsafe { oliviadb_outcome(sys as *mut OliviaDbSystem) }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_close(_e: EnvUnowned, _c: JClass, sys: jlong) {
     unsafe { oliviadb_close(sys as *mut OliviaDbSystem) }

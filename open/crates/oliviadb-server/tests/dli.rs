@@ -164,10 +164,12 @@ fn sample() -> Vec<Part> {
 fn config(dir: &Path) -> DliConfig {
     DliConfig {
         store: dir.join("system"),
+        store_name: "system".into(),
         library: dir.join("library"),
         databases: vec![("PARTDB".into(), dir.join("PARTDB"))],
         runtime: Runtime::EBCDIC,
         views: vec![("full".into(), dir.join("full.psb")), ("teller".into(), dir.join("teller.psb"))],
+        programs: None,
     }
 }
 

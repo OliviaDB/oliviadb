@@ -7,7 +7,8 @@ commit (`spec.pin` in the core; the core's check fails when the copy differs fro
 
 | spec | core (server, C ABI) | network API | C ABI | oliviadb-java | oliviadb-python | oliviadb-js | oliviadb-rust |
 |---|---|---|---|---|---|---|---|
-| 0.1 (this commit) | 0.1.x | v1 (`oliviadb-api.openapi.json`) | 9 | 0.1.x | 0.1.x | 0.1.x | 0.1.x |
+| 0.1.1 (this commit) | 0.1.1 | v1 (`oliviadb-api.openapi.json`) | 14 | 0.1.1 | 0.1.1 | 0.1.1 | 0.1.1 |
+| 0.1.0 | 0.1.0 | v1 | 13 | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.0 |
 
 Rules:
 
@@ -21,6 +22,10 @@ Rules:
   DL/I layer and returns 0; the enterprise library (`liboliviadb_dli_enterprise`, same functions)
   returns the bits of Fast Path, HALDB, IMS log capture and IMS unload formats. Without a
   bit, that extension's functions fail with an error naming what is missing.
+* C ABI 14 (core 0.1.1) adds the client mode of `liboliviadb_dli` (`dli-programs.md`, section 2):
+  `oliviadb_connect`, `oliviadb_is_remote`, `oliviadb_outcome`, `OLIVIADB_LOST`; every function of
+  version 13 keeps its behaviour when no server is named. The DL/I bindings of 0.1.1 load
+  libraries of version 13 or later and offer client mode with 14.
 * C ABI 9 is C ABI 8 under the product's name OliviaDB: every function is `oliviadb_*`
   (was `hdb_*`), the header `oliviadb_dli.h`, the macros `OLIVIADB_*`, the libraries
   `liboliviadb_dli` and `liboliviadb_dli_enterprise`, the JNI libraries `liboliviadb_dli_jni`

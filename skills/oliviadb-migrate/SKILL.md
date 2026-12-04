@@ -1,0 +1,158 @@
+---
+name: oliviadb-migrate
+description: Migrate applications and data to OliviaDB, the hierarchical database. Use when moving a relational database (PostgreSQL, Oracle, MySQL, SQL Server, Db2, SQLite) to OliviaDB aggregates - modelling tables as aggregates, writing the .olv schema, loading the data, rewriting queries - or when moving an IMS DL/I application from the mainframe - DBDs and PSBs, unloads, COBOL/PL/I/C programs calling CBLTDLI, running them in process or through an OliviaDB server.
+---
+
+# Migrating to OliviaDB
+
+Read the oliviadb-develop skill first for running a server, the schema language and the
+clients; this skill adds the migration steps. Docs: https://docs.olivia-db.com, guides
+"Migrate from a relational database" and "Migrate from the mainframe".
+
+Principles: migrate in steps that can each be checked; prove each step by comparing
+OliviaDB's answers with the source system's (never with OliviaDB's own earlier output);
+anything the target does not support must fail loudly, not be emulated quietly.
+
+## A. From a relational database
+
+### 1. Model
+
+For every table, ask **whose row is this?**, following the foreign keys:
+
+| Source | Becomes |
+|---|---|
+| A row owned by one parent row and read with it (order lines, account entries, addresses) | a `child` type of the parent; the FK to the parent disappears (position in the tree) |
+| A table owned by none, referred to by many (products, merchants) | an `aggregate` of its own; referring columns become `ref Target` fields (checked on write) |
+| A small fixed code table | an `enum { name = "code", ... }` |
+| A many-to-many link table | a child type of `ref`s under the side that reads it |
+| A unique column searched by | `index name on Type(col) unique` |
+| A non-unique search column | `index name on Type(col)` (add `async` if it may lag) |
+| `ORDER BY` of a child listing | the child's key order: `[placed: timestamp desc, no: int32]` |
+| A surrogate sequence id | keep it as the key (an int or string key part) |
+| `NUMERIC(p,s)` / `VARCHAR(n)` / `TEXT` / `TIMESTAMP` / `DATE` / `BOOLEAN` / `BIGINT` | `decimal(p,s)` / `string(n)` / `text` / `timestamp` / `date` / `bool` / `int64` |
+| Nullable columns | there is no NULL: a default value ("", 0, an enum member such as `none`), or a variant (`variant on kind { ... }`) when fields exist only in some cases |
+
+Decide aggregate boundaries by transactions: **a transaction writes within one aggregate
+record**. Rows that must change atomically belong to one aggregate; rows changed
+independently by many writers belong to different ones. Keep an aggregate to what one
+request reads (thousands of nodes, not millions; long histories as children with a
+descending time key, read in pages by `range` grants).
+
+Write the schema with one profile per caller (the loader, each service, each agent),
+granting only what each does. Check: `oliviadb schema check`, `oliviadb profile check`.
+
+### 2. Load
+
+* Load referenced aggregates first (a `ref` must name an existing node).
+* Then one `POST /v1/txn` per aggregate record (the root with all its children), so a
+  failure leaves no partial record; resume by skipping records that answer 409 on insert.
+* Map values: decimals as strings with their scale, timestamps `YYYY-MM-DDTHH:MM:SS[.ffffff]Z`,
+  dates `YYYY-MM-DD`, enums by member name.
+* Run several loaders over disjoint key ranges in parallel; keep each request under 1 MiB.
+* After the bulk load, apply the source's changes made meanwhile (from its change log),
+  then switch the application.
+* Verify by comparing with the source: counts per table vs nodes per type, sums of
+  amounts, and a sample of whole records read both ways.
+
+Example loader (Python, any DB-API driver):
+
+```python
+for cid, name, email in src.execute("SELECT id, name, email FROM customer"):
+    ops = [{"op": "insert", "path": f"Customer/{cid}", "fields": {"name": name, "email": email}}]
+    for no, placed, status, total in src.execute("SELECT no, placed, status, total FROM orders WHERE customer_id = ?", (cid,)):
+        order = f"Customer/{cid}/Order/{placed},{no}"
+        ops.append({"op": "insert", "path": order, "fields": {"status": STATUS[status], "total": str(total)}})
+        for line, sku, qty, price in src.execute("SELECT line, sku, quantity, price FROM order_line WHERE customer_id = ? AND no = ?", (cid, no)):
+            ops.append({"op": "insert", "path": f"{order}/Line/{line}", "fields": {"product": sku, "quantity": qty, "price": str(price)}})
+    db.txn({"ops": ops})
+```
+
+### 3. Rewrite the queries
+
+| SQL | OliviaDB |
+|---|---|
+| Join of a parent and its children | one tree read `GET Customer/1?tree=true` (`&each=N` caps every listing) |
+| `WHERE parent = ? ORDER BY k LIMIT n` | listing `GET Customer/1/Order?limit=n`, `after=<next>` for the next page, `to=` for a range |
+| `WHERE unique_col = ?` | `GET /v1/lookup/<index>?key=...` |
+| `SUM`/`COUNT` over children | computed from the tree read, or a field kept with `add` in the same txn |
+| `UPDATE t SET n = n + ?` | `PATCH` / txn `update` with `"add"` |
+| `SELECT ... FOR UPDATE` + `UPDATE` | txn with `{"op": "unchanged", "since": <version read>}`, retry on 412 |
+| Transaction over several records | a saga: an operation record with a state, idempotent steps keyed by its id |
+| Full-text `LIKE` | `search <aggregate>` grant, `POST /v1/search/<agg>` |
+| Reporting across everything | the change stream into a warehouse; SQL projection exists only for DL/I databases |
+| Triggers | the change stream consumer, or code in the same transaction |
+
+Prove each rewritten query with a test that runs the SQL on the source and the OliviaDB call
+on the migrated data and compares the answers.
+
+## B. From the mainframe (IMS DL/I)
+
+IMS hierarchic sequence is OliviaDB's key order, so programs move unchanged.
+
+### 1. Definitions
+
+DBDGEN and PSBGEN sources are read as they are: put them in a library directory
+(`lib/NAME.dbd`, `lib/NAME.psb`). See them in the schema language:
+
+```sh
+oliviadb schema export --lib lib --name parts > parts.olv && oliviadb schema check parts.olv
+```
+
+The DBD becomes an aggregate (`aggregate PARTDB root PART`, `key PARTNO: bytes(6) format 1`),
+the PSB a `profile ... for program "PSBNAME"` with `txn scope cross`. Format-1 keys are the
+DL/I format: these databases are served by the DL/I layer (programs, the read-only HTTP view
+`GET /v1/dli/...`, SQL projection), not as native aggregates.
+
+### 2. Data
+
+* IMS unloads (HD Reorganization Unload, HISAM, SHISAM, DEDB): `oliviadb-migrate load --format
+  hd|hisam|shisam|dedb --dbd NAME --in FILE --store DIR --lib DIR` (OliviaDB Enterprise).
+* OliviaDB text extracts: `oliviadb load --store DIR --lib DIR --in FILE [--ascii]`;
+  `oliviadb extract` writes them.
+* Data stays in its encoding: EBCDIC by default, `--ascii` when the programs use ASCII.
+* Verify: `oliviadb check --store DIR --lib DIR` (exit 0 clean), and compare record counts and
+  sample records with the source's unload.
+* One process owns a store at a time (store lock); `--online` on check/extract/backup reads a copy.
+
+### 3. Programs
+
+In process (batch): the program links `liboliviadb_dli` (release archives for Linux glibc and
+macOS, header `oliviadb_dli.h`, C ABI 14). A host opens the store, loads the library, schedules
+the PSB, and the program calls `CBLTDLI` as on IMS. With GnuCOBOL:
+
+```sh
+cobc -x -o run run.c PROGRAM.cbl -I<include dir> -L<lib dir> -loliviadb_dli
+LD_LIBRARY_PATH=<lib dir> DYLD_LIBRARY_PATH=<lib dir> ./run <store dir> lib
+```
+
+The host (`run.c`) and a full COBOL example are in the docs' "DL/I from COBOL, C, Rust, Java and
+Python" page; copy them rather than writing a host from memory. Rust (`oliviadb-dli`), Java
+(`com.olivia-db:oliviadb-dli`) and Python (`oliviadb-dli`) bindings make the same calls.
+
+Through a server (many programs, online): configure `oliviadb-server` with
+`"dli": {"store": ..., "library": ..., "programs": {"grants": {"<principal>": ["PSB1", ...]},
+"unix": "/run/oliviadb/dli.sock"}}` (image: `OLIVIADB_DLI_STORE`, `OLIVIADB_DLI_LIBRARY`,
+`OLIVIADB_DLI_PROGRAMS`, `OLIVIADB_NATIVE=1`), and run the unchanged program with
+`OLIVIADB_DLI_SERVER=host:7655` (or `unix:/path`), `OLIVIADB_DLI_KEY_FILE`,
+`OLIVIADB_DLI_CA_FILE`. Program isolation as IMS; deadlock: BC (INIT STATUS GROUPB) or U0777;
+`lock_timeout_s` gives U3310; a dropped connection backs out to the last commit point
+(`oliviadb_outcome` tells whether a commit landed).
+
+### 4. Coverage
+
+Supported: full-function databases (HDAM, HIDAM, HISAM, SHISAM, HSAM, SHSAM, GSAM, secondary
+indexes, logical relationships), GU/GN/GNP and hold forms, ISRT, REPL, DLET, FLD, SSAs with
+command codes and boolean qualification, variable-length segments, HDAM randomizers (your own,
+as shared libraries), CHKP/XRST, ROLL/ROLB/ROLS, SETS/SETU, SYNC, INIT, INQY, LOG, DEQ, STAT,
+SNAP, RLSE. Enterprise: Fast Path (DEDB, MSDB), HALDB, IMS unload readers, change capture.
+Not available: IMS TM (message queues, MPP/IFP, terminals), EXEC DLI (translate to calls),
+the CICS DL/I interface, the IMS catalog (GUR refused), UCF. The status-code coverage page
+lists every DL/I status code with its test or the reason it cannot occur: check a program's
+expected statuses against it before migrating it.
+
+### 5. New access to the data
+
+Read-only HTTP and native views under view PSBs with masks and row rules (`dli.views`), SQL
+for reports (`oliviadb-sql-server`), agents through agent PSBs and MCP. New write
+applications on the same data go through DL/I programs or, after remodelling, native
+aggregates.

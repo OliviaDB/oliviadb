@@ -19,6 +19,7 @@ pub mod cdc;
 pub mod config;
 pub mod console;
 pub mod dli;
+pub mod dli_programs;
 pub mod mcp;
 pub mod mem0;
 pub mod native;

@@ -15,3 +15,7 @@ name = "oliviadb_dli_ffi"
 oliviadb-core = { path = "../oliviadb-core" }
 oliviadb-dli = { path = "../oliviadb-dli" }
 oliviadb-shm = { path = "../oliviadb-shm" }
+# Client mode (C ABI 14): the native protocol over TLS to a DL/I server.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+rustls-pki-types = { version = "1", features = ["std"] }

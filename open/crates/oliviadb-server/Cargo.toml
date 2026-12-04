@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 oliviadb-core = { path = "../oliviadb-core" }
 oliviadb-dli = { path = "../oliviadb-dli" }
+oliviadb-dli-serve = { path = "../oliviadb-dli-serve" }
 oliviadb-dli-view = { path = "../oliviadb-dli-view" }
 oliviadb-mcp = { path = "../oliviadb-mcp" }
 oliviadb-memory = { path = "../oliviadb-memory" }

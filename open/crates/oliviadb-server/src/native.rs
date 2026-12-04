@@ -153,6 +153,10 @@ pub struct Native {
     mem: Arc<Memory>,
     /// History kept at least (ms; [`MIN_HISTORY_MS`] unless a test lowers it).
     pub min_history_ms: AtomicU64,
+    /// The schema as deployed (canonical JSON, every node type's code in it), and whether
+    /// the registry holds it: the first write records it in its transaction.
+    deployed: Vec<u8>,
+    deployed_recorded: std::sync::atomic::AtomicBool,
 }
 
 /// The fields a node shows a caller, by name: masked text, or the value.
@@ -199,6 +203,53 @@ fn register(tx: &mut OTx, l: &Layout, source: &oliviadb_core::layout::Source) ->
         tx.put(&sk, b"");
     }
     Ok(n)
+}
+
+/// The schema this server deploys over what its data was written with (`spec/schema.md` 4.5,
+/// "Schema evolution checks"): node types already deployed keep the codes their keys were
+/// written with, a new type takes a free code between its siblings', and a change the stored
+/// data cannot follow (`oliviadb_schema::plan`, breaking) is refused, naming each change.
+/// Every node type's code is written out, so the record names them all.
+pub(crate) fn deployed_schema(recorded: Option<&[u8]>, configured: &Schema) -> Result<Schema, String> {
+    let mut deployed = match recorded {
+        None => configured.clone(),
+        Some(b) => {
+            let text = std::str::from_utf8(b).map_err(|_| "the deployed schema record is not UTF-8".to_string())?;
+            let old = oliviadb_schema::canon::parse_json(text).map_err(|e| format!("the deployed schema record: {e}"))?;
+            let p = oliviadb_schema::plan::plan(&old, configured);
+            // The plan's rule that a new version number comes with a change is for deploying
+            // with `oliviadb schema apply`; a restart with an edited file of the same number
+            // is served as before. What the data or the callers cannot follow is refused.
+            let refused: Vec<String> = p.changes.iter().filter(|c| c.breaking && c.what != "schema").map(|c| format!("{}: {}", c.what, c.change)).collect();
+            if !refused.is_empty() {
+                return Err(format!(
+                    "schema {} version {} cannot replace the deployed schema {} version {} (oliviadb schema plan):\n{}",
+                    configured.name,
+                    configured.version,
+                    old.name,
+                    old.version,
+                    refused.join("\n")
+                ));
+            }
+            p.deployed
+        }
+    };
+    for a in &mut deployed.aggregates {
+        fn fill(n: &mut oliviadb_schema::ir::NodeType, i: &mut u16) {
+            *i += 1;
+            if n.code.is_none() {
+                n.code = Some(oliviadb_core::schema::CODE_GAP.wrapping_mul(*i));
+            }
+            for c in &mut n.children {
+                fill(c, i);
+            }
+        }
+        // Declared codes win; the others are the engine's pre-order codes, as before.
+        if a.root.key_format == 2 {
+            fill(&mut a.root, &mut 0);
+        }
+    }
+    Ok(deployed)
 }
 
 /// A JSON value of the codec as a serde value (numbers keep their text).
@@ -397,6 +448,10 @@ impl Native {
     /// nothing (a node that has just become primary opens before it may write): layouts
     /// are registered by the first write that uses them.
     pub fn open(mem: &Arc<Memory>, schema: &Schema) -> Result<Option<Native>, String> {
+        let recorded = mem.state.native_read(|db, _| db.get(&rk(b"deployed", b""), u64::MAX)).map_err(|e| format!("deployed schema: {e}"))?;
+        let schema = &deployed_schema(recorded.as_deref(), schema)?;
+        let deployed = oliviadb_schema::canon::canonical(schema).into_bytes();
+        let deployed_recorded = std::sync::atomic::AtomicBool::new(recorded.as_deref() == Some(&deployed[..]));
         let mut aggs = BTreeMap::new();
         let mut refused = BTreeMap::new();
         for a in &schema.aggregates {
@@ -527,7 +582,16 @@ impl Native {
             }
             Ok(())
         })?;
-        Ok(Some(Native { aggs, indexes, refused, codecs: RwLock::new(codecs), mem: mem.clone(), min_history_ms: AtomicU64::new(MIN_HISTORY_MS) }))
+        Ok(Some(Native {
+            aggs,
+            indexes,
+            refused,
+            codecs: RwLock::new(codecs),
+            mem: mem.clone(),
+            min_history_ms: AtomicU64::new(MIN_HISTORY_MS),
+            deployed,
+            deployed_recorded,
+        }))
     }
 
     /// Whether a path's first component is an aggregate of this data plane (served or not).

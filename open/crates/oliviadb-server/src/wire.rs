@@ -330,6 +330,8 @@ pub enum Act {
     Run(u32, Req),
     /// Cancel `stream`.
     Cancel(u32),
+    /// A DL/I program frame (spec/dli-programs.md, section 3) on `stream`: its opcode and body.
+    Dli(u32, u8, Vec<u8>),
 }
 
 /// A request as the HTTP route it stands for.
@@ -351,11 +353,14 @@ pub struct Conn {
     pub streams: HashMap<u32, Arc<AtomicBool>>,
     pub auth_failures: u32,
     pub over_capacity: bool,
+    /// HELLO's `dli_session` option: the name of the client's DL/I programs across
+    /// reconnections (spec/dli-programs.md, section 3.4).
+    pub dli_session: String,
 }
 
 impl Conn {
     pub fn new(limits: Limits) -> Conn {
-        Conn { phase: Phase::Hello, caller: None, limits, streams: HashMap::new(), auth_failures: 0, over_capacity: false }
+        Conn { phase: Phase::Hello, caller: None, limits, streams: HashMap::new(), auth_failures: 0, over_capacity: false, dli_session: String::new() }
     }
 
     fn err(stream: u32, e: &ProtoErr) -> Vec<u8> {
@@ -390,8 +395,9 @@ impl Conn {
                 for _ in 0..n {
                     versions.push(r.u16().map_err(bad)?);
                 }
-                let _options = r.map().map_err(bad)?;
+                let options = r.map().map_err(bad)?;
                 r.end().map_err(bad)?;
+                self.dli_session = options.get("dli_session").cloned().unwrap_or_default();
                 if !versions.contains(&VERSION) {
                     return Err(bad(ProtoErr::new("P05", format!("versions {versions:?}; this server speaks {VERSION}"))));
                 }
@@ -447,6 +453,22 @@ impl Conn {
                 let req = request(&f.body).map_err(bad)?;
                 self.streams.insert(s, Arc::new(AtomicBool::new(false)));
                 Ok(Act::Run(s, req))
+            }
+            (Phase::Ready, o) if crate::dli_programs::op::is_request(o) => {
+                if s == 0 {
+                    return Err(bad(ProtoErr::new("P06", "stream 0")));
+                }
+                if self.streams.contains_key(&s) {
+                    return Err(bad(ProtoErr::new("P06", format!("stream {s} is in flight"))));
+                }
+                if self.streams.len() >= self.limits.max_streams {
+                    return Err(bad(ProtoErr::new("P09", format!("more than {} streams in flight", self.limits.max_streams))));
+                }
+                self.streams.insert(s, Arc::new(AtomicBool::new(false)));
+                Ok(Act::Dli(s, o, f.body))
+            }
+            (Phase::Hello | Phase::Auth, o) if crate::dli_programs::op::is_request(o) => {
+                Err(bad(ProtoErr::new("P07", format!("opcode {o:#04x} in the {:?} phase", self.phase))))
             }
             (Phase::Ready, op::CANCEL) => {
                 let mut r = Rd::new(&f.body);
@@ -547,6 +569,7 @@ where
     c.over_capacity = over_capacity;
     let descs = Arc::new(Mutex::new(crate::native::rows::Descs::new(limits.max_descriptors)));
     let done: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let progs: Arc<Mutex<crate::dli_programs::ConnPrograms>> = Arc::default();
     let mut buf: Vec<u8> = Vec::with_capacity(16 << 10);
     let started = Instant::now();
     'conn: loop {
@@ -587,6 +610,25 @@ where
                     if let Some(flag) = c.streams.get(&s) {
                         flag.store(true, Ordering::Relaxed);
                     }
+                }
+                Act::Dli(s, o, body) => {
+                    // Calls block while they wait for locks: on the blocking pool.
+                    let (app, caller, tx, done, progs) = (app.clone(), c.caller.clone().expect("a caller once ready"), tx.clone(), done.clone(), progs.clone());
+                    let session = c.dli_session.clone();
+                    tokio::spawn(async move {
+                        let a2 = app.clone();
+                        let c2 = caller.clone();
+                        let out = tokio::task::spawn_blocking(move || crate::dli_programs::frame(&a2, &c2, &session, &progs, o, &body))
+                            .await
+                            .unwrap_or_else(|e| Err(Problem::new(500, "internal", e.to_string())));
+                        let (bytes, status) = match out {
+                            Ok((aop, b)) => (frame(aop, s, &b), 200),
+                            Err(p) => (frame(op::ERROR, s, &error_body(p.status, &p.json())), p.status),
+                        };
+                        crate::audit(&app, Some(&caller), "DLI", &format!("dli/{o:#04x}"), status, None);
+                        done.lock().unwrap().push(s);
+                        let _ = tx.send((bytes, false)).await;
+                    });
                 }
                 Act::Run(s, req) if req.path == "/v1/changes" => {
                     // The change stream: CHANGE frames until CANCEL (then END), polled as the
@@ -767,7 +809,9 @@ where
         // More bytes, within the handshake timeout while not ready and the idle timeout
         // while nothing is in flight.
         let wait = match c.phase {
-            Phase::Ready if !c.streams.is_empty() => None,
+            // A connection with DL/I programs scheduled is not idle: the programs may compute
+            // between their calls for as long as they need (spec/dli-programs.md, 3.3).
+            Phase::Ready if !c.streams.is_empty() || !progs.lock().unwrap().is_empty() => None,
             Phase::Ready => Some(limits.idle_timeout),
             _ => Some(limits.handshake_timeout.saturating_sub(started.elapsed())),
         };
@@ -790,6 +834,8 @@ where
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
     }
+    // The connection ended: its DL/I programs end abnormally (backed out, locks released).
+    crate::dli_programs::end_connection(app.dli.as_ref().map(|d| d.engine()), &progs);
     drop(tx);
     let _ = writer.await;
 }
