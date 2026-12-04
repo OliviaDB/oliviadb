@@ -2957,8 +2957,11 @@ events are read from the resource (node ids and transaction times since the curs
   per-process key, bound to the principal and an expiry; forged or foreign handles fail.</li>
 <li>Subject erasure: the first call returns <code>input_required</code> with a URL-mode elicitation and
   sealed request state; the retry succeeds only after the confirmation nonce was approved
-  on the server side (<code>Server::approve</code>, the operator's step-up), never on the client's
-  <code>accept</code> alone; each confirmation is single use.</li>
+  on the server side, never on the client's <code>accept</code> alone; each confirmation is single
+  use. On <code>oliviadb-server</code> the URL is its own route
+  <code>&lt;public_url&gt;/v1/admin/confirmations/&lt;nonce&gt;</code>, confirmed (POST) by another principal with
+  the admin profile; embedding code approves with <code>Core::approve</code> (spec <code>memory-index.md</code>,
+  "Erasure").</li>
 <li>All data results are <code>cacheScope: private</code>; discovery is public.</li>
 <li>Agent policies (<code>Server::with_policy</code>): recall, path navigation and expansion are
   filtered (row predicates, attribute visibility) and masked (values, personal-data

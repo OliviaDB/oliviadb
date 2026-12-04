@@ -1276,6 +1276,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#concurrency-and-lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Concurrency and lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#examples" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2760,6 +2771,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#concurrency-and-lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Concurrency and lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#examples" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2919,6 +2941,335 @@ tests check that a read's rows, given as JSON, are the HTTP answer to the same r
 DL/I layer is embedded through its C ABI, the Rust API or the Java binding:
 <a href="../integration/">embedding the DL/I layer</a>. DL/I calls from Rust, Java and Python programs: the
 packages <code>oliviadb-dli</code> of each, in <a href="../dli-quickstart/">DL/I from COBOL, C, Rust, Java and Python</a>. Editors: <a href="../editors/">editors</a>.</p>
+<h2 id="concurrency-and-lifecycle">Concurrency and lifecycle<a class="headerlink" href="#concurrency-and-lifecycle" title="Permanent link">&para;</a></h2>
+<p><strong>One client per process, shared by every thread.</strong> Each library's clients are safe to use from
+many threads (or, in JavaScript, from many requests in flight at once). The native client is one
+connection that carries many requests at once: each request travels on a stream of its own and
+its answer comes back on that stream, so answers never cross between threads. The HTTP clients
+keep and reuse their connections themselves. So do not open a client per request, and do not
+put clients in a pool.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 345" role="img" aria-label="Threads of one process share one client: each request travels on a stream of its own over one connection, and its answer comes back on that stream"><title>Threads of one process share one client: each request travels on a stream of its own over one connection, and its answer comes back on that stream</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="20" width="560" height="310" rx="6"/></g>
+<text class="d-h" x="40" y="44" font-size="14" font-weight="650">Your process</text>
+<g class="d-g"><rect x="40" y="100" width="150" height="34" rx="6"/>
+<text x="115.0" y="122.0" font-size="13" text-anchor="middle">thread 1</text>
+</g>
+<g class="d-g"><rect x="40" y="146" width="150" height="34" rx="6"/>
+<text x="115.0" y="168.0" font-size="13" text-anchor="middle">thread 2</text>
+</g>
+<g class="d-g"><rect x="40" y="192" width="150" height="34" rx="6"/>
+<text x="115.0" y="214.0" font-size="13" text-anchor="middle">thread 3</text>
+</g>
+<g class="d-g"><rect x="40" y="238" width="150" height="34" rx="6"/>
+<text x="115.0" y="260.0" font-size="13" text-anchor="middle">thread N</text>
+</g>
+<g class="d-o"><rect x="250" y="56" width="300" height="230" rx="6"/></g>
+<text class="d-w" x="400" y="82" font-size="14" text-anchor="middle" font-weight="650">one client, shared</text>
+<g class="d-s"><rect x="270" y="102" width="260" height="30" rx="6"/>
+<text x="400.0" y="122.0" font-size="12" text-anchor="middle">stream 3</text>
+</g>
+<path class="d-l" d="M190,117 L270,117" marker-end="url(#a)"/>
+<g class="d-s"><rect x="270" y="148" width="260" height="30" rx="6"/>
+<text x="400.0" y="168.0" font-size="12" text-anchor="middle">stream 5</text>
+</g>
+<path class="d-l" d="M190,163 L270,163" marker-end="url(#a)"/>
+<g class="d-s"><rect x="270" y="194" width="260" height="30" rx="6"/>
+<text x="400.0" y="214.0" font-size="12" text-anchor="middle">stream 7</text>
+</g>
+<path class="d-l" d="M190,209 L270,209" marker-end="url(#a)"/>
+<g class="d-s"><rect x="270" y="240" width="260" height="30" rx="6"/>
+<text x="400.0" y="260.0" font-size="12" text-anchor="middle">stream …</text>
+</g>
+<path class="d-l" d="M190,255 L270,255" marker-end="url(#a)"/>
+<text class="d-n" x="300" y="306" font-size="11" text-anchor="middle">Rust Native · Java NativeClient · TS NativeClient · Python NativeClient</text>
+<text class="d-n" x="300" y="322" font-size="11" text-anchor="middle">(or the HTTP client: a pool of HTTPS connections it keeps itself)</text>
+<g class="d-o"><rect x="650" y="140" width="230" height="60" rx="6"/>
+<text x="765.0" y="175.0" font-size="14" text-anchor="middle" font-weight="650">oliviadb-server</text>
+</g>
+<path class="d-l" d="M550,164 L650,164" marker-end="url(#a)"/>
+<path class="d-l" d="M650,176 L550,176" marker-end="url(#a)"/>
+<text class="d-n" x="600" y="152" font-size="11" text-anchor="middle">one connection</text>
+<text class="d-n" x="600" y="194" font-size="11" text-anchor="middle">answers by stream</text>
+<text class="d-n" x="765" y="226" font-size="11" text-anchor="middle">up to max_streams (1024)</text>
+<text class="d-n" x="765" y="242" font-size="11" text-anchor="middle">requests in flight</text>
+</svg></p>
+<figcaption>Threads of one process share one client: each request travels on a stream of its own over one connection, and its answer comes back on that stream</figcaption>
+</figure>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Answer, in every language</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Thread-safe?</td>
+<td>The HTTP client, the native client and the typed <code>Db</code> are. A transaction object, a change stream and a DL/I program belong to one thread (below).</td>
+</tr>
+<tr>
+<td>One per process or one per request?</td>
+<td>One per process (per server), created at start and closed at shutdown.</td>
+</tr>
+<tr>
+<td>Several native connections?</td>
+<td>One carries up to the server's <code>max_streams</code> requests in flight (1024 by default; one more is answered 429). The server serves one connection's small reads (one node, a unique-key lookup) one after another, so a process whose many threads issue small reads in a tight loop can open a few connections and spread its threads over them.</td>
+</tr>
+<tr>
+<td>Pooling?</td>
+<td>No. Neither a connection pool nor an object pool: the HTTP client pools its connections, and one native connection is already shared.</td>
+</tr>
+<tr>
+<td>Idle connections?</td>
+<td>A quiet native connection sends a PING every 60 s, so the server's <code>idle_timeout</code> (300 s by default, <code>native_limits.idle_timeout_ms</code>) does not close it. Set a shorter interval for a server configured below 60 s.</td>
+</tr>
+<tr>
+<td>Server restart, failover?</td>
+<td>The HTTP clients connect again on the next request and, given every node of an HA pair, move to the primary. A native connection that ended is not reconnected: its requests fail with a connection error and <code>closed</code> / <code>is_closed()</code> says so. Connect again (to the new primary after a failover). Send a read again. For a write whose answer you did not get, read before you write again: it may or may not have been applied.</td>
+</tr>
+<tr>
+<td>Close?</td>
+<td>Close the native client when the application stops: an open connection holds a socket and a reader thread (in Node.js it keeps the process running). The HTTP clients have nothing to close.</td>
+</tr>
+</tbody>
+</table>
+<p>The tests that back this table run, in each library, many threads (or requests in flight) on one
+client doing transactions and reads at once, each on records of its own, and check that every
+answer is its own request's; and, against a small server of their own, the PING, <code>close</code> and a
+request on a connection the server closed (<code>tests/concurrency.rs</code>, <code>ConcurrencyTest.java</code>,
+<code>test/concurrency.test.ts</code>, <code>tests/test_concurrency.py</code>).</p>
+<div class="tabbed-set tabbed-alternate" data-tabs="1:4"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><input id="__tabbed_1_4" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">Rust</label><label for="__tabbed_1_2">Java</label><label for="__tabbed_1_3">TypeScript</label><label for="__tabbed_1_4">Python</label></div>
+<div class="tabbed-content">
+<div class="tabbed-block">
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Threads</th>
+<th>How many</th>
+<th>Lifecycle</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Client</code> (HTTP)</td>
+<td><code>Send + Sync</code>, <code>Clone</code> (clones share it)</td>
+<td>one per process</td>
+<td>nothing to close</td>
+</tr>
+<tr>
+<td><code>native::Native</code></td>
+<td><code>Send + Sync</code>, <code>Clone</code> (clones are the same connection)</td>
+<td>one per process</td>
+<td><code>close()</code>, or dropped with its last clone; <code>set_keepalive</code>, <code>is_closed()</code></td>
+</tr>
+<tr>
+<td><code>dsl::Db</code> (typed)</td>
+<td><code>Send + Sync</code>: share it as <code>Arc&lt;Db&gt;</code></td>
+<td>one per process</td>
+<td>its connection's</td>
+</tr>
+<tr>
+<td><code>dsl::Txn</code></td>
+<td><code>&amp;mut</code> inside the closure of <code>Db::txn</code></td>
+<td>one per transaction</td>
+<td>sent when the closure returns</td>
+</tr>
+<tr>
+<td><code>native::Changes</code>, <code>EventStream</code></td>
+<td><code>Send</code>; one thread reads it</td>
+<td>one per watch</td>
+<td>dropped: cancelled</td>
+</tr>
+<tr>
+<td><code>oliviadb_dli::System</code></td>
+<td><code>Send + Sync</code></td>
+<td>one per store or DL/I server</td>
+<td>dropped: closed</td>
+</tr>
+<tr>
+<td><code>oliviadb_dli::Program</code></td>
+<td><code>Send</code>, not <code>Sync</code>; calls take <code>&amp;mut self</code></td>
+<td>one per thread or unit of work</td>
+<td><code>terminate()</code> commits, <code>abort()</code> or drop backs out</td>
+</tr>
+</tbody>
+</table>
+<p>The calls block. In async code (tokio) run them in <code>tokio::task::spawn_blocking</code>.</p>
+</div>
+<div class="tabbed-block">
+<table>
+<thead>
+<tr>
+<th>Class</th>
+<th>Thread-safe</th>
+<th>How many</th>
+<th>Lifecycle</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OliviaDbClient</code> (HTTP)</td>
+<td>yes (immutable after <code>build()</code>)</td>
+<td>one per process, e.g. a singleton bean</td>
+<td>nothing to close</td>
+</tr>
+<tr>
+<td><code>NativeClient</code></td>
+<td>yes</td>
+<td>one per process, e.g. a singleton bean</td>
+<td><code>close()</code> (try-with-resources) at shutdown; closed when garbage-collected otherwise; <code>keepalive(Duration)</code>, <code>isClosed()</code></td>
+</tr>
+<tr>
+<td><code>dsl.Db</code> (typed)</td>
+<td>yes</td>
+<td>one per process</td>
+<td>its client's</td>
+</tr>
+<tr>
+<td><code>dsl.Txn</code></td>
+<td>no: inside the function of <code>Db.txn</code> only</td>
+<td>one per transaction</td>
+<td>sent when the function returns</td>
+</tr>
+<tr>
+<td><code>NativeClient.Changes</code></td>
+<td>no: one thread reads it</td>
+<td>one per watch</td>
+<td><code>close()</code> cancels it</td>
+</tr>
+<tr>
+<td><code>OliviaDbSystem</code> (DL/I)</td>
+<td>yes</td>
+<td>one per store or DL/I server</td>
+<td><code>close()</code> after its programs ended</td>
+</tr>
+<tr>
+<td><code>DliProgram</code></td>
+<td>no: one thread at a time</td>
+<td>one per thread or unit of work</td>
+<td><code>close()</code> commits, <code>abort()</code> backs out</td>
+</tr>
+</tbody>
+</table>
+<p>Calls block; virtual threads are fine. <strong>Spring:</strong> <code>OliviaDbTransactionManager</code> binds a
+transaction to the thread that began it (Spring's <code>TransactionSynchronizationManager</code>), so a
+transaction's DL/I programs are used by that thread only. Work handed to another thread (an
+<code>@Async</code> method, a parallel stream) runs outside the caller's transaction.</p>
+</div>
+<div class="tabbed-block">
+<p>JavaScript runs your code on one thread; "concurrent" means many requests in flight at once.</p>
+<table>
+<thead>
+<tr>
+<th>Object</th>
+<th>Shared</th>
+<th>How many</th>
+<th>Lifecycle</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OliviaDbClient</code> (HTTP)</td>
+<td>yes</td>
+<td>one per process</td>
+<td>nothing to close</td>
+</tr>
+<tr>
+<td><code>NativeClient</code></td>
+<td>yes: start requests without awaiting the previous one (<code>Promise.all</code>)</td>
+<td>one per process; one per worker thread (it cannot cross <code>worker_threads</code>)</td>
+<td><code>close()</code> at shutdown (an open connection keeps Node.js running); <code>keepalive(ms)</code>, <code>closed</code></td>
+</tr>
+<tr>
+<td><code>Db</code> (typed)</td>
+<td>yes</td>
+<td>one per process</td>
+<td>its client's</td>
+</tr>
+<tr>
+<td>the argument of a <code>txn</code> callback</td>
+<td>inside the callback only</td>
+<td>one per transaction</td>
+<td>sent when the callback returns</td>
+</tr>
+<tr>
+<td><code>watchStream</code>, <code>changes</code> iterators</td>
+<td>one consumer each</td>
+<td>one per watch</td>
+<td>stopping the iteration cancels it</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="tabbed-block">
+<table>
+<thead>
+<tr>
+<th>Class</th>
+<th>Thread-safe</th>
+<th>How many</th>
+<th>Lifecycle</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OliviaDbClient</code> (HTTP)</td>
+<td>yes</td>
+<td>one per process</td>
+<td>nothing to close (one HTTPS connection per request)</td>
+</tr>
+<tr>
+<td><code>native.NativeClient</code></td>
+<td>yes</td>
+<td>one per process</td>
+<td><code>close()</code> or <code>with</code>; closed when garbage-collected otherwise; <code>keepalive(seconds)</code>, <code>closed</code></td>
+</tr>
+<tr>
+<td><code>dsl.Db</code> (typed)</td>
+<td>yes</td>
+<td>one per process</td>
+<td>its client's</td>
+</tr>
+<tr>
+<td>the <code>Txn</code> of <code>Db.txn</code> / <code>run_txn</code></td>
+<td>no: inside the <code>with</code> block or function only</td>
+<td>one per transaction</td>
+<td>sent at its end</td>
+</tr>
+<tr>
+<td><code>native.Changes</code>, <code>watch_stream</code></td>
+<td>no: one thread reads it</td>
+<td>one per watch</td>
+<td><code>close()</code> cancels it</td>
+</tr>
+<tr>
+<td><code>oliviadb_dli.System</code></td>
+<td>yes (calls release the GIL: programs run in parallel)</td>
+<td>one per store or DL/I server</td>
+<td><code>close()</code> or <code>with</code></td>
+</tr>
+<tr>
+<td><code>oliviadb_dli.Program</code></td>
+<td>no: one thread at a time</td>
+<td>one per thread or unit of work</td>
+<td><code>terminate()</code> commits, <code>abort()</code> backs out</td>
+</tr>
+</tbody>
+</table>
+<p>Calls block. From asyncio run them with <code>asyncio.to_thread</code>.</p>
+</div>
+</div>
+</div>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, make the OliviaDB client of this service one shared
+instance created at start-up and closed at shutdown, used by every request handler; add a
+test that runs 8 handlers at once against a local server and checks each gets its own
+answer.
+</code></pre></div>
+</div>
 <h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">&para;</a></h2>
 <p>Each example connects over the native protocol (aggregates: a write, acknowledged in JSON,
 and a tree read in rows with typed accessors) and over HTTP (agent memory). They read the

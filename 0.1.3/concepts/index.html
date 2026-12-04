@@ -3118,11 +3118,16 @@ moves, and the rest of the customer stays available to other writers.</p>
 <h2 id="transactions">Transactions<a class="headerlink" href="#transactions" title="Permanent link">&para;</a></h2>
 <p>Every write is a serializable transaction. Several writes commit together, all or none
 (<code>POST /v1/txn</code>, <a href="../http-examples/#several-writes-as-one-transaction">HTTP API by example</a>).
-Transactions are optimistic: on a conflict the server retries, and after three conflicts it
-takes locks. A transaction writes within one aggregate record (<code>txn scope aggregate</code>, the rule
-of domain-driven design); transactions across records are refused for services and agents
-until the distributed engine (OliviaDB Enterprise, in development) brings them (<a href="../network-api/">network API</a>). Moving value
-between two records is done with idempotent steps (<a href="../guide-bank/#transfers-between-customers">transfers</a>).</p>
+<strong>A transaction may write any records of the database</strong>: a transfer between two customers
+(the debit, the credit and an entry on each account) is one ACID transaction, whichever
+customers they are and wherever their records are stored, on one server, an HA pair or the
+distributed engine. What one caller's transaction may span is part of its profile: <code>txn
+scope aggregate</code> (the default, the rule of domain-driven design) keeps it to one aggregate
+record; <code>txn scope cross</code> lets it write several, bounded by <code>max N records</code> and <code>on (A, B)</code>
+(<a href="../spec/schema/#62-transactions">schema language</a>). Transactions are optimistic: on a
+conflict the server retries, and after three conflicts it takes locks. Only a transfer to
+another system, which no transaction can include, is done in idempotent steps
+(<a href="../guide-bank/#transfers-between-customers">transfers</a>).</p>
 <h2 id="indexes-listings-and-search">Indexes, listings and search<a class="headerlink" href="#indexes-listings-and-search" title="Permanent link">&para;</a></h2>
 <p>Secondary indexes are declared in the schema (<code>index card_by_pan …</code>) and kept with the data,
 synchronously or asynchronously. A listing of one child type reads only that type's keys.

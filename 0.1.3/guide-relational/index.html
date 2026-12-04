@@ -3065,7 +3065,7 @@ its change log after the bulk load, then the application switches over.</p>
 </tr>
 <tr>
 <td>A multi-table <code>BEGIN ... COMMIT</code></td>
-<td><code>POST /v1/txn</code> within one aggregate record; across records, the pattern of <a href="../guide-bank/#transfers-between-customers">transfers</a></td>
+<td><code>POST /v1/txn</code>: all or none over any records the profile may write (several aggregate records under <code>txn scope cross</code>, as a <a href="../guide-bank/#transfers-between-customers">transfer between customers</a>)</td>
 </tr>
 <tr>
 <td>Ad-hoc reports across all customers</td>

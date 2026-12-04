@@ -2898,7 +2898,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
 <h1 id="guide-a-banking-application">Guide: a banking application<a class="headerlink" href="#guide-a-banking-application" title="Permanent link">&para;</a></h1>
 <p>This guide builds the core of a bank on OliviaDB end to end: customers, accounts, cards,
-card payments and transfers between customers; the schema with two profiles (the bank's
+card payments, transfers between customers and to other banks; the schema with two profiles (the bank's
 core service and a support agent); the application code; and the tests that check it
 against a live server. The code is Python; the calls are the same in every client
 (<a href="../applications/">connect an application</a>). Everything below runs in CI as it stands
@@ -2940,7 +2940,7 @@ against a live server. The code is Python; the calls are the same in every clien
 <text class="d-n" x="650" y="260" font-size="12" text-anchor="start">2: credit entry, ref T1-C</text>
 <text class="d-n" x="20" y="290" font-size="12" text-anchor="start">one transaction = one customer; the transfer&#x27;s steps are idempotent by ref</text>
 </svg></p>
-<figcaption>A customer aggregate: the customer, its accounts with their entries, its cards; a transfer is a record of its own</figcaption>
+<figcaption>A customer aggregate: the customer, its accounts with their entries, its cards; a transfer to another bank is a record of its own</figcaption>
 </figure>
 <h2 id="1-model-the-aggregates">1. Model the aggregates<a class="headerlink" href="#1-model-the-aggregates" title="Permanent link">&para;</a></h2>
 <p>Decide first what is read and changed together. For a retail bank that is the customer:
@@ -2953,9 +2953,13 @@ and cards, and a payment changes one account of one customer. So:</p>
   that moves it. A statement is a range of entries; no sum over history at read time.</li>
 <li><strong>Every entry has a <code>ref</code></strong>, the id of the payment or transfer that made it, unique through
   an index. That makes every posting idempotent: a retried payment finds its ref and stops.</li>
-<li><strong>A transfer between customers is an aggregate of its own.</strong> A transaction writes within
-  one aggregate record (see below), so a transfer is a <code>Transfer</code> record with a state, a debit
-  posting on the payer and a credit posting on the payee, each idempotent by its ref.</li>
+<li><strong>A transfer between two customers is one transaction</strong>: the debit, the credit and an
+  entry on each account commit together or not at all, serialisable, whichever customers
+  they are. The profile says so with <code>txn scope cross</code> (<a href="#transfers-between-customers">below</a>).</li>
+<li><strong>A transfer to another bank is a record of its own.</strong> The other bank is not in the
+  database, so no transaction can include it: a <code>Transfer</code> record with a state, written in
+  the same transaction as the debit, then sent, then marked sent (a saga, each step
+  idempotent).</li>
 <li><strong>Personal data</strong> is marked <code>pii</code> and sealed per customer (<code>subject id</code>): erasing a
   customer destroys its key, and every copy of its data becomes unreadable
   (<a href="../network-api/#native-aggregates">data subjects</a>).</li>
@@ -2990,14 +2994,14 @@ aggregate Customer {
   }
 }
 
-aggregate Transfer {
+aggregate Transfer {                         // a transfer to another bank
   key id: string(32)
   1 from_customer: string(12)
   2 from_account:  string(20)
-  3 to_customer:   string(12)
-  4 to_account:    string(20)
+  3 to_bank:       string(11)
+  4 to_account:    string(34)
   5 amount:        decimal(18,2)
-  6 state:         enum { pending = "P", debited = "D", done = "C" }
+  6 state:         enum { debited = "D", sent = "S" }
 }
 
 index card_by_pan  on Customer/Card(pan) unique
@@ -3005,6 +3009,7 @@ index entry_by_ref on Customer/Account/Entry(ref) unique
 
 profile core for service "bank-core" {
   consistency strong
+  txn scope cross max 4 records on (Customer, Transfer)
   get    Customer/{id}/**
   list   Customer/{id}/Account
   range  Customer/{id}/Account/{n}/Entry by posted limit 100
@@ -3031,7 +3036,9 @@ profile support for agent "support" {
 <ul>
 <li><code>core</code> is the bank's own service: it opens customers, accounts and cards, posts entries
   and updates balances, and runs transfers. It may update only <code>balance</code> and <code>status</code> of an
-  account and <code>status</code> of a card.</li>
+  account and <code>status</code> of a card. One of its transactions may write up to four records of
+  <code>Customer</code> and <code>Transfer</code> (<code>txn scope cross max 4 records on (Customer, Transfer)</code>): a
+  transfer writes two customers; every operation in it still needs its own grant.</li>
 <li><code>support</code> is an AI support agent: it reads customers of the branch of the person it acts
   for (<code>rows ... where branch = $user.branch</code>, the attribute from its credentials), sees the
   tax id masked to its last four characters, does not see entry memos, and writes nothing.</li>
@@ -3106,33 +3113,43 @@ oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.js
 <span class="w">        </span><span class="sd">"""Whether an entry with this payment or transfer id exists (index entry_by_ref)."""</span>
         <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">db</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span><span class="s2">"entry_by_ref"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"key"</span><span class="p">:</span> <span class="n">ref</span><span class="p">})</span><span class="o">.</span><span class="n">nodes</span><span class="p">())</span> <span class="o">&gt;</span> <span class="mi">0</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">post</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">ref</span><span class="p">,</span> <span class="n">memo</span><span class="p">,</span> <span class="n">posted</span><span class="p">,</span> <span class="n">seq</span><span class="o">=</span><span class="mi">1</span><span class="p">):</span>
-<span class="w">        </span><span class="sd">"""One entry and the balance it changes, in one transaction. A debit is refused when</span>
-<span class="sd">        the balance would go below zero; the balance read is checked unchanged at commit</span>
-<span class="sd">        (412 otherwise: read again and retry). Returns False when the ref was applied before."""</span>
-        <span class="n">acct</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"Customer/</span><span class="si">{</span><span class="n">cid</span><span class="si">}</span><span class="s2">/Account/</span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">"</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">post_all</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">legs</span><span class="p">,</span> <span class="n">memo</span><span class="p">,</span> <span class="n">posted</span><span class="p">,</span> <span class="n">extra</span><span class="o">=</span><span class="p">()):</span>
+<span class="w">        </span><span class="sd">"""Entries on one or more accounts and the balances they change, in one transaction:</span>
+<span class="sd">        all or none, whichever customers the accounts belong to. `legs` are</span>
+<span class="sd">        (customer, account, amount, ref); `extra` are more operations of the same</span>
+<span class="sd">        transaction. A debit is refused when its balance would go below zero, and every</span>
+<span class="sd">        balance read is checked unchanged at commit (412 otherwise: read again and retry).</span>
+<span class="sd">        Returns False when the first leg's ref was applied before."""</span>
         <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">5</span><span class="p">):</span>
-            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">applied</span><span class="p">(</span><span class="n">ref</span><span class="p">):</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">applied</span><span class="p">(</span><span class="n">legs</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">3</span><span class="p">]):</span>
                 <span class="k">return</span> <span class="kc">False</span>
-            <span class="n">node</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">acct</span><span class="p">)</span>
-            <span class="k">if</span> <span class="n">node</span><span class="p">[</span><span class="s2">"fields"</span><span class="p">][</span><span class="s2">"status"</span><span class="p">]</span> <span class="o">!=</span> <span class="s2">"open"</span><span class="p">:</span>
-                <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2"> is closed"</span><span class="p">)</span>
-            <span class="k">if</span> <span class="n">Decimal</span><span class="p">(</span><span class="n">node</span><span class="p">[</span><span class="s2">"fields"</span><span class="p">][</span><span class="s2">"balance"</span><span class="p">])</span> <span class="o">+</span> <span class="n">amount</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
-                <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">: insufficient funds"</span><span class="p">)</span>
-            <span class="k">try</span><span class="p">:</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">db</span><span class="o">.</span><span class="n">txn</span><span class="p">({</span><span class="s2">"ops"</span><span class="p">:</span> <span class="p">[</span>
+            <span class="n">ops</span> <span class="o">=</span> <span class="p">[]</span>
+            <span class="k">for</span> <span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">amount</span><span class="p">,</span> <span class="n">ref</span> <span class="ow">in</span> <span class="n">legs</span><span class="p">:</span>
+                <span class="n">acct</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"Customer/</span><span class="si">{</span><span class="n">cid</span><span class="si">}</span><span class="s2">/Account/</span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">"</span>
+                <span class="n">node</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">acct</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">node</span><span class="p">[</span><span class="s2">"fields"</span><span class="p">][</span><span class="s2">"status"</span><span class="p">]</span> <span class="o">!=</span> <span class="s2">"open"</span><span class="p">:</span>
+                    <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2"> is closed"</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">Decimal</span><span class="p">(</span><span class="n">node</span><span class="p">[</span><span class="s2">"fields"</span><span class="p">][</span><span class="s2">"balance"</span><span class="p">])</span> <span class="o">+</span> <span class="n">amount</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+                    <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">: insufficient funds"</span><span class="p">)</span>
+                <span class="n">ops</span> <span class="o">+=</span> <span class="p">[</span>
                     <span class="p">{</span><span class="s2">"op"</span><span class="p">:</span> <span class="s2">"unchanged"</span><span class="p">,</span> <span class="s2">"path"</span><span class="p">:</span> <span class="n">acct</span><span class="p">,</span> <span class="s2">"since"</span><span class="p">:</span> <span class="n">node</span><span class="p">[</span><span class="s2">"version"</span><span class="p">]},</span>
-                    <span class="p">{</span><span class="s2">"op"</span><span class="p">:</span> <span class="s2">"insert"</span><span class="p">,</span> <span class="s2">"path"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">acct</span><span class="si">}</span><span class="s2">/Entry/</span><span class="si">{</span><span class="n">posted</span><span class="si">}</span><span class="s2">,</span><span class="si">{</span><span class="n">seq</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                    <span class="p">{</span><span class="s2">"op"</span><span class="p">:</span> <span class="s2">"insert"</span><span class="p">,</span> <span class="s2">"path"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">acct</span><span class="si">}</span><span class="s2">/Entry/</span><span class="si">{</span><span class="n">posted</span><span class="si">}</span><span class="s2">,1"</span><span class="p">,</span>
                      <span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"amount"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">amount</span><span class="p">),</span> <span class="s2">"ref"</span><span class="p">:</span> <span class="n">ref</span><span class="p">,</span> <span class="s2">"memo"</span><span class="p">:</span> <span class="n">memo</span><span class="p">}},</span>
                     <span class="p">{</span><span class="s2">"op"</span><span class="p">:</span> <span class="s2">"update"</span><span class="p">,</span> <span class="s2">"path"</span><span class="p">:</span> <span class="n">acct</span><span class="p">,</span> <span class="s2">"add"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"balance"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">amount</span><span class="p">)}},</span>
-                <span class="p">]})</span>
+                <span class="p">]</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">db</span><span class="o">.</span><span class="n">txn</span><span class="p">({</span><span class="s2">"ops"</span><span class="p">:</span> <span class="n">ops</span> <span class="o">+</span> <span class="nb">list</span><span class="p">(</span><span class="n">extra</span><span class="p">)})</span>
                 <span class="k">return</span> <span class="kc">True</span>
             <span class="k">except</span> <span class="n">OliviaDbError</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
-                <span class="k">if</span> <span class="n">e</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="mi">409</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">applied</span><span class="p">(</span><span class="n">ref</span><span class="p">):</span>
-                    <span class="k">return</span> <span class="kc">False</span>      <span class="c1"># a concurrent retry of the same payment won</span>
-                <span class="k">if</span> <span class="n">e</span><span class="o">.</span><span class="n">status</span> <span class="o">!=</span> <span class="mi">412</span><span class="p">:</span>   <span class="c1"># 412: the account changed since it was read</span>
+                <span class="k">if</span> <span class="n">e</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="mi">409</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">applied</span><span class="p">(</span><span class="n">legs</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">3</span><span class="p">]):</span>
+                    <span class="k">return</span> <span class="kc">False</span>      <span class="c1"># a concurrent retry of the same operation won</span>
+                <span class="k">if</span> <span class="n">e</span><span class="o">.</span><span class="n">status</span> <span class="o">!=</span> <span class="mi">412</span><span class="p">:</span>   <span class="c1"># 412: an account changed since it was read</span>
                     <span class="k">raise</span>
-        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"post </span><span class="si">{</span><span class="n">ref</span><span class="si">}</span><span class="s2">: the account kept changing"</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"post </span><span class="si">{</span><span class="n">legs</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">3</span><span class="p">]</span><span class="si">}</span><span class="s2">: the accounts kept changing"</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">post</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">ref</span><span class="p">,</span> <span class="n">memo</span><span class="p">,</span> <span class="n">posted</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""One entry and the balance it changes, in one transaction."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">post_all</span><span class="p">([(</span><span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">amount</span><span class="p">,</span> <span class="n">ref</span><span class="p">)],</span> <span class="n">memo</span><span class="p">,</span> <span class="n">posted</span><span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">card_payment</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">pan</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">ref</span><span class="p">,</span> <span class="n">merchant</span><span class="p">,</span> <span class="n">posted</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""A card payment: the card found by its number, its account debited."""</span>
@@ -3146,26 +3163,28 @@ oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.js
             <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="s2">"card blocked"</span><span class="p">)</span>
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">post</span><span class="p">(</span><span class="n">cid</span><span class="p">,</span> <span class="n">card</span><span class="p">[</span><span class="s2">"account"</span><span class="p">],</span> <span class="o">-</span><span class="n">amount</span><span class="p">,</span> <span class="n">ref</span><span class="p">,</span> <span class="n">merchant</span><span class="p">,</span> <span class="n">posted</span><span class="p">)</span>
 
-    <span class="c1"># ---- transfers between customers ----</span>
+    <span class="c1"># ---- transfers ----</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">transfer</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">tid</span><span class="p">,</span> <span class="n">frm</span><span class="p">,</span> <span class="n">to</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">posted</span><span class="p">):</span>
-<span class="w">        </span><span class="sd">"""Money from one customer's account to another's. One transaction writes one</span>
-<span class="sd">        customer, so a transfer is a Transfer record and two postings, each idempotent by its</span>
-<span class="sd">        ref: run it again after any failure and it completes without posting twice."""</span>
-        <span class="k">try</span><span class="p">:</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"POST"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"Transfer/</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span>
-                <span class="s2">"from_customer"</span><span class="p">:</span> <span class="n">frm</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="s2">"from_account"</span><span class="p">:</span> <span class="n">frm</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="s2">"to_customer"</span><span class="p">:</span> <span class="n">to</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="s2">"to_account"</span><span class="p">:</span> <span class="n">to</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span>
-                <span class="s2">"amount"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">amount</span><span class="p">),</span> <span class="s2">"state"</span><span class="p">:</span> <span class="s2">"pending"</span><span class="p">}})</span>
-        <span class="k">except</span> <span class="n">OliviaDbError</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
-            <span class="k">if</span> <span class="n">e</span><span class="o">.</span><span class="n">status</span> <span class="o">!=</span> <span class="mi">409</span><span class="p">:</span>       <span class="c1"># 409: the transfer exists, go on from its state</span>
-                <span class="k">raise</span>
+<span class="w">        </span><span class="sd">"""Money from one customer's account to another customer's: the debit, the credit and</span>
+<span class="sd">        both entries in one transaction. Run again after any failure, it posts nothing twice</span>
+<span class="sd">        (the refs are unique)."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">post_all</span><span class="p">([(</span><span class="n">frm</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">frm</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="o">-</span><span class="n">amount</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">-D"</span><span class="p">),</span> <span class="p">(</span><span class="n">to</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">to</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">amount</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">-C"</span><span class="p">)],</span>
+                             <span class="sa">f</span><span class="s2">"transfer </span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">posted</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">transfer_out</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">tid</span><span class="p">,</span> <span class="n">frm</span><span class="p">,</span> <span class="n">to_bank</span><span class="p">,</span> <span class="n">to_account</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">posted</span><span class="p">,</span> <span class="n">send</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Money to an account at another bank, which `send` delivers (the other system,</span>
+<span class="sd">        idempotent by the transfer id). The debit and the Transfer record are one transaction;</span>
+<span class="sd">        sending and marking it sent follow. Run again after any failure, it finishes without</span>
+<span class="sd">        debiting twice."""</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">post_all</span><span class="p">([(</span><span class="n">frm</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">frm</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="o">-</span><span class="n">amount</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">-D"</span><span class="p">)],</span> <span class="sa">f</span><span class="s2">"transfer </span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">posted</span><span class="p">,</span> <span class="n">extra</span><span class="o">=</span><span class="p">[</span>
+            <span class="p">{</span><span class="s2">"op"</span><span class="p">:</span> <span class="s2">"insert"</span><span class="p">,</span> <span class="s2">"path"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"Transfer/</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span>
+                <span class="s2">"from_customer"</span><span class="p">:</span> <span class="n">frm</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="s2">"from_account"</span><span class="p">:</span> <span class="n">frm</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="s2">"to_bank"</span><span class="p">:</span> <span class="n">to_bank</span><span class="p">,</span>
+                <span class="s2">"to_account"</span><span class="p">:</span> <span class="n">to_account</span><span class="p">,</span> <span class="s2">"amount"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">amount</span><span class="p">),</span> <span class="s2">"state"</span><span class="p">:</span> <span class="s2">"debited"</span><span class="p">}}])</span>
         <span class="n">t</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Transfer/</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">)[</span><span class="s2">"fields"</span><span class="p">]</span>
-        <span class="k">if</span> <span class="n">t</span><span class="p">[</span><span class="s2">"state"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"pending"</span><span class="p">:</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">post</span><span class="p">(</span><span class="n">frm</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">frm</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="o">-</span><span class="n">amount</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">-D"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"transfer </span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">posted</span><span class="p">)</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"PATCH"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"Transfer/</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"state"</span><span class="p">:</span> <span class="s2">"debited"</span><span class="p">}})</span>
-        <span class="k">if</span> <span class="n">t</span><span class="p">[</span><span class="s2">"state"</span><span class="p">]</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"pending"</span><span class="p">,</span> <span class="s2">"debited"</span><span class="p">):</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">post</span><span class="p">(</span><span class="n">to</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">to</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">amount</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">-C"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"transfer </span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">posted</span><span class="p">)</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"PATCH"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"Transfer/</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"state"</span><span class="p">:</span> <span class="s2">"done"</span><span class="p">}})</span>
+        <span class="k">if</span> <span class="n">t</span><span class="p">[</span><span class="s2">"state"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"debited"</span><span class="p">:</span>
+            <span class="n">send</span><span class="p">(</span><span class="n">tid</span><span class="p">,</span> <span class="n">to_bank</span><span class="p">,</span> <span class="n">to_account</span><span class="p">,</span> <span class="n">amount</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"PATCH"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"Transfer/</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"state"</span><span class="p">:</span> <span class="s2">"sent"</span><span class="p">}})</span>
 </code></pre></div>
 <p>What makes it correct:</p>
 <ul>
@@ -3176,17 +3195,25 @@ oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.js
 <li><strong>Idempotency by <code>ref</code></strong>: the unique index <code>entry_by_ref</code> refuses a second entry with the
   same ref, so a retried payment (a timeout, a crash, a 504 <code>outcome-unknown</code>) posts at most
   once; <code>applied</code> checks it first.</li>
-<li><strong>Transfers between customers</strong> are a small saga: the <code>Transfer</code> record says how far it got,
-  and every step is idempotent, so running <code>transfer</code> again after any failure finishes it
-  without posting twice.</li>
+<li><strong>A transfer between customers is one transaction</strong>: both entries, both balance changes
+  and both <code>unchanged</code> preconditions commit together or not at all. A refusal on either side
+  (a closed account, a balance that would go below zero, another writer first) leaves both
+  accounts as they were.</li>
+<li><strong>A transfer to another bank</strong> is the one place for a saga: the debit and the <code>Transfer</code>
+  record are one transaction, so a transfer is never debited without its record or recorded
+  without its debit; sending it and marking it sent follow, and running <code>transfer_out</code> again
+  after any failure finishes it.</li>
 </ul>
 <h3 id="transfers-between-customers">Transfers between customers<a class="headerlink" href="#transfers-between-customers" title="Permanent link">&para;</a></h3>
-<p>A transaction writes one aggregate record (<code>txn scope aggregate</code>, the only scope served to
-services and agents today). Two customers are two records, so a transfer cannot be one
-transaction; the pattern above (a record of the transfer, idempotent postings, a state) is
-the standard answer, and is what the test exercises by running the transfer twice.
-Transactions across records are part of the distributed engine, in development for OliviaDB
-Enterprise (<a href="../multi-raft/">multi-Raft plan</a>).</p>
+<p>A transaction is all or none and serialisable over any records of the database its profile
+may write (<a href="../concepts/#transactions">concepts</a>). The profile bounds it: <code>txn scope cross</code>
+lets one transaction write several aggregate records, <code>max 4 records</code> caps how many, and
+<code>on (Customer, Transfer)</code> names the aggregates that may be written together. Without
+<code>txn scope cross</code> a profile writes one aggregate record per transaction (403 for a second);
+over the bound the server answers 413 (<a href="../spec/schema/#62-transactions">schema language</a>).</p>
+<p>Contention is the cost to plan for: two transfers that touch the same account conflict, and
+one of them is answered 412 and runs again. A ledger account that every transfer touches is
+a hot spot; keep such totals out of the transfer (a statement sums entries) or split them.</p>
 <h3 id="the-same-with-typed-code">The same with typed code<a class="headerlink" href="#the-same-with-typed-code" title="Permanent link">&para;</a></h3>
 <p>The application above works on paths and JSON, which keeps every request visible. With code
 generated for the <code>core</code> profile, the same payment is written against models: the account is
@@ -3296,12 +3323,35 @@ checks follow from its profile.</p>
     <span class="k">except</span> <span class="n">Refused</span><span class="p">:</span>
         <span class="k">pass</span>
     <span class="k">assert</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">)</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"87.50"</span><span class="p">)</span>
-    <span class="c1"># A transfer, run twice (as after a crash): applied once on each side.</span>
-    <span class="n">bank</span><span class="o">.</span><span class="n">transfer</span><span class="p">(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"37.50"</span><span class="p">),</span> <span class="s2">"2026-12-01T12:00:00Z"</span><span class="p">)</span>
-    <span class="n">bank</span><span class="o">.</span><span class="n">transfer</span><span class="p">(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"37.50"</span><span class="p">),</span> <span class="s2">"2026-12-01T12:00:00Z"</span><span class="p">)</span>
+    <span class="c1"># A transfer between two customers, run twice (as after a crash): one transaction,</span>
+    <span class="c1"># applied once on each side.</span>
+    <span class="k">assert</span> <span class="n">bank</span><span class="o">.</span><span class="n">transfer</span><span class="p">(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"37.50"</span><span class="p">),</span> <span class="s2">"2026-12-01T12:00:00Z"</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="ow">not</span> <span class="n">bank</span><span class="o">.</span><span class="n">transfer</span><span class="p">(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"37.50"</span><span class="p">),</span> <span class="s2">"2026-12-01T12:00:00Z"</span><span class="p">)</span>
     <span class="k">assert</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">)</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"50.00"</span><span class="p">)</span>
     <span class="k">assert</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">)</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"37.50"</span><span class="p">)</span>
-    <span class="k">assert</span> <span class="n">bank</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="s2">"Transfer/T1"</span><span class="p">)[</span><span class="s2">"fields"</span><span class="p">][</span><span class="s2">"state"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"done"</span>
+    <span class="c1"># All or none: the payee's account is closed, so the payer is not debited either.</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"PATCH"</span><span class="p">,</span> <span class="s2">"Customer/C2/Account/C2-EUR"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"status"</span><span class="p">:</span> <span class="s2">"closed"</span><span class="p">}})</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">bank</span><span class="o">.</span><span class="n">transfer</span><span class="p">(</span><span class="s2">"T2"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"5.00"</span><span class="p">),</span> <span class="s2">"2026-12-01T13:00:00Z"</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"a transfer to a closed account went through"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">Refused</span><span class="p">:</span>
+        <span class="k">pass</span>
+    <span class="k">assert</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">)</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"50.00"</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">bank</span><span class="o">.</span><span class="n">applied</span><span class="p">(</span><span class="s2">"T2-D"</span><span class="p">)</span>
+    <span class="c1"># More than the balance: refused, neither side written.</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"PATCH"</span><span class="p">,</span> <span class="s2">"Customer/C2/Account/C2-EUR"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"status"</span><span class="p">:</span> <span class="s2">"open"</span><span class="p">}})</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">bank</span><span class="o">.</span><span class="n">transfer</span><span class="p">(</span><span class="s2">"T3"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"40.00"</span><span class="p">),</span> <span class="s2">"2026-12-01T14:00:00Z"</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"an overdraft went through"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">Refused</span><span class="p">:</span>
+        <span class="k">pass</span>
+    <span class="k">assert</span> <span class="p">(</span><span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">))</span> <span class="o">==</span> <span class="p">(</span><span class="n">Decimal</span><span class="p">(</span><span class="s2">"50.00"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"37.50"</span><span class="p">))</span>
+    <span class="c1"># A transfer to another bank, run twice: debited once, sent (the other system dedups by id).</span>
+    <span class="n">sent</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">send</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">tid</span><span class="p">,</span> <span class="n">bank_id</span><span class="p">,</span> <span class="n">account</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">sent</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">tid</span><span class="p">)</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">transfer_out</span><span class="p">(</span><span class="s2">"X1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="s2">"OTHERBANKXX"</span><span class="p">,</span> <span class="s2">"DE00123456780000000000"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"20.00"</span><span class="p">),</span> <span class="s2">"2026-12-01T15:00:00Z"</span><span class="p">,</span> <span class="n">send</span><span class="p">)</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">transfer_out</span><span class="p">(</span><span class="s2">"X1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="s2">"OTHERBANKXX"</span><span class="p">,</span> <span class="s2">"DE00123456780000000000"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"20.00"</span><span class="p">),</span> <span class="s2">"2026-12-01T15:00:00Z"</span><span class="p">,</span> <span class="n">send</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">)</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"30.00"</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">bank</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="s2">"Transfer/X1"</span><span class="p">)[</span><span class="s2">"fields"</span><span class="p">][</span><span class="s2">"state"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"sent"</span> <span class="ow">and</span> <span class="n">sent</span> <span class="o">==</span> <span class="p">[</span><span class="s2">"X1"</span><span class="p">]</span>
 
 <span class="c1"># The support agent: its branch only, the tax id masked to its last four characters, no writes.</span>
 <span class="k">with</span> <span class="n">connect</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"api-key-support"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()</span><span class="o">.</span><span class="n">strip</span><span class="p">())</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>

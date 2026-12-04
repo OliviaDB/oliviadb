@@ -3046,9 +3046,10 @@ what it reads back: 100.00 opened, 12.50 posted, 87.50 left.</p>
   on the path, so it does not compile.</li>
 <li><strong><code>add</code></strong> changes a number relative to its current value inside the transaction: no read
   first, no lost update.</li>
-<li><strong>A transaction</strong> writes within one customer (the profile's <code>txn scope aggregate</code>, the
-  default). Moving money between two customers is two transactions; the
-  <a href="../guide-bank/#transfers-between-customers">banking guide</a> shows how to make that safe.</li>
+<li><strong>A transaction</strong> is all or none over any records the profile lets it write: one
+  customer under <code>txn scope aggregate</code> (the default), several under <code>txn scope cross</code>.
+  Moving money between two customers is one transaction; the
+  <a href="../guide-bank/#transfers-between-customers">banking guide</a> shows it.</li>
 <li><strong>Errors</strong> come back as the status and problem document of <a href="../connect/">step 2</a>; a 409 on
   an insert means the node exists, 403 that the profile does not grant the call.</li>
 <li><strong>Over HTTP</strong> the same code runs on the HTTP client: <code>Db::new(Client)</code> instead of the native
