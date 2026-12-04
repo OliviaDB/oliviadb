@@ -37,9 +37,66 @@ fn teller_paths() {
     assert_eq!(g.consistency(Freshness { leader: false, lag_ms: Some(0) }, false).status, 503);
     assert!(g.consistency(Freshness::LEADER, false).allowed);
     assert!(!g.consistency(Freshness::LEADER, true).allowed);
-    // One transaction, one customer record.
-    assert!(g.txn(&[("Customer".into(), "C1".into()), ("Customer".into(), "C1".into())]).allowed);
-    assert!(!g.txn(&[("Customer".into(), "C1".into()), ("Customer".into(), "C2".into())]).allowed);
+    // One transaction, one customer record (txn scope aggregate, spec/schema.md 6.2).
+    assert!(g.txn(&[("Customer".into(), "C1".into()), ("Customer".into(), "C1".into())], 16).allowed);
+    let d = g.txn(&[("Customer".into(), "C1".into()), ("Customer".into(), "C2".into())], 16);
+    assert_eq!((d.allowed, d.status), (false, 403));
+    assert_eq!(d.reason, "profile teller: one transaction writes Customer/C1 and Customer/C2; its scope is one aggregate record");
+}
+
+fn recs(v: &[(&str, &str)]) -> Vec<(String, String)> {
+    v.iter().map(|(a, k)| (a.to_string(), k.to_string())).collect()
+}
+
+/// `txn scope cross max 4 records on (Customer)` of the example's payments profile
+/// (spec/schema.md 6.2): several customers in one transaction, at most 4, Customer only.
+#[test]
+fn cross_record_transactions() {
+    let ps = profiles(&bank());
+    let g = ps.for_principal("payments").unwrap();
+    assert_eq!((g.profile.cross_aggregate, g.profile.txn_max_records, g.profile.txn_on.clone()), (true, Some(4), vec!["Customer".to_string()]));
+    // A transfer between two customers.
+    let d = g.txn(&recs(&[("Customer", "C1"), ("Customer", "C2")]), 16);
+    assert!(d.allowed, "{d:?}");
+    // Four records: the bound; the same record twice counts once.
+    assert!(g.txn(&recs(&[("Customer", "C1"), ("Customer", "C2"), ("Customer", "C3"), ("Customer", "C4"), ("Customer", "C1")]), 16).allowed);
+    // Five: 413, whatever the server's default (max wins over it).
+    let d = g.txn(&recs(&[("Customer", "C1"), ("Customer", "C2"), ("Customer", "C3"), ("Customer", "C4"), ("Customer", "C5")]), 16);
+    assert_eq!((d.allowed, d.status), (false, 413));
+    assert_eq!(d.reason, "profile payments: one transaction writes 5 records; its bound is txn scope cross max 4 records");
+    // A record of another aggregate with a customer: outside `on`, 403.
+    let d = g.txn(&recs(&[("Customer", "C1"), ("Merchant", "M1")]), 16);
+    assert_eq!((d.allowed, d.status), (false, 403));
+    assert_eq!(d.reason, "profile payments: one transaction writes Merchant/M1, outside txn scope cross on (Customer)");
+    // One record of another aggregate is not bounded by `on` (its grants decide).
+    assert!(g.txn(&recs(&[("Merchant", "M1")]), 16).allowed);
+    assert!(g.txn(&[], 16).allowed);
+}
+
+/// `txn scope cross` without `max` or `on`: any aggregates, the server's default bound.
+#[test]
+fn cross_default_bound() {
+    let src = format!(
+        "{}\nprofile ledger for service \"ledger\" {{\n  txn scope cross\n  update Customer/{{id}}/Account/{{n}} fields(balance)\n  insert Merchant\n}}\n",
+        bank()
+    );
+    let ps = profiles(&src);
+    let g = ps.for_principal("ledger").unwrap();
+    assert!(g.txn(&recs(&[("Customer", "C1"), ("Merchant", "M1"), ("Customer", "C2")]), 3).allowed);
+    let d = g.txn(&recs(&[("Customer", "C1"), ("Merchant", "M1"), ("Customer", "C2")]), 2);
+    assert_eq!((d.allowed, d.status), (false, 413));
+    assert_eq!(d.reason, "profile ledger: one transaction writes 3 records; its bound is the server's default of 2 records (txn scope cross without max)");
+}
+
+/// Observe mode lets a transaction through that the scope would refuse, and says why.
+#[test]
+fn cross_observed() {
+    let src = bank().replace("profile teller for service \"teller-ui\" {", "profile teller for service \"teller-ui\" {\n  mode observe");
+    let ps = profiles(&src);
+    let g = ps.for_principal("teller-ui").unwrap();
+    let d = g.txn(&recs(&[("Customer", "C1"), ("Customer", "C2")]), 16);
+    assert!(d.allowed && d.observed, "{d:?}");
+    assert!(d.reason.contains("its scope is one aggregate record"), "{d:?}");
 }
 
 #[test]

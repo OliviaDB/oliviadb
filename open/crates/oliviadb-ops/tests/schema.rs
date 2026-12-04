@@ -48,7 +48,7 @@ fn check_fmt_and_profile_check() {
     let bank = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../spec/schema/examples/bank.olv");
     let (c, o) = oliviadb(&["schema", "check", bank]);
     assert_eq!(c, 0, "{o}");
-    assert!(o.ends_with("ok, 2 aggregates, 2 indexes, 2 profiles\n"), "{o}");
+    assert!(o.ends_with("ok, 2 aggregates, 2 indexes, 3 profiles\n"), "{o}");
     let bad = d.join("bad.olv");
     std::fs::write(&bad, "schema s version 1\naggregate A {\n  key k string(3)\n}\n").unwrap();
     let (c, o) = oliviadb(&["schema", "check", p(&bad)]);

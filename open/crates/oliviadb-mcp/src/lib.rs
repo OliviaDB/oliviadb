@@ -98,6 +98,11 @@ pub struct Core {
     /// Confirmation nonces approved out of band (step-up done on the operator side).
     approved: Mutex<HashSet<String>>,
     used_nonces: Mutex<HashSet<String>>,
+    /// Confirmations asked for and not yet used, by nonce.
+    pending: Mutex<HashMap<String, Pending>>,
+    /// Where a confirmation is completed: the nonce is appended (see
+    /// [`Core::set_confirm_base`]).
+    confirm_base: Mutex<String>,
     /// Pack handles given out: short refs → node ids, per pack.
     packs: Mutex<HashMap<u64, Vec<(String, u64)>>>,
 }
@@ -111,6 +116,8 @@ impl Core {
             watch_limits: Mutex::new(WatchLimits::default()),
             approved: Mutex::new(HashSet::new()),
             used_nonces: Mutex::new(HashSet::new()),
+            pending: Mutex::new(HashMap::new()),
+            confirm_base: Mutex::new(NO_CONFIRM_BASE.to_string()),
             packs: Mutex::new(HashMap::new()),
         })
     }
@@ -151,6 +158,64 @@ impl Core {
     /// Approve a pending confirmation (see [`Server::approve`]).
     pub fn approve(&self, nonce: &str) {
         self.approved.lock().unwrap().insert(nonce.to_string());
+    }
+
+    /// The URL prefix of confirmation links; the nonce is appended. A server that serves
+    /// the confirmation route sets it to `<its public URL>/v1/admin/confirmations/`. Without
+    /// one, links point to `https://oliviadb.invalid/confirm/` and only in-process code
+    /// ([`Core::approve`]) can approve.
+    pub fn set_confirm_base(&self, base: &str) {
+        *self.confirm_base.lock().unwrap() = base.to_string();
+    }
+
+    fn register_pending(&self, nonce: &str, p: Pending) -> String {
+        let mut m = self.pending.lock().unwrap();
+        let now = Server::now_ms();
+        m.retain(|_, x| x.expires_ms > now);
+        m.insert(nonce.to_string(), p);
+        format!("{}{nonce}", self.confirm_base.lock().unwrap())
+    }
+
+    /// The pending confirmation `nonce` as `tenant` may see it (`None` when there is none,
+    /// it expired, was used, or belongs to another tenant), with whether it is approved.
+    pub fn pending_confirmation(&self, nonce: &str, tenant: &str) -> Option<(Pending, bool)> {
+        let m = self.pending.lock().unwrap();
+        let p = m.get(nonce).filter(|p| p.tenant == tenant && p.expires_ms > Server::now_ms())?.clone();
+        Some((p, self.approved.lock().unwrap().contains(nonce)))
+    }
+
+    /// Complete confirmation `nonce` as `principal` of `tenant`: the step-up of a request
+    /// that needs a confirmation outside the channel that made it. The principal that made
+    /// the request cannot confirm it. `Err((status, message))`: 404 none (or expired, used,
+    /// another tenant's), 403 the requesting principal.
+    pub fn confirm(&self, nonce: &str, tenant: &str, principal: &str) -> Result<Pending, (u16, String)> {
+        let (p, _) = self.pending_confirmation(nonce, tenant).ok_or((404, format!("no pending confirmation {nonce}")))?;
+        if p.requested_by == principal {
+            return Err((403, format!("{principal} made this request: another principal with the admin profile must confirm it")));
+        }
+        self.approve(nonce);
+        Ok(p)
+    }
+}
+
+/// The confirmation link prefix of a core whose server serves no confirmation route.
+pub const NO_CONFIRM_BASE: &str = "https://oliviadb.invalid/confirm/";
+
+/// A request that waits for its confirmation.
+#[derive(Debug, Clone)]
+pub struct Pending {
+    pub tenant: String,
+    pub requested_by: String,
+    /// The tool that asked (`memory_erase_subject`).
+    pub action: String,
+    pub entity: String,
+    pub purge: bool,
+    pub expires_ms: u64,
+}
+
+impl Pending {
+    pub fn to_json(&self) -> Value {
+        json!({"tenant": self.tenant, "requested_by": self.requested_by, "action": self.action, "entity": self.entity, "purge": self.purge, "expires_ms": self.expires_ms})
     }
 }
 
@@ -1170,9 +1235,10 @@ impl Server {
                     if !self.core.approved.lock().unwrap().contains(&nonce) {
                         return Err("erasure not confirmed: complete the confirmation at the URL first".into());
                     }
-                    if !self.core.used_nonces.lock().unwrap().insert(nonce) {
+                    if !self.core.used_nonces.lock().unwrap().insert(nonce.clone()) {
                         return Err("confirmation already used".into());
                     }
+                    self.core.pending.lock().unwrap().remove(&nonce);
                     let rep = self.core.mem.erase_subject(&self.tenant, &entity).map_err(|e| e.to_string())?;
                     let mut rv = serde_json::to_value(&rep).unwrap();
                     if st["purge"].as_bool() == Some(true) {
@@ -1182,9 +1248,22 @@ impl Server {
                     return Ok(text_result(rv.to_string(), rv));
                 }
                 let nonce = b64(&random::<12>());
-                let state = self.seal_handle("rs", json!({"entity": entity, "nonce": nonce, "purge": a["purge"].as_bool() == Some(true)}), 15 * 60 * 1000);
+                let purge = a["purge"].as_bool() == Some(true);
+                let ttl = 15 * 60 * 1000;
+                let state = self.seal_handle("rs", json!({"entity": entity, "nonce": nonce, "purge": purge}), ttl);
+                let url = self.core.register_pending(
+                    &nonce,
+                    Pending {
+                        tenant: self.tenant.clone(),
+                        requested_by: self.principal.clone(),
+                        action: "memory_erase_subject".into(),
+                        entity: entity.clone(),
+                        purge,
+                        expires_ms: Self::now_ms() + ttl,
+                    },
+                );
                 Ok(
-                    json!({"resultType": "input_required", "inputRequests": {"confirm": {"method": "elicitation/create", "params": {"mode": "url", "message": format!("Erasing everything about {entity} cannot be undone. Confirm with step-up authentication."), "url": format!("https://oliviadb.invalid/confirm/{nonce}")}}}, "requestState": state}),
+                    json!({"resultType": "input_required", "inputRequests": {"confirm": {"method": "elicitation/create", "params": {"mode": "url", "message": format!("Erasing everything about {entity} cannot be undone. Another operator with the admin profile confirms it at the URL."), "url": url}}}, "requestState": state}),
                 )
             }
             "memory_index_purge" => {

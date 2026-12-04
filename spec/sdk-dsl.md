@@ -126,7 +126,7 @@ answer and errors are as documented there.
 | `insert(coll, New{..})`, `.position(..)` for twins | a collection path | `POST`; the answer gives the version and the new node's path (a twin's with its ordinal) |
 | `update(node, patch)` | a node path | `PATCH` with `fields` and `add` |
 | `delete(node)`, `.if_exists()` | a node path | `DELETE` |
-| `txn(|t| ..)` | the above, inside one transaction; `t.unchanged_since(node, v)` | `POST /v1/txn` with their ops, all or none, within one aggregate record (`txn scope aggregate`: a transaction across records is answered 403) |
+| `txn(|t| ..)` | the above, inside one transaction; `t.unchanged_since(node, v)` | `POST /v1/txn` with their ops, all or none and serialisable, over any records the profile may write (`schema.md` 6.2: one aggregate record under `txn scope aggregate`, several under `txn scope cross`) |
 | `watch(paths)`, `.from(position)`, `.limit(n)` | node or collection paths a `watch` grant covers, `*` for a key (`Customer::any().accounts()`); a change's `before` and `after` are models of the watched type or a type under it | one batch of `GET /v1/changes` over HTTP; over the native protocol the change stream as it comes (`stream()`, TypeScript `watchStream`, Python `watch_stream`). A batch over the native protocol, and the stream over HTTP, fail with an error that says which to use |
 
 A patch sets fields (`set`) and adds to numeric fields (`add`, the network API's relative
@@ -160,9 +160,9 @@ writer changed it; the SDK retries the closure, by default three times, only on 
 ## 5. Examples
 
 The same four tasks in each language: (1) a customer with all accounts and their cards;
-(2) a page of accounts after a key; (3) a transfer between two accounts of the customer in one
-transaction (between two customers it is two transactions and a record of the transfer, as the
-banking guide of the core's documentation shows); (4) the customer of a
+(2) a page of accounts after a key; (3) a transfer from an account of one customer to an
+account of another in one transaction (a profile with `txn scope cross`, `schema.md` 6.2);
+(4) the customer of a
 card through an index, and an untyped read.
 
 ### Rust
@@ -179,7 +179,7 @@ let page = db.list(Customer::key("42").accounts()).after("1001").limit(50).send(
 // 3
 db.txn(|t| {
     t.update(Customer::key("42").account("1001"), AccountPatch::new().add_balance(-amount))?;
-    t.update(Customer::key("42").account("1002"), AccountPatch::new().add_balance(amount))
+    t.update(Customer::key("77").account("2001"), AccountPatch::new().add_balance(amount))
 })?;
 // 4
 let owner: Option<Customer> = db.lookup(Index::card_by_pan("5500000000000004")).send()?;
@@ -198,7 +198,7 @@ Page<Account> page = db.list(Customer.key("42").accounts()).after("1001").limit(
 // 3
 db.txn(t -> {
     t.update(Customer.key("42").account("1001"), a -> a.addBalance(amount.negate()));
-    t.update(Customer.key("42").account("1002"), a -> a.addBalance(amount));
+    t.update(Customer.key("77").account("2001"), a -> a.addBalance(amount));
 });
 // 4
 Optional<Customer> owner = db.lookup(Index.cardByPan("5500000000000004")).send();
@@ -217,7 +217,7 @@ const page = await db.list(Customer.key("42").accounts(), { after: "1001", limit
 // 3
 await db.txn((t) => {
   t.update(Customer.key("42").account("1001"), { add: { balance: amount.neg() } });
-  t.update(Customer.key("42").account("1002"), { add: { balance: amount } });
+  t.update(Customer.key("77").account("2001"), { add: { balance: amount } });
 });
 // 4
 const owner: Customer | undefined = await db.lookup(Index.cardByPan("5500000000000004"));
@@ -237,7 +237,7 @@ page = db.list(Customer.key("42").accounts(), after="1001", limit=50)
 # 3
 with db.txn() as t:
     t.update(Customer.key("42").account("1001"), Account.Patch(add_balance=-amount))
-    t.update(Customer.key("42").account("1002"), Account.Patch(add_balance=amount))
+    t.update(Customer.key("77").account("2001"), Account.Patch(add_balance=amount))
 # 4
 owner: Customer | None = db.lookup(bank.Index.card_by_pan("5500000000000004"))
 anything: Node = db.get_untyped(Path.root("Customer").key("42"))

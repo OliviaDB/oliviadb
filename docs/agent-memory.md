@@ -33,8 +33,9 @@ memory at open.
   writes nothing). Entities are found by alias pseudonym or created. Each extracted
   claim is verified against the episode text (value and entity must appear; inferred
   claims are allowed with lower trust), then decided: new, reinforce (same value: support
-  + 1, evidence added), supersede (other value: the old claim is closed at the new
-  valid_from), dispute (an active claim of higher trust, e.g. a system-of-record value,
+  + 1, evidence added), supersede (other value: the claim that held at the new
+  valid_from is closed there; a fact about the past never replaces a later one, it holds
+  until the next claim's valid_from), dispute (an active claim of higher trust, e.g. a system-of-record value,
   stays; the new one is stored as disputed and recalled next to it). The decision and
   the write are one compare-and-set on the attribute's version, under the tree's single
   writer: 8 threads × 10 conflicting writes on one attribute leave version 80 and exactly
@@ -57,8 +58,10 @@ memory at open.
   part (stable across calls → prompt cache hits), token count within budget. The pack's
   composition is stored for feedback and audit.
 * **Time**: `valid_at` asks what held at a moment (claims by valid time, episodes up to
-  it); `known_at` asks what memory knew at a transaction time (claims recorded by then and
-  not yet superseded). Claims keep every version, so both work for all history; tree
+  it); `known_at` asks what memory knew at a transaction time (records written by then,
+  each claim with the validity the claims recorded by then gave it; spec
+  `memory-index.md`, "Valid time and transaction time"). Claims keep every version, so
+  both work for all history; tree
   history for other records is kept for `history_ms` (30 days by default).
 * **FEEDBACK**: refs the agent used (given, or cited in its answer; a ref counts only if
   the answer contains it) gain utility (bounded); on failure unused items lose a little;

@@ -1,0 +1,26 @@
+--- a/open/crates/oliviadb-server/src/native/write.rs
++++ b/open/crates/oliviadb-server/src/native/write.rs
+@@ -73,6 +73,9 @@
+     pub results: Vec<Value>,
+     /// Aggregate records written: (aggregate, root key).
+     pub records: BTreeSet<(String, String)>,
++    /// MUTATION for the Elle setup's proof (tools/elle/mutation.patch), never in a build: the
++    /// first record a precondition names.
++    pub first: Option<(String, String)>,
+ }
+ 
+ impl Native {
+@@ -279,6 +282,13 @@
+             return Err(missing());
+         }
+         if o.op == "unchanged" {
++            // MUTATION (tools/elle/mutation.patch): the reads of every record after the first
++            // are not validated, neither against the version the client read nor at commit.
++            let rec = (agg.name.clone(), agg.seg_text(&steps[0]));
++            if *b.first.get_or_insert_with(|| rec.clone()) != rec {
++                b.results.push(json!({"op": "unchanged", "path": path}));
++                return Ok(());
++            }
+             let k = agg.key(&tenant, &steps)?;
+             let since = o.since.unwrap();
+             if since > tx.read_ts() {

@@ -47,7 +47,7 @@ profile p for program \"PGM1\" {
 fn bank_round_trips() {
     let sc = load(&bank()).unwrap_or_else(|e| panic!("{}", oliviadb_schema::report("bank.olv", &e)));
     assert_eq!(sc.aggregates.len(), 2);
-    assert_eq!(sc.profiles.len(), 2);
+    assert_eq!(sc.profiles.len(), 3);
     let text = fmt::format(&sc);
     let again = parse::parse(&text).unwrap();
     assert_eq!(again, sc, "{text}");
@@ -125,7 +125,6 @@ profile p for service \"svc\" {
         "7:5: B: two fields named y",
         "12:3: profile p: get A/{k}/C/{c}: A has no child type C",
         "14:3: profile p: update A/{k}/B: update names one node: end the path with a key ({name} or *)",
-        "10:9: profile p: txn scope cross is refused until transactions across aggregates (two-phase commit) exist",
         "15:3: profile p: rows on A: A has no field nope",
         "16:3: profile p: mask A.g: A has no field g",
     ];
@@ -134,6 +133,66 @@ profile p for service \"svc\" {
     }
     // `list ... by y` parses (by belongs to range and search) and y is a field of B.
     assert_eq!(e.len(), want.len(), "{e:#?}");
+}
+
+/// `txn scope cross` (spec/schema.md 6.2, 7): services with `max` and `on`; agents only
+/// through `propose`; programs without bounds.
+#[test]
+fn cross_scope_checks() {
+    let head = "schema s version 1
+aggregate A {
+  key k: string(3)
+  1 f: string(2)
+}
+aggregate B {
+  key k: string(3)
+}
+";
+    // A service: allowed, with its bounds, and the formatter keeps them.
+    let ok = format!("{head}profile svc for service \"svc\" {{\n  txn scope cross max 4 records on (A, B)\n  update A/{{k}} fields(f)\n}}\n");
+    let sc = load(&ok).unwrap_or_else(|e| panic!("{}", oliviadb_schema::report("ok", &e)));
+    let p = &sc.profiles[0];
+    assert_eq!((p.cross_aggregate, p.txn_max_records, p.txn_on.clone()), (true, Some(4), vec!["A".to_string(), "B".into()]));
+    let text = fmt::format(&sc);
+    assert!(text.contains("  txn scope cross max 4 records on (A, B)\n"), "{text}");
+    assert_eq!(parse::parse(&text).unwrap(), sc);
+    // Canonical JSON, written from the JSON Schema's members: txn_max_records, txn_on.
+    let j = canon::canonical(&sc);
+    assert!(j.contains(r#""txn_max_records":4,"txn_on":["A","B"],"txn_scope":"cross""#), "{j}");
+    assert_eq!(canon::parse_json(&j).unwrap(), sc);
+    let bad = j.replace(r#""txn_scope":"cross""#, r#""txn_scope":"aggregate""#);
+    assert_eq!(canon::parse_json(&bad).unwrap_err(), "profiles[0](svc): txn_max_records and txn_on need txn_scope cross");
+    // Without bounds: neither member.
+    let sc = load(&format!("{head}profile svc for service \"svc\" {{\n  txn scope cross\n  update A/{{k}} fields(f)\n}}\n")).unwrap();
+    assert_eq!((sc.profiles[0].txn_max_records, sc.profiles[0].txn_on.len()), (None, 0));
+    assert!(!canon::canonical(&sc).contains("txn_max"));
+
+    // An agent with a direct write: refused, naming propose.
+    let e = errs(&format!("{head}profile ag for agent \"ag\" {{\n  txn scope cross\n  update A/{{k}} fields(f)\n}}\n"));
+    assert_eq!(
+        e,
+        [
+            "9:9: profile ag: an agent writes several records in one transaction only through propose: make `update A/{k}` a `propose update A/{k}`, or use txn scope aggregate"
+        ]
+    );
+    // An agent whose writes are all proposed: allowed.
+    load(&format!("{head}profile ag for agent \"ag\" {{\n  txn scope cross\n  get A/{{k}}\n  propose update A/{{k}} fields(f)\n}}\n")).unwrap();
+    // A program: cross, but no bounds.
+    let e = errs(&format!("{head}profile pg for program \"PGM\" {{\n  txn scope cross max 3 records\n  get A/{{k}}\n}}\n"));
+    assert_eq!(e, ["9:9: profile pg: a program's transaction is its DL/I sync point; txn scope cross takes no max or on here"]);
+    // `on` names aggregates, once each.
+    let e = errs(&format!("{head}profile svc for service \"svc\" {{\n  txn scope cross on (A, C, A)\n  get A/{{k}}\n}}\n"));
+    assert_eq!(e, ["9:9: profile svc: txn scope cross on (C): no aggregate of that name", "9:9: profile svc: txn scope cross on (A): named twice"]);
+    // Syntax: max takes at least 2, then `records`; bounds only after cross.
+    for (src, want) in [
+        ("txn scope cross max 1 records", "10:3: txn scope cross max 1 records: at least 2 (one record is txn scope aggregate)"),
+        ("txn scope cross max 3", "11:1: expected 'records'"),
+        ("txn scope aggregate max 3 records", "10:23: unknown profile statement \"max\""),
+    ] {
+        let e = parse::parse(&format!("{head}profile svc for service \"svc\" {{\n  {src}\n}}\n")).unwrap_err();
+        let got = format!("{}:{}: {}", e.line, e.col, e.msg);
+        assert!(got.starts_with(want), "{src}: {got}");
+    }
 }
 
 #[test]

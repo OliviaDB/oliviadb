@@ -150,10 +150,12 @@ subject, erasable), `history 7y`, `placement hash(id) buckets N`, `partition by 
 
 Rules that matter when modelling:
 
-* **A transaction writes within one aggregate record** (`txn scope aggregate`; `cross` is
-  refused for services and agents). Put what must change atomically in one aggregate. Between
-  records use a saga: a record of the operation with a state, and idempotent steps (an entry
-  keyed or uniquely indexed by the operation id), re-runnable after any failure.
+* **A transaction is all or none over any records the profile may write.** `txn scope
+  aggregate` (the default) keeps it to one aggregate record; `txn scope cross [max N
+  records] [on (A, B)]` lets a service write several (a transfer between two customers is
+  one transaction). Agents get `cross` only for `propose` writes. Use a saga (a record of the
+  operation with a state, idempotent steps keyed by the operation id) only for work that
+  leaves the database, such as a transfer to another bank.
 * Keep balances and counters as fields changed with `add` in the same transaction as the
   entry that moves them.
 * Every path a profile grants should be a key range or an index: `oliviadb profile check`.
@@ -282,7 +284,7 @@ Idiomatic patterns:
 * Idempotency: a unique index on an operation id; on 409, look the id up to know it was done.
 * Errors: problem documents with `status` and `retryable`. Retry only `retryable: true`
   (429, 503). A 504 `outcome-unknown` means the write may have happened: read, then decide.
-* 403: the profile does not grant the call (or `txn scope aggregate` was crossed); 404 also
+* 403: the profile does not grant the call (or `txn scope aggregate`, or `on (...)` of `txn scope cross`, was crossed); 413 `txn-too-large`: over the profile's `max N records` or the server's limits; 404 also
   for nodes a `rows` rule hides.
 
 Read-check-write with typed code is `update_checked` (or `t.get` + `t.unchanged_since` in a

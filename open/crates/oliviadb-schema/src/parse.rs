@@ -738,6 +738,23 @@ impl P {
                 "txn" => {
                     self.word("scope")?;
                     p.cross_aggregate = self.choice(&["aggregate", "cross"])? == "cross";
+                    if p.cross_aggregate {
+                        if self.eat_word("max") {
+                            let n = self.int("the most records one transaction writes")?;
+                            if !(2..=u32::MAX as u64).contains(&n) {
+                                return Err(SyntaxError {
+                                    line,
+                                    col,
+                                    msg: format!("txn scope cross max {n} records: at least 2 (one record is txn scope aggregate)"),
+                                });
+                            }
+                            self.word("records")?;
+                            p.txn_max_records = Some(n as u32);
+                        }
+                        if self.eat_word("on") {
+                            p.txn_on = self.names_in_parens("an aggregate")?;
+                        }
+                    }
                 }
                 "purpose" => p.purpose = Some(self.string("the purpose (a string)")?),
                 "rows" => {

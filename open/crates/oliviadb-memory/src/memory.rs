@@ -1101,71 +1101,98 @@ impl Memory {
                 None => uj(&db.get(k, u64::MAX)?.ok_or_else(|| MemError::NotFound("claim".into()))?),
             }
         };
-        // The attribute's claims, oldest first: in the tree and earlier in this batch.
+        // The attribute's claims as memory knows them now (its history: the tree, then
+        // this batch), each with its valid time [valid_from, valid_to). Neither disputed
+        // nor retracted claims take part in the attribute's timeline.
+        //
+        // The open (active) claim is the one with the latest valid_from: a write valid from
+        // its valid_from or later decides against the active claims alone, found by their
+        // active-claim entries without reading the attribute's history (spec
+        // memory-index.md); an earlier valid_from reads the history.
         let pre = key(&[w.tenant.as_bytes(), b"C", w.eid.as_bytes(), w.attr.as_bytes()]);
-        // The active claims from their active-claim entries (spec memory-index.md), not the
-        // attribute's history.
-        let mut heads: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+        let mut all: BTreeMap<Vec<u8>, ClaimRec> = BTreeMap::new();
         {
             let apre = crate::rindex::active_prefix(w.tenant, w.eid, w.attr);
             let mut it = db.iter(u64::MAX);
             it.seek(&apre)?;
             while it.valid() && it.key().starts_with(&apre) {
                 if let Some(id) = crate::rindex::last_id(it.key()) {
-                    heads.insert(id, key(&[w.tenant.as_bytes(), b"C", w.eid.as_bytes(), w.attr.as_bytes(), &be(id)]));
+                    let k = key(&[w.tenant.as_bytes(), b"C", w.eid.as_bytes(), w.attr.as_bytes(), &be(id)]);
+                    let c = load(b, &k)?;
+                    all.insert(k, c);
                 }
                 it.next()?;
             }
         }
-        for k in b.claims.keys().filter(|k| k.starts_with(&pre)) {
-            if let Some(id) = crate::rindex::last_id(k) {
-                heads.insert(id, k.clone());
+        for (k, c) in b.claims.iter().filter(|(k, _)| k.starts_with(&pre)) {
+            all.insert(k.clone(), c.clone());
+        }
+        all.retain(|_, c| c.status == ClaimStatus::Active);
+        if !all.values().any(|c| c.valid_from <= w.valid_from) {
+            let mut it = db.iter(u64::MAX);
+            it.seek(&pre)?;
+            while it.valid() && it.key().starts_with(&pre) {
+                if crate::rindex::last_id(it.key()).is_some() {
+                    all.insert(it.key().to_vec(), uj(it.value())?);
+                }
+                it.next()?;
+            }
+            for (k, c) in b.claims.iter().filter(|(k, _)| k.starts_with(&pre)) {
+                all.insert(k.clone(), c.clone());
             }
         }
-        // (id, key, trust, value) of the active claims; a claim whose key is destroyed has no value.
-        let mut active: Vec<(u64, Vec<u8>, f32, Option<String>)> = vec![];
-        for (id, k) in &heads {
-            let c = load(b, k)?;
-            if c.status == ClaimStatus::Active {
-                let v = self.keys.open(&c.value, &c.id.to_be_bytes()).ok().map(|v| String::from_utf8_lossy(&v).to_string());
-                active.push((*id, k.clone(), c.trust, v));
-            }
-        }
+        let timeline: Vec<(&Vec<u8>, &ClaimRec)> = all
+            .iter()
+            .filter(|(_, c)| matches!(c.status, ClaimStatus::Active | ClaimStatus::Superseded) && c.valid_to.is_none_or(|t| t > c.valid_from))
+            .collect();
+        // Bitemporal insertion (valid time vs transaction time): the new claim holds from
+        // its valid_from to the next claim's valid_from (open when none follows); the claim
+        // that held at its valid_from is closed there; later claims are not touched, so
+        // remembering an older fact never replaces the current one.
+        let f = w.valid_from;
+        let covering =
+            timeline.iter().filter(|(_, c)| c.valid_from <= f && c.valid_to.is_none_or(|t| f < t)).max_by_key(|(_, c)| (c.valid_from, c.recorded_ts, c.id));
+        let next = timeline.iter().map(|(_, c)| c.valid_from).filter(|v| *v > f).min();
+        let covering: Option<(Vec<u8>, ClaimRec, Option<String>)> = covering
+            .map(|(k, c)| ((*k).clone(), (*c).clone(), self.keys.open(&c.value, &c.id.to_be_bytes()).ok().map(|v| String::from_utf8_lossy(&v).to_string())));
         let nv = normalize(w.value);
-        let same = active.iter().find(|a| a.3.as_deref().is_some_and(|v| normalize(v) == nv)).map(|a| (a.0, a.1.clone()));
         let decision;
-        if let Some((sid, k)) = same {
-            // Reinforce: one more piece of evidence.
-            let mut c = load(b, &k)?;
+        if let Some((k, mut c, _)) = covering.clone().filter(|x| x.2.as_deref().is_some_and(|v| normalize(v) == nv)) {
+            // Reinforce: one more piece of evidence for the claim that holds then.
             c.support_n += 1;
             if !c.evidence.contains(&w.evidence) {
                 c.evidence.push(w.evidence.clone());
             }
             c.conf = (c.conf + (1.0 - c.conf) * 0.3).min(1.0);
+            decision = Decision::Reinforce(c.id);
             b.claims.insert(k, c);
-            decision = Decision::Reinforce(sid);
         } else {
             let id = self.new_id();
             let sealed = self.keys.seal(&[Self::subject_kek(w.tenant, w.eid)], w.value.as_bytes(), &id.to_be_bytes())?;
-            let strongest = active.iter().max_by(|a, b| a.2.total_cmp(&b.2)).map(|a| (a.0, a.2));
             let mut status = ClaimStatus::Active;
-            decision = match strongest {
-                Some((old, trust)) if trust > w.trust => {
+            decision = match covering {
+                Some((_, old, _)) if old.trust > w.trust => {
                     status = ClaimStatus::Disputed;
-                    Decision::Dispute { with: old, new: id }
+                    Decision::Dispute { with: old.id, new: id }
                 }
-                Some((old, _)) => {
-                    // Supersede every active claim of the attribute (closed at valid_from).
-                    for (_, k, _, _) in &active {
-                        let mut c = load(b, k)?;
-                        c.status = ClaimStatus::Superseded;
-                        c.valid_to = Some(w.valid_from.max(c.valid_from));
-                        c.superseded_ts = Some(PENDING_TS);
-                        b.claims.insert(k.clone(), c);
-                    }
-                    Decision::Supersede { old, new: id }
+                Some((k, mut old, _)) => {
+                    // The claim that held at valid_from is closed there.
+                    old.status = ClaimStatus::Superseded;
+                    old.valid_to = Some(f.max(old.valid_from));
+                    old.superseded_ts = Some(PENDING_TS);
+                    let oid = old.id;
+                    b.claims.insert(k, old);
+                    Decision::Supersede { old: oid, new: id }
                 }
                 None => Decision::New(id),
+            };
+            // A claim followed by a later one is closed from the start: it is history, not
+            // the current value.
+            let superseded_ts = if next.is_some() && status == ClaimStatus::Active {
+                status = ClaimStatus::Superseded;
+                Some(PENDING_TS)
+            } else {
+                None
             };
             let c = ClaimRec {
                 id,
@@ -1173,9 +1200,9 @@ impl Memory {
                 attr: w.attr.to_string(),
                 value: sealed,
                 valid_from: w.valid_from,
-                valid_to: None,
+                valid_to: next,
                 recorded_ts: PENDING_TS,
-                superseded_ts: None,
+                superseded_ts,
                 status,
                 source: w.source,
                 trust: w.trust,
@@ -1320,7 +1347,7 @@ impl Memory {
     }
 
     /// Whether `principal` may see node `n` at the requested times.
-    fn visible(&self, n: &Node, q: &Recall, restricted: &HashSet<String>, row_ok: &dyn Fn(&str, &str) -> bool, now: u64) -> bool {
+    fn visible(&self, t: &Trees, n: &Node, q: &Recall, restricted: &HashSet<String>, row_ok: &dyn Fn(&str, &str) -> bool, now: u64) -> bool {
         if n.tenant != q.tenant {
             return false;
         }
@@ -1338,27 +1365,29 @@ impl Memory {
         if let ClaimStatus::Retracted(_) = n.status {
             return false;
         }
-        let known = q.known_at.unwrap_or(u64::MAX);
-        if n.recorded_ts > known && n.author != q.principal {
+        // Transaction time: a record written after `known_at` was not known then, whoever
+        // wrote it (spec memory-index.md, "Valid time and transaction time").
+        if q.known_at.is_some_and(|known| n.recorded_ts > known) {
             return false;
         }
         if !self.replicated_ok(n.class, n.recorded_ts, &n.author, &q.principal) {
             return false;
         }
         if n.kind == Kind::Claim {
-            // Transaction time: recorded by then and not yet superseded then.
-            if q.known_at.is_some() {
-                if n.recorded_ts > known || n.superseded_ts.is_some_and(|s| s <= known) {
-                    return false;
+            let valid_to = match q.known_at {
+                // As known then: the claim's validity as the claims recorded by then
+                // bound it, not as later claims closed it.
+                Some(known) => Self::valid_to_known_at(t, n, known),
+                None => {
+                    // Valid time decides for history queries; current reads skip closed claims.
+                    if n.status == ClaimStatus::Superseded && q.valid_at.is_none() {
+                        return false;
+                    }
+                    n.valid_to
                 }
-            } else if n.status == ClaimStatus::Superseded {
-                // Valid time decides for history queries; current reads skip closed claims.
-                if q.valid_at.is_none() {
-                    return false;
-                }
-            }
+            };
             let vt = q.valid_at.unwrap_or(now);
-            if n.valid_from > vt || n.valid_to.is_some_and(|t| t <= vt) {
+            if n.valid_from > vt || valid_to.is_some_and(|t| t <= vt) {
                 return false;
             }
         } else if q.valid_at.is_some_and(|vt| n.at_ms > vt) {
@@ -1366,6 +1395,40 @@ impl Memory {
             return false;
         }
         true
+    }
+
+    /// The end of claim `n`'s valid time as memory knew it at transaction time `known`:
+    /// the valid time of a claim runs from its `valid_from` to the next `valid_from` among
+    /// the attribute's claims (of the same entity) recorded by `known`, neither disputed
+    /// nor retracted; of two claims valid from the same moment the later recorded one
+    /// holds. `write_claim` keeps `valid_to` equal to this for the latest state; claims
+    /// keep their versions, so the earlier states are derived from them (a claim closed
+    /// later was open then). Spec memory-index.md, "Valid time and transaction time".
+    fn valid_to_known_at(t: &Trees, n: &Node, known: u64) -> Option<u64> {
+        let Some(eid) = n.entities.first() else { return n.valid_to };
+        let id = crate::rindex::last_id(&n.key);
+        let pre = key(&[t.tenant.as_bytes(), b"C", eid.as_bytes(), n.attr.as_bytes()]);
+        let db = t.d.guard();
+        let mut end: Option<u64> = None;
+        let mut it = db.iter(u64::MAX);
+        if it.seek(&pre).is_err() {
+            return n.valid_to;
+        }
+        while it.valid() && it.key().starts_with(&pre) {
+            let k = it.key().to_vec();
+            if crate::rindex::last_id(&k) != id
+                && let Ok(c) = uj::<ClaimRec>(it.value())
+                && c.recorded_ts <= known
+                && matches!(c.status, ClaimStatus::Active | ClaimStatus::Superseded)
+                && (c.valid_from > n.valid_from || (c.valid_from == n.valid_from && (c.recorded_ts, c.id) > (n.recorded_ts, id.unwrap_or(0))))
+            {
+                end = Some(end.map_or(c.valid_from, |e| e.min(c.valid_from)));
+            }
+            if it.next().is_err() {
+                break;
+            }
+        }
+        end
     }
 
     /// Assemble context for `q` within `q.budget` tokens.
@@ -1444,7 +1507,8 @@ impl Memory {
             n
         };
         let nd = |id: u64| -> Arc<Node> { get(id).expect("indexed document") };
-        let keep = |id: u64| get(id).is_some_and(|n| self.visible(&n, q, &restricted, row_ok, now) && (n.kind != Kind::Claim || policy.sees_attr(&n.attr)));
+        let keep =
+            |id: u64| get(id).is_some_and(|n| self.visible(&tr, &n, q, &restricted, row_ok, now) && (n.kind != Kind::Claim || policy.sees_attr(&n.attr)));
         // Search ranks only what the policy shows: masked attributes are not searchable by
         // value, the masked class searches the masked index.
         let keep_search = |id: u64| keep(id) && get(id).is_some_and(|n| n.kind != Kind::Claim || policy.mask_of(&n.attr).is_none());
@@ -2360,9 +2424,9 @@ impl Memory {
                 let Some(n) = self.node(&tr, &idx, *id) else { continue };
                 let n = &*n;
                 let ok = if history {
-                    self.visible(n, &Recall { valid_at: None, ..q.clone() }, &restricted, &|_, _| true, now) || matches!(n.status, ClaimStatus::Superseded)
+                    self.visible(&tr, n, &Recall { valid_at: None, ..q.clone() }, &restricted, &|_, _| true, now) || matches!(n.status, ClaimStatus::Superseded)
                 } else {
-                    self.visible(n, &q, &restricted, &|_, _| true, now)
+                    self.visible(&tr, n, &q, &restricted, &|_, _| true, now)
                 };
                 if !ok || matches!(n.status, ClaimStatus::Retracted(_)) {
                     continue;
@@ -2400,7 +2464,7 @@ impl Memory {
                     && self
                         .mention_ids(&tr, &idx, e)
                         .iter()
-                        .any(|id| self.node(&tr, &idx, *id).is_some_and(|n| self.visible(&n, &q, &empty, &|_, _| true, now)))
+                        .any(|id| self.node(&tr, &idx, *id).is_some_and(|n| self.visible(&tr, &n, &q, &empty, &|_, _| true, now)))
             })
             .map(|(_, name)| name.clone())
             .collect();
@@ -2420,7 +2484,7 @@ impl Memory {
             .tenant_docs(&tr, &idx)
             .into_iter()
             .filter(|(_, n)| {
-                n.kind == Kind::Episode && n.author == principal && thread.is_none_or(|t| n.thread == t) && self.visible(n, &q, &empty, &|_, _| true, now)
+                n.kind == Kind::Episode && n.author == principal && thread.is_none_or(|t| n.thread == t) && self.visible(&tr, n, &q, &empty, &|_, _| true, now)
             })
             .map(|(id, n)| EpisodeView {
                 id,
@@ -2454,7 +2518,7 @@ impl Memory {
         for e in &eids {
             for id in self.mention_ids(&tr, &idx, e).iter() {
                 let Some(n) = self.node(&tr, &idx, *id) else { continue };
-                if n.recorded_ts > ts && n.recorded_ts != u64::MAX && self.visible(&n, &q, &empty, &|_, _| true, now) {
+                if n.recorded_ts > ts && n.recorded_ts != u64::MAX && self.visible(&tr, &n, &q, &empty, &|_, _| true, now) {
                     out.push((*id, n.recorded_ts));
                 }
             }
@@ -2541,8 +2605,8 @@ impl Memory {
                         (_, Some(_), Some(n)) => {
                             let n = &*n;
                             let shown = n.tenant == v.tenant
-                                && (self.visible(n, &q, &restricted, &row_ok, now)
-                                    || (n.kind == Kind::Claim && self.visible(n, &hist, &restricted, &row_ok, now))
+                                && (self.visible(&tr, n, &q, &restricted, &row_ok, now)
+                                    || (n.kind == Kind::Claim && self.visible(&tr, n, &hist, &restricted, &row_ok, now))
                                     || (matches!(n.status, ClaimStatus::Superseded | ClaimStatus::Retracted(_))
                                         && !restricted.iter().any(|r| n.entities.contains(r))
                                         && n.entities.iter().all(|x| row_ok(&v.tenant, x))))

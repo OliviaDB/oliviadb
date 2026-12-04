@@ -252,9 +252,10 @@ What to know about these calls:
   on the path, so it does not compile.
 * **`add`** changes a number relative to its current value inside the transaction: no read
   first, no lost update.
-* **A transaction** writes within one customer (the profile's `txn scope aggregate`, the
-  default). Moving money between two customers is two transactions; the
-  [banking guide](guide-bank.md#transfers-between-customers) shows how to make that safe.
+* **A transaction** is all or none over any records the profile lets it write: one
+  customer under `txn scope aggregate` (the default), several under `txn scope cross`.
+  Moving money between two customers is one transaction; the
+  [banking guide](guide-bank.md#transfers-between-customers) shows it.
 * **Errors** come back as the status and problem document of [step 2](connect.md); a 409 on
   an insert means the node exists, 403 that the profile does not grant the call.
 * **Over HTTP** the same code runs on the HTTP client: `Db::new(Client)` instead of the native

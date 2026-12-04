@@ -199,6 +199,35 @@ of a tree are written in the same commits, so at `r` they agree. "As of" questio
 entries (claims keep every version as its own record), never by reading the trees at an
 older version; there is no call that reads the index at a version older than its start.
 
+### Valid time and transaction time
+
+A claim has two times (the two axes of a bitemporal store: valid time, when a fact held in
+the world, and transaction time, when the store recorded it; R. T. Snodgrass, *Developing
+Time-Oriented Database Applications in SQL*, 1999, chapters 2 and 10; the application-time
+and system-versioned tables of SQL:2011, ISO/IEC 9075-2). `valid_from` is the moment the
+fact starts to hold (the caller's, or when it was told), `recorded_ts` the commit that
+wrote it.
+
+* **Timeline.** The claims of one entity's attribute that are neither disputed nor
+  retracted form its timeline: each holds from its `valid_from` until the next claim's
+  `valid_from` (until further notice when none follows); of two claims valid from the
+  same moment the one recorded later holds. `valid_to` is that end as memory knows it now,
+  `superseded_ts` the commit that set it (a claim that already has a successor when it is
+  written is closed by its own commit). The claim with the latest `valid_from` is the only
+  active one.
+* **Writing.** A claim valid from `f` closes the claim that holds at `f` (its `valid_to`
+  becomes `f`) and holds until the next claim's `valid_from`. Claims valid after `f` are not
+  changed: a fact told late about the past never replaces the current one. A write with the
+  same value as the claim that holds at `f` reinforces it; one from a source less trusted
+  than that claim's is disputed (it holds nothing in the timeline).
+* **`valid_at` v** (alone): the claims whose `[valid_from, valid_to)` holds `v`, episodes
+  written at `v` or earlier.
+* **`known_at` k**: only records with `recorded_ts <= k`, whoever wrote them; each claim's
+  validity is the one the timeline of the claims recorded by `k` gives it (a claim closed
+  after `k` was open at `k`). With `valid_at` v as well, the claims of that timeline that
+  hold at `v`; without it, those that hold now.
+* Retracted claims are hidden at every `known_at` (the retraction keeps no time).
+
 Index keys keep a short history (section "Erasure"); the short watermark never passes a
 read version in use: the writer moves it to the oldest read version of the calls still
 running (the newest commit when none runs), so no running call loses a version it reads.
@@ -211,6 +240,20 @@ and erase records and compactions run with the short watermark advancing, and ch
 each call's answer is the one an index at its read version gives.
 
 ## Erasure
+
+**Confirmation.** Subject erasure cannot be undone, so it needs a confirmation completed
+outside the channel that asked for it. The first request (`POST /v1/admin/subjects/erase`,
+the MCP tool `memory_erase_subject`) answers 202 / `input_required` with a URL-mode
+elicitation and a sealed `request_state` (valid 15 minutes). The URL is
+`<public_url>/v1/admin/confirmations/<nonce>` of the server that answered (`public_url` of
+its configuration, by default its listen address). `GET` on it shows the waiting request
+(tenant, `requested_by`, action, entity, purge, `expires_ms`, `confirmed`); `POST` confirms
+it. Both need the admin profile of the same tenant; the principal that made the request
+cannot confirm it (403): a second credential with the admin profile is the step-up. An
+unknown, expired, used or other tenant's nonce is 404. The request is then repeated with
+its `request_state` and runs once. A process that serves no confirmation route (in-process
+use of the MCP core) gives `https://oliviadb.invalid/confirm/<nonce>`, which only its
+embedding code can approve.
 
 Subject erasure destroys the subject's key first, then deletes the subject's records and
 every index entry of those records (by their document entries), in the same commits as the

@@ -7,6 +7,22 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 ## [Unreleased]
 
 ### Added
+- Agent memory, valid time and transaction time (`memory-index.md`, "Valid time and
+  transaction time"): a claim holds until the next claim's `valid_from` in its attribute's
+  timeline; a fact told late about the past closes only the claim that held then and never
+  replaces the current one; `known_at` answers from the claims recorded by then, with the
+  validity they had then, and hides every record written later.
+- Subject erasure's confirmation (`memory-index.md`, "Erasure"; network API
+  `GET`/`POST /v1/admin/confirmations/{nonce}`): the link is the answering server's own
+  route (`public_url`), confirmed by another principal with the admin profile.
+- Transactions across records (`schema.md` 6.2): a transaction is all or none and
+  serialisable over any records of the database its profile may write; `txn scope cross` is
+  allowed for services, for agents through `propose` only, with `max N records` and
+  `on (A, B)` (language, IR `txn_max_records` and `txn_on`, JSON Schema); the server's
+  `txn_limits` (16 records by default, at most 256, 4 MiB written; 413 `txn-too-large`), the
+  `cross_txn` kill switch, the audit entry of a several-record transaction and the
+  transaction metrics (`server-limits.md` 7). The example `bank.olv` has a `payments`
+  profile; the SDK examples transfer between two customers in one transaction.
 - Server limits (`server-limits.md`): watches (at most 64 entities or paths, 16 per principal,
   1024 per server, the latest 1000 events, deleted after an hour unread; `first` in a watch's
   answer is the position of its oldest kept event), event streams (8 per principal, 256 per

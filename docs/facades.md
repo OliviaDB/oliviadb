@@ -78,7 +78,7 @@ strings (or inline), replies in RESP2, or RESP3 after `HELLO 3`.
   others applied; here a failing write aborts the transaction and `EXEC` answers
   `EXECABORT Transaction discarded: <reason>`, nothing written. Under `txn scope
   aggregate` (the default) one transaction writes one aggregate record (`NOPERM`
-  otherwise). Reads cannot be queued (`ERR GET is not queued`, and the transaction is
+  otherwise); under `txn scope cross` any records the profile may write, within its bound. Reads cannot be queued (`ERR GET is not queued`, and the transaction is
   discarded): read before `MULTI`, protected by `WATCH`.
 * **`WATCH` is a precondition in the transaction.** `WATCH` records the version the
   server serves at that moment; `EXEC` sends, before the writes, an `unchanged` operation

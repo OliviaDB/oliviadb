@@ -80,3 +80,15 @@ profile kyc_agent for agent "kyc" {
   propose insert Customer/{id}/Note
   quota  60 calls/min
 }
+
+// A transfer between two customers is one transaction (spec/schema.md 6.2): debit, credit
+// and an entry under each account, all or none.
+profile payments for service "payments" {
+  identity oidc client "payments"
+  purpose "Transfers between customers"
+  txn scope cross max 4 records on (Customer)
+
+  get    Customer/{id}/Account/{n}
+  update Customer/{id}/Account/{n}           fields(balance)
+  insert Customer/{id}/Account/{n}/Txn
+}

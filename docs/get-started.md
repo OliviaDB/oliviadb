@@ -16,8 +16,9 @@ everything under it, in the order you would walk the tree. Reading a whole custo
 range read, not a join per table ([how OliviaDB stores data](concepts.md)).
 
 * **Transactions.** Every write is a serializable transaction; several writes commit
-  together, all or none. A transaction writes within one aggregate record (one customer
-  and everything under it).
+  together, all or none, over any records the profile lets one transaction write: one
+  aggregate record by default (one customer and everything under it), several under `txn
+  scope cross` (a transfer between two customers).
 * **Profiles.** Every client works under an access profile declared in the schema: which
   paths it may read or change, which fields it sees, which values are masked, which rows it
   may touch. The server enforces it on every call.

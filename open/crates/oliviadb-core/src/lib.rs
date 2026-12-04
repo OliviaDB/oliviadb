@@ -39,7 +39,7 @@ pub mod typednodes;
 pub mod vfs;
 pub mod wal;
 
-pub use db::{Db, DbIter, Options, ShortHistory, TreeCheck};
+pub use db::{BulkLoad, Db, DbIter, Options, ShortHistory, TreeCheck, Version, VersionCursor};
 pub use error::{Error, Result};
 pub use node::{Freeze, FreezeKind, Node};
 pub use txn::{Txn, TxnIter};

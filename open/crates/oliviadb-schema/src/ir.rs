@@ -482,9 +482,15 @@ pub struct Profile {
     /// A profile in observe mode lets an undeclared call through and records it.
     pub observe: bool,
     pub consistency: Consistency,
-    /// Transactions may span aggregates (`txn scope cross`); refused until two-phase
-    /// commit exists.
+    /// Transactions may write several aggregate records (`txn scope cross`,
+    /// `spec/schema.md` 6.2).
     pub cross_aggregate: bool,
+    /// `txn scope cross max N records`: at most N records per transaction (`None`: the
+    /// server's default bound).
+    pub txn_max_records: Option<u32>,
+    /// `txn scope cross on (A, B)`: the aggregates whose records may be written together
+    /// (empty: any).
+    pub txn_on: Vec<String>,
     pub purpose: Option<String>,
     pub rows: Vec<Rows>,
     pub masks: Vec<Mask>,
@@ -505,6 +511,8 @@ impl Profile {
             observe: false,
             consistency: Consistency::default(),
             cross_aggregate: false,
+            txn_max_records: None,
+            txn_on: vec![],
             purpose: None,
             rows: vec![],
             masks: vec![],

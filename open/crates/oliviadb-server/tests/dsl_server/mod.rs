@@ -24,6 +24,7 @@ profile loader for service "loader" {
   insert Merchant
 }
 profile ops for service "ops" {
+  txn scope cross max 4 records on (Customer)
   get    Customer/{id}/**
   list   Customer/{id}/Account
   update Customer/{id}/Account/{n}
@@ -172,6 +173,9 @@ fn serve(tag: &str, profiles: bool) -> Bank {
         ins("Customer/C2/Account/A9", json!({"currency": "USD", "balance": "5.5", "status": "open"}));
     } else {
         ins("Customer/C1/Account/A2", json!({"currency": "EUR", "balance": "0", "status": "open"}));
+        // Another customer, for the transfer between two customers in one transaction.
+        ins("Customer/C5", json!({"name": "Ed Other", "tax_id": "5", "branch": "B1", "kind": "retail", "birth_date": "1970-01-01"}));
+        ins("Customer/C5/Account/A5", json!({"currency": "EUR", "balance": "0", "status": "open"}));
     }
     for (t, amount, m, note) in [(T1, "-4.50", "M1", "flat white"), (T1, "-3", "M1", "espresso"), (T2, "-12", "M2", "novel")] {
         ins(&format!("Customer/C1/Account/A1/Txn/{t},1"), json!({"amount": amount, "merchant": m, "note": note}));

@@ -176,11 +176,16 @@ moves, and the rest of the customer stays available to other writers.
 
 Every write is a serializable transaction. Several writes commit together, all or none
 (`POST /v1/txn`, [HTTP API by example](http-examples.md#several-writes-as-one-transaction)).
-Transactions are optimistic: on a conflict the server retries, and after three conflicts it
-takes locks. A transaction writes within one aggregate record (`txn scope aggregate`, the rule
-of domain-driven design); transactions across records are refused for services and agents
-until the distributed engine (OliviaDB Enterprise, in development) brings them ([network API](network-api.md)). Moving value
-between two records is done with idempotent steps ([transfers](guide-bank.md#transfers-between-customers)).
+**A transaction may write any records of the database**: a transfer between two customers
+(the debit, the credit and an entry on each account) is one ACID transaction, whichever
+customers they are and wherever their records are stored, on one server, an HA pair or the
+distributed engine. What one caller's transaction may span is part of its profile: `txn
+scope aggregate` (the default, the rule of domain-driven design) keeps it to one aggregate
+record; `txn scope cross` lets it write several, bounded by `max N records` and `on (A, B)`
+([schema language](spec/schema.md#62-transactions)). Transactions are optimistic: on a
+conflict the server retries, and after three conflicts it takes locks. Only a transfer to
+another system, which no transaction can include, is done in idempotent steps
+([transfers](guide-bank.md#transfers-between-customers)).
 
 ## Indexes, listings and search
 

@@ -271,20 +271,50 @@ impl Guard {
         }
     }
 
-    /// Check the records a transaction writes, each as (aggregate, root key): under the
-    /// default scope one transaction stays in one aggregate record.
-    pub fn txn(&self, records: &[(String, String)]) -> Decision {
+    /// Check the records a transaction writes, each as (aggregate, root key), distinct
+    /// (`spec/schema.md` 6.2): under `txn scope aggregate` one record (403 for a second);
+    /// under `txn scope cross` any records the profile may write (each operation checked by
+    /// its grants before), of the aggregates `on` names when it names some (403), at most
+    /// `max N records` or, without `max`, `default_max` (413). An agent's `cross` covers
+    /// proposed writes only, so an agent's direct transaction stays in one record.
+    pub fn txn(&self, records: &[(String, String)], default_max: u32) -> Decision {
         let name = &self.profile.name;
-        if let Some(first) = records.first()
-            && !self.profile.cross_aggregate
-            && let Some(other) = records.iter().find(|r| *r != first)
-        {
+        let Some(first) = records.first() else { return Decision::ok("transaction scope".into()) };
+        let Some(other) = records.iter().find(|r| *r != first) else { return Decision::ok("transaction scope: one record".into()) };
+        if !self.profile.cross_aggregate {
             return self.refuse(
                 403,
                 format!("profile {name}: one transaction writes {}/{} and {}/{}; its scope is one aggregate record", first.0, first.1, other.0, other.1),
             );
         }
-        Decision::ok("transaction scope".into())
+        if self.profile.kind == PrincipalKind::Agent {
+            return self.refuse(
+                403,
+                format!(
+                    "profile {name}: one transaction writes {}/{} and {}/{}; an agent writes several records in one transaction only through propose",
+                    first.0, first.1, other.0, other.1
+                ),
+            );
+        }
+        if !self.profile.txn_on.is_empty()
+            && let Some(r) = records.iter().find(|r| !self.profile.txn_on.contains(&r.0))
+        {
+            return self.refuse(
+                403,
+                format!("profile {name}: one transaction writes {}/{}, outside txn scope cross on ({})", r.0, r.1, self.profile.txn_on.join(", ")),
+            );
+        }
+        let max = self.profile.txn_max_records.unwrap_or(default_max);
+        let count = records.iter().collect::<std::collections::BTreeSet<_>>().len();
+        if count > max as usize {
+            let bound = if self.profile.txn_max_records.is_some() {
+                format!("its bound is txn scope cross max {max} records")
+            } else {
+                format!("its bound is the server's default of {max} records (txn scope cross without max)")
+            };
+            return self.refuse(413, format!("profile {name}: one transaction writes {count} records; {bound}"));
+        }
+        Decision::ok(format!("transaction scope: {count} records"))
     }
 
     /// Count a call against the quota at `now_ms`.

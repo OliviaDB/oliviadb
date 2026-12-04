@@ -197,6 +197,12 @@ impl OTx<'_> {
         self.txn.delete(key);
     }
 
+    /// The bytes this attempt writes: every key and value buffered (a delete counts its
+    /// key), as the commit's log record will hold them.
+    pub fn write_bytes(&self) -> usize {
+        self.txn.writes().iter().map(|(k, v)| k.len() + v.as_ref().map_or(0, |v| v.len())).sum()
+    }
+
     /// What this attempt read or writes, as locks.
     fn footprint(&self) -> LockSet {
         let mut s = LockSet::default();

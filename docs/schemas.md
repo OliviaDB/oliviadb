@@ -150,7 +150,9 @@ callers, and a server started with such a schema refuses to start, naming them (
 a field number with another type, removing a field a profile grants, moving a type.
 
 Version 2 adds the customer's e-mail address (which the `app` profile may update), a `Card`
-type before `Account`, and lets `app` watch the accounts' changes. A new type
+type before `Account`, lets `app` watch the accounts' changes, and lets one transaction of
+`app` write up to four customers (`txn scope cross max 4 records`: a transfer between two
+customers is one transaction, [concepts](concepts.md#transactions)). A new type
 may go anywhere:
 the server records the codes the deployed types' keys were written with (every node type has
 one, part of every stored key) and keeps them, giving a new type a free code between its
@@ -186,6 +188,7 @@ index account_by_number on Customer/Account(number) unique
 
 profile app for service "app" {
   consistency strong
+  txn scope cross max 4 records
 
   get    Customer/{id}/**
   list   Customer limit 100

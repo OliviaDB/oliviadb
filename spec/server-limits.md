@@ -126,3 +126,42 @@ accepted algorithms are a fixed allow list either way.
 admin profile (OAuth scope `oliviadb.admin`). Without a credential it is **401**, with a
 credential without the admin profile **403**. `/healthz`, `/readyz` and `/v1/openapi.json`
 need no credential.
+
+## 7. Transactions
+
+A transaction (`POST /v1/txn`, a single write, the typed clients' `txn`, `MULTI`/`EXEC` of the
+Redis facade, a write over the native protocol) is all or none and serialisable over any records
+its caller's profile may write (`schema.md` 6.2). The server bounds what one transaction may
+hold:
+
+| Limit | Default | Setting (`txn_limits` in the server's configuration) |
+|---|---|---|
+| Records of one transaction under `txn scope cross` without `max` | 16 | `default_records` |
+| Records of one transaction, whatever the profile says | 256 | `max_records` |
+| Bytes one transaction writes (keys and values, index and reference entries included) | 4 MiB (4,194,304) | `max_bytes` |
+
+Each setting is optional and, when present, a positive integer; `default_records` may not
+exceed `max_records`. Anything else is a configuration error and the server does not start.
+A profile whose `max N records` exceeds `max_records` is a configuration error too: the server
+does not start and names the profile.
+
+* **Over a bound.** A transaction over its profile's bound, over `max_records` or over
+  `max_bytes` is refused with **413** (problem type `txn-too-large`, `retryable` false); the
+  `detail` names the limit and how far the transaction went. Nothing is written. Records are
+  counted as distinct (aggregate, root key) pairs, including those that cascades and
+  reference rules write.
+* **Kill switch.** `"cross_txn": false` in the server's configuration (default `true`): the
+  server does not start with a schema in which a service or agent profile says `txn scope
+  cross`, and names the profile. An operator removes such profiles, or the setting, to start.
+  Programs (imported PSBs) are not affected: their sync points are DL/I's.
+* **Audit entry.** Every committed transaction that wrote more than one record writes one line
+  to the audit log (`audit_log`), besides the request's own line:
+  `{"ts_ms", "event": "txn", "tenant", "principal", "profile", "purpose", "records":
+  [[aggregate, root key], ...], "version", "attempts"}`, records in key order, `version` as
+  a decimal string. Without an audit log nothing is written.
+* **Metrics** (`/metrics`, section 6), per committed transaction, labelled `records="one"` or
+  `records="several"`: `oliviadb_txn_commits_total` (transactions), `oliviadb_txn_attempts_total`
+  (attempts they made: 1 when no conflict was met), `oliviadb_txn_pessimistic_total` (attempts
+  that ran with locks after optimistic attempts conflicted); `oliviadb_txn_records_total`
+  (records the several-record transactions wrote); `oliviadb_txn_refused_total{status}`
+  (transactions refused by a scope, a bound or a limit: 403 or 413).

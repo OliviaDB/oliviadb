@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The long suites: the simulator's many seeds, the ignored (long) tests, advisories.
+# The long suites: the simulator's many seeds, the ignored (long) tests, Elle, advisories.
 name: nightly
 on:
   schedule:
@@ -20,6 +20,22 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo run --release --locked -p oliviadb-sim -- --seeds 2000
       - run: cargo test --release --workspace --locked -- --ignored
+  # Elle on transactions across records (tools/elle/run.sh): a one-node server, list-append
+  # and rw-register histories checked by elle-cli at its pinned release (checksum verified by
+  # tools/elle/fetch-elle.sh) for :serializable and :strict-serializable; then the mutation
+  # proof, which Elle must flag. Java 21 is the runner's own. Outside check.sh (JVM-free).
+  elle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Elle, one node
+        run: sh tools/elle/run.sh
+      - name: Elle, the mutation proof
+        run: sh tools/elle/run.sh --mutation
   advisories:
     runs-on: ubuntu-24.04
     steps:

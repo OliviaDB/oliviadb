@@ -11,6 +11,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# One publication at a time: two runs that push gh-pages at once lose the race.
+concurrency:
+  group: docs-pages
+  cancel-in-progress: false
 jobs:
   site:
     runs-on: ubuntu-24.04
@@ -40,12 +44,19 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if [ "$REF_TYPE" = tag ]; then
-            mike deploy --push --update-aliases "${REF#v}" latest
-            mike set-default --push latest
-          else
-            mike deploy --push dev
-          fi
+          # mike commits onto the local gh-pages branch: take the published one first (another
+          # run may have pushed since the checkout), and once more if the push is rejected.
+          publish() {
+            if git ls-remote --exit-code -q origin gh-pages >/dev/null; then
+              git fetch -q origin +gh-pages:gh-pages
+            fi
+            if [ "$REF_TYPE" = tag ]; then
+              mike deploy --push --update-aliases "${REF#v}" latest && mike set-default --push latest
+            else
+              mike deploy --push dev
+            fi
+          }
+          publish || { echo "gh-pages push rejected: fetching it again and retrying once" >&2; publish; }
           # The custom domain at the root of the published branch (mike writes each version
           # under its own directory; the site's own CNAME stays in it).
           git fetch -q origin gh-pages

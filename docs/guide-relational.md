@@ -223,7 +223,7 @@ OLIVIADB_CA_FILE=$PWD/server.pem python3 queries.py
 | A full-text `LIKE '%..%'` | `search <aggregate>`: ranked text within a token budget |
 | `UPDATE ... SET n = n + ?` | `update` with `add`: relative, no lost update |
 | `SELECT ... FOR UPDATE` then `UPDATE` | an `unchanged since <version>` precondition in the transaction (optimistic) |
-| A multi-table `BEGIN ... COMMIT` | `POST /v1/txn` within one aggregate record; across records, the pattern of [transfers](guide-bank.md#transfers-between-customers) |
+| A multi-table `BEGIN ... COMMIT` | `POST /v1/txn`: all or none over any records the profile may write (several aggregate records under `txn scope cross`, as a [transfer between customers](guide-bank.md#transfers-between-customers)) |
 | Ad-hoc reports across all customers | the change stream into your warehouse ([change stream](network-api.md#change-stream-cdc)) |
 
 ## What stays SQL

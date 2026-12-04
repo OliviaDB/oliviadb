@@ -136,6 +136,17 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
         println!("{} {} {} {}", c.name, a.number, a.balance, a.entries[0].memo);
         assert_eq!(a.balance, "87.50".parse()?);
 
+        // Two customers in one transaction (the profile's `txn scope cross`): a transfer.
+        db.insert(Customer::all(), NewCustomer { id: "TR2".into(), name: "Alan Turing".into(), branch: "B1".into(), email: "".into() }).send()?;
+        let other = Customer::key("TR2").account("TR2-EUR");
+        let empty = NewAccount { number: "TR2-EUR".into(), currency: "EUR".into(), balance: "0.00".parse()?, status: AccountStatus::Open };
+        db.insert(Customer::key("TR2").accounts(), empty).send()?;
+        db.txn(|t| {
+            t.update(eur.clone(), AccountPatch::new().add_balance("-7.50".parse()?))?;
+            t.update(other.clone(), AccountPatch::new().add_balance("7.50".parse()?))
+        })?;
+        assert_eq!((db.get(eur.clone()).send()?.balance, db.get(other.clone()).send()?.balance), ("80.00".parse()?, "7.50".parse()?));
+
         // A listing, page by page.
         let mut page = db.list(Customer::key("TR1").accounts()).limit(50).send()?;
         loop {
@@ -229,6 +240,18 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
                 Account a = c.accounts().get(0);
                 System.out.println(c.name() + " " + a.number() + " " + a.balance() + " " + a.entries().get(0).memo());
                 check(a.balance().equals(new BigDecimal("87.50")), "balance " + a.balance());
+
+                // Two customers in one transaction (the profile's `txn scope cross`): a transfer.
+                db.insert(Customer.all(), new Customer.New("TJ2", "Alan Turing", "B1", "")).send();
+                var other = Customer.key("TJ2").account("TJ2-EUR");
+                db.insert(Customer.key("TJ2").accounts(),
+                        new Account.New("TJ2-EUR", "EUR", new BigDecimal("0.00"), AccountStatus.OPEN)).send();
+                db.txn(t -> {
+                    t.update(eur, x -> x.addBalance(new BigDecimal("-7.50")));
+                    t.update(other, x -> x.addBalance(new BigDecimal("7.50")));
+                });
+                check(db.get(eur).send().balance().equals(new BigDecimal("80.00"))
+                        && db.get(other).send().balance().equals(new BigDecimal("7.50")), "transfer");
 
                 // A listing, page by page.
                 var page = db.list(Customer.key("TJ1").accounts()).limit(50).send();
@@ -325,6 +348,19 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
       console.log(c.name, a.number, a.balance.toString(), (a.entries ?? [])[0].memo);
       if (a.balance.toString() !== "87.50") throw new Error(`balance ${a.balance.toString()}`);
 
+      // Two customers in one transaction (the profile's `txn scope cross`): a transfer.
+      await db.insert(Customer.all(), { id: "TS2", name: "Alan Turing", branch: "B1", email: "" });
+      const other = Customer.key("TS2").account("TS2-EUR");
+      await db.insert(Customer.key("TS2").accounts(), {
+        number: "TS2-EUR", currency: "EUR", balance: Decimal.parse("0.00"), status: "open",
+      });
+      await db.txn((t) => {
+        t.update(eur, { add: { balance: Decimal.parse("-7.50") } });
+        t.update(other, { add: { balance: Decimal.parse("7.50") } });
+      });
+      const [from, to] = [await db.get(eur), await db.get(other)];
+      if (from.balance.toString() !== "80.00" || to.balance.toString() !== "7.50") throw new Error("transfer");
+
       // A listing, page by page.
       let page = await db.list(Customer.key("TS1").accounts(), { limit: 50 });
       for (;;) {
@@ -415,6 +451,16 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
         print(c.name, a.number, a.balance, a.entries[0].memo)
         assert a.balance == Decimal("87.50"), a.balance
 
+        # Two customers in one transaction (the profile's `txn scope cross`): a transfer.
+        db.insert(Customer.all(), Customer.New(id="TP2", name="Alan Turing", branch="B1", email=""))
+        other = Customer.key("TP2").account("TP2-EUR")
+        db.insert(Customer.key("TP2").accounts(),
+                  Account.New(number="TP2-EUR", currency="EUR", balance=Decimal("0.00"), status=AccountStatus.OPEN))
+        with db.txn() as t:
+            t.update(eur, Account.Patch(add_balance=Decimal("-7.50")))
+            t.update(other, Account.Patch(add_balance=Decimal("7.50")))
+        assert (db.get(eur).balance, db.get(other).balance) == (Decimal("80.00"), Decimal("7.50"))
+
         # A listing, page by page.
         page = db.list(Customer.key("TP1").accounts(), limit=50)
         while True:
@@ -466,8 +512,9 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
 * **Writes**: `insert(collection, new node)`, `update(path, patch)` (a patch sets fields and
   adds to numbers: `add` changes a value relative to the stored one, in the transaction, without
   a read first), `delete(path)` where granted.
-* **`txn`** collects operations and sends them as one transaction, all or none, within one
-  customer (the profile's `txn scope aggregate`). **`update_checked`** (`updateChecked`) reads
+* **`txn`** collects operations and sends them as one transaction, all or none, over any
+  records the profile may write: one customer under `txn scope aggregate` (the default),
+  several under `txn scope cross` (a transfer between two customers, below). **`update_checked`** (`updateChecked`) reads
   a node, lets your function change the model, and writes back the fields it changed on the
   condition that the node is unchanged since the read; when another writer came first the server
   answers 412 and the transaction runs again, at most three times. In Python, `with db.txn()`

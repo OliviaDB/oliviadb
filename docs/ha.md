@@ -75,11 +75,20 @@ Crate `oliviadb-enterprise/crates/oliviadb-ha` (proprietary); engine hooks in th
   observes replicated versions), whatever its clock says.
 * **Resynchronisation.** A standby that joins a new epoch, or that lacks commits the
   primary no longer buffers, gets the class's history: every stored version of every key
-  (`DbIter::all_versions`), in version order, in chunks of about 1 MiB that end at a
-  version boundary. It is applied version by version into a fresh tree (so reads "as of" a
-  past version give the same answer on both nodes after a resync) and switched to
-  atomically (a crash in between leaves the old tree; a lost or reordered chunk restarts
-  the transfer). The need to resynchronise is persistent: it is recorded before the node
+  up to the class's newest version when the transfer starts, in key order, in chunks of
+  about 1 MiB. Neither node holds the history in memory. The primary reads it from its
+  tree a chunk at a time (`VersionCursor`, `Db::next_versions`: the tree goes on committing
+  and compacting between chunks) and sends at most four chunks beyond what the standby has
+  confirmed (`SnapAck`, flow control); it keeps those few to send again when the transfer
+  stalls. The standby loads the chunks, in order, into a fresh tree whose tables are
+  written as they fill (`BulkLoad`: no version order needed, so reads "as of" a past
+  version give the same answer on both nodes after a resync), keeps at most four chunks
+  that arrive ahead of their turn, and switches to the tree atomically once the last one
+  is in (a crash in between leaves the old tree). A stalled transfer is confirmed again by
+  the standby every two heartbeats and the primary sends the unconfirmed chunks again; a
+  transfer the standby has not mentioned for `t_fail` is given up, and a standby that
+  restarted asks for a new one. Transfers are numbered, so chunks of an abandoned one never
+  mix with a newer one's. The need to resynchronise is persistent: it is recorded before the node
   takes the new epoch, so a crash in the middle never leaves a standby of the new epoch
   that trusts its old tree. A late or duplicated snapshot is never installed over newer
   state. Batches that arrive out of order are kept until what precedes them arrives.
@@ -260,6 +269,10 @@ for tests.
   15. (memory) REMEMBER is idempotent per step across failovers: clients send steps
       again (recent ones most often), to whichever node serves, and no serving node
       holds two episodes of one step;
+  16. snapshots are flow-controlled: a chunk is sent only within four chunks of what the
+      standby confirmed, a chunk holds about the chunk size, and a primary keeps at most
+      four unconfirmed chunks;
+  17. a standby keeps at most four chunks waiting for their turn, whatever the sender does;
   and 5 also covers facts another principal saw through memory, in either shipping mode.
   Memory runs (`SimConfig::memory`, `oliviadb-ha-sim --memory`) put agent memory on the nodes:
   REMEMBER by two principals, reads by a third, erasures, agent-state documents put by
@@ -274,10 +287,11 @@ for tests.
   exposing unreplicated writes (5), reordering a change unit on the standby (6), a lag
   reported as zero (7), snapshots of the newest versions only (8), a frozen primary that
   keeps renewing its lease and heartbeating (13), a timed-out write answered retryable
-  (14); in memory runs:
+  (14), a snapshot sent without flow control (16), a standby that keeps every chunk
+  arriving ahead of its turn (17), a stalled snapshot never sent again (11); in memory runs:
   early acknowledgement (9), exposing unreplicated writes (5) and exposing them in
   asynchronous mode only (5). The rare windows have
-  fault mixes aimed at them (`SimConfig::aim`, `oliviadb-ha-sim --aim keys,resync,erase,async`):
+  fault mixes aimed at them (`SimConfig::aim`, `oliviadb-ha-sim --aim keys,resync,erase,async,stream`):
   key-store batches lost on the way and the primary dying while the standby lacks key
   changes (memory writes that do not wait for the key store: 4; records visible before
   their keys are on the standby: 5); durable batches lost, the primary dying with a tail
@@ -291,7 +305,13 @@ for tests.
   primary crashing in that mode while the standby lacks durable commits (records visible
   to others in asynchronous mode before the standby holds them: 5).
   The aimed mixes
-  hold every invariant with the real code (`aimed_mixes_hold_every_invariant`).
+  hold every invariant with the real code (`aimed_mixes_hold_every_invariant`). The
+  `stream` mix crashes the sender or the receiver in the middle of a snapshot transfer and
+  partitions the pair during one (`interrupted_snapshot_transfers_hold_every_invariant`).
+* `tests/snapshot_stream.rs`: a 16 MB history resynchronised with 64 KiB chunks: at most
+  four chunks in flight and kept by either node, the standby's load at most one table
+  (256 KiB) in memory, the standby's history then equal to the primary's version for
+  version; without flow control the whole history is in flight at once.
 * Found by invariant 5 and fixed: in asynchronous mode the primary showed other readers
   everything it had committed, including memory's durable records not yet synced (they are
   synced in groups) or shipped; it lost that unsynced tail when it restarted,
@@ -346,8 +366,15 @@ for tests.
 
 ## Open
 
-* A snapshot is built in memory on the primary (all versions, sorted) before it is
-  chunked; the history kept is what compaction kept (the GC watermark).
+* A snapshot's history is what compaction kept; a garbage collection watermark raised
+  during a transfer may drop versions below it from the chunks read after it. The
+  watermark is not replicated (neither by shipping nor by snapshots), so after a failover
+  the new primary may answer reads "as of" versions below the old primary's watermark from
+  an incomplete history.
+* A key's whole history goes into one table of the standby's load (as compaction keeps a
+  key's versions together): the load's memory is one table plus one key's history.
+* Under writes heavy enough to overflow the primary's buffer during a long transfer, the
+  standby finishes the transfer behind the buffer and is sent another.
 * A snapshot carries memory's recall index with the records (it is in the trees); the
   index keys' short history is what compaction kept of it.
 * The witness is a single process (its state file is synced and replaced atomically);

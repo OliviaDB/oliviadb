@@ -42,6 +42,11 @@
 //! latest 1000 events each, 64 entities or paths each, deleted after an hour unread; event
 //! streams 8 per principal, 256 in all).
 //!
+//! `txn_limits` (optional): `{"default_records", "max_records", "max_bytes"}`, each optional
+//! (spec/server-limits.md 7: 16 records for `txn scope cross` without `max`, at most 256
+//! records and 4 MiB written by one transaction). `cross_txn` (optional, default true): false
+//! keeps the server from starting with a service or agent profile that says `txn scope cross`.
+//!
 //! `cdc_sinks` (optional): file sinks of the change stream (`crate::cdc`), each
 //! `{"tenant": T, "principal": P, "paths": [...], "file": F, "from": "start"|"now",
 //! "interval_ms": 500}`; the principal is one of `api_keys` (its profiles, attributes and
@@ -50,6 +55,11 @@
 //! `dli` (optional): DL/I databases served read only over `GET /v1/dli/...` and native route
 //! 0x07 (`crate::dli::DliConfig`): `{"store", "library", "databases", "runtime", "views"}`.
 //! The server holds their stores exclusively while it runs.
+//!
+//! `public_url` (optional): the URL the HTTP API is reached at from outside (behind a
+//! proxy, a load balancer or a DNS name); default the `listen` address (`http://`, or
+//! `https://` with `tls`; `0.0.0.0` as `localhost`). Confirmation links (subject erasure)
+//! are `<public_url>/v1/admin/confirmations/<nonce>`.
 //!
 //! API keys are stored as the hex SHA-256 of the key (`oliviadb-server --hash-key KEY`).
 
@@ -60,6 +70,9 @@ use std::path::{Path, PathBuf};
 
 pub struct Config {
     pub listen: String,
+    /// The URL clients and operators reach the HTTP API at (`public_url`); confirmation
+    /// links are made from it.
+    pub public_url: String,
     /// The Redis-protocol facade's address, when it is served.
     pub resp_listen: Option<String>,
     /// The native protocol's address and Unix socket, when served; plain text beyond
@@ -71,6 +84,9 @@ pub struct Config {
     /// Watches and event streams of the HTTP API (spec `server-limits.md`).
     pub watch_limits: oliviadb_mcp::WatchLimits,
     pub stream_limits: crate::StreamLimits,
+    /// Transactions (spec `server-limits.md` 7) and the kill switch of `txn scope cross`.
+    pub txn_limits: crate::TxnLimits,
+    pub cross_txn: bool,
     pub dir: PathBuf,
     pub tls: Option<(PathBuf, PathBuf)>,
     pub auth: AuthConfig,
@@ -93,7 +109,7 @@ impl Config {
     /// The access profiles of the configured schema, if any.
     pub fn access_profiles(&self) -> Result<Option<crate::AccessProfiles>, String> {
         let Some(p) = &self.schema else { return Ok(None) };
-        load_profiles(p, self.staging).map(Some)
+        load_profiles(p, self.staging)?.with_txn(self.txn_limits.clone(), self.cross_txn).map(Some)
     }
 }
 
@@ -264,6 +280,26 @@ impl Config {
                 stream_limits.max_per_principal = x as usize;
             }
         }
+        let mut txn_limits = crate::TxnLimits::default();
+        if let Some(l) = v.get("txn_limits").filter(|l| !l.is_null()) {
+            if let Some(x) = pos(l, "txn_limits", "default_records")? {
+                txn_limits.default_records = u32::try_from(x).map_err(|_| "txn_limits.default_records: too large".to_string())?;
+            }
+            if let Some(x) = pos(l, "txn_limits", "max_records")? {
+                txn_limits.max_records = u32::try_from(x).map_err(|_| "txn_limits.max_records: too large".to_string())?;
+            }
+            if let Some(x) = pos(l, "txn_limits", "max_bytes")? {
+                txn_limits.max_bytes = x as usize;
+            }
+            if txn_limits.default_records > txn_limits.max_records {
+                return Err(format!("txn_limits: default_records ({}) is over max_records ({})", txn_limits.default_records, txn_limits.max_records));
+            }
+        }
+        let cross_txn = match &v["cross_txn"] {
+            Value::Null => true,
+            Value::Bool(b) => *b,
+            _ => return Err("cross_txn: true or false".into()),
+        };
         let dli = match &v["dli"] {
             Value::Null => None,
             d => Some(crate::dli::DliConfig::from_json(d, &|p| rel(p))?),
@@ -276,9 +312,16 @@ impl Config {
             native_limits,
             watch_limits,
             stream_limits,
+            txn_limits,
+            cross_txn,
             cache_bytes,
             recall_index_bytes,
             cdc_sinks,
+            public_url: match s("public_url") {
+                Some(u) if u.starts_with("https://") || u.starts_with("http://") => u.trim_end_matches('/').to_string(),
+                Some(u) => return Err(format!("public_url {u:?}: an http:// or https:// URL")),
+                None => default_public_url(&s("listen").unwrap_or_else(|| "127.0.0.1:8080".into()), tls.is_some()),
+            },
             listen: s("listen").unwrap_or_else(|| "127.0.0.1:8080".into()),
             resp_listen: s("resp_listen"),
             dir: rel(&s("dir").ok_or("dir missing")?),
@@ -293,6 +336,15 @@ impl Config {
             },
         })
     }
+}
+
+/// The HTTP API's URL when `public_url` is not configured: the listen address with the
+/// scheme TLS gives, an unspecified host (`0.0.0.0`, `[::]`) as `localhost`.
+fn default_public_url(listen: &str, tls: bool) -> String {
+    let scheme = if tls { "https" } else { "http" };
+    let (host, port) = listen.rsplit_once(':').unwrap_or((listen, ""));
+    let host = if host == "0.0.0.0" || host == "[::]" || host.is_empty() { "localhost" } else { host };
+    if port.is_empty() { format!("{scheme}://{host}") } else { format!("{scheme}://{host}:{port}") }
 }
 
 #[cfg(test)]
@@ -312,6 +364,45 @@ mod tests {
         assert_eq!(load(r#", "cache_mb": 512"#), Ok(Some(512 << 20)));
         assert!(load(r#", "cache_mb": 0"#).is_err());
         assert!(load(r#", "cache_mb": "big""#).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// `txn_limits` and `cross_txn` (spec/server-limits.md 7): defaults 16, 256, 4 MiB and
+    /// on; positive integers only; the default bound not over the maximum.
+    #[test]
+    fn txn_limits() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-txn-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let load = |extra: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x"{extra}}}"#)).unwrap();
+            Config::load(&p).map(|c| (c.txn_limits, c.cross_txn))
+        };
+        let dflt = crate::TxnLimits { default_records: 16, max_records: 256, max_bytes: 4_194_304 };
+        assert_eq!(load(""), Ok((dflt.clone(), true)));
+        assert_eq!(
+            load(r#", "txn_limits": {"default_records": 4, "max_records": 8, "max_bytes": 1024}, "cross_txn": false"#),
+            Ok((crate::TxnLimits { default_records: 4, max_records: 8, max_bytes: 1024 }, false))
+        );
+        assert_eq!(load(r#", "txn_limits": {"max_bytes": 0}"#), Err("txn_limits.max_bytes: a positive number".into()));
+        assert_eq!(load(r#", "txn_limits": {"default_records": 9, "max_records": 8}"#), Err("txn_limits: default_records (9) is over max_records (8)".into()));
+        assert_eq!(load(r#", "cross_txn": "no""#), Err("cross_txn: true or false".into()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn public_url() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-url-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let load = |extra: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x"{extra}}}"#)).unwrap();
+            Config::load(&p).map(|c| c.public_url)
+        };
+        assert_eq!(load(""), Ok("http://127.0.0.1:8080".into()));
+        assert_eq!(load(r#", "listen": "0.0.0.0:8443""#), Ok("http://localhost:8443".into()));
+        assert_eq!(load(r#", "public_url": "https://db.example.com/""#), Ok("https://db.example.com".into()));
+        assert!(load(r#", "public_url": "db.example.com""#).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

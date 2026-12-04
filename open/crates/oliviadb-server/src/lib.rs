@@ -71,6 +71,22 @@ pub trait Provider: Send + Sync {
     }
 }
 
+/// What one transaction may hold (spec `server-limits.md` 7): the bound on records of a
+/// `txn scope cross` profile without `max`, the bound on records whatever the profile says,
+/// and the bytes it writes. Over any: 413 `txn-too-large`, nothing written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TxnLimits {
+    pub default_records: u32,
+    pub max_records: u32,
+    pub max_bytes: usize,
+}
+
+impl Default for TxnLimits {
+    fn default() -> Self {
+        TxnLimits { default_records: 16, max_records: 256, max_bytes: 4 << 20 }
+    }
+}
+
 /// The access profiles a server enforces (`spec/schema.md` 6).
 pub struct AccessProfiles {
     pub profiles: oliviadb_schema::guard::Profiles,
@@ -78,6 +94,8 @@ pub struct AccessProfiles {
     /// profile is let through and recorded. In production observe mode is refused and
     /// a caller without a profile reads no data.
     pub staging: bool,
+    /// The transactions' limits.
+    pub txn: TxnLimits,
 }
 
 impl AccessProfiles {
@@ -86,7 +104,30 @@ impl AccessProfiles {
         if !staging && let Some(p) = profiles.observing().first() {
             return Err(format!("profile {p} is in observe mode, which a production server refuses (set \"environment\": \"staging\")"));
         }
-        Ok(AccessProfiles { profiles, staging })
+        Ok(AccessProfiles { profiles, staging, txn: TxnLimits::default() })
+    }
+
+    /// The server's transaction limits and its kill switch for transactions across
+    /// records (spec `server-limits.md` 7, `spec/schema.md` 6.2): with `cross_txn` false a
+    /// service or agent profile that says `txn scope cross` keeps the server from starting,
+    /// as does a profile whose `max N records` is over `max_records`.
+    pub fn with_txn(mut self, limits: TxnLimits, cross_txn: bool) -> Result<AccessProfiles, String> {
+        use oliviadb_schema::ir::PrincipalKind;
+        for p in &self.profiles.schema.profiles {
+            if !cross_txn && p.cross_aggregate && p.kind != PrincipalKind::Program {
+                return Err(format!("profile {} says txn scope cross, which this server's configuration turns off (\"cross_txn\": false)", p.name));
+            }
+            if let Some(m) = p.txn_max_records
+                && m > limits.max_records
+            {
+                return Err(format!(
+                    "profile {}: txn scope cross max {m} records is over this server's txn_limits.max_records ({})",
+                    p.name, limits.max_records
+                ));
+            }
+        }
+        self.txn = limits;
+        Ok(self)
     }
 
     /// The guard of a caller: its profile, or an empty one (nothing granted).
@@ -108,6 +149,46 @@ impl Provider for MemoryOnly {}
 struct Metrics {
     by_route: Mutex<BTreeMap<(String, u16), u64>>,
     in_flight: AtomicU64,
+    txn: Mutex<TxnMetrics>,
+}
+
+/// Committed transactions, by one record (`[0]`) or several (`[1]`), and refused ones by
+/// status (spec `server-limits.md` 7, "Metrics").
+#[derive(Default)]
+struct TxnMetrics {
+    commits: [u64; 2],
+    attempts: [u64; 2],
+    pessimistic: [u64; 2],
+    records: u64,
+    refused: BTreeMap<u16, u64>,
+}
+
+impl App {
+    /// Count a committed transaction of `records` records with its report.
+    pub(crate) fn count_txn(&self, records: usize, rep: &oliviadb_core::otx::TxReport) {
+        let mut m = self.metrics.txn.lock().unwrap();
+        let i = usize::from(records > 1);
+        m.commits[i] += 1;
+        m.attempts[i] += u64::from(rep.attempts);
+        m.pessimistic[i] += u64::from(rep.pessimistic);
+        if records > 1 {
+            m.records += records as u64;
+        }
+    }
+
+    /// Count a transaction refused by a scope, a bound or a limit.
+    pub(crate) fn count_txn_refused(&self, status: u16) {
+        *self.metrics.txn.lock().unwrap().refused.entry(status).or_insert(0) += 1;
+    }
+
+    /// The audit entry of a committed transaction that wrote several records.
+    pub(crate) fn audit_txn(&self, entry: Value) {
+        if let Some(a) = &self.audit {
+            let mut w = a.lock().unwrap();
+            let _ = writeln!(w, "{entry}");
+            let _ = w.flush();
+        }
+    }
 }
 
 pub struct App {
@@ -479,6 +560,35 @@ fn handle_other(
         }
         return Ok((200, r));
     }
+    // Confirmations (subject erasure): a request that cannot be undone waits until another
+    // principal with the admin profile confirms it here (the step-up outside the channel
+    // that made it). GET shows what waits, POST confirms.
+    if let Some(nonce) = path.strip_prefix("/v1/admin/confirmations/") {
+        if !caller.identity.profiles.contains(&oliviadb_mcp::Profile::Admin) {
+            return Err(Problem::new(403, "forbidden", "confirmations need the admin profile"));
+        }
+        let tenant = &caller.identity.tenant;
+        return match method {
+            "GET" => {
+                let (p, approved) =
+                    app.core.pending_confirmation(nonce, tenant).ok_or_else(|| Problem::new(404, "not-found", format!("no pending confirmation {nonce}")))?;
+                let mut v = p.to_json();
+                v["confirmed"] = json!(approved);
+                Ok((200, v))
+            }
+            "POST" => {
+                let p = app
+                    .core
+                    .confirm(nonce, tenant, &caller.identity.principal)
+                    .map_err(|(st, m)| Problem::new(st, if st == 404 { "not-found" } else { "forbidden" }, m))?;
+                let mut v = p.to_json();
+                v["confirmed"] = json!(true);
+                v["confirmed_by"] = json!(caller.identity.principal);
+                Ok((200, v))
+            }
+            _ => Err(Problem::new(405, "method-not-allowed", "GET or POST")),
+        };
+    }
     match (method, path) {
         ("GET", "/v1/path") => {
             let p = q.get("p").ok_or_else(|| Problem::new(400, "invalid-request", "query parameter p (the path) is required"))?;
@@ -556,6 +666,18 @@ fn metrics_text(app: &App) -> String {
         t.push_str(&format!("oliviadb_http_requests_total{{route=\"{route}\",status=\"{st}\"}} {n}\n"));
     }
     t.push_str(&format!("# TYPE oliviadb_http_in_flight gauge\noliviadb_http_in_flight {}\n", app.metrics.in_flight.load(Ordering::Relaxed)));
+    let m = app.metrics.txn.lock().unwrap();
+    for (name, v) in [("commits", m.commits), ("attempts", m.attempts), ("pessimistic", m.pessimistic)] {
+        t.push_str(&format!("# TYPE oliviadb_txn_{name}_total counter\n"));
+        for (label, n) in ["one", "several"].iter().zip(v) {
+            t.push_str(&format!("oliviadb_txn_{name}_total{{records=\"{label}\"}} {n}\n"));
+        }
+    }
+    t.push_str(&format!("# TYPE oliviadb_txn_records_total counter\noliviadb_txn_records_total {}\n", m.records));
+    t.push_str("# TYPE oliviadb_txn_refused_total counter\n");
+    for st in [403u16, 413] {
+        t.push_str(&format!("oliviadb_txn_refused_total{{status=\"{st}\"}} {}\n", m.refused.get(&st).copied().unwrap_or(0)));
+    }
     t
 }
 

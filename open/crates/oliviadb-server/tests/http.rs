@@ -56,6 +56,7 @@ fn fixture(name: &str) -> Fixture {
             key("key-a", "agent-a", vec![Profile::Read, Profile::Memory]),
             key("key-ro", "agent-ro", vec![Profile::Read]),
             key("key-admin", "admin", vec![Profile::Read, Profile::Memory, Profile::Admin]),
+            key("key-operator", "operator", vec![Profile::Admin]),
         ],
     };
     Fixture { core: Core::new(mem), signer, auth, _dir: d }
@@ -227,10 +228,89 @@ async fn tokens() {
     assert_eq!(st, 403);
 }
 
+/// Valid time and transaction time of facts (the two axes of a bitemporal store: when a
+/// fact held in the world, and when memory recorded it; Snodgrass, "Developing
+/// Time-Oriented Database Applications in SQL", 1999, chapters 2 and 10; SQL:2011 system-
+/// versioned and application-time tables). Ann lived in Lyon, then moved to Paris; later
+/// the agent learns she lived in Nice from 2020.
+#[tokio::test(flavor = "multi_thread")]
+async fn facts_have_valid_and_transaction_time() {
+    let f = fixture("bitemporal");
+    let a = start(&f).await;
+    let ka = Some("Token key-a");
+    let remember = |step: &str, text: &str, value: &str, valid_from: Option<u64>| {
+        let mut fact = json!({"entity": "Ann", "attr": "city", "value": value});
+        if let Some(v) = valid_from {
+            fact["valid_from"] = json!(v);
+        }
+        json!({"step_id": step, "thread": "t", "text": text, "entities": ["Ann"], "facts": [fact]})
+    };
+    let recall = |extra: Value| {
+        let mut q = json!({"query": "Ann city", "budget": 400});
+        q.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        q
+    };
+    let cities = |r: &Value| -> Vec<String> {
+        let t = r["text"].as_str().unwrap();
+        ["Lyon", "Paris", "Nice"].iter().filter(|c| t.contains(&format!(": {c}"))).map(|c| c.to_string()).collect()
+    };
+    let (st, _, w1) = call(a, "POST", "/v1/memory/remember", ka, Some(&remember("s1", "Ann lives in Lyon.", "Lyon", None))).await;
+    assert_eq!(st, 200, "{w1}");
+    let wts = |w: &Value| -> u64 { w["wts"].as_str().map(|x| x.parse().unwrap()).or(w["wts"].as_u64()).unwrap_or_else(|| panic!("{w}")) };
+    let t1 = wts(&w1);
+    // Paris is recorded in a later millisecond than Lyon: wait for it on observable state
+    // (the transaction times of writes), not for a fixed time.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    for i in 0.. {
+        assert!(std::time::Instant::now() < deadline, "the clock did not advance");
+        let (st, _, w) = call(a, "POST", "/v1/memory/remember", ka, Some(&json!({"step_id": format!("n{i}"), "thread": "t", "text": "noise"}))).await;
+        assert_eq!(st, 200, "{w}");
+        if wts(&w) >> 16 > t1 >> 16 {
+            break;
+        }
+    }
+    let (st, _, w2) = call(a, "POST", "/v1/memory/remember", ka, Some(&remember("s2", "Ann moved to Paris.", "Paris", None))).await;
+    assert_eq!(st, 200, "{w2}");
+    let t2 = wts(&w2);
+    let (_, _, now) = call(a, "POST", "/v1/memory/recall", ka, Some(&recall(json!({})))).await;
+    assert_eq!(cities(&now), ["Paris"], "{now}");
+    // As known at any moment in [T1, T2): Lyon, and nothing recorded later.
+    for k in [t1, t2 - 1] {
+        let (st, _, r) = call(a, "POST", "/v1/memory/recall", ka, Some(&recall(json!({"known_at": k})))).await;
+        assert_eq!(st, 200, "{r}");
+        assert_eq!(cities(&r), ["Lyon"], "known_at {k}: {r}");
+        assert!(!r["text"].as_str().unwrap().contains("Paris"), "an episode recorded after known_at: {r}");
+    }
+    // Valid time as known now: Lyon held before the move. Lyon is valid from the moment it
+    // was told (by T1's millisecond), Paris from a millisecond after T1's.
+    let (lyon_ms, moved_ms) = (t1 >> 16, t2 >> 16);
+    let (_, _, r) = call(a, "POST", "/v1/memory/recall", ka, Some(&recall(json!({"valid_at": lyon_ms})))).await;
+    assert_eq!(cities(&r), ["Lyon"], "{r}");
+    // An older fact: Nice from 2020 (1577836800000 ms). Paris stays current; Nice holds
+    // from 2020 until Lyon's valid_from.
+    let y2020 = 1_577_836_800_000u64;
+    let (st, _, w3) = call(a, "POST", "/v1/memory/remember", ka, Some(&remember("s3", "Ann lived in Nice from 2020.", "Nice", Some(y2020)))).await;
+    assert_eq!(st, 200, "{w3}");
+    let t3 = wts(&w3);
+    let (_, _, r) = call(a, "POST", "/v1/memory/recall", ka, Some(&recall(json!({})))).await;
+    assert_eq!(cities(&r), ["Paris"], "{r}");
+    let (_, _, r) = call(a, "POST", "/v1/memory/recall", ka, Some(&recall(json!({"valid_at": y2020 + 86_400_000})))).await;
+    assert_eq!(cities(&r), ["Nice"], "{r}");
+    let (_, _, r) = call(a, "POST", "/v1/memory/recall", ka, Some(&recall(json!({"valid_at": lyon_ms})))).await;
+    assert_eq!(cities(&r), ["Lyon"], "{r}");
+    let (_, _, r) = call(a, "POST", "/v1/memory/recall", ka, Some(&recall(json!({"valid_at": moved_ms})))).await;
+    assert_eq!(cities(&r), ["Paris"], "{r}");
+    // Before Nice was recorded, memory knew nothing of 2020.
+    let (_, _, r) = call(a, "POST", "/v1/memory/recall", ka, Some(&recall(json!({"valid_at": y2020 + 86_400_000, "known_at": t3 - 1})))).await;
+    assert!(cities(&r).is_empty(), "{r}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn watch_events_and_erasure() {
     let f = fixture("watch");
     let a = start(&f).await;
+    // What oliviadb-server does with its public_url (here the listen address).
+    f.core.set_confirm_base(&format!("http://{a}/v1/admin/confirmations/"));
     let ka = Some("Token key-a");
     let (st, _, w) = call(a, "POST", "/v1/watches", ka, Some(&json!({"entities": ["Eve"]}))).await;
     assert_eq!(st, 201, "{w}");
@@ -258,9 +338,28 @@ async fn watch_events_and_erasure() {
     let rs = r["request_state"].as_str().unwrap().to_string();
     let (st, _, p) = call(a, "POST", "/v1/admin/subjects/erase", Some("Token key-admin"), Some(&json!({"entity": "Eve", "request_state": rs}))).await;
     assert_eq!(st, 403, "{p}");
-    f.core.approve(url.rsplit('/').next().unwrap());
+    // The link is this server's confirmation route; another operator completes it there.
+    let base = format!("http://{a}/v1/admin/confirmations/");
+    let route = url.strip_prefix(&format!("http://{a}")).unwrap_or_else(|| panic!("{url} is not under {base}"));
+    let (st, _, p) = call(a, "GET", route, Some("Token key-operator"), None).await;
+    assert_eq!(st, 200, "{p}");
+    assert_eq!(
+        (&p["entity"], &p["requested_by"], &p["action"], &p["confirmed"]),
+        (&json!("Eve"), &json!("admin"), &json!("memory_erase_subject"), &json!(false))
+    );
+    // Not by a caller without the admin profile, not by the principal that asked.
+    assert_eq!(call(a, "POST", route, ka, None).await.0, 403);
+    let (st, _, p) = call(a, "POST", route, Some("Token key-admin"), None).await;
+    assert_eq!(st, 403, "{p}");
+    assert_eq!(call(a, "POST", "/v1/admin/confirmations/unknown", Some("Token key-operator"), None).await.0, 404);
+    let (st, _, p) = call(a, "POST", route, Some("Token key-operator"), None).await;
+    assert_eq!((st, &p["confirmed_by"]), (200, &json!("operator")), "{p}");
     let (st, _, p) = call(a, "POST", "/v1/admin/subjects/erase", Some("Token key-admin"), Some(&json!({"entity": "Eve", "request_state": rs}))).await;
     assert_eq!(st, 200, "{p}");
+    // Erased: memory no longer recalls Eve's city; the confirmation is used up.
+    let (_, _, r) = call(a, "POST", "/v1/memory/recall", ka, Some(&json!({"query": "Eve city", "budget": 300}))).await;
+    assert!(!r["text"].as_str().unwrap().contains("Rome"), "{r}");
+    assert_eq!(call(a, "GET", route, Some("Token key-operator"), None).await.0, 404);
     // Only the admin profile may erase.
     assert_eq!(call(a, "POST", "/v1/admin/subjects/erase", ka, Some(&json!({"entity": "Ann"}))).await.0, 403);
 }

@@ -215,10 +215,40 @@ impl V<'_> {
         if p.id.is_empty() {
             self.bad(&pat, format!("profile {}: the {} it is for is empty", p.name, p.kind.word()));
         }
-        // A DL/I program's sync point spans every record it changed: an imported PSB
-        // keeps that; services and agents wait for transactions across aggregates.
-        if p.cross_aggregate && p.kind != PrincipalKind::Program {
-            self.bad(&pat, format!("profile {}: txn scope cross is refused until transactions across aggregates (two-phase commit) exist", p.name));
+        // Transactions across records (spec/schema.md 6.2): services may write several
+        // records in one transaction; agents only what a person confirms (`propose`); a
+        // DL/I program's sync point spans every record it changed, unbounded.
+        if p.cross_aggregate
+            && p.kind == PrincipalKind::Agent
+            && let Some(g) = p.grants.iter().find(|g| g.verb.writes() && !g.propose)
+        {
+            self.bad(
+                &pat,
+                format!(
+                    "profile {}: an agent writes several records in one transaction only through propose: make `{} {}` a `propose {} {}`, or use txn scope aggregate",
+                    p.name,
+                    g.verb.word(),
+                    g.path,
+                    g.verb.word(),
+                    g.path
+                ),
+            );
+        }
+        if p.kind == PrincipalKind::Program && (p.txn_max_records.is_some() || !p.txn_on.is_empty()) {
+            self.bad(&pat, format!("profile {}: a program's transaction is its DL/I sync point; txn scope cross takes no max or on here", p.name));
+        }
+        if !p.cross_aggregate && (p.txn_max_records.is_some() || !p.txn_on.is_empty()) {
+            self.bad(&pat, format!("profile {}: max and on bound txn scope cross", p.name));
+        }
+        if p.txn_max_records.is_some_and(|m| m < 2) {
+            self.bad(&pat, format!("profile {}: txn scope cross max {} records: at least 2", p.name, p.txn_max_records.unwrap()));
+        }
+        for (i, a) in p.txn_on.iter().enumerate() {
+            if self.sc.aggregate(a).is_none() {
+                self.bad(&pat, format!("profile {}: txn scope cross on ({a}): no aggregate of that name", p.name));
+            } else if p.txn_on[..i].contains(a) {
+                self.bad(&pat, format!("profile {}: txn scope cross on ({a}): named twice", p.name));
+            }
         }
         if let Some(q) = &p.quota
             && (q.calls == 0 || !["s", "min", "h"].contains(&q.per.as_str()))

@@ -2,7 +2,7 @@
 # Guide: a banking application
 
 This guide builds the core of a bank on OliviaDB end to end: customers, accounts, cards,
-card payments and transfers between customers; the schema with two profiles (the bank's
+card payments, transfers between customers and to other banks; the schema with two profiles (the bank's
 core service and a support agent); the application code; and the tests that check it
 against a live server. The code is Python; the calls are the same in every client
 ([connect an application](applications.md)). Everything below runs in CI as it stands
@@ -12,7 +12,7 @@ against a live server. The code is Python; the calls are the same in every clien
 
 --8<-- "docs/assets/diagrams/bank-model.svg"
 
-<figcaption>A customer aggregate: the customer, its accounts with their entries, its cards; a transfer is a record of its own</figcaption>
+<figcaption>A customer aggregate: the customer, its accounts with their entries, its cards; a transfer to another bank is a record of its own</figcaption>
 </figure>
 
 ## 1. Model the aggregates
@@ -27,9 +27,13 @@ and cards, and a payment changes one account of one customer. So:
   that moves it. A statement is a range of entries; no sum over history at read time.
 * **Every entry has a `ref`**, the id of the payment or transfer that made it, unique through
   an index. That makes every posting idempotent: a retried payment finds its ref and stops.
-* **A transfer between customers is an aggregate of its own.** A transaction writes within
-  one aggregate record (see below), so a transfer is a `Transfer` record with a state, a debit
-  posting on the payer and a credit posting on the payee, each idempotent by its ref.
+* **A transfer between two customers is one transaction**: the debit, the credit and an
+  entry on each account commit together or not at all, serialisable, whichever customers
+  they are. The profile says so with `txn scope cross` ([below](#transfers-between-customers)).
+* **A transfer to another bank is a record of its own.** The other bank is not in the
+  database, so no transaction can include it: a `Transfer` record with a state, written in
+  the same transaction as the debit, then sent, then marked sent (a saga, each step
+  idempotent).
 * **Personal data** is marked `pii` and sealed per customer (`subject id`): erasing a
   customer destroys its key, and every copy of its data becomes unreadable
   ([data subjects](network-api.md#native-aggregates)).
@@ -66,14 +70,14 @@ aggregate Customer {
   }
 }
 
-aggregate Transfer {
+aggregate Transfer {                         // a transfer to another bank
   key id: string(32)
   1 from_customer: string(12)
   2 from_account:  string(20)
-  3 to_customer:   string(12)
-  4 to_account:    string(20)
+  3 to_bank:       string(11)
+  4 to_account:    string(34)
   5 amount:        decimal(18,2)
-  6 state:         enum { pending = "P", debited = "D", done = "C" }
+  6 state:         enum { debited = "D", sent = "S" }
 }
 
 index card_by_pan  on Customer/Card(pan) unique
@@ -81,6 +85,7 @@ index entry_by_ref on Customer/Account/Entry(ref) unique
 
 profile core for service "bank-core" {
   consistency strong
+  txn scope cross max 4 records on (Customer, Transfer)
   get    Customer/{id}/**
   list   Customer/{id}/Account
   range  Customer/{id}/Account/{n}/Entry by posted limit 100
@@ -107,7 +112,9 @@ profile support for agent "support" {
 
 * `core` is the bank's own service: it opens customers, accounts and cards, posts entries
   and updates balances, and runs transfers. It may update only `balance` and `status` of an
-  account and `status` of a card.
+  account and `status` of a card. One of its transactions may write up to four records of
+  `Customer` and `Transfer` (`txn scope cross max 4 records on (Customer, Transfer)`): a
+  transfer writes two customers; every operation in it still needs its own grant.
 * `support` is an AI support agent: it reads customers of the branch of the person it acts
   for (`rows ... where branch = $user.branch`, the attribute from its credentials), sees the
   tax id masked to its last four characters, does not see entry memos, and writes nothing.
@@ -189,33 +196,43 @@ class Bank:
         """Whether an entry with this payment or transfer id exists (index entry_by_ref)."""
         return len(self.db.lookup("entry_by_ref", {"key": ref}).nodes()) > 0
 
-    def post(self, cid, number, amount: Decimal, ref, memo, posted, seq=1):
-        """One entry and the balance it changes, in one transaction. A debit is refused when
-        the balance would go below zero; the balance read is checked unchanged at commit
-        (412 otherwise: read again and retry). Returns False when the ref was applied before."""
-        acct = f"Customer/{cid}/Account/{number}"
+    def post_all(self, legs, memo, posted, extra=()):
+        """Entries on one or more accounts and the balances they change, in one transaction:
+        all or none, whichever customers the accounts belong to. `legs` are
+        (customer, account, amount, ref); `extra` are more operations of the same
+        transaction. A debit is refused when its balance would go below zero, and every
+        balance read is checked unchanged at commit (412 otherwise: read again and retry).
+        Returns False when the first leg's ref was applied before."""
         for _ in range(5):
-            if self.applied(ref):
+            if self.applied(legs[0][3]):
                 return False
-            node = self.read(acct)
-            if node["fields"]["status"] != "open":
-                raise Refused(f"account {number} is closed")
-            if Decimal(node["fields"]["balance"]) + amount < 0:
-                raise Refused(f"account {number}: insufficient funds")
-            try:
-                self.db.txn({"ops": [
+            ops = []
+            for cid, number, amount, ref in legs:
+                acct = f"Customer/{cid}/Account/{number}"
+                node = self.read(acct)
+                if node["fields"]["status"] != "open":
+                    raise Refused(f"account {number} is closed")
+                if Decimal(node["fields"]["balance"]) + amount < 0:
+                    raise Refused(f"account {number}: insufficient funds")
+                ops += [
                     {"op": "unchanged", "path": acct, "since": node["version"]},
-                    {"op": "insert", "path": f"{acct}/Entry/{posted},{seq}",
+                    {"op": "insert", "path": f"{acct}/Entry/{posted},1",
                      "fields": {"amount": str(amount), "ref": ref, "memo": memo}},
                     {"op": "update", "path": acct, "add": {"balance": str(amount)}},
-                ]})
+                ]
+            try:
+                self.db.txn({"ops": ops + list(extra)})
                 return True
             except OliviaDbError as e:
-                if e.status == 409 and self.applied(ref):
-                    return False      # a concurrent retry of the same payment won
-                if e.status != 412:   # 412: the account changed since it was read
+                if e.status == 409 and self.applied(legs[0][3]):
+                    return False      # a concurrent retry of the same operation won
+                if e.status != 412:   # 412: an account changed since it was read
                     raise
-        raise RuntimeError(f"post {ref}: the account kept changing")
+        raise RuntimeError(f"post {legs[0][3]}: the accounts kept changing")
+
+    def post(self, cid, number, amount: Decimal, ref, memo, posted):
+        """One entry and the balance it changes, in one transaction."""
+        return self.post_all([(cid, number, amount, ref)], memo, posted)
 
     def card_payment(self, pan, amount: Decimal, ref, merchant, posted):
         """A card payment: the card found by its number, its account debited."""
@@ -229,26 +246,28 @@ class Bank:
             raise Refused("card blocked")
         return self.post(cid, card["account"], -amount, ref, merchant, posted)
 
-    # ---- transfers between customers ----
+    # ---- transfers ----
 
     def transfer(self, tid, frm, to, amount: Decimal, posted):
-        """Money from one customer's account to another's. One transaction writes one
-        customer, so a transfer is a Transfer record and two postings, each idempotent by its
-        ref: run it again after any failure and it completes without posting twice."""
-        try:
-            self._write("POST", f"Transfer/{tid}", {"fields": {
-                "from_customer": frm[0], "from_account": frm[1], "to_customer": to[0], "to_account": to[1],
-                "amount": str(amount), "state": "pending"}})
-        except OliviaDbError as e:
-            if e.status != 409:       # 409: the transfer exists, go on from its state
-                raise
+        """Money from one customer's account to another customer's: the debit, the credit and
+        both entries in one transaction. Run again after any failure, it posts nothing twice
+        (the refs are unique)."""
+        return self.post_all([(frm[0], frm[1], -amount, f"{tid}-D"), (to[0], to[1], amount, f"{tid}-C")],
+                             f"transfer {tid}", posted)
+
+    def transfer_out(self, tid, frm, to_bank, to_account, amount: Decimal, posted, send):
+        """Money to an account at another bank, which `send` delivers (the other system,
+        idempotent by the transfer id). The debit and the Transfer record are one transaction;
+        sending and marking it sent follow. Run again after any failure, it finishes without
+        debiting twice."""
+        self.post_all([(frm[0], frm[1], -amount, f"{tid}-D")], f"transfer {tid}", posted, extra=[
+            {"op": "insert", "path": f"Transfer/{tid}", "fields": {
+                "from_customer": frm[0], "from_account": frm[1], "to_bank": to_bank,
+                "to_account": to_account, "amount": str(amount), "state": "debited"}}])
         t = self.read(f"Transfer/{tid}")["fields"]
-        if t["state"] == "pending":
-            self.post(frm[0], frm[1], -amount, f"{tid}-D", f"transfer {tid}", posted)
-            self._write("PATCH", f"Transfer/{tid}", {"fields": {"state": "debited"}})
-        if t["state"] in ("pending", "debited"):
-            self.post(to[0], to[1], amount, f"{tid}-C", f"transfer {tid}", posted)
-            self._write("PATCH", f"Transfer/{tid}", {"fields": {"state": "done"}})
+        if t["state"] == "debited":
+            send(tid, to_bank, to_account, amount)
+            self._write("PATCH", f"Transfer/{tid}", {"fields": {"state": "sent"}})
 ```
 
 What makes it correct:
@@ -260,18 +279,27 @@ What makes it correct:
 * **Idempotency by `ref`**: the unique index `entry_by_ref` refuses a second entry with the
   same ref, so a retried payment (a timeout, a crash, a 504 `outcome-unknown`) posts at most
   once; `applied` checks it first.
-* **Transfers between customers** are a small saga: the `Transfer` record says how far it got,
-  and every step is idempotent, so running `transfer` again after any failure finishes it
-  without posting twice.
+* **A transfer between customers is one transaction**: both entries, both balance changes
+  and both `unchanged` preconditions commit together or not at all. A refusal on either side
+  (a closed account, a balance that would go below zero, another writer first) leaves both
+  accounts as they were.
+* **A transfer to another bank** is the one place for a saga: the debit and the `Transfer`
+  record are one transaction, so a transfer is never debited without its record or recorded
+  without its debit; sending it and marking it sent follow, and running `transfer_out` again
+  after any failure finishes it.
 
 ### Transfers between customers
 
-A transaction writes one aggregate record (`txn scope aggregate`, the only scope served to
-services and agents today). Two customers are two records, so a transfer cannot be one
-transaction; the pattern above (a record of the transfer, idempotent postings, a state) is
-the standard answer, and is what the test exercises by running the transfer twice.
-Transactions across records are part of the distributed engine, in development for OliviaDB
-Enterprise ([multi-Raft plan](multi-raft.md)).
+A transaction is all or none and serialisable over any records of the database its profile
+may write ([concepts](concepts.md#transactions)). The profile bounds it: `txn scope cross`
+lets one transaction write several aggregate records, `max 4 records` caps how many, and
+`on (Customer, Transfer)` names the aggregates that may be written together. Without
+`txn scope cross` a profile writes one aggregate record per transaction (403 for a second);
+over the bound the server answers 413 ([schema language](spec/schema.md#62-transactions)).
+
+Contention is the cost to plan for: two transfers that touch the same account conflict, and
+one of them is answered 412 and runs again. A ledger account that every transfer touches is
+a hot spot; keep such totals out of the transfer (a statement sums entries) or split them.
 
 ### The same with typed code
 
@@ -391,12 +419,35 @@ with connect(open("api-key-core").read().strip()) as db:
     except Refused:
         pass
     assert balance(bank, "C1", "C1-EUR") == Decimal("87.50")
-    # A transfer, run twice (as after a crash): applied once on each side.
-    bank.transfer("T1", ("C1", "C1-EUR"), ("C2", "C2-EUR"), Decimal("37.50"), "2026-12-01T12:00:00Z")
-    bank.transfer("T1", ("C1", "C1-EUR"), ("C2", "C2-EUR"), Decimal("37.50"), "2026-12-01T12:00:00Z")
+    # A transfer between two customers, run twice (as after a crash): one transaction,
+    # applied once on each side.
+    assert bank.transfer("T1", ("C1", "C1-EUR"), ("C2", "C2-EUR"), Decimal("37.50"), "2026-12-01T12:00:00Z")
+    assert not bank.transfer("T1", ("C1", "C1-EUR"), ("C2", "C2-EUR"), Decimal("37.50"), "2026-12-01T12:00:00Z")
     assert balance(bank, "C1", "C1-EUR") == Decimal("50.00")
     assert balance(bank, "C2", "C2-EUR") == Decimal("37.50")
-    assert bank.read("Transfer/T1")["fields"]["state"] == "done"
+    # All or none: the payee's account is closed, so the payer is not debited either.
+    bank._write("PATCH", "Customer/C2/Account/C2-EUR", {"fields": {"status": "closed"}})
+    try:
+        bank.transfer("T2", ("C1", "C1-EUR"), ("C2", "C2-EUR"), Decimal("5.00"), "2026-12-01T13:00:00Z")
+        raise AssertionError("a transfer to a closed account went through")
+    except Refused:
+        pass
+    assert balance(bank, "C1", "C1-EUR") == Decimal("50.00") and not bank.applied("T2-D")
+    # More than the balance: refused, neither side written.
+    bank._write("PATCH", "Customer/C2/Account/C2-EUR", {"fields": {"status": "open"}})
+    try:
+        bank.transfer("T3", ("C2", "C2-EUR"), ("C1", "C1-EUR"), Decimal("40.00"), "2026-12-01T14:00:00Z")
+        raise AssertionError("an overdraft went through")
+    except Refused:
+        pass
+    assert (balance(bank, "C1", "C1-EUR"), balance(bank, "C2", "C2-EUR")) == (Decimal("50.00"), Decimal("37.50"))
+    # A transfer to another bank, run twice: debited once, sent (the other system dedups by id).
+    sent = []
+    send = lambda tid, bank_id, account, amount: sent.append(tid)
+    bank.transfer_out("X1", ("C1", "C1-EUR"), "OTHERBANKXX", "DE00123456780000000000", Decimal("20.00"), "2026-12-01T15:00:00Z", send)
+    bank.transfer_out("X1", ("C1", "C1-EUR"), "OTHERBANKXX", "DE00123456780000000000", Decimal("20.00"), "2026-12-01T15:00:00Z", send)
+    assert balance(bank, "C1", "C1-EUR") == Decimal("30.00")
+    assert bank.read("Transfer/X1")["fields"]["state"] == "sent" and sent == ["X1"]
 
 # The support agent: its branch only, the tax id masked to its last four characters, no writes.
 with connect(open("api-key-support").read().strip()) as db:

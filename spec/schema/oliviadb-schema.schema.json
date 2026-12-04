@@ -183,6 +183,10 @@
     "profile": {
       "type": "object",
       "required": ["name", "principal", "mode", "consistency", "txn_scope"],
+      "dependentSchemas": {
+        "txn_max_records": {"properties": {"txn_scope": {"const": "cross"}}},
+        "txn_on": {"properties": {"txn_scope": {"const": "cross"}}}
+      },
       "additionalProperties": false,
       "properties": {
         "name": {"$ref": "#/$defs/name"},
@@ -209,6 +213,8 @@
           "properties": {"level": {"enum": ["strong", "follower"]}, "max_lag_ms": {"type": "integer", "minimum": 0}, "as_of": {"const": true}}
         },
         "txn_scope": {"enum": ["aggregate", "cross"]},
+        "txn_max_records": {"type": "integer", "minimum": 2},
+        "txn_on": {"type": "array", "items": {"$ref": "#/$defs/name"}, "minItems": 1, "uniqueItems": true},
         "purpose": {"type": "string"},
         "rows": {
           "type": "array",

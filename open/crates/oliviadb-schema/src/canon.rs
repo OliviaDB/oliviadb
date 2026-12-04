@@ -268,6 +268,10 @@ fn profile_json(p: &Profile) -> Json {
     put_true(&mut c, "as_of", p.consistency.as_of);
     put(&mut o, "consistency", Json::Obj(c));
     put(&mut o, "txn_scope", s(if p.cross_aggregate { "cross" } else { "aggregate" }));
+    if let Some(m) = p.txn_max_records {
+        put(&mut o, "txn_max_records", Json::Int(m as i64));
+    }
+    put_list(&mut o, "txn_on", &p.txn_on, |a| s(a));
     put_str(&mut o, "purpose", &p.purpose);
     put_list(&mut o, "rows", &p.rows, |r| {
         let mut x = Obj::new();
@@ -654,6 +658,17 @@ fn profile_from(v: &Json, at: &str) -> Res<Profile> {
         "cross" => true,
         t => return Err(format!("{at}.txn_scope: {t:?} (aggregate or cross)")),
     };
+    p.txn_max_records = match r.oint("txn_max_records")? {
+        None => None,
+        Some(m) if (2..=u32::MAX as i64).contains(&m) => Some(m as u32),
+        Some(m) => return Err(format!("{at}.txn_max_records: {m} (at least 2)")),
+    };
+    for (i, x) in r.list("txn_on")?.iter().enumerate() {
+        p.txn_on.push(x.as_str().ok_or_else(|| format!("{at}.txn_on[{i}]: an aggregate name"))?.to_string());
+    }
+    if !p.cross_aggregate && (p.txn_max_records.is_some() || !p.txn_on.is_empty()) {
+        return Err(format!("{at}: txn_max_records and txn_on need txn_scope cross"));
+    }
     p.purpose = r.ostr("purpose")?;
     for (i, x) in r.list("rows")?.iter().enumerate() {
         let rat = format!("{at}.rows[{i}]");

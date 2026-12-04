@@ -18,7 +18,8 @@ open crate `oliviadb-schema` and, for the importers, in `oliviadb-dli` and `oliv
 stream of the IMS replica decoded by writer layout and masked per consumer profile
 (`docs/network-api.md`, "Change stream"); aggregates of the schema language served natively
 by the network API under profiles, with their layouts (4.1, "Layouts of the schema
-language"), writes as optimistic transactions within the profile's transaction scope, and
+language"), writes as optimistic transactions within the profile's transaction scope (6.2: one
+aggregate record, or any records under `txn scope cross`), and
 their change stream decoded by writer layout (`docs/network-api.md`, "Native aggregates");
 typed models and queries generated from the schema or a profile, in Rust, Java, TypeScript and
 Python (`oliviadb codegen`, `oliviadb schema client`; `sdk-dsl.md`). Not yet: SQL
@@ -98,7 +99,8 @@ Index       { name, on:path, parts:[KeyPart], unique:bool, mode:"sync"|"async",
               ims?:{lchild, xdfld, procseq_dbd} }
 Profile     { name, principal:{kind:"service"|"agent"|"program", id}, identities?,
               mode:"enforce"|"observe", consistency:{level:"strong"|"follower",
-              max_lag_ms?, as_of?}, txn_scope:"aggregate"|"cross", rows:[Rows],
+              max_lag_ms?, as_of?}, txn_scope:"aggregate"|"cross", txn_max_records?:int,
+              txn_on?:[aggregate], rows:[Rows],
               masks:[Mask], pii_masked:[aggregate|"*"], grants:[Grant], purpose?,
               quota?:{calls, per:"s"|"min"|"h"}, ims?:{lang, cmpat, pcb} }
 Grant       { verb:"get"|"list"|"range"|"update"|"insert"|"delete"|"lookup"|"search"
@@ -413,13 +415,10 @@ A profile in observe mode lets the call through and writes a record (`"observe":
 profile, purpose, principal, path, the reason it would have been refused) to the audit log.
 A production server refuses to start with a profile in observe mode and gives a caller
 without a profile no data; a staging server lets such a caller through and records each
-call. Memory calls are outside profiles. `txn scope`: under the default scope a
-transaction writes one aggregate record (`Guard::txn`); `cross` is refused for services
-and agents until transactions across aggregates exist, and is what an imported PSB says
-(a DL/I sync point commits every record the program changed). Native aggregates
-(`docs/network-api.md`, "Native aggregates") are written through the network API in
-transactions whose records the scope bounds (403 for a transaction across records under
-`txn scope aggregate`); writes need `insert` (a grant ending with the type covers any key
+call. Memory calls are outside profiles. `txn scope` bounds the records one transaction
+writes (6.2). Native aggregates (`docs/network-api.md`, "Native aggregates") are written
+through the network API in transactions whose records the scope bounds; writes need
+`insert` (a grant ending with the type covers any key
 of it), `update` (its `fields(...)` bound the fields changed, `except` fields cannot be
 changed) or `delete` grants, and `rows` refuse a write that would leave a node the
 profile does not admit.
@@ -433,6 +432,54 @@ first key part), `index <name>` (a range by the first field of an index on the t
 (`search`), `change stream` (`watch`). A path that would read a whole aggregate or type
 (a `*` key, every record without a limit, a range by another field) fails the check
 unless the grant says `scan`. Exit code 2 when one fails.
+
+### 6.2 Transactions
+
+A transaction is all or none and serialisable, whatever records of the database it writes:
+a transfer between two customers (debit an account of one, credit an account of the other,
+an entry under each) is one transaction. The database is everything one server, one HA
+pair or one cluster of the distributed engine holds for a tenant; where its records are
+stored does not bound a transaction. The profile's `txn scope` says which records one
+transaction of its caller may write (`Guard::txn`):
+
+* **`txn scope aggregate`** (the default): one aggregate record, the root and everything
+  under it. A transaction that writes a second record (by an operation, a cascade or a
+  reference rule) is refused with **403** (problem type `forbidden`), the detail naming both
+  records; nothing is written.
+* **`txn scope cross`**: any records the profile may write. Each operation is still checked
+  by its own grants (path, `fields`, `except`, `rows`; deny wins), so a cross-record
+  transaction writes nothing a single write of the profile could not. Bounded by:
+  * **`max N records`** (N at least 2): at most N aggregate records, counted as distinct
+    (aggregate, root key) pairs and including the records cascades and reference rules
+    write. Without `max`, the server's default bound (`server-limits.md` 7, 16 records).
+    A transaction over the bound is refused with **413** (problem type `txn-too-large`),
+    the detail naming the bound and the count; nothing is written.
+  * **`on (A, B, ...)`**: the aggregates whose records may be written together. A
+    transaction that writes more than one record, one of them of another aggregate, is
+    refused with **403** (`forbidden`), the detail naming that record and the list. A
+    transaction of one record is not bounded by `on`.
+* **Who.** Services: `cross` with or without `max` and `on`. Agents: `cross` only for
+  proposed writes (`propose update|insert|delete`, applied after simulation and a person's
+  confirmation); `oliviadb schema check` refuses an agent profile that says `txn scope
+  cross` and has a direct write grant, with a message that names `propose`. Programs
+  (imported PSBs): `cross`, which is what a DL/I sync point does (it commits every record
+  the program changed), without `max` or `on`.
+* **The server.** Its limits (`server-limits.md` 7) apply to every transaction: the
+  server's maximum bound on records, and the bytes a transaction writes (413
+  `txn-too-large`). The operator's kill switch `"cross_txn": false` makes a server refuse to
+  start with a schema in which a service or agent profile says `txn scope cross`, naming
+  the profile; it never turns a granted transaction into a partial one.
+* **Audit.** Every committed transaction that wrote more than one record writes a line to
+  the audit log with the tenant, principal, profile, purpose, the records written and the
+  commit version (`server-limits.md` 7).
+* **Observe mode.** A transaction the profile's scope, `max` or `on` would refuse is let
+  through and recorded with its records (section 6, observe mode); the server's limits are
+  not relaxed by it.
+* **Bounds of a transaction.** One tenant and the native aggregates of its database. DL/I
+  databases keep DL/I's own sync points and are not written by `POST /v1/txn`. In the
+  distributed engine (the core's `docs/multi-raft.md`, step 10) a transaction whose records
+  are in several ranges commits with two-phase commit at one hybrid-logical-clock timestamp,
+  with the same answers as on one server.
 
 ## 7. The language
 
@@ -473,7 +520,9 @@ profile    = "profile" name "for" ("service"|"agent"|"program") string "{" { pst
 pstmt      = "identity" name name string | "mode" ("enforce"|"observe")
            | "consistency" ( "strong" | "follower" [ "max_lag" duration ] )
              [ "," "as_of" "allowed" ]
-           | "txn" "scope" ("aggregate"|"cross") | "purpose" string
+           | "txn" "scope" ( "aggregate" | "cross" [ "max" int "records" ]
+                                         [ "on" "(" names ")" ] )
+           | "purpose" string
            | "rows" typepath ( "all" | "where" name ("="|"!="|"in") values )
            | "mask" typepath "." name ( "redact" | "token" | "partial(" int ")" )
            | "pii" "masked" [ "on" names ]
@@ -489,8 +538,8 @@ duration   = int ( "ms" | "s" | "min" | "h" | "d" | "w" | "y" )
 
 Defaults: a root `key` is unique; a keyed child without `unique` has duplicates; an
 unkeyed type is `ordered`; key format 2 unless `format 1` (raw bytes, the DL/I format:
-one part of type `bytes(n)`); consistency `strong`; `txn scope aggregate`; `mode
-enforce`. A grant path alternates keys and types after the aggregate (the root's key
+one part of type `bytes(n)`); consistency `strong`; `txn scope aggregate` (`cross` without
+`max`: the server's default bound); `mode enforce`. A grant path alternates keys and types after the aggregate (the root's key
 first): `Customer/{id}/Account` lists a customer's accounts, `Customer/{id}/Account/{n}`
 names one. The `ims` members carry an imported definition's own attributes as JSON.
 
@@ -524,8 +573,6 @@ text:
   and the CLI accept `database`/`psb` as synonyms.
 * A table-level layout dictionary (section 4.4).
 * Layout of OCCURS DEPENDING ON and variable-length segments with several layouts.
-* Profiles for cross-aggregate transactions (`txn scope cross`) before phase 2's
-  two-phase commit exists: refused for services and agents.
 * Generating DBDGEN and PSBGEN text from the IR (round trip item 3 compares the parsed
   values instead).
 * In the DL/I call path: `get`/`list` taken from some segments of a PCB only, field

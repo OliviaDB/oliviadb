@@ -205,3 +205,160 @@ fn a_body_error_writes_nothing() {
     assert!(matches!(e, Error::Invalid(_)));
     assert_eq!(db.lock().unwrap().get(b"k", u64::MAX).unwrap(), None);
 }
+
+/// Transactions across several records (`spec/schema.md` 6.2) checked against a serial
+/// reference model: threads run random transactions, each over 1 to 4 of 6 records (a key
+/// prefix each, as aggregate records are), reading keys and a record's whole range and
+/// writing values made from what they read. Sorted by commit version, the committed
+/// transactions replayed one after the other on a plain map must read exactly what each read
+/// in its committing attempt, and end in the tree's final state: a serial order (the commit
+/// order) explains the run, which is serializability, and strict serializability on one
+/// tree since a later commit has a later version.
+#[test]
+fn transactions_over_several_records_match_a_serial_model() {
+    use std::collections::BTreeMap;
+    #[derive(Clone, Debug)]
+    enum Op {
+        Get(String),
+        Scan(String),
+        Put(String),
+    }
+    #[derive(Clone, Debug, PartialEq)]
+    enum Seen {
+        Value(Option<String>),
+        Range(Vec<(String, String)>),
+    }
+    for seed in 0..4u64 {
+        let db = txdb(400 + seed);
+        let records = 6;
+        let hs: Vec<_> = (0..6u64)
+            .map(|t| {
+                let db = db.clone();
+                std::thread::spawn(move || {
+                    let mut rng = oliviadb_core::rng::Rng::new(seed * 100 + t);
+                    let mut done = vec![];
+                    for i in 0..120 {
+                        // 1 to 4 distinct records, each with 1 to 3 operations on its keys.
+                        let mut recs: Vec<u64> = vec![];
+                        let want = 1 + rng.below(4) as usize;
+                        while recs.len() < want {
+                            let r = rng.below(records);
+                            if !recs.contains(&r) {
+                                recs.push(r);
+                            }
+                        }
+                        let mut ops = vec![];
+                        for r in &recs {
+                            for _ in 0..1 + rng.below(3) {
+                                let k = format!("r{r}/k{}", rng.below(4));
+                                ops.push(match rng.below(3) {
+                                    0 => Op::Get(k),
+                                    1 => Op::Scan(format!("r{r}/")),
+                                    _ => Op::Put(k),
+                                });
+                            }
+                        }
+                        let tag = format!("t{t}-{i}");
+                        let mut seen = vec![];
+                        let (_, rep) = db
+                            .transact(TxPolicy::default(), |tx| {
+                                seen.clear();
+                                let mut acc = tag.clone();
+                                for op in &ops {
+                                    match op {
+                                        Op::Get(k) => {
+                                            let v = tx.get(k.as_bytes())?.map(|v| String::from_utf8(v).unwrap());
+                                            acc.push_str(&format!("|{k}={v:?}"));
+                                            seen.push(Seen::Value(v));
+                                        }
+                                        Op::Scan(p) => {
+                                            let end = format!("{}0", &p[..p.len() - 1]);
+                                            let es: Vec<(String, String)> = tx
+                                                .scan(p.as_bytes(), Some(end.as_bytes()), usize::MAX)?
+                                                .into_iter()
+                                                .map(|(k, v)| (String::from_utf8(k).unwrap(), String::from_utf8(v).unwrap()))
+                                                .collect();
+                                            acc.push_str(&format!("|{p}#{}", es.len()));
+                                            seen.push(Seen::Range(es));
+                                        }
+                                        // The value depends on everything read before it.
+                                        Op::Put(k) => tx.put(k.as_bytes(), format!("{:x}", fnv(&acc)).as_bytes()),
+                                    }
+                                }
+                                Ok(())
+                            })
+                            .unwrap();
+                        done.push((rep.version, tag, ops, seen.clone()));
+                    }
+                    done
+                })
+            })
+            .collect();
+        let mut all: Vec<_> = hs.into_iter().flat_map(|h| h.join().unwrap()).collect();
+        // Read-only transactions write nothing and have version 0: they are placed by what
+        // they read, so only transactions that wrote are ordered; a read-only one is checked
+        // against the state at some point of the serial order.
+        all.sort_by_key(|x| x.0);
+        let writers: Vec<_> = all.iter().filter(|x| x.0 > 0).collect();
+        let mut vs: Vec<u64> = writers.iter().map(|x| x.0).collect();
+        vs.dedup();
+        assert_eq!(vs.len(), writers.len(), "one version per committed transaction");
+        let mut model: BTreeMap<String, String> = BTreeMap::new();
+        let mut states = vec![model.clone()];
+        for (_, tag, ops, seen) in &writers {
+            let mut acc = tag.clone();
+            let mut got = vec![];
+            let mut buf: BTreeMap<String, String> = BTreeMap::new();
+            for op in ops.iter() {
+                match op {
+                    Op::Get(k) => {
+                        let v = buf.get(k).or(model.get(k)).cloned();
+                        acc.push_str(&format!("|{k}={v:?}"));
+                        got.push(Seen::Value(v));
+                    }
+                    Op::Scan(p) => {
+                        let mut m: BTreeMap<String, String> =
+                            model.range(p.clone()..).take_while(|(k, _)| k.starts_with(p.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+                        for (k, v) in buf.iter().filter(|(k, _)| k.starts_with(p.as_str())) {
+                            m.insert(k.clone(), v.clone());
+                        }
+                        acc.push_str(&format!("|{p}#{}", m.len()));
+                        got.push(Seen::Range(m.into_iter().collect()));
+                    }
+                    Op::Put(k) => {
+                        buf.insert(k.clone(), format!("{:x}", fnv(&acc)));
+                    }
+                }
+            }
+            assert_eq!(&got, seen, "seed {seed}: {tag} read other values than the serial order gives");
+            model.extend(buf);
+            states.push(model.clone());
+        }
+        // Read-only transactions saw one of the states the serial order passes through.
+        for (_, tag, ops, seen) in all.iter().filter(|x| x.0 == 0) {
+            let fits = states.iter().any(|st| {
+                ops.iter().filter(|o| !matches!(o, Op::Put(_))).zip(seen).all(|(o, s)| match (o, s) {
+                    (Op::Get(k), Seen::Value(v)) => st.get(k) == v.as_ref(),
+                    (Op::Scan(p), Seen::Range(es)) => {
+                        st.iter().filter(|(k, _)| k.starts_with(p.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>() == *es
+                    }
+                    _ => false,
+                })
+            });
+            assert!(fits, "seed {seed}: read-only {tag} saw no state of the serial order");
+        }
+        let g = db.lock().unwrap();
+        for r in 0..records {
+            for k in 0..4 {
+                let key = format!("r{r}/k{k}");
+                let v = g.get(key.as_bytes(), u64::MAX).unwrap().map(|v| String::from_utf8(v).unwrap());
+                assert_eq!(v.as_ref(), model.get(&key), "seed {seed}: final {key}");
+            }
+        }
+    }
+}
+
+/// FNV-1a, 64 bits: values that depend on what a transaction read.
+fn fnv(s: &str) -> u64 {
+    s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}

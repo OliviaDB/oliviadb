@@ -16,7 +16,14 @@ accepted core with its own tests. Steps 2 to 4 are built (below); the rest is no
 * A meta range holds the range descriptors; a node routes a path key to its range and
   forwards to the leader.
 * Transactions within one range commit in one Raft round; a unit of work across ranges
-  (the usual batch unit of work) commits with two-phase commit and hybrid logical clocks.
+  (the usual batch unit of work, a transfer between two customers) commits with two-phase
+  commit and hybrid logical clocks. A transaction spans any records of the database
+  (`spec/schema.md` 6.2), in the distributed engine as on one server.
+* Shipping rule: the distributed engine does not ship, and range splitting is not enabled in
+  any build given to a customer, until transactions across ranges (step 10) work and pass the
+  Elle checks (`tools/elle`) with range splits and leader moves during the run. Until then an
+  unfinished cross-range path fails as an internal error that names the missing step; it is
+  never a documented answer.
 * Edition: the distributed engine (scale-out across nodes, ACID across ranges, failover) is in
   development for OliviaDB Enterprise, as high availability is. The single-node engine (path
   keys, LSM, MVCC) stays AGPL-3.0 or commercial. The Raft building blocks already in the

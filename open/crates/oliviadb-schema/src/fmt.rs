@@ -249,7 +249,14 @@ fn profile(out: &mut String, p: &Profile) {
         cs.push_str(", as_of allowed");
     }
     line(out, 1, &cs);
-    line(out, 1, &format!("txn scope {}", if p.cross_aggregate { "cross" } else { "aggregate" }));
+    let mut ts = format!("txn scope {}", if p.cross_aggregate { "cross" } else { "aggregate" });
+    if let Some(m) = p.txn_max_records {
+        ts.push_str(&format!(" max {m} records"));
+    }
+    if !p.txn_on.is_empty() {
+        ts.push_str(&format!(" on ({})", p.txn_on.iter().map(|a| n(a)).collect::<Vec<_>>().join(", ")));
+    }
+    line(out, 1, &ts);
     if let Some(x) = &p.purpose {
         line(out, 1, &format!("purpose {}", q(x)));
     }

@@ -70,8 +70,11 @@ events are read from the resource (node ids and transaction times since the curs
   per-process key, bound to the principal and an expiry; forged or foreign handles fail.
 * Subject erasure: the first call returns `input_required` with a URL-mode elicitation and
   sealed request state; the retry succeeds only after the confirmation nonce was approved
-  on the server side (`Server::approve`, the operator's step-up), never on the client's
-  `accept` alone; each confirmation is single use.
+  on the server side, never on the client's `accept` alone; each confirmation is single
+  use. On `oliviadb-server` the URL is its own route
+  `<public_url>/v1/admin/confirmations/<nonce>`, confirmed (POST) by another principal with
+  the admin profile; embedding code approves with `Core::approve` (spec `memory-index.md`,
+  "Erasure").
 * All data results are `cacheScope: private`; discovery is public.
 * Agent policies (`Server::with_policy`): recall, path navigation and expansion are
   filtered (row predicates, attribute visibility) and masked (values, personal-data

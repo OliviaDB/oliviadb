@@ -1315,6 +1315,71 @@ impl Db {
         DbIter { srcs, ts, key: vec![], val: vec![], vts: 0, valid: false, upper: None, active: vec![] }
     }
 
+    /// The next page of a reading of the stored versions (about `max_bytes`, at least one
+    /// version unless none is left; empty once [`VersionCursor::done`]).
+    pub fn next_versions(&self, cur: &mut VersionCursor, max_bytes: usize) -> Result<Vec<Version>> {
+        self.iter(u64::MAX).versions_page(cur, max_bytes)
+    }
+
+    fn is_empty_tree(&self) -> bool {
+        self.mem.is_empty() && self.imm.is_empty() && self.levels.iter().all(|l| l.is_empty()) && self.flushing.is_none() && self.compacting.is_none()
+    }
+
+    /// Start a [`BulkLoad`]: the tree must be empty (no version stored).
+    pub fn bulk_load(&self) -> Result<BulkLoad> {
+        if self.is_poisoned() {
+            return Err(Error::Poisoned);
+        }
+        if !self.is_empty_tree() {
+            return Err(Error::Invalid("a bulk load needs an empty tree".into()));
+        }
+        Ok(BulkLoad {
+            env: self.env(),
+            b: TableBuilder::new(self.opts.block_size, self.opts.bloom_bits_per_key),
+            tables: vec![],
+            last: None,
+            max_ts: 0,
+            entries: 0,
+            bytes: 0,
+            peak: 0,
+        })
+    }
+
+    /// Install a [`BulkLoad`]'s tables in the last level, in one manifest edit that also
+    /// records `last_ts` as the tree's newest version (it must not be below a loaded
+    /// version) and raises the garbage collection watermark to `gc_watermark` (the source's,
+    /// so that reads below it are refused here as there). The tree must still be empty.
+    pub fn finish_bulk_load(&mut self, mut load: BulkLoad, last_ts: u64, gc_watermark: u64) -> Result<()> {
+        if self.is_poisoned() {
+            return Err(Error::Poisoned);
+        }
+        if !self.is_empty_tree() {
+            return Err(Error::Invalid("a bulk load needs an empty tree".into()));
+        }
+        if load.max_ts > last_ts {
+            return Err(Error::Invalid(format!("bulk load holds version {} above the newest version {last_ts}", load.max_ts)));
+        }
+        if load.b.entries() > 0 {
+            load.write_table()?;
+        }
+        let last = self.opts.max_levels - 1;
+        let mut edits: Vec<Edit> = load.tables.iter().map(|(m, _)| Edit::AddTable { level: last as u8, meta: m.clone() }).collect();
+        edits.push(Edit::NextId(self.ids.load(AtOrd::SeqCst)));
+        edits.push(Edit::LastTs(last_ts.max(self.hlc.last())));
+        let wm = gc_watermark.max(self.gc_watermark);
+        if wm > self.gc_watermark {
+            edits.push(Edit::GcWatermark(wm));
+        }
+        self.write_manifest(&edits)?;
+        self.hlc.observe(last_ts);
+        self.gc_watermark = wm;
+        self.levels[last] = std::mem::take(&mut load.tables);
+        self.levels[last].sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
+        self.stats.bytes_compacted += load.bytes;
+        self.epoch += 1;
+        Ok(())
+    }
+
     /// Tables per level (for tests and monitoring).
     pub fn level_counts(&self) -> Vec<usize> {
         self.levels.iter().map(|l| l.len()).collect()
@@ -1551,7 +1616,8 @@ struct LevelIter<'a> {
 }
 
 impl<'a> LevelIter<'a> {
-    fn seek(&mut self, key: &[u8]) -> Result<()> {
+    /// Position at the first entry at or after (`key`, version `ts`) in internal-key order.
+    fn seek_at(&mut self, key: &[u8], ts: u64) -> Result<()> {
         let idx = self.tables.partition_point(|t| t.0.largest.as_slice() < key);
         // Still in the table the iterator is in: seek with it (no new table iterator). A
         // search of the current block first (before the table's index) was tried and dropped:
@@ -1560,7 +1626,7 @@ impl<'a> LevelIter<'a> {
         if idx == self.idx
             && let Some(it) = self.it.as_mut()
         {
-            it.seek(key, u64::MAX)?;
+            it.seek(key, ts)?;
             if it.valid() {
                 return Ok(());
             }
@@ -1569,7 +1635,7 @@ impl<'a> LevelIter<'a> {
         self.it = None;
         while self.idx < self.tables.len() {
             let mut it = TableIter::new(&self.tables[self.idx].1);
-            it.seek(key, u64::MAX)?;
+            it.seek(key, ts)?;
             if it.valid() {
                 self.it = Some(it);
                 return Ok(());
@@ -1611,15 +1677,19 @@ enum Src<'a> {
 
 impl<'a> Src<'a> {
     fn seek(&mut self, key: &[u8]) -> Result<()> {
+        self.seek_at(key, u64::MAX)
+    }
+    /// Position at the first entry at or after (`key`, version `ts`) in internal-key order.
+    fn seek_at(&mut self, key: &[u8], ts: u64) -> Result<()> {
         match self {
             Src::Mem(m) => {
-                let mut it = m.mem.range_from(key);
+                let mut it = m.mem.range_from_at(key, ts);
                 m.cur = it.next();
                 m.it = Some(it);
                 Ok(())
             }
-            Src::Tab(t) => t.seek(key, u64::MAX),
-            Src::Lvl(l) => l.seek(key),
+            Src::Tab(t) => t.seek(key, ts),
+            Src::Lvl(l) => l.seek_at(key, ts),
         }
     }
     fn next(&mut self) -> Result<()> {
@@ -1644,6 +1714,129 @@ impl<'a> Src<'a> {
 
 /// One stored version: key, version, value (`None`: a tombstone).
 pub type Version = (Vec<u8>, u64, Option<Vec<u8>>);
+
+/// A reading of a tree's stored versions (every version of every key, tombstones included,
+/// as far as compaction kept them) in pages of bounded size: [`Db::next_versions`] returns
+/// the next page and moves the cursor. Only the cursor's position is kept between pages,
+/// not a hold on the tree: the tree goes on committing, flushing and compacting in between,
+/// and each page reads it as it is then. Versions newer than the bound given at the start
+/// are left out, so the whole reading is the tree's history up to that version; a version
+/// the garbage collection watermark lets go may be dropped by a compaction between pages
+/// (read [`Db::gc_watermark`] when the reading ends: versions above it are all there).
+///
+/// Order: internal-key order, key ascending and each key's versions newest first, the
+/// order of a table, so [`BulkLoad`] takes the pages as they come.
+#[derive(Debug, Clone)]
+pub struct VersionCursor {
+    upto: u64,
+    after: Option<(Vec<u8>, u64)>,
+    done: bool,
+    read: u64,
+}
+
+impl VersionCursor {
+    /// A reading of the versions at or below `upto` (the tree's [`Db::last_ts`] when the
+    /// reading starts: the history as of then).
+    pub fn new(upto: u64) -> VersionCursor {
+        VersionCursor { upto, after: None, done: false, read: 0 }
+    }
+
+    /// The version bound.
+    pub fn upto(&self) -> u64 {
+        self.upto
+    }
+
+    /// Every version has been returned.
+    pub fn done(&self) -> bool {
+        self.done
+    }
+
+    /// Versions returned so far.
+    pub fn read(&self) -> u64 {
+        self.read
+    }
+}
+
+/// A load of versions into an empty tree, in internal-key order (key ascending, each
+/// key's versions newest first: the order of [`VersionCursor`]), whatever the order of the
+/// versions themselves. Versions go straight into tables of the last level, written as each
+/// fills ([`Options::table_target_bytes`], split only between keys as a compaction does),
+/// so memory holds one table's bytes at most, whatever the size of the load; nothing is
+/// logged. The tree sees none of it until [`Db::finish_bulk_load`] puts the tables in its
+/// manifest in one edit, so a crash before that leaves the tree empty (the files written are
+/// orphans, removed at the next open).
+///
+/// Used to rebuild a replica from another tree's history: replicated commits
+/// ([`Db::apply_replicated`]) must come in version order, which a reading in key order is
+/// not.
+pub struct BulkLoad {
+    env: Env,
+    b: TableBuilder,
+    tables: Vec<Tab>,
+    last: Option<(Vec<u8>, u64)>,
+    max_ts: u64,
+    entries: u64,
+    bytes: u64,
+    /// The largest buffered table seen (bytes).
+    peak: usize,
+}
+
+impl BulkLoad {
+    /// Add a version; it must follow the previous one in internal-key order.
+    pub fn add(&mut self, key: &[u8], ts: u64, val: Option<&[u8]>) -> Result<()> {
+        if let Some((lk, lt)) = &self.last {
+            if cmp_ikey(lk, *lt, key, ts) != Ordering::Less {
+                return Err(Error::Invalid(format!(
+                    "bulk load out of order: {} version {ts} does not follow {} version {lt}",
+                    crate::table::hexs(key),
+                    crate::table::hexs(lk)
+                )));
+            }
+            // A full table is written when the key changes: a key's versions share one
+            // table (tables of a level do not overlap in keys).
+            if lk.as_slice() != key && self.b.approx_size() >= self.env.table_target_bytes {
+                self.write_table()?;
+            }
+        }
+        self.b.add(key, ts, val);
+        self.peak = self.peak.max(self.b.approx_size());
+        self.max_ts = self.max_ts.max(ts);
+        self.entries += 1;
+        match &mut self.last {
+            Some((lk, lt)) => {
+                lk.clear();
+                lk.extend_from_slice(key);
+                *lt = ts;
+            }
+            None => self.last = Some((key.to_vec(), ts)),
+        }
+        Ok(())
+    }
+
+    fn write_table(&mut self) -> Result<()> {
+        let full = std::mem::replace(&mut self.b, TableBuilder::new(self.env.block_size, self.env.bloom_bits_per_key));
+        let (bytes, meta) = full.finish(self.env.ids.fetch_add(1, AtOrd::SeqCst));
+        let t = write_table(&self.env, &bytes, meta.id).map_err(|je| je.e)?;
+        self.bytes += bytes.len() as u64;
+        self.tables.push((meta, t));
+        Ok(())
+    }
+
+    /// Bytes of the table being built (held in memory until it is written).
+    pub fn buffered_bytes(&self) -> usize {
+        self.b.approx_size()
+    }
+
+    /// The most bytes a table being built held at once during this load.
+    pub fn peak_buffered_bytes(&self) -> usize {
+        self.peak
+    }
+
+    /// Versions added.
+    pub fn entries(&self) -> u64 {
+        self.entries
+    }
+}
 
 /// Cursor over the user keys visible at a timestamp, in key order.
 pub struct DbIter<'a> {
@@ -1753,6 +1946,60 @@ impl<'a> DbIter<'a> {
             }
             self.srcs[i].next()?;
         }
+        Ok(out)
+    }
+
+    /// The stored versions after the cursor's position, at or below its version bound, in
+    /// internal-key order, until about `max_bytes` (at least one version unless none is
+    /// left); the cursor moves past them. See [`VersionCursor`].
+    fn versions_page(&mut self, cur: &mut VersionCursor, max_bytes: usize) -> Result<Vec<Version>> {
+        let mut out: Vec<Version> = vec![];
+        if cur.done {
+            return Ok(out);
+        }
+        match &cur.after {
+            None => {
+                for s in self.srcs.iter_mut() {
+                    s.seek(&[])?;
+                }
+            }
+            // What follows (k, t): the older versions of k, then the next keys (the
+            // smallest key after k is k followed by a zero byte).
+            Some((k, t)) if *t > 0 => {
+                for s in self.srcs.iter_mut() {
+                    s.seek_at(k, t - 1)?;
+                }
+            }
+            Some((k, _)) => {
+                let mut next = k.clone();
+                next.push(0);
+                for s in self.srcs.iter_mut() {
+                    s.seek_at(&next, u64::MAX)?;
+                }
+            }
+        }
+        self.upper = None;
+        self.active = (0..self.srcs.len()).collect();
+        let mut bytes = 0;
+        while bytes < max_bytes.max(1) {
+            let Some(i) = self.min_src() else {
+                cur.done = true;
+                break;
+            };
+            let (k, t, v) = self.srcs[i].cur().unwrap();
+            // Versions committed after the reading began are not part of it; the same
+            // version in two places (a flush in progress) goes once.
+            let dup = out.last().is_some_and(|(lk, lt, _)| lk.as_slice() == k && *lt == t);
+            if t <= cur.upto && !dup {
+                bytes += k.len() + v.map_or(0, |x| x.len()) + 16;
+                out.push((k.to_vec(), t, v.map(|x| x.to_vec())));
+            }
+            self.srcs[i].next()?;
+        }
+        if let Some((k, t, _)) = out.last() {
+            cur.after = Some((k.clone(), *t));
+        }
+        cur.read += out.len() as u64;
         Ok(out)
     }
 

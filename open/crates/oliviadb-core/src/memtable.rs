@@ -52,7 +52,13 @@ impl Memtable {
 
     /// Entries from the first internal key at or after (`key`, newest).
     pub fn range_from(&self, key: &[u8]) -> std::collections::btree_map::Range<'_, IKey, Option<Vec<u8>>> {
-        let lo = IKey { key: key.to_vec(), ver: Reverse(u64::MAX) };
+        self.range_from_at(key, u64::MAX)
+    }
+
+    /// Entries from (key, version `ts`) on, in internal-key order: the versions of `key` at
+    /// or below `ts`, then the later keys.
+    pub fn range_from_at(&self, key: &[u8], ts: u64) -> std::collections::btree_map::Range<'_, IKey, Option<Vec<u8>>> {
+        let lo = IKey { key: key.to_vec(), ver: Reverse(ts) };
         self.map.range((Bound::Included(lo), Bound::Unbounded))
     }
 

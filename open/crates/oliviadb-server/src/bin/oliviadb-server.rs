@@ -74,6 +74,7 @@ fn main() {
     let sinks = std::mem::take(&mut cfg.cdc_sinks);
     let core = oliviadb_mcp::Core::new(mem);
     core.set_watch_limits(cfg.watch_limits.clone());
+    core.set_confirm_base(&format!("{}/v1/admin/confirmations/", cfg.public_url));
     let mut app = App::new(core, cfg.auth, Arc::new(MemoryOnly));
     app.streams = cfg.stream_limits.clone();
     if let Some(p) = &cfg.audit_log {

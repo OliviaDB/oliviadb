@@ -7,6 +7,27 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+### Added
+- Storage engine (`oliviadb-core`): a tree's stored versions read in pages of bounded size
+  (`VersionCursor`, `Db::next_versions`: key order, each key's versions newest first, up to
+  the version the reading started at, while the tree goes on committing and compacting), and
+  a bulk load of such a reading into an empty tree (`Db::bulk_load`, `BulkLoad::add`,
+  `Db::finish_bulk_load`) that writes last-level tables as they fill and installs them in one
+  manifest edit, with the source's newest version and garbage collection watermark: a
+  tree's history copied in memory bounded by one page and one table, not the history.
+- Transactions across records (spec `schema.md` 6.2): a transaction is all or none and
+  serialisable over any records of the database its profile may write; a transfer between
+  two customers is one transaction. `txn scope cross` is allowed for services (`max N
+  records`, `on (A, B)`), for agents only through `propose` (`schema check` names it);
+  `Guard::txn` enforces the scope (403), the bound (413 `txn-too-large`) and `on` (403). The
+  server's `txn_limits` (16 records by default, at most 256, 4 MiB written; 413) and the
+  `cross_txn` kill switch (spec `server-limits.md` 7), an audit entry per committed
+  several-record transaction, and the `oliviadb_txn_*` metrics. The banking guide makes the
+  transfer between customers one transaction (the saga stays for transfers to other banks).
+- Elle (`tools/elle`): a workload of list-append and rw-register transactions over 1 to 4
+  records through `POST /v1/txn`, checked by elle-cli at a pinned, checksummed release for
+  serializable and strict serializable, with the mutation proof; nightly.
+
 ### Security
 - SQL projection (`oliviadb-sql-server`): at most `max_connections` connections (default 100;
   one more is refused with SQLSTATE 53300 without a thread), optionally

@@ -55,7 +55,7 @@ speak Redis.
 | Data | aggregates, memory, state, DL/I views | aggregates, DL/I views | DL/I databases | DL/I databases | memory, operational views | DL/I databases | aggregates |
 | Reads | JSON documents | binary rows, decoded per field | the program's I/O area | the program's I/O area | JSON tool results | text rows | hashes |
 | Writes | yes | yes (JSON acknowledgements) | yes | yes | memory only | no (read only) | yes |
-| Transactions | `POST /v1/txn`, one aggregate record | the same | sync points (CHKP, end of program) | sync points, program isolation | per tool call | read only | `MULTI`/`EXEC`, `WATCH` |
+| Transactions | `POST /v1/txn`, the records the profile's `txn scope` admits | the same | sync points (CHKP, end of program) | sync points, program isolation | per tool call | read only | `MULTI`/`EXEC`, `WATCH` |
 | Streaming | change stream (batches, SSE) | change stream (binary), results over several frames | – | – | watches | – | – |
 | Typing | JSON per the schema; typed clients generated | the schema's types in descriptors | the segment layouts | the segment layouts | JSON | SQL column types | strings |
 | Latency | one HTTP exchange per call; JSON encoding on both sides | lowest over the network: no per-request connection, no JSON on reads ([against PostgreSQL](performance.md)) | a function call | one round trip per call | one HTTP exchange | as PostgreSQL clients | one round trip |

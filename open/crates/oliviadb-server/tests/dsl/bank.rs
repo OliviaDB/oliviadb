@@ -73,6 +73,16 @@ fn main() {
     assert_eq!(runs.load(Ordering::SeqCst), 2);
     // 20.00 + 5.00 by the other writer, then + 1.00 once.
     assert_eq!(bal("A2"), dec("26.00"));
+    // A transfer between two customers in one transaction (profile ops: txn scope cross), over
+    // each transport: 26.00 - 2 x 6.00 on C1's A2, 2 x 6.00 on C5's A5.
+    for db in [&http, &rows] {
+        db.txn(|t| {
+            t.update(Customer::key("C1").account("A2"), AccountPatch::new().add_balance(dec("-6.00")))?;
+            t.update(Customer::key("C5").account("A5"), AccountPatch::new().add_balance(dec("6.00")))
+        })
+        .unwrap();
+    }
+    assert_eq!((bal("A2"), http.get(Customer::key("C5").account("A5")).send().unwrap().balance), (dec("14.00"), dec("12.00")));
     println!("dsl bank: all tasks passed over HTTP and the native protocol");
 }
 

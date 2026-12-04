@@ -31,6 +31,7 @@ attributes).
 | `POST /v1/memory/facts`, `/facts/retract` | `memory_assert`, `memory_retract` | memory |
 | `POST /v1/memory/consolidate` | `memory_consolidate` | admin |
 | `POST /v1/admin/subjects/export`, `/erase` | export; erase: 202 with the confirmation URL and `request_state`, repeated after approval (`purge`: the recall index's purge after it) | admin |
+| `GET`, `POST /v1/admin/confirmations/{nonce}` | the confirmation URL of an erasure (`<public_url>/v1/admin/confirmations/<nonce>`, `public_url` in the configuration, default the listen address): GET shows the waiting request, POST confirms it; another principal than the one that asked (403 for that one), 404 when unknown, expired or used | admin |
 | `POST /v1/admin/memory/index/purge` | `memory_index_purge`: flush and full compaction of the memory trees (spec `memory-index.md`, "Erasure") | admin |
 | `POST /v1/state/put`, `/append`, `/delete`, `/get`, `/list`, `/namespaces`, `/search` | agent state: namespaced JSON documents (`state_*` tools) | memory (writes) / read |
 | `GET /v1/path?p=` | the path language (memory and layer 1, `?as_of=`, pages) | read |
@@ -210,7 +211,7 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   rule applies: `restrict` (the default) refuses the delete (409, naming the referrer),
   `cascade` deletes the referrer with its subtree, `keep` leaves it (the reference then
   names nothing). A cascade into another aggregate record counts for the transaction
-  scope (403 under `txn scope aggregate`).
+  scope (403 under `txn scope aggregate`, counted toward the bound under `txn scope cross`).
 * **Indexes.** A declared `index` on a type of a native aggregate has an entry per node
   (its parts, typed and ordered as declared, a reference by its text). A synchronous one
   is written in the writing transaction, and a `unique` one refuses a second node with
@@ -256,7 +257,11 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   than the history kept). Every write is an optimistic transaction (`oliviadb_core::otx`):
   serializable, retried on a conflict, pessimistic after three; a lock not granted in 5 s
   is 503 (retryable). Under `txn scope aggregate` (the default) a transaction writes one
-  aggregate record (the aggregate and its root key), otherwise 403.
+  aggregate record (the aggregate and its root key), otherwise 403; under `txn scope cross`
+  any records the profile may write, at most `max N records` (or the server's default, 16)
+  of the aggregates `on (...)` names, otherwise 413 `txn-too-large` or 403. Every transaction
+  writes at most the server's `txn_limits.max_bytes` (4 MiB; 413). A committed transaction of
+  several records has an audit entry (`spec/schema.md` 6.2, `spec/server-limits.md` 7).
 * **Type codes and schema changes.** Every node type has a code, part of every stored key
   (`spec/schema.md` 3, `code`). The first write records the deployed schema with every
   type's code in the server's registry; a server started later with another version of the

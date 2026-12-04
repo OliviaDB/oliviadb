@@ -67,7 +67,7 @@ fn dir(name: &str) -> std::path::PathBuf {
 
 /// One operation, built the same way for both crates.
 macro_rules! remember {
-    ($m:ident, $c:ident, $step:expr, $agent:expr, $thread:expr, $text:expr, $at:expr, $ents:expr, $claims:expr, $dur:expr, $vis:expr) => {
+    ($m:ident, $c:ident, $step:expr, $agent:expr, $thread:expr, $text:expr, $at:expr, $vf:expr, $ents:expr, $claims:expr, $dur:expr, $vis:expr) => {
         $m.remember(&$c::Remember {
             tenant: "acme".into(),
             principal: $agent.to_string(),
@@ -82,7 +82,7 @@ macro_rules! remember {
                     entity: e.to_string(),
                     attr: a.to_string(),
                     value: v.to_string(),
-                    valid_from: None,
+                    valid_from: $vf,
                     inferred: false,
                 })
                 .collect(),
@@ -183,6 +183,13 @@ fn run(seed: u64, steps: usize, budget: usize, stored: bool) {
         cn.advance(1000);
         co.advance(1000);
         let at = T0 - r.below(60) as u64 * DAY + step as u64;
+        // Facts are told in the order they became true (valid_from rising with the steps,
+        // spread over the 60 days the episodes and `valid_at` questions cover). The model
+        // is memory as of c111746, which let a fact told late with an earlier valid_from
+        // replace the current one; the crate keeps the current one (bitemporal insertion,
+        // spec memory-index.md), so out-of-order facts are tested in tests/memory.rs and
+        // the server's tests, not against the model.
+        let vf = Some(T0 - 60 * DAY + step as u64 * (60 * DAY / steps as u64));
         match r.below(20) {
             0..=8 => {
                 let agent = r.pick(AGENTS);
@@ -204,8 +211,8 @@ fn run(seed: u64, steps: usize, budget: usize, stored: bool) {
                 let dur = r.below(3) != 0;
                 let vis = r.below(4).min(2);
                 let sid = format!("s{step}");
-                let a = remember!(mn, new, sid, agent, thread, text, at, ents, cl, dur, vis).unwrap();
-                let b = remember!(mo, old, sid, agent, thread, text, at, ents, cl, dur, vis).unwrap();
+                let a = remember!(mn, new, sid, agent, thread, text, at, vf, ents, cl, dur, vis).unwrap();
+                let b = remember!(mo, old, sid, agent, thread, text, at, vf, ents, cl, dur, vis).unwrap();
                 assert_eq!(format!("{:?}", a.decisions), format!("{:?}", b.decisions), "step {step}: decisions");
                 assert_eq!(a.episode, b.episode);
                 all_docs.push(a.episode);
@@ -367,8 +374,8 @@ fn a_store_written_before_the_format_is_built_resumably_then_answers_as_before()
         let text = if i % 10 == 0 { format!("{text} {p} lives in Paris.") } else { text };
         let th = r.pick(THREADS);
         let at = T0 - (i % 50) as u64 * DAY + i as u64;
-        remember!(mo, old, format!("s{i}"), "agent-a", th, text, at, [p], cl, i % 4 == 0, 2).unwrap();
-        remember!(oracle, old, format!("s{i}"), "agent-a", th, text, at, [p], cl, i % 4 == 0, 2).unwrap();
+        remember!(mo, old, format!("s{i}"), "agent-a", th, text, at, None, [p], cl, i % 4 == 0, 2).unwrap();
+        remember!(oracle, old, format!("s{i}"), "agent-a", th, text, at, None, [p], cl, i % 4 == 0, 2).unwrap();
     }
     drop(mo);
     let cfg = |c: Arc<ManualClock>| {

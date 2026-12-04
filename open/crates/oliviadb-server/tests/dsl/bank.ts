@@ -88,6 +88,19 @@ try {
   eq(runs, 2, "runs");
   // 20.00 + 5.00 by the other writer, then + 1.00 once.
   eq(await balance(http, "A2"), "26.00", "after updateChecked");
+  // A transfer between two customers in one transaction (profile ops: txn scope cross), over
+  // each transport: 26.00 - 2 x 6.00 on C1's A2, 2 x 6.00 on C5's A5.
+  for (const db of [http, rows]) {
+    await db.txn((t) => {
+      t.update(Customer.key("C1").account("A2"), { add: { balance: dec("6.00").neg() } });
+      t.update(Customer.key("C5").account("A5"), { add: { balance: dec("6.00") } });
+    });
+  }
+  eq(
+    [await balance(http, "A2"), (await http.get(Customer.key("C5").account("A5"))).balance.toString()],
+    ["14.00", "12.00"],
+    "after the transfers between customers",
+  );
   console.log("dsl bank.ts: all tasks passed over HTTP and the native protocol");
 } finally {
   native.close();

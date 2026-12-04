@@ -388,6 +388,7 @@ pub(crate) fn problem_of(d: &Decision) -> Problem {
     let mut p = match d.status {
         429 => Problem::new(429, "too-many-requests", format!("quota exceeded: {}", d.reason)),
         503 => Problem::new(503, "unavailable", format!("unavailable (retryable): {}", d.reason)),
+        413 => Problem::new(413, "txn-too-large", format!("{}: {}", oliviadb_mcp::REFUSED_BY_PROFILE, d.reason)),
         _ => Problem::new(403, "forbidden", format!("{}: {}", oliviadb_mcp::REFUSED_BY_PROFILE, d.reason)),
     };
     p.retryable = d.status == 429 || d.status == 503;

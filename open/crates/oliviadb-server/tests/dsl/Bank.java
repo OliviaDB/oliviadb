@@ -88,6 +88,16 @@ public class Bank {
             eq(runs[0], 2, "runs");
             // 20.00 + 5.00 by the other writer, then + 1.00 once.
             eq(balance(http, "A2"), new BigDecimal("26.00"), "after updateChecked");
+            // A transfer between two customers in one transaction (profile ops: txn scope
+            // cross), over each transport: 26.00 - 2 x 6.00 on C1's A2, 2 x 6.00 on C5's A5.
+            for (Db db : List.of(http, rows)) {
+                db.txn(t -> {
+                    t.update(Customer.key("C1").account("A2"), a -> a.addBalance(new BigDecimal("-6.00")));
+                    t.update(Customer.key("C5").account("A5"), a -> a.addBalance(new BigDecimal("6.00")));
+                });
+            }
+            eq(List.of(balance(http, "A2"), http.get(Customer.key("C5").account("A5")).send().balance()),
+                    List.of(new BigDecimal("14.00"), new BigDecimal("12.00")), "after the transfers between customers");
         }
         System.out.println("dsl Bank.java: all tasks passed over HTTP and the native protocol");
     }

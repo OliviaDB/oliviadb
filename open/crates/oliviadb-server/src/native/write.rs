@@ -147,6 +147,7 @@ impl Native {
             return Err(problem_of(&q));
         }
         Native::observe(app, &v, &ops[0].path, &q);
+        let limits = app.access.as_ref().map(|a| a.txn.clone()).unwrap_or_default();
         let mut failed: Option<Problem> = None;
         let mut registered: Vec<(String, usize)> = vec![];
         let r = self.mem.state.native_transact(TxPolicy::default(), |tx| {
@@ -161,15 +162,35 @@ impl Native {
                 for (o, (agg, steps, list)) in ops.iter().zip(&parsed) {
                     self.apply(&v, tx, b, reg, o, agg, steps, *list)?;
                 }
-                let d = v.guard.txn(&b.records.iter().cloned().collect::<Vec<_>>());
+                // The server's limits (spec server-limits.md 7), then the profile's scope
+                // (spec/schema.md 6.2): records counted with cascades and reference rules.
+                if b.records.len() > limits.max_records as usize {
+                    app.count_txn_refused(413);
+                    return Err(Problem::new(
+                        413,
+                        "txn-too-large",
+                        format!("one transaction writes {} records; this server's txn_limits.max_records is {}", b.records.len(), limits.max_records),
+                    ));
+                }
+                let bytes = tx.write_bytes();
+                if bytes > limits.max_bytes {
+                    app.count_txn_refused(413);
+                    return Err(Problem::new(
+                        413,
+                        "txn-too-large",
+                        format!("one transaction writes {bytes} bytes; this server's txn_limits.max_bytes is {}", limits.max_bytes),
+                    ));
+                }
+                let d = v.guard.txn(&b.records.iter().cloned().collect::<Vec<_>>(), limits.default_records);
                 if !d.allowed {
+                    app.count_txn_refused(d.status);
                     return Err(problem_of(&d));
                 }
                 Native::observe(app, &v, &ops[0].path, &d);
                 Ok(())
             };
             match run(tx, &mut b, &mut registered) {
-                Ok(()) => Ok(b.results),
+                Ok(()) => Ok((b.results, b.records)),
                 Err(p) => {
                     failed = Some(p);
                     Err(oliviadb_core::Error::Invalid("aborted".into()))
@@ -177,8 +198,23 @@ impl Native {
             }
         });
         match r {
-            Ok((results, rep)) => {
+            Ok(((results, records), rep)) => {
                 self.deployed_recorded.store(true, Ordering::Relaxed);
+                app.count_txn(records.len(), &rep);
+                if records.len() > 1 {
+                    // The audit entry of a transaction across records (spec server-limits.md 7).
+                    app.audit_txn(json!({
+                        "ts_ms": super::now_ms(),
+                        "event": "txn",
+                        "tenant": v.caller.identity.tenant,
+                        "principal": v.caller.identity.principal,
+                        "profile": v.guard.profile.name,
+                        "purpose": v.guard.profile.purpose,
+                        "records": records.iter().map(|(a, k)| json!([a, k])).collect::<Vec<_>>(),
+                        "version": rep.version.to_string(),
+                        "attempts": rep.attempts,
+                    }));
+                }
                 // Layouts the transaction registered are known from now on.
                 self.mem.state.native_read(|db, _| {
                     for (aname, ty) in &registered {

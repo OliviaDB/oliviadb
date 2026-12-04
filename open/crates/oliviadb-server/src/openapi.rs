@@ -68,7 +68,7 @@ pub fn document() -> Value {
         let mut responses = errors();
         responses["200"] = ok;
         if *tool == "memory_erase_subject" {
-            responses["202"] = json!({"description": "confirmation required: complete it at input_required.confirm.params.url, then repeat with request_state", "content": {"application/json": {"schema": {"type": "object", "properties": {"input_required": {"type": "object"}, "request_state": {"type": "string"}}}}}});
+            responses["202"] = json!({"description": "confirmation required: another principal with the admin profile confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state", "content": {"application/json": {"schema": {"type": "object", "properties": {"input_required": {"type": "object"}, "request_state": {"type": "string"}}}}}});
         }
         let mut op = json!({
             "operationId": tool,
@@ -95,6 +95,14 @@ pub fn document() -> Value {
     let too_many_streams = with("too-many-requests: the principal or the server has as many event streams open as allowed (server-limits.md 2)");
     paths.insert("/v1/path".into(), json!({"get": {"operationId": "oliviadb_path", "summary": "Read a path of the path language (memory: ENTITY=..., PRINCIPAL=.../THREAD=...; operational data: <collection>/<type>=<key>/..., ?as_of=, ?page=)", "security": read,
         "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "the node", "content": {"application/json": {"schema": {"type": "object"}}}}}}}));
+    let admin = json!([{"oauth2": ["oliviadb.admin"]}, {"apiKey": []}]);
+    let pending = json!({"type": "object", "properties": {"tenant": {"type": "string"}, "requested_by": {"type": "string"}, "action": {"type": "string"}, "entity": {"type": "string"}, "purge": {"type": "boolean"}, "expires_ms": {"type": "integer"}, "confirmed": {"type": "boolean"}, "confirmed_by": {"type": "string"}}});
+    let nonce = json!([{"name": "nonce", "in": "path", "required": true, "schema": {"type": "string"}}]);
+    paths.insert("/v1/admin/confirmations/{nonce}".into(), json!({
+        "get": {"operationId": "confirmation_read", "summary": "A request waiting for its confirmation (subject erasure): what it does, who asked, until when it can be confirmed", "security": admin, "parameters": nonce,
+            "responses": {"200": {"description": "the pending request", "content": {"application/json": {"schema": pending}}}, "403": with("forbidden: not the admin profile"), "404": with("not-found: no such request of the caller's tenant, or it expired or was used")}},
+        "post": {"operationId": "confirmation_confirm", "summary": "Confirm a request (the step-up outside the channel that made it): by a principal with the admin profile other than the one that asked; the request is then repeated with its request_state", "security": admin, "parameters": nonce,
+            "responses": {"200": {"description": "confirmed", "content": {"application/json": {"schema": pending}}}, "403": with("forbidden: not the admin profile, or the principal that made the request"), "404": with("not-found: no such request of the caller's tenant, or it expired or was used")}}}));
     paths.insert("/v1/data/catalog".into(), json!({"get": {"operationId": "data_catalog", "summary": "Operational data: collections, types, fields", "security": read, "responses": {"200": {"description": "the catalog", "content": {"application/json": {"schema": {"type": "object"}}}}}}}));
     paths.insert("/v1/watches".into(), json!({"post": {"operationId": "watch_create", "summary": "Watch memory entities or operational data paths", "security": [{"oauth2": ["oliviadb.memory"]}, {"oauth2": ["oliviadb.read"]}, {"apiKey": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"entities": {"type": "array", "items": {"type": "string"}}, "paths": {"type": "array", "items": {"type": "string"}}}}}}},
@@ -205,7 +213,7 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
         "committed",
         json!({"type": "object", "properties": {"results": {"type": "array", "items": written}, "version": {"type": ["integer", "string"]}, "attempts": {"type": "integer"}}}),
     );
-    paths.insert("/v1/txn".into(), json!({"post": {"operationId": "aggregate_txn", "summary": "Native aggregates: several writes as one serializable transaction (all or none); under txn scope aggregate all in one aggregate record. put inserts or updates; delete with if_exists ignores a missing node; unchanged (with since) is a precondition: 412 when the node changed since that version; update with add adds numbers to the current values (integer, decimal and float64 fields) in the transaction", "security": write,
+    paths.insert("/v1/txn".into(), json!({"post": {"operationId": "aggregate_txn", "summary": "Native aggregates: several writes as one serializable transaction (all or none) over any records the caller's profile may write: one aggregate record under txn scope aggregate (403 for a second), several under txn scope cross within its bound (413 txn-too-large over it, or over the server's byte limit). put inserts or updates; delete with if_exists ignores a missing node; unchanged (with since) is a precondition: 412 when the node changed since that version; update with add adds numbers to the current values (integer, decimal and float64 fields) in the transaction", "security": write,
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["ops"], "properties": {"ops": {"type": "array", "items": {"type": "object", "required": ["op", "path"], "properties": {"op": {"type": "string", "enum": ["insert", "update", "put", "delete", "unchanged"]}, "path": {"type": "string"}, "fields": {"type": "object"}, "position": {}, "since": {"type": ["integer", "string"]}, "if_exists": {"type": "boolean"}, "add": {"type": "object"}}}}}}}}},
         "responses": tx}}));
     let mut lk = errors();
