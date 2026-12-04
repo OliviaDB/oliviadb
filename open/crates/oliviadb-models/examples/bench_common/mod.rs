@@ -217,7 +217,7 @@ pub fn baselines(query: &str, texts: &[String], emb: &Cached) -> [Vec<usize>; 3]
 
 pub fn memory(dir: &std::path::Path, emb: Arc<Cached>) -> Memory {
     let _ = std::fs::remove_dir_all(dir);
-    let mut cfg = Config::new(dir, [5u8; 32]);
+    let mut cfg = Config::new(dir, oliviadb_testkit::key("master-5"));
     cfg.embedder = emb;
     cfg.summaries = match std::env::var("OLIVIADB_SUMMARY").as_deref() {
         Ok("query") => SummaryMode::QueryRelevant,
@@ -328,7 +328,7 @@ impl Variant {
 
 pub fn memory_variant(dir: &std::path::Path, emb: Arc<Cached>, rr: Option<Arc<CachedReranker>>, v: &Variant) -> Memory {
     let _ = std::fs::remove_dir_all(dir);
-    let mut cfg = Config::new(dir, [5u8; 32]);
+    let mut cfg = Config::new(dir, oliviadb_testkit::key("master-5"));
     cfg.embedder = emb;
     cfg.plain_hybrid = !v.old;
     if let Some(r) = rr {

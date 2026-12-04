@@ -45,6 +45,7 @@ typedef struct oliviadb_program oliviadb_program;
 /* Open (or create) the databases stored in directory dir. sync=1: every commit is
  * durable when it returns. NULL on error. */
 oliviadb_system *oliviadb_open(const char *dir, int sync);
+/* Release the handle. Programs still scheduled keep the system open until they end. */
 void oliviadb_close(oliviadb_system *sys);
 
 /* Import DBDGEN or PSBGEN source text (kind is told by its statements). 0 on success. */

@@ -12,7 +12,8 @@
 #   docker build -f docker/native.Dockerfile -t oliviadb-native:dev .
 #   id=$(docker create oliviadb-native:dev /none) && docker cp "$id:/oliviadb" native && docker rm "$id"
 
-FROM rust:1.100-trixie AS build
+# rust:1.100-trixie, pinned by digest (Dependabot keeps tag and digest current).
+FROM rust:1.100-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5 AS build
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

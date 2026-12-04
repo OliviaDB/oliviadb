@@ -1285,7 +1285,7 @@ mod tests {
     fn mem(name: &str) -> (Memory, std::path::PathBuf) {
         let d = std::env::temp_dir().join(format!("oliviadb-diskix-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let mut c = Config::new(&d, [3u8; 32]);
+        let mut c = Config::new(&d, oliviadb_testkit::key("master-3"));
         c.clock = Arc::new(ManualClock::new(1_700_000_000_000));
         (Memory::open(c).unwrap(), d)
     }
@@ -1334,7 +1334,7 @@ mod tests {
         check(&m);
         // Reopened: the statistics come from their deltas, the postings from the trees.
         drop(m);
-        let mut c = Config::new(&d, [3u8; 32]);
+        let mut c = Config::new(&d, oliviadb_testkit::key("master-3"));
         c.clock = Arc::new(ManualClock::new(1_700_000_100_000));
         let m = Memory::open(c).unwrap();
         check(&m);
@@ -1352,7 +1352,7 @@ mod tests {
             db.commit(&[(rindex::MARKER.to_vec(), None)]).unwrap();
         });
         drop(m);
-        let mut c = Config::new(&d, [3u8; 32]);
+        let mut c = Config::new(&d, oliviadb_testkit::key("master-3"));
         c.clock = Arc::new(ManualClock::new(1_700_000_100_000));
         let m = Memory::open(c).unwrap();
         assert!(m.with_tree(false, |db| db.get(rindex::MARKER, u64::MAX).unwrap().is_some()));
@@ -1371,7 +1371,7 @@ mod tests {
             db.commit(&ks).unwrap();
         });
         drop(m);
-        let mut c = Config::new(&d, [3u8; 32]);
+        let mut c = Config::new(&d, oliviadb_testkit::key("master-3"));
         c.clock = Arc::new(ManualClock::new(1_700_000_200_000));
         assert!(Memory::open(c).is_err());
         let _ = std::fs::remove_dir_all(&d);

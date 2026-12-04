@@ -36,7 +36,7 @@ fn writes_are_refused_retryably_while_frozen() {
     let opts = Options { node: Some(node.clone()), ..Options::default() };
     let durable = Db::open(v.clone(), "durable", opts.clone(), clock.clone()).unwrap();
     let session = Db::open(v, "session", opts, clock.clone()).unwrap();
-    let mut c = Config::new(&d, [7u8; 32]);
+    let mut c = Config::new(&d, oliviadb_testkit::key("master-7"));
     c.clock = clock;
     let m = Memory::open_with_trees(c, durable, session).unwrap();
     m.remember(&rem("s1", "Caroline works at Acme.")).unwrap();

@@ -134,7 +134,7 @@ fn main() {
     let secs: f64 = a.get(2).and_then(|x| x.parse().ok()).unwrap_or(20.0);
     let d = std::env::temp_dir().join(format!("probe-shape-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mut c = Config::new(&d, [1u8; 32]);
+    let mut c = Config::new(&d, oliviadb_testkit::key("master-1"));
     c.cache_bytes = Some(512 << 20);
     let m = Arc::new(Memory::open(c).unwrap());
     let t0 = Instant::now();

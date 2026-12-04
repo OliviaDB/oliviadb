@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
 //! `oliviadb-sql-server --config FILE`: the SQL projection of a replica on one node (a single
 //! node or a standby that applies the change stream itself), over the PostgreSQL wire
-//! protocol. `oliviadb-sql-server --scram PASSWORD` prints a password verifier for the
-//! configuration.
+//! protocol. `oliviadb-sql-server --scram` reads a password from standard input (its first line)
+//! and prints its verifier for the configuration; a password on the command line is refused, since
+//! other users of the machine see the command lines of its processes.
 //!
 //! Configuration (JSON): `"listen"` (address, default 127.0.0.1:5432), `"replica"` and
 //! `"library"` (directories, relative to the file), `"databases"` (optional: the DBDs
@@ -35,8 +36,17 @@ fn die(m: String) -> ! {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
-    if let Some(p) = get("--scram") {
-        println!("{}", oliviadb_sql::server::scram_verifier(&p));
+    if let Some(i) = args.iter().position(|a| a == "--scram") {
+        if args.get(i + 1).is_some_and(|a| !a.starts_with("--")) {
+            die("--scram takes the password on standard input, not on the command line".into());
+        }
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).unwrap_or_else(|e| die(format!("standard input: {e}")));
+        let pw = line.strip_suffix('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).unwrap_or(&line);
+        if pw.is_empty() {
+            die("--scram: no password on standard input".into());
+        }
+        println!("{}", oliviadb_sql::server::scram_verifier(pw));
         return;
     }
     let path = get("--config").unwrap_or_else(|| die("--config FILE is required".into()));

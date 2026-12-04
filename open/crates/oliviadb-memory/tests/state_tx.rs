@@ -15,7 +15,7 @@ fn ns(v: &[&str]) -> Vec<String> {
 fn mem(tag: &str) -> (Arc<Memory>, std::path::PathBuf) {
     let d = std::env::temp_dir().join(format!("oliviadb-state-tx-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    (Arc::new(Memory::open(Config::new(&d, [5u8; 32])).unwrap()), d)
+    (Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-5"))).unwrap()), d)
 }
 
 #[test]

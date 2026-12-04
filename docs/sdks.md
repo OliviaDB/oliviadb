@@ -36,7 +36,7 @@ Each library's contract tests run against a server built from the core; the nati
 tests check that a read's rows, given as JSON, are the HTTP answer to the same read. The
 DL/I layer is embedded through its C ABI, the Rust API or the Java binding:
 [embedding the DL/I layer](integration.md). DL/I calls from Rust, Java and Python programs: the
-packages `oliviadb-dli` of each, in [DL/I from COBOL, C, Rust, Java and Python](dli-quickstart.md). Editors: [editors](editors.md).
+packages `oliviadb-dli` of each, in [Start: a COBOL DL/I program](dli-quickstart.md#the-same-calls-from-c-rust-java-and-python). Editors: [editors](editors.md).
 
 ## Concurrency and lifecycle
 

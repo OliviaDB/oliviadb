@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # CodeQL code scanning of the Rust code, the Python tools and the workflows. Code scanning
 # of a private repository needs GitHub Advanced Security: the job runs once the repository
-# is public, or with the variable OLIVIADB_CODE_SCANNING=true.
+# is public, or with the variable OLIVIADB_CODE_SCANNING=true. What is left out of the
+# analysis, and why, is in .github/codeql/codeql-config.yml.
 name: codeql
 on:
   push:
@@ -30,6 +31,7 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}

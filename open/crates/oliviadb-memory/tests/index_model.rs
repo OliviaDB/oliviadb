@@ -129,7 +129,7 @@ impl new::text::Embedder for Stored {
 }
 
 fn open_new(d: &std::path::Path, clock: Arc<ManualClock>, budget: usize, stored: bool) -> new::Memory {
-    let mut c = new::Config::new(d, [9u8; 32]);
+    let mut c = new::Config::new(d, oliviadb_testkit::key("master-9"));
     c.clock = clock;
     c.index_budget_bytes = budget;
     if stored {
@@ -139,7 +139,7 @@ fn open_new(d: &std::path::Path, clock: Arc<ManualClock>, budget: usize, stored:
 }
 
 fn open_old(d: &std::path::Path, clock: Arc<ManualClock>) -> old::Memory {
-    let mut c = old::Config::new(d, [9u8; 32]);
+    let mut c = old::Config::new(d, oliviadb_testkit::key("master-9"));
     c.clock = clock;
     old::Memory::open(c).unwrap()
 }
@@ -379,7 +379,7 @@ fn a_store_written_before_the_format_is_built_resumably_then_answers_as_before()
     }
     drop(mo);
     let cfg = |c: Arc<ManualClock>| {
-        let mut x = new::Config::new(&d, [9u8; 32]);
+        let mut x = new::Config::new(&d, oliviadb_testkit::key("master-9"));
         x.clock = c;
         x
     };

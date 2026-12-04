@@ -91,7 +91,7 @@ impl Log {
 async fn start(name: &str, limits: TxnLimits) -> (std::net::SocketAddr, Log) {
     let d = std::env::temp_dir().join(format!("oliviadb-server-cross-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mem = Arc::new(Memory::open(Config::new(&d, [7u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
     let rw = || vec![Profile::Read, Profile::Memory];
     let auth = AuthConfig {
         jwt: None,

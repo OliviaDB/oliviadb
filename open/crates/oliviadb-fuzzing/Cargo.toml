@@ -1,0 +1,19 @@
+[package]
+name = "oliviadb-fuzzing"
+description = "The entry points of the fuzz targets (open/fuzz): every parser that reads bytes from outside the process, driven by one input. The stable test suite runs the seed corpora and every regression input through them. Never built into any product."
+license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+oliviadb-core = { path = "../oliviadb-core" }
+oliviadb-dli = { path = "../oliviadb-dli" }
+oliviadb-mcp = { path = "../oliviadb-mcp" }
+oliviadb-memory = { path = "../oliviadb-memory" }
+oliviadb-schema = { path = "../oliviadb-schema" }
+oliviadb-server = { path = "../oliviadb-server" }
+oliviadb-sql = { path = "../oliviadb-sql" }
+oliviadb-testkit = { path = "../oliviadb-testkit" }

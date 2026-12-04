@@ -94,10 +94,11 @@ nav:
       - MCP server: mcp.md
       - Built-in models: models.md
   - Legacy & DL/I:
-      - DL/I from COBOL, C, Rust, Java, Python: dli-quickstart.md
-      - Embedding the DL/I layer: integration.md
+      - Overview: legacy.md
+      - "Start: a COBOL DL/I program": dli-quickstart.md
       - Status code coverage: dli-coverage.md
       - Semantic catalog from COBOL: semantic-catalog.md
+      - Embedding the DL/I layer: integration.md
   - Operate:
       - The container image: docker.md
       - Operations: operations.md
@@ -127,6 +128,7 @@ nav:
   - Release notes: release-notes.md
 exclude_docs: |
   requirements.txt
+  requirements.in
   spec/README.md
   spec/RELEASING.md
   spec/CONTRIBUTING.md

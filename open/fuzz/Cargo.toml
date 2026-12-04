@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+# cargo-fuzz targets of every parser that reads bytes from outside the process (nightly):
+#   cd open/fuzz && mkdir -p corpus/<target> &&
+#     cargo +nightly fuzz run -O -a --fuzz-dir . <target> corpus/<target> seeds/<target> -- -max_total_time=300
+# (corpus/ is the working corpus libFuzzer grows; it is not committed).
+# Targets: native_frames (native protocol frames and handshake), dli_frames (DL/I program
+# frames 0x30-0x38), pg_wire (PostgreSQL startup and messages), sql_text (the SQL the
+# projection parses), scram (SCRAM-SHA-256 exchange and stored verifiers), wal_read,
+# manifest_read and table_read (store files), olv_schema (the .olv schema language).
+# Each target calls one function of open/crates/oliviadb-fuzzing. Seed inputs are in
+# seeds/<target>/; an input that once crashed is kept in regressions/<target>/. The stable
+# test suite (oliviadb-fuzzing's tests) runs both through the same functions, so a fixed
+# crash stays fixed without nightly. Not a workspace member: nightly and libFuzzer are
+# needed only here. .github/workflows/fuzz.yml runs every target on a schedule.
+[package]
+name = "oliviadb-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+oliviadb-fuzzing = { path = "../crates/oliviadb-fuzzing" }
+
+[[bin]]
+name = "native_frames"
+path = "fuzz_targets/native_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dli_frames"
+path = "fuzz_targets/dli_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pg_wire"
+path = "fuzz_targets/pg_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sql_text"
+path = "fuzz_targets/sql_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scram"
+path = "fuzz_targets/scram.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wal_read"
+path = "fuzz_targets/wal_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest_read"
+path = "fuzz_targets/manifest_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "table_read"
+path = "fuzz_targets/table_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "olv_schema"
+path = "fuzz_targets/olv_schema.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

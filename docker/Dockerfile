@@ -7,7 +7,8 @@
 #   docker build -f docker/Dockerfile -t oliviadb:dev .
 #   docker run -p 8443:8443 -p 5432:5432 -v oliviadb-data:/data oliviadb:dev
 
-FROM rust:1.100-trixie AS build
+# rust:1.100-trixie, pinned by digest (Dependabot keeps tag and digest current).
+FROM rust:1.100-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5 AS build
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -16,7 +17,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && mkdir -p /out \
  && cp target/release/oliviadb-server target/release/oliviadb target/release/oliviadb-sql-server /out/
 
-FROM debian:trixie-slim
+# debian:trixie-slim, pinned by digest (Dependabot keeps tag and digest current).
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # Only Debian main packages: certificates, openssl (the self-signed certificate at first
 # start), curl (the health check), tini (signals and zombies). docker/packages.txt lists
 # what the image may hold; tools/docker-test.sh checks it.

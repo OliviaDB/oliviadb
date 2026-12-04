@@ -67,7 +67,7 @@ fn log_files_holding(dir: &std::path::Path, needles: &[Vec<u8>]) -> Vec<String> 
 fn an_erased_subject_leaves_no_index_entry_after_a_purge() {
     let d = std::env::temp_dir().join(format!("oliviadb-ixerase-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mut c = Config::new(&d, [5u8; 32]);
+    let mut c = Config::new(&d, oliviadb_testkit::key("master-5"));
     c.clock = Arc::new(ManualClock::new(1_700_000_000_000));
     let m = Memory::open(c).unwrap();
     let mut erased = vec![];
@@ -118,7 +118,7 @@ fn recalls_during_writes_and_erasure_see_one_state() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let d = std::env::temp_dir().join(format!("oliviadb-ixconc-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mut c = Config::new(&d, [6u8; 32]);
+    let mut c = Config::new(&d, oliviadb_testkit::key("master-6"));
     c.index_budget_bytes = 256 << 10;
     let m = Arc::new(Memory::open(c).unwrap());
     let erased = Arc::new(AtomicBool::new(false));

@@ -1,12 +1,55 @@
 <!-- SPDX-License-Identifier: LicenseRef-OliviaDB-Commercial -->
-# Embedding OliviaDB's DL/I in a host runtime
+# Embedding the DL/I layer in a host runtime
 
-For runtimes that execute migrated COBOL or PL/I programs and want their DL/I calls
-served by OliviaDB in process: the host owns program storage (byte slices), OliviaDB owns the
-databases. Two interfaces, same semantics: the Rust API (`oliviadb-dli`) and the C ABI
-(`oliviadb-dli-ffi`, `liboliviadb_dli`, header `open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h`;
-`cargo build --release -p oliviadb-dli-lib` builds `target/release/liboliviadb_dli.dylib`, `.so`
-or `.a`).
+This page is for the people who build a runtime for migrated programs: a COBOL or PL/I
+compiler with its own run time, an emulator that executes mainframe object code, a batch
+scheduler that runs DL/I steps. Their programs call `CBLTDLI`; this page says how the
+runtime hands those calls to OliviaDB in process, and every function it can use. To run a
+COBOL program first, start with [Start: a COBOL DL/I program](dli-quickstart.md).
+
+**When you need it**
+
+* Your runtime already parses `CALL 'CBLTDLI'` and has its own DL/I emulation: replace it
+  with OliviaDB behind one seam (last section).
+* Your runtime keeps program storage itself and wants the PCB masks there (C ABI version 2,
+  host-owned masks).
+* You need the installation's HDAM randomizing routine, exit routines, data sets (GSAM,
+  HSAM), or databases kept in the data sets your job's DD statements name.
+
+## How it works
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/dli-embed.svg"
+
+<figcaption>The host owns program storage; OliviaDB owns the databases. In client mode the same calls go to a server</figcaption>
+</figure>
+
+The host owns program storage (byte slices), OliviaDB owns the databases. Two interfaces,
+same semantics: the Rust API (`oliviadb-dli`) and the C ABI (`oliviadb-dli-ffi`,
+`liboliviadb_dli`, header `open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h`; `cargo build
+--release -p oliviadb-dli-lib` builds `target/release/liboliviadb_dli.dylib`, `.so` or `.a`).
+A program step is: open a system (a store), load the DBD and PSB library, schedule the PSB,
+pass each call with its PCB, I/O area and SSAs, then terminate (commit) or abort (back out).
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-migrate skill, replace the DL/I emulation of our runtime (the code
+    behind CALL 'CBLTDLI' in runtime/dli/) with liboliviadb_dli through the C ABI: schedule
+    the PSB at step start, oliviadb_call for each call with the masks in our storage,
+    terminate or abort at step end. Keep our DL/I tests and show they pass unchanged.
+    ```
+
+## C ABI versions
+
+`oliviadb_abi_version()` returns 14. Versions only add: a host built against an older version
+keeps working. Each version's section below says what it added: 2 host-owned masks, calls
+with lengths, randomizers with context, mapped databases, data sets, unload and reload; 3
+online use (several programs and threads); 4 the replica; 5 HALDB; 6 layouts; 7 BKO= and the
+batch log; 8 extensions; 9 OliviaDB names; 10 the local call path; 11 exit routines; 12 the
+AIB, INQY, STAT and SNAP; 13 callers without the variadic convention; 14 client mode.
+
+The sections below are the reference, interface by interface and version by version.
 
 ## Rust API
 

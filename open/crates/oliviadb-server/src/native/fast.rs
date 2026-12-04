@@ -436,7 +436,7 @@ profile some for service "some" {
     fn planned_nodes_are_written_as_the_general_writer_writes_them() {
         let dir = std::env::temp_dir().join(format!("oliviadb-fast-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let mem = Arc::new(Memory::open(Config::new(&dir, [5u8; 32])).unwrap());
+        let mem = Arc::new(Memory::open(Config::new(&dir, oliviadb_testkit::key("master-5"))).unwrap());
         let a1 = app(&mem, V1);
         let none = BTreeMap::new();
         let all = caller("all");

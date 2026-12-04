@@ -32,11 +32,16 @@ For every table, ask **whose row is this?**, following the foreign keys:
 | `NUMERIC(p,s)` / `VARCHAR(n)` / `TEXT` / `TIMESTAMP` / `DATE` / `BOOLEAN` / `BIGINT` | `decimal(p,s)` / `string(n)` / `text` / `timestamp` / `date` / `bool` / `int64` |
 | Nullable columns | there is no NULL: a default value ("", 0, an enum member such as `none`), or a variant (`variant on kind { ... }`) when fields exist only in some cases |
 
-Decide aggregate boundaries by transactions: **a transaction writes within one aggregate
-record**. Rows that must change atomically belong to one aggregate; rows changed
-independently by many writers belong to different ones. Keep an aggregate to what one
-request reads (thousands of nodes, not millions; long histories as children with a
-descending time key, read in pages by `range` grants).
+Draw aggregate boundaries by **what is read together** and by **contention**, not by
+atomicity: a transaction is all or none over any records the profile may write
+(`txn scope cross [max N records] [on (A, B, ...)]` in the profile; the default `txn scope
+aggregate` keeps a transaction to one record, 403 for a second). Rows read with their parent
+in one request (order lines, account entries) belong under it; rows that many writers change
+independently (a product's stock, a merchant) belong to aggregates of their own, so writers
+do not contend for one record; a transfer between two customers is then one cross-record
+transaction, not a reason to merge customers. Keep an aggregate to what one request reads
+(thousands of nodes, not millions; long histories as children with a descending time key,
+read in pages by `range` grants).
 
 Write the schema with one profile per caller (the loader, each service, each agent),
 granting only what each does. Check: `oliviadb schema check`, `oliviadb profile check`.
@@ -77,17 +82,18 @@ for cid, name, email in src.execute("SELECT id, name, email FROM customer"):
 | `SUM`/`COUNT` over children | computed from the tree read, or a field kept with `add` in the same txn |
 | `UPDATE t SET n = n + ?` | `PATCH` / txn `update` with `"add"` |
 | `SELECT ... FOR UPDATE` + `UPDATE` | txn with `{"op": "unchanged", "since": <version read>}`, retry on 412 |
-| Transaction over several records | a saga: an operation record with a state, idempotent steps keyed by its id |
+| Transaction over several records | one `POST /v1/txn` under a profile with `txn scope cross [max N records] [on (...)]`: all or none (413 over the bound, 403 for an aggregate not named) |
+| Work that leaves the database (a payment network, an email) | a saga: an operation record with a state, written in the same transaction as the local change; idempotent steps keyed by its id |
 | Full-text `LIKE` | `search <aggregate>` grant, `POST /v1/search/<agg>` |
-| Reporting across everything | the change stream into a warehouse; SQL projection exists only for DL/I databases |
+| Reporting across everything | the change stream into a warehouse; the SQL projection (`oliviadb-sql-server`) serves DL/I databases only, not native aggregates |
 | Triggers | the change stream consumer, or code in the same transaction |
 
 Prove each rewritten query with a test that runs the SQL on the source and the OliviaDB call
 on the migrated data and compares the answers.
 
 In the rewritten application use generated typed code rather than paths and JSON (oliviadb-develop
-skill, docs page "Typed clients"): `oliviadb schema client schema.olv --lang rust|java|ts|python
---profile <the service's profile> --out DIR` gives the models of the new tree (an ORM entity
+skill, docs page "Typed clients"): `oliviadb codegen schema.olv --lang rust|java|ts|python
+--profile <the service's profile> --out DIR` (`oliviadb schema client` is the same command) gives the models of the new tree (an ORM entity
 becomes a model, a repository method a typed `get`/`list`/`lookup`), and `update_checked`
 replaces `SELECT ... FOR UPDATE`. The loader above may stay untyped.
 
@@ -127,12 +133,18 @@ macOS, header `oliviadb_dli.h`, C ABI 14). A host opens the store, loads the lib
 the PSB, and the program calls `CBLTDLI` as on IMS. With GnuCOBOL:
 
 ```sh
-cobc -x -o run run.c PROGRAM.cbl -I<include dir> -L<lib dir> -loliviadb_dli
-LD_LIBRARY_PATH=<lib dir> DYLD_LIBRARY_PATH=<lib dir> ./run <store dir> lib
+# OLIVIADB_HOME: the unpacked release archive (binaries, liboliviadb_dli, oliviadb_dli.h)
+cobc -x -o run run.c PROGRAM.cbl -I "$OLIVIADB_HOME" -L "$OLIVIADB_HOME" -loliviadb_dli \
+  -Q -Wl,-rpath,"$OLIVIADB_HOME"
+./run <store dir> lib
 ```
 
-The host (`run.c`) and a full COBOL example are in the docs' "DL/I from COBOL, C, Rust, Java and
-Python" page; copy them rather than writing a host from memory. Rust (`oliviadb-dli`), Java
+The host (`run.c`), a full COBOL example and every step (in process, through a server, read,
+check, extract and load) are on the docs page "Start: a COBOL DL/I program" (dli-quickstart),
+each run in CI; copy them rather than writing a host from memory. Pass the argument count
+first in every `CALL 'CBLTDLI'` (a C library cannot see it otherwise), and schedule with the
+data's representation: `OLIVIADB_RUNTIME_EBCDIC` for data as the mainframe wrote it,
+`OLIVIADB_RUNTIME_ASCII_BE` for GnuCOBOL's own ASCII data. Rust (`oliviadb-dli`), Java
 (`com.olivia-db:oliviadb-dli`) and Python (`oliviadb-dli`) bindings make the same calls.
 
 Through a server (many programs, online): configure `oliviadb-server` with
@@ -142,7 +154,14 @@ Through a server (many programs, online): configure `oliviadb-server` with
 `OLIVIADB_DLI_SERVER=host:7655` (or `unix:/path`), `OLIVIADB_DLI_KEY_FILE`,
 `OLIVIADB_DLI_CA_FILE`. Program isolation as IMS; deadlock: BC (INIT STATUS GROUPB) or U0777;
 `lock_timeout_s` gives U3310; a dropped connection backs out to the last commit point
-(`oliviadb_outcome` tells whether a commit landed).
+(`oliviadb_outcome` tells whether a commit landed). The library never falls back to opening
+the store itself when the server cannot be reached: the open fails with the reason in
+`oliviadb_last_error()`. While the server runs it holds the store, so in-process programs
+and `oliviadb check` without `--online` are refused (`store DIR is open in process PID`).
+
+Prove the move: run each program in process on a copy of the data, and compare every status
+it prints and every record it writes with the same program's run on IMS (never with an
+earlier OliviaDB run).
 
 ### 4. Coverage
 
@@ -158,7 +177,11 @@ expected statuses against it before migrating it.
 
 ### 5. New access to the data
 
-Read-only HTTP and native views under view PSBs with masks and row rules (`dli.views`), SQL
-for reports (`oliviadb-sql-server`), agents through agent PSBs and MCP. New write
+Read-only HTTP and native views under view PSBs with masks and row rules (`dli.views`; a view
+PSB needs `ROWS DBDNAME=..,ALL=YES` or row predicates), SQL for reports
+(`oliviadb-sql-server`), agents through agent PSBs and MCP. Field meanings for agents and SQL
+come from the COBOL copybooks: `oliviadb-catalog --cobol DIR --copy DIR --dbd DIR` with
+`OLIVIADB_COBOL_PARSER` naming a COBOL parse service (OliviaDB Enterprise; docs page
+"Semantic catalog"). New write
 applications on the same data go through DL/I programs or, after remodelling, native
 aggregates.

@@ -22,6 +22,8 @@ members = [
     "open/crates/oliviadb-raftlog",
     "open/crates/oliviadb-ops",
     "open/crates/oliviadb-bench",
+    "open/crates/oliviadb-testkit",
+    "open/crates/oliviadb-fuzzing",
 ]
 
 [workspace.package]

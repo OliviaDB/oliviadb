@@ -36,7 +36,7 @@ struct Fixture {
 fn fixture(name: &str) -> Fixture {
     let d = std::env::temp_dir().join(format!("oliviadb-server-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mem = Arc::new(Memory::open(Config::new(&d, [9u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap());
     let rng = ring::rand::SystemRandom::new();
     let pk = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
     let signer = ring::signature::Ed25519KeyPair::from_pkcs8(pk.as_ref()).unwrap();

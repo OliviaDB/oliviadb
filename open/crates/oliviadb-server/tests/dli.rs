@@ -174,7 +174,7 @@ fn config(dir: &Path) -> DliConfig {
 }
 
 fn app(dir: &Path, dli: Dli) -> Arc<App> {
-    let mem = Arc::new(Memory::open(Config::new(dir.join("mem"), [4u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(dir.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
     let key = |k: &[u8], p: &str, attrs: &[(&str, &str)]| ApiKey {
         sha256: sha256(k),
         identity: Identity { tenant: "t".into(), principal: p.into(), teams: vec![], profiles: vec![Profile::Read] },
@@ -379,16 +379,16 @@ fn nothing_hidden_or_masked_leaks() {
         seed
     };
     let mut parts = vec![];
-    let mut secrets: Vec<String> = vec![];
+    let mut hidden_markers: Vec<String> = vec![];
     for i in 0..60 {
         let branch = if rnd() % 2 == 0 { "N" } else { "S" };
         // Distinctive values: descriptions and quantities nobody would print by chance.
         let desc = format!("Q{:010}", rnd() % 10_000_000_000);
         let qty = (rnd() % 30000) as i16 + 1000;
         let flags = [(rnd() % 200) as u8 + 16, (rnd() % 200) as u8 + 16];
-        secrets.push(desc.clone());
+        hidden_markers.push(desc.clone());
         if branch == "S" {
-            secrets.push(format!("S{i:07}"));
+            hidden_markers.push(format!("S{i:07}"));
         }
         let no = if branch == "S" { format!("S{i:07}") } else { format!("N{i:07}") };
         parts.push((part(&no, &e(desc.as_bytes()), [0x00, 0x00, 0x12, 0x3C], qty, flags, branch), vec![stock("L001", [0, 0, 0x1C], 1)], vec!["NOTE"]));
@@ -433,7 +433,7 @@ fn nothing_hidden_or_masked_leaks() {
     for t in texts.iter().filter(|t| t.starts_with('{')) {
         assert!(!t.contains("\"QTY\"") && !t.contains("\"FLAGS\""), "a hidden field named: {t}");
     }
-    for s in &secrets {
+    for s in &hidden_markers {
         assert!(!all.contains(s.as_str()), "{s} leaked");
     }
     // What the view shows is there: the masks' visible tails and the north parts.

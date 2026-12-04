@@ -14,7 +14,7 @@ fn documents_versions_lists_and_search() {
     let d = std::env::temp_dir().join(format!("oliviadb-state-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     {
-        let m = Memory::open(Config::new(&d, [3u8; 32])).unwrap();
+        let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-3"))).unwrap();
         let st = &m.state;
         let v1 = st.put("acme", "a", &ns(&["users", "u1"]), "prefs", json!({"lang": "de", "theme": "dark"}), &Put::default()).unwrap();
         // Compare-and-set: 0 means "only if absent"; a stale version conflicts.
@@ -98,7 +98,7 @@ fn documents_versions_lists_and_search() {
         assert!(st.list("acme", "a", &ns(&["chat", "s1"]), None, 10, false).unwrap().is_empty());
     }
     // Reopened: items, versions and the search index are back.
-    let m = Memory::open(Config::new(&d, [3u8; 32])).unwrap();
+    let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-3"))).unwrap();
     assert_eq!(m.state.get("acme", "a", &ns(&["users", "u1"]), "prefs").unwrap().unwrap().value["lang"], "fr");
     let r = m.state.search("acme", "a", &Search { prefix: ns(&["mem"]), query: Some("hiking".into()), limit: 1, ..Search::default() }).unwrap();
     assert_eq!(r[0].key, "m1");
@@ -130,7 +130,7 @@ fn concurrent_writes_share_syncs() {
     let _ = std::fs::remove_dir_all(&d);
     let (threads, each) = (16, 40);
     {
-        let m = std::sync::Arc::new(Memory::open(Config::new(&d, [4u8; 32])).unwrap());
+        let m = std::sync::Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-4"))).unwrap());
         let s0 = m.state.syncs();
         let gate = std::sync::Arc::new(std::sync::Barrier::new(threads));
         let hs: Vec<_> = (0..threads)
@@ -152,7 +152,7 @@ fn concurrent_writes_share_syncs() {
         eprintln!("{} writes, {syncs} log syncs", threads * each);
         assert!(syncs >= 1 && syncs <= (threads * each) as u64);
     }
-    let m = Memory::open(Config::new(&d, [4u8; 32])).unwrap();
+    let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-4"))).unwrap();
     for t in 0..threads {
         assert_eq!(m.state.list("acme", "a", &ns(&["g", &t.to_string()]), None, 1000, false).unwrap().len(), each, "thread {t}");
     }

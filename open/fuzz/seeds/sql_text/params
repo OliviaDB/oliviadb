@@ -1,0 +1,1 @@
+SELECT count(*) FROM acct WHERE bal BETWEEN $1 AND $2 OR acctno IN ('A', 'B')

@@ -59,7 +59,7 @@ impl T {
     fn new(name: &str) -> T {
         let d = std::env::temp_dir().join(format!("oliviadb-server-native-more-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let mem = Arc::new(Memory::open(Config::new(&d, [5u8; 32])).unwrap());
+        let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-5"))).unwrap());
         let app = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
             .with_profiles(AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap())
             .with_native_data()

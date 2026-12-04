@@ -1,0 +1,1 @@
+SELECT acctno, bal FROM acct WHERE acctno >= 'A' ORDER BY acctno LIMIT 10

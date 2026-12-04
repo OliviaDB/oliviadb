@@ -14,7 +14,7 @@ fn dir(name: &str) -> std::path::PathBuf {
 }
 
 fn open_at(d: &std::path::Path, clock: Arc<ManualClock>) -> Memory {
-    let mut c = Config::new(d, [7u8; 32]);
+    let mut c = Config::new(d, oliviadb_testkit::key("master-7"));
     c.clock = clock;
     Memory::open(c).unwrap()
 }

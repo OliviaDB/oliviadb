@@ -52,7 +52,10 @@ impl OliviaDbSystem {
 }
 
 pub struct OliviaDbProgram {
-    sys: *mut OliviaDbSystem,
+    /// The system the program was scheduled in, shared: a handle `oliviadb_close`d while the
+    /// program still runs leaves the system alive until the program ends (`Arc::into_raw` made
+    /// the handle; the program holds a clone), so no program reads a freed system.
+    sys: Arc<OliviaDbSystem>,
     prog: Program,
     /// PCB storage: [0] the I/O PCB, [1..] the PSB's PCBs. Boxes keep addresses stable.
     pcbs: Vec<Box<[u8]>>,
@@ -104,7 +107,7 @@ pub unsafe extern "C" fn oliviadb_open(dir: *const c_char, sync: c_int) -> *mut 
             if let Some(x) = ext::get() {
                 x.on_open(&mut sys);
             }
-            Box::into_raw(Box::new(OliviaDbSystem::local(sys)))
+            Arc::into_raw(Arc::new(OliviaDbSystem::local(sys))) as *mut OliviaDbSystem
         }
         Err(e) => {
             set_error(e.to_string());
@@ -116,7 +119,8 @@ pub unsafe extern "C" fn oliviadb_open(dir: *const c_char, sync: c_int) -> *mut 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_close(sys: *mut OliviaDbSystem) {
     if !sys.is_null() {
-        drop(unsafe { Box::from_raw(sys) });
+        // The handle's reference; programs still scheduled hold their own (OliviaDbProgram::sys).
+        drop(unsafe { Arc::from_raw(sys as *const OliviaDbSystem) });
     }
 }
 
@@ -262,6 +266,11 @@ unsafe fn schedule_with(
         }
     }
     let n = pcbs.len();
+    // A reference of the program's own to the handle's system (made by Arc::into_raw).
+    let sys = unsafe {
+        Arc::increment_strong_count(sys as *const OliviaDbSystem);
+        Arc::from_raw(sys as *const OliviaDbSystem)
+    };
     Box::into_raw(Box::new(OliviaDbProgram { sys, prog, pcbs, host_masks: vec![None; n], remote: number, r_abend: None, r_used: 0, r_updates: vec![] }))
 }
 
@@ -310,7 +319,7 @@ pub unsafe extern "C" fn oliviadb_terminate(prog: *mut OliviaDbProgram) -> c_int
             }
         };
     }
-    match p.prog.terminate(&mut unsafe { &*p.sys }.sys.lock().unwrap()) {
+    match p.prog.terminate(&mut p.sys.sys.lock().unwrap()) {
         Ok(()) => 0,
         Err(e) => {
             set_error(e.to_string());
@@ -428,10 +437,10 @@ unsafe fn dispatch(p: &mut OliviaDbProgram, args: &[*mut c_void]) -> c_int {
         }
     } else {
         match scratch.as_mut() {
-            Some(s) => p.prog.call(&mut unsafe { &*p.sys }.sys.lock().unwrap(), func, PcbRef::Io, s, io, &ssas),
+            Some(s) => p.prog.call(&mut p.sys.sys.lock().unwrap(), func, PcbRef::Io, s, io, &ssas),
             None => {
                 let mem: &mut [u8] = &mut p.pcbs[pi];
-                p.prog.call(&mut unsafe { &*p.sys }.sys.lock().unwrap(), func, pcb, mem, io, &ssas)
+                p.prog.call(&mut p.sys.sys.lock().unwrap(), func, pcb, mem, io, &ssas)
             }
         }
     };
@@ -844,7 +853,7 @@ unsafe fn aib_inqy(p: &mut OliviaDbProgram, aib_ptr: *mut u8, v: &[*mut c_void])
             }
         }
     } else {
-        p.prog.inquire_aib(&mut unsafe { &*p.sys }.sys.lock().unwrap(), aib, io)
+        p.prog.inquire_aib(&mut p.sys.sys.lock().unwrap(), aib, io)
     };
     if let Some(e) = error {
         set_error(e);
@@ -919,7 +928,7 @@ fn connect_remote(set: remote::Settings) -> *mut OliviaDbSystem {
             return std::ptr::null_mut();
         }
     }
-    Box::into_raw(Box::new(OliviaDbSystem { sys: std::sync::Mutex::new(shadow), remote: Some(std::sync::Mutex::new(r)) }))
+    Arc::into_raw(Arc::new(OliviaDbSystem { sys: std::sync::Mutex::new(shadow), remote: Some(std::sync::Mutex::new(r)) })) as *mut OliviaDbSystem
 }
 
 /// A definition's source against the server's member of the same name: the same source hash.
@@ -958,7 +967,7 @@ fn library_same_as_server(r: &remote::Remote, dir: &std::path::Path) -> Result<(
 
 fn remote_of(p: &OliviaDbProgram) -> Option<(&std::sync::Mutex<remote::Remote>, u32)> {
     let n = p.remote?;
-    unsafe { &*p.sys }.remote.as_ref().map(|r| (r, n))
+    p.sys.remote.as_ref().map(|r| (r, n))
 }
 
 fn abend_of(p: &OliviaDbProgram) -> Option<String> {
@@ -1201,7 +1210,7 @@ unsafe fn call_on(p: &mut OliviaDbProgram, pi: usize, func: &[u8], mem: &mut [u8
                 Err(code) => return code,
             }
         } else {
-            p.prog.call_io(&mut unsafe { &*p.sys }.sys.lock().unwrap(), func, mem, &mut slices)
+            p.prog.call_io(&mut p.sys.sys.lock().unwrap(), func, mem, &mut slices)
         };
         apply_mask_updates(p);
         st
@@ -1236,7 +1245,7 @@ unsafe fn call_on(p: &mut OliviaDbProgram, pi: usize, func: &[u8], mem: &mut [u8
                 Err(code) => return code,
             }
         } else {
-            p.prog.call(&mut unsafe { &*p.sys }.sys.lock().unwrap(), func, pcb, mem, io, &ssas)
+            p.prog.call(&mut p.sys.sys.lock().unwrap(), func, pcb, mem, io, &ssas)
         }
     };
     if let Some(a) = abend_of(p) {
@@ -1676,7 +1685,7 @@ pub unsafe extern "C" fn oliviadb_sync(prog: *mut OliviaDbProgram) -> c_int {
             }
         };
     }
-    match p.prog.sync_point(&mut unsafe { &*p.sys }.sys.lock().unwrap()) {
+    match p.prog.sync_point(&mut p.sys.sys.lock().unwrap()) {
         Ok(()) => 0,
         Err(e) => {
             set_error(e.to_string());
@@ -1698,7 +1707,7 @@ pub unsafe extern "C" fn oliviadb_backout(prog: *mut OliviaDbProgram) -> c_int {
             }
         };
     }
-    p.prog.backout(&mut unsafe { &*p.sys }.sys.lock().unwrap());
+    p.prog.backout(&mut p.sys.sys.lock().unwrap());
     0
 }
 
@@ -1976,11 +1985,11 @@ pub unsafe extern "C" fn oliviadb_set_layout_registration(sys: *mut OliviaDbSyst
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_set_program_name(prog: *mut OliviaDbProgram, name: *const c_char) -> c_int {
     let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
-    if refused_in_client_mode(unsafe { &*p.sys }, "oliviadb_set_program_name") {
+    if refused_in_client_mode(&p.sys, "oliviadb_set_program_name") {
         return -1;
     }
     let Some(n) = text(name) else { return -1 };
-    match p.prog.set_program_name(&mut unsafe { &*p.sys }.sys.lock().unwrap(), &n) {
+    match p.prog.set_program_name(&mut p.sys.sys.lock().unwrap(), &n) {
         Ok(()) => 0,
         Err(e) => {
             set_error(e.to_string());
@@ -1994,7 +2003,7 @@ pub unsafe extern "C" fn oliviadb_set_program_name(prog: *mut OliviaDbProgram, n
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_set_write_layout(prog: *mut OliviaDbProgram, segment: *const c_char, layout: u32, variant: i32) -> c_int {
     let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
-    if refused_in_client_mode(unsafe { &*p.sys }, "oliviadb_set_write_layout") {
+    if refused_in_client_mode(&p.sys, "oliviadb_set_write_layout") {
         return -1;
     }
     let Some(g) = text(segment) else { return -1 };

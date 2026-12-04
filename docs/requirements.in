@@ -1,0 +1,7 @@
+# The documentation site's build (mkdocs.yml; CI's docs job and .github/workflows/docs.yml).
+# docs/requirements.txt is generated from this file with every hash (pip install
+# --require-hashes); after changing it run:
+#   uv pip compile --universal --python-version 3.13 --generate-hashes docs/requirements.in -o docs/requirements.txt
+mkdocs==1.6.1
+mkdocs-material==9.8.2
+mike==2.2.0

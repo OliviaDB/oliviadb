@@ -31,7 +31,7 @@ secret() { # file: a value kept there, made once
 KEY="${OLIVIADB_API_KEY:-$(secret "$D/api-key")}"
 SQLPW="${OLIVIADB_SQL_PASSWORD:-$(secret "$D/sql-password")}"
 DIGEST=$(printf %s "$KEY" | sha256sum | cut -d' ' -f1)
-VERIFIER=$(oliviadb-sql-server --scram "$SQLPW")
+VERIFIER=$(printf '%s\n' "$SQLPW" | oliviadb-sql-server --scram)
 
 mkdir -p "$D/tls"
 if [ ! -s "$D/tls/server.pem" ] || [ ! -s "$D/tls/server.key" ]; then

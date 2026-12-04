@@ -222,7 +222,7 @@ fn key(k: &str, principal: &str) -> ApiKey {
 async fn start(name: &str, staging: bool, schema: &str, log: Log) -> std::net::SocketAddr {
     let d = std::env::temp_dir().join(format!("oliviadb-server-prof-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mem = Arc::new(Memory::open(Config::new(&d, [9u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap());
     let auth = AuthConfig { jwt: None, api_keys: vec![key("key-hr", "agent-hr"), key("key-peek", "agent-peek"), key("key-x", "agent-x")] };
     let view = AgentView::new(source(), [("ORG".to_string(), Policy::allow_all())].into(), HashMap::new(), None).unwrap();
     let mut app = App::new(Core::new(mem), auth, Arc::new(Data { view: Arc::new(view), leader: false }));

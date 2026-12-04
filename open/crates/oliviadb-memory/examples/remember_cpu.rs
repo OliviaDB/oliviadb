@@ -41,7 +41,7 @@ fn main() {
     std::fs::create_dir_all(&d).unwrap();
     let opts = Options { sync: false, ..Options::default() };
     let open = |t: &str| Db::open(OsVfs::arc(), d.join(t).to_str().unwrap(), opts.clone(), Arc::new(SystemClock)).unwrap();
-    let m = Memory::open_with_trees(Config::new(&d, [1u8; 32]), open("durable"), open("session")).unwrap();
+    let m = Memory::open_with_trees(Config::new(&d, oliviadb_testkit::key("master-1")), open("durable"), open("session")).unwrap();
     let people = ["Alice", "Bob", "Carol", "Dave", "Erin", "Frank", "Grace", "Heidi", "Ivan", "Judy"];
     let cities = ["Paris", "Lyon", "Oslo", "Bergen", "Rome", "Milan", "Porto", "Lisbon"];
     let topics = ["hiking", "chess", "painting", "the new job", "a trip", "a concert", "the garden", "a book"];

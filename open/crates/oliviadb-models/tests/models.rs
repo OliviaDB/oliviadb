@@ -20,7 +20,7 @@ fn embedder_and_guard_in_memory() {
     assert!(dot(&a, &b) > dot(&a, &c) + 0.2);
     let d = std::env::temp_dir().join(format!("oliviadb-models-mem-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mut cfg = Config::new(&d, [9u8; 32]);
+    let mut cfg = Config::new(&d, oliviadb_testkit::key("master-9"));
     cfg.embedder = Arc::new(emb);
     cfg.guard = Some(Arc::new(InjectionDetector::load(&m).unwrap()));
     let mem = Memory::open(cfg).unwrap();
@@ -81,7 +81,7 @@ fn erasure_finds_undeclared_subjects() {
     }
     let d = std::env::temp_dir().join(format!("oliviadb-models-pii-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mut cfg = Config::new(&d, [8u8; 32]);
+    let mut cfg = Config::new(&d, oliviadb_testkit::key("master-8"));
     cfg.mentions = Some(Arc::new(PiiDetector::load(&m).unwrap()));
     let mem = Memory::open(cfg).unwrap();
     let rem = |step: &str, text: &str, ents: &[&str]| Remember {

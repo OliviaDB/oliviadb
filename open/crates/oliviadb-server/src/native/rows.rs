@@ -1497,7 +1497,7 @@ profile paths for service "paths" {
     fn rows_decode_to_the_json_answer_and_leak_nothing() {
         let dir = std::env::temp_dir().join(format!("oliviadb-rows-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let mem = Arc::new(Memory::open(Config::new(&dir, [8u8; 32])).unwrap());
+        let mem = Arc::new(Memory::open(Config::new(&dir, oliviadb_testkit::key("master-8"))).unwrap());
         let a1 = app(&mem, V1);
         let none = BTreeMap::new();
         let all = caller("all");
@@ -1553,12 +1553,12 @@ profile paths for service "paths" {
             // records) and its tree reads here; the other profiles' hidden fields likewise.
             let masked = [masked, by["masked"].clone()].concat();
             for i in 0..3 {
-                for secret in [format!("HIDDEN-SECRET-{i}"), format!("TEXT-SECRET-{i}"), format!("Name-PII-{i}")] {
-                    assert!(!has(&masked, secret.as_bytes()), "{secret} leaked to the masked profile");
-                    assert!(!has(&by["paths"], secret.as_bytes()), "{secret} leaked to the paths profile");
+                for marker in [format!("HIDDEN-SECRET-{i}"), format!("TEXT-SECRET-{i}"), format!("Name-PII-{i}")] {
+                    assert!(!has(&masked, marker.as_bytes()), "{marker} leaked to the masked profile");
+                    assert!(!has(&by["paths"], marker.as_bytes()), "{marker} leaked to the paths profile");
                 }
-                for secret in [format!("HIDDEN-SECRET-{i}"), format!("TEXT-SECRET-{i}")] {
-                    assert!(!has(&by["some"], secret.as_bytes()), "{secret} leaked to the profile some");
+                for marker in [format!("HIDDEN-SECRET-{i}"), format!("TEXT-SECRET-{i}")] {
+                    assert!(!has(&by["some"], marker.as_bytes()), "{marker} leaked to the profile some");
                 }
             }
             assert!(!has(&masked, &[0xc0, 0xff, 0xee, 0x01]), "masked bytes leaked");

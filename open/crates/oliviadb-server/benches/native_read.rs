@@ -46,7 +46,7 @@ fn main() {
     let customers: usize = args.first().and_then(|s| s.parse().ok()).unwrap_or(2_000);
     let d = std::env::temp_dir().join(format!("oliviadb-native-read-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mem = Arc::new(Memory::open(Config::new(&d, [7u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
     let app = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
         .with_profiles(AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap())
         .with_native_data()

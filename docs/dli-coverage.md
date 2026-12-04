@@ -1,4 +1,60 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
 # DL/I status code coverage
+
+Before you move a program, you want to know whether every call it makes will behave as on
+IMS. This page answers that per status code: what works, what is refused and how, and how
+you find out for your own programs.
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/dli-coverage.svg"
+
+<figcaption>Every DL/I call gets one of three answers; none of them is a silent success</figcaption>
+</figure>
+
+## What works
+
+* **Full-function databases**: HDAM, HIDAM, HISAM, SHISAM, HSAM, SHSAM, GSAM, secondary
+  indexes (PROCSEQ, index databases read as databases) and logical relationships with logical
+  databases; variable-length segments; field sensitivity; your own HDAM randomizing routines.
+* **Database calls**: GU, GN, GNP and their hold forms, ISRT, REPL, DLET, FLD; SSAs with
+  command codes (C D F L N P Q U V -) and boolean qualification; path calls.
+* **System service calls**: CHKP, XRST, ROLL, ROLB, ROLS, SETS, SETU, SYNC, INIT, INQY, LOG,
+  DEQ, STAT, SNAP, RLSE.
+* **Entry points**: `CBLTDLI`, `CEETDLI`, `ASMTDLI`, `PLITDLI`, `AIBTDLI`.
+* **OliviaDB Enterprise adds** Fast Path (DEDB, MSDB), HALDB (PHDAM, PHIDAM), the IMS unload
+  readers and change capture from IMS logs.
+
+## What is refused
+
+* **Parts of IMS that are not here**: the transaction manager (message queues, message calls,
+  MPP and IFP regions, terminals), EXEC DLI command-level programs (a host translates them to
+  calls), the CICS DL/I interface, the IMS catalog database, the Utility Control Facility.
+* **How a refusal looks**: a call gets the status IMS gives for a call it cannot do there
+  (POS: AD or AJ; GSCD: AD, no IMS control blocks; GUR: AD through a PCB, AIB return code
+  X'104'/X'248', no IMS catalog; INIT VERSION: BF, no database versioning), or the C ABI
+  returns -1 with the reason in `oliviadb_last_error()` (a DBD or PSB statement that is not
+  understood, a function the client mode cannot do). A program never gets a blank status for
+  something that did not happen.
+
+## How you find out
+
+1. List the status codes your programs test for (`IF STATUS-CD = 'GE'`, an `EVALUATE` on the
+   PCB status) and the calls they make.
+2. Look each up in the table below: **produced** (with the test that shows it), or **not
+   produced** with the reason.
+3. Run the program against a copy of its data, in process ([start page](dli-quickstart.md)),
+   and compare the statuses it prints with the ones it printed on IMS. A difference is a
+   defect to report, with the call and its SSAs.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-migrate skill, scan the COBOL programs in src/ for every DL/I call and
+    every status code they test, look each up on the status code coverage page, and give me
+    a table: program, call or status, produced or not, and the reason when not.
+    ```
+
+## Every status code
 
 One row per DL/I status code the IMS 15.5 manuals list for the calls in OliviaDB's scope:
 the database calls (GU, GN, GNP and their hold forms, ISRT, REPL, DLET, FLD), the system

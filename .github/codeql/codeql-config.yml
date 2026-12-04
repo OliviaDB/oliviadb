@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# CodeQL configuration of the core repository (used by .github/workflows/codeql.yml).
+#
+# paths-ignore lists only code that is never built into anything that ships: the
+# integration tests, benches and examples of the Rust crates. Cargo compiles them only for
+# `cargo test`, `cargo bench` and `cargo run --example`; no binary, library or image of a
+# release contains them (the release and image builds are `cargo build --release` of the
+# binaries). They open throw-away stores with test keys and print test markers on purpose.
+# Even there test keys come from oliviadb-testkit (derived from a label), so no test
+# teaches writing key bytes into source.
+#
+# Not ignored: everything under src/ (including its #[cfg(test)] modules, which live next
+# to shipping code), the tools, the fuzz targets and the workflows.
+name: oliviadb-codeql
+paths-ignore:
+  - "open/crates/*/tests/**"
+  - "open/crates/*/benches/**"
+  - "open/crates/*/examples/**"

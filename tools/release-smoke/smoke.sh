@@ -36,6 +36,19 @@ run() { # name, command...: ok/FAIL by exit status, output in $WORK/logs/<name>.
   log=$WORK/logs/$(printf '%s' "$n" | tr -c 'A-Za-z0-9._-' '_').log
   if "$@" > "$log" 2>&1; then ok "$n"; else tail -12 "$log"; fail "$n ($log)"; fi
 }
+# The TypeScript toolchain comes from toolchain/package-lock.json (npm ci: every package
+# pinned with its integrity hash, no install scripts). A package under test is fetched as the
+# registry's tarball (npm pack checks it against the registry's integrity) and unpacked into
+# node_modules: the release is what is being tested, so it cannot be in a lockfile beforehand.
+js_toolchain() { # dir
+  cp "$HERE/toolchain/package.json" "$HERE/toolchain/package-lock.json" "$1/" &&
+    (cd "$1" && npm ci --ignore-scripts --silent)
+}
+js_unpack() { # dir, package (without version): $VERSION of it, from the registry
+  local f
+  f=$(cd "$1" && npm pack --silent "$2@$VERSION") &&
+    mkdir -p "$1/node_modules/$2" && tar -xzf "$1/$f" --strip-components=1 -C "$1/node_modules/$2" && rm "$1/$f"
+}
 wait_healthy() { # container
   for _ in $(seq 120); do
     [ "$(docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" = healthy ] && return 0
@@ -62,7 +75,7 @@ step_release() {
   tar -xzf "oliviadb-v$VERSION-$TARGET.tar.gz" || { fail "release-extract"; return; }
   run release-lsp-version sh -c "'$REL/oliviadb-lsp' --version | grep -qx 'oliviadb-lsp $VERSION'"
   run release-hash-key "$REL/oliviadb-server" --hash-key smoke
-  run release-scram "$REL/oliviadb-sql-server" --scram smoke
+  run release-scram sh -c "echo smoke | '$REL/oliviadb-sql-server' --scram | grep -q '^SCRAM-SHA-256'"
   run release-schema-check "$REL/oliviadb" schema check "$HERE/bank.olv"
   run release-lsp python3 -I "$P/lsp_check.py" "$REL/oliviadb-lsp" "$HERE/bank.olv" "$VERSION"
   if [ "$(uname -s)" = Darwin ]; then
@@ -161,8 +174,7 @@ step_clients() {
   rm -rf "$d" && mkdir -p "$d" && cd "$d" || return
   # Installs first, without the server's CA in SSL_CERT_FILE (it would replace the system's).
   python3 -m venv py && py/bin/pip -q --no-cache-dir install "oliviadb==$VERSION" > py.log 2>&1
-  mkdir js && (cd js && npm init -y >/dev/null && npm pkg set type=module >/dev/null &&
-    npm install --silent "@olivia-db/client@$VERSION" typescript@5 @types/node && cp "$P/js/aggregates.ts" "$P/js/tsconfig.json" .) > js.log 2>&1
+  mkdir js && (js_toolchain js && js_unpack js @olivia-db/client && cp "$P/js/aggregates.ts" "$P/js/tsconfig.json" js/) > js.log 2>&1
   mkdir -p rs/src && cp "$P/rust/src/main.rs" rs/src/ &&
     printf '[package]\nname = "smoke"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\noliviadb = "=%s"\nserde_json = "1"\n' "$VERSION" > rs/Cargo.toml
   mkdir jv && cp -r "$P/java/src" jv/ && sed "s/<smoke.version>.*<\/smoke.version>/<smoke.version>$VERSION<\/smoke.version>/" "$P/java/pom.xml" > jv/pom.xml
@@ -182,8 +194,11 @@ step_adapters() {
   with_server adapters || return
   local d=$WORK/adapters
   rm -rf "$d" && mkdir -p "$d" && cd "$d" || return
-  mkdir js && (cd js && npm init -y >/dev/null && npm pkg set type=module >/dev/null &&
-    npm install --silent "@olivia-db/client@$VERSION" "@olivia-db/ai-sdk@$VERSION" "@olivia-db/mastra@$VERSION" typescript@5 @types/node &&
+  # The adapters depend on their frameworks (ai, @mastra/*) at the exact versions each release
+  # names, which no lockfile here can know beforehand: npm resolves them as for a user, with
+  # exact versions and without install scripts. The toolchain still comes from the lockfile.
+  mkdir js && (js_toolchain js && cd js &&
+    npm install --ignore-scripts --no-save --silent "@olivia-db/client@$VERSION" "@olivia-db/ai-sdk@$VERSION" "@olivia-db/mastra@$VERSION" &&
     cp "$P/js/adapters.ts" "$P/js/tsconfig.json" .) > js.log 2>&1
   # CrewAI supports Python 3.10 to 3.13: each adapter in its own 3.13 environment (uv).
   for a in langgraph llamaindex agent-framework crewai; do

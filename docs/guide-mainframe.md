@@ -74,8 +74,8 @@ zoned decimals, binary fields and the bytes outside any field are kept as IMS wr
 **In process**, as a batch job runs today: the program (GnuCOBOL, C; Rust, Java and Python
 through their bindings) links `liboliviadb_dli`, which opens the store directly, schedules the
 PSB and takes the calls. One process owns a store at a time. Step by step, with a COBOL
-program, a C host and the bindings: [DL/I from COBOL, C, Rust, Java and
-Python](dli-quickstart.md).
+program, a C host and the bindings: [Start: a COBOL DL/I
+program](dli-quickstart.md).
 
 **Through one server**, as online programs share IMS: `oliviadb-server` holds the stores
 (`dli.programs` in its configuration, or `OLIVIADB_DLI_PROGRAMS` in the image), and every

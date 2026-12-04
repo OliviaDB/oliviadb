@@ -1,12 +1,77 @@
 <!-- SPDX-License-Identifier: LicenseRef-OliviaDB-Commercial -->
 # Semantic catalog from COBOL sources
 
-Crate `oliviadb-enterprise/crates/oliviadb-agent` (`catalog`, `cobol`), binary `oliviadb-catalog`. Field-level
-meaning for the replica's segments, from static analysis of the COBOL programs and
-copybooks that use them; served to agents through the layer-1 view
-([`agent-data.md`](agent-data.md)).
+!!! info "OliviaDB Enterprise"
+    The `oliviadb-catalog` command is part of OliviaDB Enterprise. The catalog library it
+    uses is in the open crate `oliviadb-dli-view`.
 
-## What it builds
+A DBD knows a segment's length and its key, rarely more: the meaning of the bytes lives in
+the COBOL copybooks of the programs that read and write them. The semantic catalog reads
+those programs and copybooks and tells, for every segment, which fields it holds, how each
+is encoded, what its values mean, and which programs read or change it.
+
+**What it is for**
+
+* An **AI agent** asked "which of this customer's accounts are closed?" needs to know that
+  byte 31 of `ACCT` is `ACCT-STATUS`, that `'C'` is the 88-level `ACCT-CLOSED`, and that the
+  balance is packed decimal with two decimals. The catalog gives it exactly that, under its
+  agent PSB's masks ([agent data access](agent-data.md)).
+* **SQL reports** get real column names and types instead of a byte string
+  ([SQL projection](sql.md)).
+* **A migration team** sees which programs write which segments before it moves or
+  rewrites one of them.
+
+## How it works
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/semantic-catalog.svg"
+
+<figcaption>Programs and copybooks are parsed, each DL/I call's I/O area is bound to its record layout, and the result serves agents and SQL</figcaption>
+</figure>
+
+1. COPY members are expanded (reference format, REPLACING), and each program is parsed by a
+   parse service you provide (below).
+2. Every `CALL 'CBLTDLI'` whose last SSA names a segment binds that segment to the layout of
+   the call's I/O area: field names, offsets, PICTURE and USAGE.
+3. 88-level condition names become value labels; the conditions under which programs use a
+   REDEFINES variant become the rule that tells the variants apart.
+4. The DBDs say which database each segment belongs to; the result is printed as JSON and
+   can be put in service for agents and SQL.
+
+## Start
+
+You need the programs, their copybooks, the DBDs, and a parse service: a command that
+reads COBOL text and answers with a syntax tree as JSON (protocol in
+`open/crates/oliviadb-dli-view/src/cobol/cst.rs`). OliviaDB is tested with one that runs the
+ANTLR4 grammar of the Eclipse Che4z COBOL language support (EPL-2.0); it is not part of
+OliviaDB and is not distributed with it.
+
+```sh
+OLIVIADB_COBOL_PARSER="java -jar /path/to/parse-service.jar serve" \
+  oliviadb-catalog --cobol src/cobol --copy src/copy --dbd src/dbd > catalog.json
+```
+
+| Switch | Effect |
+|---|---|
+| `OLIVIADB_COBOL_PARSER` | the parse service's command line (required; without it the command stops and says so) |
+| `--cobol DIR` | the COBOL programs, one per file |
+| `--copy DIR[,DIR...]` | where COPY members are found, by member name (any extension) |
+| `--dbd DIR` | the DBDGEN sources |
+
+`catalog.json` lists each segment with its fields (name, offset, length, encoding,
+description, labels, the variant rule), `read_by` and `written_by`, every call bound
+(program, line, paragraph, function, segment) and the programs that could not be analysed,
+with the reason.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-migrate skill, build the semantic catalog of the COBOL programs in
+    src/cobol with the copybooks in src/copy and the DBDs in lib/, then list the segments no
+    program binds and the programs that failed to parse, with their errors.
+    ```
+
+## Reference: what it builds
 
 For each segment a program reads or changes through DL/I:
 
@@ -41,29 +106,21 @@ descriptions, labels, conditions and programs; values are decoded with scale and
 hide bytes, not names: a masked field's REDEFINES aliases and every overlapping field
 are redacted too, and a masked field's labels leave the catalog.
 
-## Parsing
+## Reference: parsing
 
 OliviaDB does not contain a COBOL parser. It expands COPY members itself (reference format,
-REPLACING of words and pseudo-text) and sends the program text to a parse service, a
-separate process given by `OLIVIADB_COBOL_PARSER` (a command line), which answers with a
-concrete syntax tree as JSON (protocol in `src/cobol/cst.rs`). OliviaDB is tested with a
-service that runs the ANTLR4 grammar of the Eclipse Che4z COBOL language support
-(EPL-2.0); the service is not part of OliviaDB and is not distributed with it.
+REPLACING of words and pseudo-text) and sends the program text to the parse service, a
+separate process, which answers with a concrete syntax tree as JSON.
 
-```sh
-OLIVIADB_COBOL_PARSER="java -jar /path/to/parse-service.jar serve" \
-  oliviadb-catalog --cobol src/cobol --copy src/copy --dbd src/dbd
-```
+## Reference: evidence
 
-## Evidence
-
-* `tests/catalog.rs` (runs when a parse service is available; skipped otherwise):
+* `oliviadb-dli-replay/tests/view_catalog.rs` (OliviaDB Enterprise; runs when a parse service is available, skipped otherwise):
   two programs and two copybooks written for the test: calls, functions, segments,
   reference modification, offsets and encodings, 88-level labels, discriminators from an
   88-level name and from EVALUATE, the check against loaded data, the catalog and values
   through an agent view, masks across REDEFINES.
 
-## Open
+## Reference: open
 
 * EXEC DLI commands, PL/I and assembler programs are not analysed; PCBs are not mapped to
   the PSB (the segment name decides the database; a name in several databases is noted

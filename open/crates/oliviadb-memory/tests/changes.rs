@@ -14,7 +14,7 @@ use std::sync::Arc;
 fn open(name: &str) -> Memory {
     let d = std::env::temp_dir().join(format!("oliviadb-mem-cdc-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mut c = Config::new(&d, [7u8; 32]);
+    let mut c = Config::new(&d, oliviadb_testkit::key("master-7"));
     c.clock = Arc::new(ManualClock::new(1_700_000_000_000));
     Memory::open(c).unwrap()
 }

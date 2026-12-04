@@ -440,7 +440,7 @@ there is no JSON on the native path but the answers to writes. Not yet: lz4
 `oliviadb_server::native::rows::decode`. Its tests compare every read under three profiles
 with the HTTP answer (GET, LOOKUP, SEARCH, the change stream) under four profiles and
 check that nothing hidden leaks. Tests: `oliviadb-server/src/wire.rs` (each rule, and a mutated corpus of
-frames run by the test suite; `fuzz/` is the cargo-fuzz target of the same entry point) and
+frames run by the test suite; the cargo-fuzz target `native_frames` in `open/fuzz` runs the same entry point) and
 `tests/wire.rs` (real sockets: answers byte for byte as over HTTP, thirty streams in flight,
 errors and closing, the timeouts, the back-off, the connection limit).
 

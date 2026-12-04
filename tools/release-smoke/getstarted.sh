@@ -95,11 +95,11 @@ page() { # page; runs its programs in $WORK/<page>/<lang>
       CLASSPATH="$(cat cp.txt)" sh -eu run.sh; else java -cp "out:$(cat cp.txt)" Main; fi'
   # TypeScript: run by Node (type stripping) and checked by tsc --strict, as the pages say.
   try "$pg: typescript" "$d/js" "npm init -y >/dev/null && npm pkg set type=module && sh -e '$WORK/js-install.sh' &&
-    npm install --silent typescript@5 @types/node && cp ../main.ts . ${gen:+&& cp ../bank_app.ts .} &&
+    npm install --silent --ignore-scripts --save-exact typescript@5.9.3 @types/node@26.6.11 && cp ../main.ts . ${gen:+&& cp ../bank_app.ts .} &&
     npx tsc --strict --noEmit --allowImportingTsExtensions --target es2022 --module nodenext --moduleResolution nodenext --types node main.ts &&
     node main.ts"
   try "$pg: python" "$d/python" "python3 -m venv venv && . venv/bin/activate && sh -e '$WORK/py-install.sh' && cp ../main.py . &&
-    ${gen:+cp -r ../bank_app . && pip -q install mypy && mypy --strict main.py &&} python3 main.py"
+    ${gen:+cp -r ../bank_app . && pip -q install --require-hashes -r '$HERE/toolchain/requirements.txt' && mypy --strict main.py &&} python3 main.py"
 }
 page applications
 if curl -fsS -o /dev/null "$DOCS/typed-clients/"; then page typed-clients; fi

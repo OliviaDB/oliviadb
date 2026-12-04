@@ -165,7 +165,9 @@ fails like a wrong password. TLS when the configuration names a certificate.
 }
 ```
 
-`oliviadb-sql-server --scram PASSWORD` prints a verifier for `password` (`"plain:..."` is
+`printf '%s\n' "$PASSWORD" | oliviadb-sql-server --scram` prints a verifier for `password`
+(the password is read from standard input; on the command line it is refused, since other users
+see command lines) (`"plain:..."` is
 accepted for tests). `load` fills a replica directory that does not exist yet from
 unloaded databases (`"format"`: the build's first unload reader when absent; the
 enterprise build reads IMS HD Reorganization Unload data sets, format `hd`, and the other

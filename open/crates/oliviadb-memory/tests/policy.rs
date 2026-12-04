@@ -64,7 +64,7 @@ fn q(text: &str) -> Recall {
 fn policies_filter_and_mask_before_ranking() {
     let d = std::env::temp_dir().join(format!("oliviadb-mem-policy-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mut cfg = Config::new(&d, [6u8; 32]);
+    let mut cfg = Config::new(&d, oliviadb_testkit::key("master-6"));
     cfg.masker = Some(Arc::new(Masker));
     let m = Memory::open(cfg).unwrap();
     let r1 = m
@@ -120,7 +120,7 @@ fn policies_filter_and_mask_before_ranking() {
     let eps = m.episodes_as(&v, "kyc", None, &pii, &user).unwrap();
     assert!(eps.len() == 1 && !eps[0].text.contains("alice@example.com"), "{eps:?}");
     // Fail closed: masking personal data without a masker is refused.
-    let m2 = Memory::open(Config::new(d.join("plain"), [7u8; 32])).unwrap();
+    let m2 = Memory::open(Config::new(d.join("plain"), oliviadb_testkit::key("master-7"))).unwrap();
     assert!(matches!(m2.recall_as(&q("x"), &pii, &user), Err(MemError::Invalid(_))));
     let _ = std::fs::remove_dir_all(&d);
 }

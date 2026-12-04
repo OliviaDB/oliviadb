@@ -225,14 +225,21 @@ impl KeyStore {
     }
 
     pub fn open(&self, s: &Sealed, ad: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        let mut dek = [0u8; 32];
+        // The DEK is the XOR of the shares unwrapped from every KEK. A record without any
+        // wrap has no DEK at all: refuse it, never fall back to a key of zeros (anyone could
+        // forge such a record without holding a KEK).
+        let mut dek: Option<[u8; 32]> = None;
         for (id, w) in &s.wraps {
             let kek = self.kek(id, false)?;
             let share = open_raw(&kek, w, ad)?;
-            for (d, x) in dek.iter_mut().zip(share.iter()) {
-                *d ^= x;
+            let share: [u8; 32] =
+                share.as_slice().try_into().map_err(|_| CryptoError::Integrity(format!("key share under {id} is {} bytes, not 32", share.len())))?;
+            match dek.as_mut() {
+                None => dek = Some(share),
+                Some(d) => d.iter_mut().zip(share.iter()).for_each(|(d, x)| *d ^= x),
             }
         }
+        let dek = dek.ok_or_else(|| CryptoError::Integrity("sealed record has no key wrap".into()))?;
         open_raw(&dek, &s.body, ad)
     }
 }
@@ -302,6 +309,17 @@ mod tests {
         let ks2 = KeyStore::at(&dir, ks.master).unwrap();
         assert!(ks2.is_destroyed("s:a"));
         assert!(matches!(ks2.kek("s:a", true), Err(CryptoError::Shredded(_))));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_record_without_key_wraps_is_refused() {
+        let dir = std::env::temp_dir().join(format!("oliviadb-keys-nowrap-{}", u64::from_le_bytes(random())));
+        let ks = KeyStore::at(&dir, random()).unwrap();
+        // Sealed under the all-zero key with no wrap: it must not open (a forger holds no KEK).
+        let zero_key: [u8; 32] = Default::default();
+        let forged = Sealed { wraps: vec![], body: seal_raw(&zero_key, b"forged", b"ad") };
+        assert!(matches!(ks.open(&forged, b"ad"), Err(CryptoError::Integrity(_))));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

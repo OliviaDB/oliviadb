@@ -82,7 +82,7 @@ fn probe_dossier_stages() {
     let reps: usize = std::env::var("OLIVIADB_PROBE_REPS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
     let d = std::env::temp_dir().join(format!("oliviadb-probe-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mut cfg = Config::new(&d, [3u8; 32]);
+    let mut cfg = Config::new(&d, oliviadb_testkit::key("master-3"));
     // One block cache of this many MiB for every tree, as the benchmark's server
     // (OLIVIADB_CACHE_MB 512); default: each tree its own.
     cfg.cache_bytes = std::env::var("OLIVIADB_PROBE_CACHE_MB").ok().and_then(|s| s.parse::<usize>().ok()).map(|m| m << 20);

@@ -11,7 +11,7 @@ fn one_cache_for_every_tree() {
     let d = std::env::temp_dir().join(format!("oliviadb-mem-sharedcache-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let open = || {
-        let mut c = Config::new(&d, [7u8; 32]);
+        let mut c = Config::new(&d, oliviadb_testkit::key("master-7"));
         c.cache_bytes = Some(8 << 20);
         Memory::open(c).unwrap()
     };

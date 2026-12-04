@@ -142,7 +142,7 @@ impl Server {
             programs: Some(oliviadb_server::dli_programs::ProgramsConfig { unix: None, lock_timeout: None, grants }),
         };
         let dli = oliviadb_server::dli::Dli::open(&cfg).unwrap();
-        let mem = Arc::new(oliviadb_memory::Memory::open(oliviadb_memory::Config::new(self.dir.join("mem"), [4u8; 32])).unwrap());
+        let mem = Arc::new(oliviadb_memory::Memory::open(oliviadb_memory::Config::new(self.dir.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
         let id = oliviadb_mcp::Identity { tenant: "t".into(), principal: "prog".into(), teams: vec![], profiles: vec![oliviadb_mcp::Profile::Read] };
         let keys = vec![oliviadb_server::auth::ApiKey { sha256: oliviadb_server::auth::sha256(KEY.as_bytes()), identity: id, attrs: HashMap::new() }];
         let mut app = oliviadb_server::App::new(

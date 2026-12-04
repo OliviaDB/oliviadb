@@ -85,7 +85,7 @@ fn key(k: &str, principal: &str, attrs: &[(&str, &str)], write: bool) -> ApiKey 
 async fn start(name: &str) -> std::net::SocketAddr {
     let d = std::env::temp_dir().join(format!("oliviadb-server-native-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mem = Arc::new(Memory::open(Config::new(&d, [7u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
     let auth = AuthConfig {
         jwt: None,
         api_keys: vec![
@@ -368,7 +368,7 @@ fn versions_decode_by_their_writers_layout() {
         method: "api-key",
     };
     let app = |schema: &str| {
-        let mem = Arc::new(Memory::open(Config::new(&d, [7u8; 32])).unwrap());
+        let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
         App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
             .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
             .with_native_data()
@@ -503,7 +503,7 @@ fn a_type_added_between_others_keeps_the_codes_of_the_deployed_types() {
         method: "api-key",
     };
     let app = |schema: &str| {
-        let mem = Arc::new(Memory::open(Config::new(&d, [7u8; 32])).unwrap());
+        let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
         App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
             .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
             .with_native_data()

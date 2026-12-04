@@ -311,3 +311,27 @@ fn readers_wait_for_uncommitted_inserts() {
     }
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// A host that closes the system while one of its programs is still scheduled: the program keeps
+/// the system alive (it holds a reference of its own), its calls, sync point and termination
+/// work, and the store is released when the program ends. Before, the program read the freed
+/// system (a use after free; run with `MallocScribble=1` on macOS to see it fail reliably).
+#[test]
+fn system_closed_while_a_program_runs() {
+    let (sys, d) = system("closed-early");
+    let mut p = Prog::new(&sys);
+    unsafe { oliviadb_close(sys.0) };
+    let mut io = vec![0u8; 12];
+    assert_eq!(p.call("GU", &mut io, &["ACCT    (ANO     = A001)"]), OK);
+    assert_eq!(&io[..4], b"A001");
+    let mut io = b"03TXNXXX".to_vec();
+    assert_eq!(p.call("ISRT", &mut io, &["ACCT    (ANO     = A001)", "TXN      "]), OK);
+    assert_eq!(unsafe { oliviadb_sync(p.p) }, 0);
+    assert_eq!(unsafe { oliviadb_terminate(p.p) }, 0);
+    // The program ended: the last reference is gone, the store can be opened again.
+    let dir = CString::new(d.to_str().unwrap()).unwrap();
+    let s = unsafe { oliviadb_open(dir.as_ptr(), 0) };
+    assert!(!s.is_null(), "the store is still held after the program ended");
+    unsafe { oliviadb_close(s) };
+    let _ = std::fs::remove_dir_all(&d);
+}

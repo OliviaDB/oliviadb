@@ -97,7 +97,7 @@ fn send(srv: &Server, ck: &mut Checker, msg: &Value) -> Option<Value> {
 fn server(name: &str) -> (Server, std::path::PathBuf) {
     let d = std::env::temp_dir().join(format!("oliviadb-mcp-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mem = Arc::new(Memory::open(Config::new(&d, [3u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-3"))).unwrap());
     (Server::new(mem, "acme", "agent-a", vec![], vec![Profile::Read, Profile::Memory, Profile::Admin]), d)
 }
 
@@ -207,7 +207,13 @@ fn scripted_session_conforms() {
     let end = send(&srv, &mut ck, &json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 4}})).unwrap();
     assert_eq!(end["id"], 4);
     // A read-only profile lists and accepts only read tools.
-    let ro = Server::new(Arc::new(Memory::open(Config::new(dir.join("ro"), [4u8; 32])).unwrap()), "acme", "agent-b", vec![], vec![Profile::Read]);
+    let ro = Server::new(
+        Arc::new(Memory::open(Config::new(dir.join("ro"), oliviadb_testkit::key("master-4"))).unwrap()),
+        "acme",
+        "agent-b",
+        vec![],
+        vec![Profile::Read],
+    );
     let t = send(&ro, &mut ck, &req(30, "tools/list", json!({}))).unwrap();
     assert!(t["result"]["tools"].as_array().unwrap().iter().all(|t| t["annotations"]["readOnlyHint"] == true));
     assert_eq!(send(&ro, &mut ck, &call(31, "memory_remember", json!({"step_id": "x", "thread": "t", "text": "x"}))).unwrap()["error"]["code"], -32602);
@@ -272,7 +278,7 @@ fn schema_check_catches_violations() {
 fn policy_applies_to_recall_and_closes_navigation() {
     let d = std::env::temp_dir().join(format!("oliviadb-mcp-policy-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mem = Arc::new(Memory::open(Config::new(&d, [2u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-2"))).unwrap());
     let admin = Server::new(mem.clone(), "acme", "agent-a", vec![], vec![Profile::Read, Profile::Memory]);
     let call = |id: i64, name: &str, args: Value| req(id, "tools/call", json!({"name": name, "arguments": args}));
     admin.handle(&call(1, "memory_remember", json!({"step_id": "a", "thread": "t", "text": "Ann works at Acme.", "entities": ["Ann"], "facts": [{"entity": "Ann", "attr": "employer", "value": "Acme"}]})));
@@ -312,7 +318,7 @@ fn policy_applies_to_recall_and_closes_navigation() {
 fn sessions_share_a_core_but_not_handles() {
     let d = std::env::temp_dir().join(format!("oliviadb-mcp-core-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mem = Arc::new(Memory::open(Config::new(&d, [5u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-5"))).unwrap());
     let core = oliviadb_mcp::Core::new(mem);
     let id = |p: &str| oliviadb_mcp::Identity { tenant: "acme".into(), principal: p.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] };
     let a = Server::session(core.clone(), id("agent-a"));
@@ -348,7 +354,7 @@ fn sessions_share_a_core_but_not_handles() {
 fn may_call_matches_the_listed_tools() {
     let d = std::env::temp_dir().join(format!("oliviadb-mcp-maycall-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mem = Arc::new(Memory::open(Config::new(&d, [3u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-3"))).unwrap());
     let all: Vec<String> = Server::tool_catalogue().iter().map(|(_, t)| t["name"].as_str().unwrap().to_string()).collect();
     for profiles in [vec![], vec![Profile::Read], vec![Profile::Memory], vec![Profile::Read, Profile::Memory, Profile::Admin]] {
         let s = Server::new(mem.clone(), "acme", "agent-a", vec![], profiles.clone());

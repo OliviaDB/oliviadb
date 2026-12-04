@@ -46,7 +46,7 @@ fn rec(n: u64) -> Recall {
 fn all_calls_at_once_never_deadlock() {
     let d = std::env::temp_dir().join(format!("oliviadb-lockstress-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mut c = Config::new(&d, [4u8; 32]);
+    let mut c = Config::new(&d, oliviadb_testkit::key("master-4"));
     c.index_budget_bytes = 1 << 20;
     let m = Arc::new(Memory::open(c).unwrap());
     for n in 0..60 {

@@ -28,3 +28,15 @@ updates:
     # New releases wait a week before an update is proposed (supply-chain safety).
     cooldown:
       default-days: 7
+  # The documentation site's build: docs/requirements.in, compiled with hashes into
+  # docs/requirements.txt (pip install --require-hashes).
+  - package-ecosystem: pip
+    directory: /docs
+    schedule:
+      interval: weekly
+    # New releases wait a week before an update is proposed (supply-chain safety).
+    cooldown:
+      default-days: 7
+    groups:
+      docs:
+        patterns: ["*"]

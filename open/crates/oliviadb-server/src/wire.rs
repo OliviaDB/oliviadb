@@ -893,7 +893,7 @@ pub async fn serve_unix(app: Arc<App>, listener: tokio::net::UnixListener, limit
     }
 }
 
-/// One fuzz input (the test corpus and the cargo-fuzz target `fuzz/` drive it): bytes split
+/// One fuzz input (the test corpus and the cargo-fuzz target `native_frames` in `open/fuzz` drive it): bytes split
 /// into frames, each driven through one connection's state machine (the credential `token
 /// good` authenticates). Returns how many frames were accepted; panics only on a broken
 /// rule: a request run before authentication, stream 0 run, more streams than allowed.
@@ -940,8 +940,8 @@ mod tests {
     //! sections 2, 3 and 8): each rule by a directed case, then a corpus of valid and broken
     //! frames mutated at random (truncation, bit flips, splices, oversized lengths), which must
     //! never panic and never yield a frame the state does not allow. The short run is part of
-    //! the test suite; OLIVIADB_WIRE_FUZZ=N runs N mutations (the cargo-fuzz target in
-    //! `fuzz/` runs the same entry point, `fuzz_one`, for longer runs).
+    //! the test suite; OLIVIADB_WIRE_FUZZ=N runs N mutations (the cargo-fuzz target
+    //! `native_frames` in `open/fuzz` runs the same entry point, `fuzz_one`, for longer runs).
 
     use super::*;
     use oliviadb_mcp::{Identity, Profile};

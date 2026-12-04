@@ -33,7 +33,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           CORE_TAG: ${{ vars.OLIVIADB_CORE_TAG || 'main' }}
         run: |
-          pip install jsonschema==4.26.0
+          pip install --require-hashes -r .github/requirements-ci.txt
           OLIVIADB_IMAGE="ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/oliviadb:$CORE_TAG" ./check.sh
 
   typos:

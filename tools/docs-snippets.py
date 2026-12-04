@@ -10,8 +10,7 @@ FILE in GROUP's directory; each group is then run:
   every `*.sh` in name order with `sh -eu` and OLIVIADB_URL, OLIVIADB_KEY,
   OLIVIADB_NATIVE_HOST, OLIVIADB_NATIVE_PORT set.
 * dli: `capi.c` built with `cc` against liboliviadb_dli and run, its output compared with
-  `capi.out`; `PARTPGM.cbl` with `run.c` built with GnuCOBOL's `cobc` and run, compared with
-  `PARTPGM.out`.
+  `capi.out`, on the DBD and PSB of the guide-dli group's `lib/` (the page shows them once).
 * dli-http: after dli, a second server serving the database `capi.c` wrote (a `dli` section
   with the page's `view.psb`); each `*.sh` run, its JSON lines compared with the page's `.out`
   without the members `version` and `layout`.
@@ -25,7 +24,9 @@ FILE in GROUP's directory; each group is then run:
   `start`, after the app-* groups). A guide whose scripts run Python needs OLIVIADB_SDK_PYTHON
   (the Python client on PYTHONPATH), one with `*.ts` programs OLIVIADB_SDK_JS (the client as
   @olivia-db/client, the programs type-checked with `tsc --strict`, run by Node), else it is
-  SKIPPED, said loudly.
+  SKIPPED, said loudly. guide-dli (the DL/I start page) also gets OLIVIADB_HOME: a directory laid
+  out as a release archive (the binaries, liboliviadb_dli and oliviadb_dli.h side by side), and
+  needs GnuCOBOL (`cobc`).
 * app-rust, app-java, app-js, app-python: the Get started application in each language, on the
   typed code the `start` group's 08-typed.sh generated, built and run as the typed-* groups
   (below) against the server the `start` group left running.
@@ -234,6 +235,17 @@ def group_script(name, files, d, target):
     py = os.environ.get("OLIVIADB_SDK_PYTHON")
     if py:
         env["PYTHONPATH"] = str(pathlib.Path(py).resolve() / "oliviadb-client/src")
+    if name == "guide-dli":
+        # The release archive's layout: binaries, library and header in one directory.
+        if not shutil.which("cobc"):
+            sys.exit("docs-snippets: guide-dli needs GnuCOBOL (cobc), which is not installed")
+        home = d / "oliviadb-home"
+        home.mkdir()
+        for f in (target / "release").iterdir():
+            if f.name in ("oliviadb", "oliviadb-server") or f.name.startswith("liboliviadb_dli."):
+                (home / f.name).symlink_to(f)
+        (home / "oliviadb_dli.h").symlink_to(ROOT / "open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h")
+        env["OLIVIADB_HOME"] = str(home)
     if name != "start" and any(f.endswith(".py") for f in files) and not py:
         print(f"docs-snippets: *** {name} SKIPPED: its scripts run Python on the client, OLIVIADB_SDK_PYTHON is not set ***")
         return False
@@ -287,13 +299,6 @@ def group_dli(files, d, target):
     if not same_output(got, files["capi.out"]):
         sys.exit(f"docs-snippets: dli/capi printed\n{got}\nthe page says\n{files['capi.out']}")
     print("docs-snippets: dli/capi.c passed")
-    if not shutil.which("cobc"):
-        sys.exit("docs-snippets: dli/PARTPGM.cbl needs GnuCOBOL (cobc), which is not installed")
-    run(["cobc", "-x", "-o", "run", "run.c", "PARTPGM.cbl", f"-I{inc}", f"-L{lib}", "-loliviadb_dli"], cwd=d)
-    got = run(["./run", "db-cobol", "lib"], cwd=d, env=env, capture_output=True, text=True).stdout
-    if not same_output(got, files["PARTPGM.out"]):
-        sys.exit(f"docs-snippets: dli/PARTPGM printed\n{got}\nthe page says\n{files['PARTPGM.out']}")
-    print("docs-snippets: dli/PARTPGM.cbl passed")
 
 
 def without(v, keys):
@@ -530,6 +535,13 @@ def main():
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
         dirs[g] = work / g
+    # The C example of the DL/I page uses the DBD and PSB its start path shows (guide-dli).
+    for name, text in groups.get("guide-dli", {}).items():
+        if name.startswith("lib/") and "dli" in groups:
+            groups["dli"][name] = text
+            p = work / "dli" / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
     server = None
     skipped = []
     try:

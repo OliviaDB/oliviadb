@@ -64,7 +64,7 @@ impl Drop for Server {
 fn server(tag: &str) -> Server {
     let dir = std::env::temp_dir().join(format!("oliviadb-server-resp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let mem = Arc::new(Memory::open(Config::new(&dir, [9u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(&dir, oliviadb_testkit::key("master-9"))).unwrap());
     let text = format!("{}{APP}", include_str!("../../../../spec/schema/examples/bank.olv"));
     let schema = oliviadb_schema::load(&text).unwrap();
     let auth = AuthConfig { jwt: None, api_keys: vec![key("k-app", "app", &[]), key("k-teller", "teller-ui", &[("branch", "B1")])] };

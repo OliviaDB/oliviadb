@@ -52,7 +52,7 @@ fn msg(id: u64, method: &str, mut params: Value) -> Value {
 async fn mcp_over_http() {
     let d = std::env::temp_dir().join(format!("oliviadb-server-mcp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let core = Core::new(Arc::new(Memory::open(Config::new(&d, [9u8; 32])).unwrap()));
+    let core = Core::new(Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap()));
     let auth =
         AuthConfig { jwt: None, api_keys: vec![key("key-a", "agent-a", vec![Profile::Read, Profile::Memory]), key("key-ro", "agent-ro", vec![Profile::Read])] };
     let app = App::new(core.clone(), auth, Arc::new(MemoryOnly));
@@ -141,7 +141,7 @@ async fn mcp_over_http() {
 async fn console_and_reports() {
     let d = std::env::temp_dir().join(format!("oliviadb-server-console-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let core = Core::new(Arc::new(Memory::open(Config::new(&d, [9u8; 32])).unwrap()));
+    let core = Core::new(Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap()));
     let auth =
         AuthConfig { jwt: None, api_keys: vec![key("key-adm", "op", vec![Profile::Read, Profile::Admin]), key("key-ro", "agent-ro", vec![Profile::Read])] };
     let app = App::new(core, auth, Arc::new(MemoryOnly));
@@ -173,7 +173,7 @@ async fn console_and_reports() {
 async fn state_update_counts_every_increment() {
     let d = std::env::temp_dir().join(format!("oliviadb-server-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let core = Core::new(Arc::new(Memory::open(Config::new(&d, [9u8; 32])).unwrap()));
+    let core = Core::new(Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap()));
     let auth = AuthConfig { jwt: None, api_keys: vec![key("key-a", "agent-a", vec![Profile::Read, Profile::Memory])] };
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a = l.local_addr().unwrap();

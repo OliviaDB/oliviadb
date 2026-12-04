@@ -1,0 +1,10 @@
+{
+  "name": "oliviadb-release-smoke-toolchain",
+  "private": true,
+  "type": "module",
+  "description": "The TypeScript toolchain of the release smoke test, installed with npm ci from package-lock.json (pinned with integrity hashes). The packages under test are added from the registry's tarballs (npm pack).",
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "5.9.3"
+  }
+}

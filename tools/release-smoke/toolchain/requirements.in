@@ -1,0 +1,4 @@
+# The Python toolchain of the release smoke test (getstarted.sh checks the typed client with
+# mypy --strict). requirements.txt is generated from this file with every hash:
+#   uv pip compile --universal --python-version 3.10 --generate-hashes requirements.in -o requirements.txt
+mypy==2.4.1

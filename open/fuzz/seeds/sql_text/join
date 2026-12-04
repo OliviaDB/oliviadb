@@ -1,0 +1,1 @@
+SELECT a.acctno, h.amt FROM acct a JOIN hist h ON h.acctno = a.acctno WHERE h.amt > 10

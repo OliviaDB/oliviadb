@@ -19,6 +19,7 @@ doc = false
 oliviadb-dli-ffi = { path = "../oliviadb-dli-ffi" }
 
 [dev-dependencies]
+oliviadb-testkit = { path = "../oliviadb-testkit" }
 oliviadb-dli = { path = "../oliviadb-dli" }
 oliviadb-ops = { path = "../oliviadb-ops" }
 oliviadb-mcp = { path = "../oliviadb-mcp" }

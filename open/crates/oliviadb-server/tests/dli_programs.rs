@@ -86,7 +86,7 @@ fn app(d: &Path, lock_timeout: Option<Duration>) -> Arc<App> {
         programs: Some(ProgramsConfig { unix: None, lock_timeout, grants }),
     };
     let dli = Dli::open(&cfg).unwrap();
-    let mem = Arc::new(Memory::open(Config::new(d.join("mem"), [4u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(d.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
     let key = |k: &[u8], p: &str| ApiKey { sha256: sha256(k), identity: identity(p), attrs: HashMap::new() };
     let keys = vec![key(b"k-batch", "batch"), key(b"k-viewer", "viewer")];
     let mut a = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: keys }, Arc::new(MemoryOnly));

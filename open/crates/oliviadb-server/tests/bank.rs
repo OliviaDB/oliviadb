@@ -71,7 +71,7 @@ fn ver(v: &Value) -> String {
 async fn the_bank_example_under_its_profiles() {
     let d = std::env::temp_dir().join(format!("oliviadb-server-bank-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mem = Arc::new(Memory::open(Config::new(&d, [3u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-3"))).unwrap());
     let text = format!("{}{LOADER}", include_str!("../../../../spec/schema/examples/bank.olv"));
     let schema = oliviadb_schema::load(&text).unwrap();
     let auth = AuthConfig {

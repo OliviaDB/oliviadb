@@ -59,7 +59,7 @@ fn with_index(src: &str) -> String {
 }
 
 fn app(dir: &Path, schema: &str) -> App {
-    let mem = Arc::new(Memory::open(Config::new(dir, [6u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(dir, oliviadb_testkit::key("master-6"))).unwrap());
     App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
         .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
         .with_native_data()

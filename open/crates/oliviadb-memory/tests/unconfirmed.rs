@@ -46,7 +46,7 @@ fn unconfirmed_writes_are_not_retryable_and_refusals_are_not_done() {
     let session = Db::open(v.clone(), "session", opts.clone(), clock.clone()).unwrap();
     let state = Db::open(v, "state", opts, clock.clone()).unwrap();
     let gate = Arc::new(Silent { open: AtomicBool::new(true), confirm: AtomicBool::new(false) });
-    let mut c = Config::new(&d, [7u8; 32]);
+    let mut c = Config::new(&d, oliviadb_testkit::key("master-7"));
     c.clock = clock;
     c.gate = Some(gate.clone());
     let m = Memory::open_with_state(c, durable, session, Some(state)).unwrap();

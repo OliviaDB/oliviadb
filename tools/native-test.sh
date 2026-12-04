@@ -31,7 +31,7 @@ docker run --rm -v "$OUT/oliviadb:/oliviadb:ro" "$RUNTIME" sh -c '
   set -e
   /oliviadb/bin/oliviadb 2>&1 | grep -q "oliviadb schema"
   /oliviadb/bin/oliviadb-lsp --version
-  /oliviadb/bin/oliviadb-sql-server --scram probe | grep -q "^SCRAM-SHA-256"
+  echo probe | /oliviadb/bin/oliviadb-sql-server --scram | grep -q "^SCRAM-SHA-256"
   for l in /oliviadb/lib/*.so /oliviadb/bin/*; do
     if ldd "$l" | grep -q "not found"; then echo "unresolved: $l"; ldd "$l"; exit 1; fi
   done

@@ -41,7 +41,7 @@ profile few for service "svc-few" {
 fn app(name: &str) -> Arc<App> {
     let d = std::env::temp_dir().join(format!("oliviadb-wire-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mem = Arc::new(Memory::open(Config::new(&d, [4u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-4"))).unwrap());
     let key = ApiKey {
         sha256: sha256(b"k-good"),
         identity: Identity { tenant: "t".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },

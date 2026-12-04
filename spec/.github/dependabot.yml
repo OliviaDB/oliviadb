@@ -10,3 +10,14 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  # CI's Python packages: .github/requirements-ci.in, compiled with hashes.
+  - package-ecosystem: pip
+    directory: /.github
+    schedule:
+      interval: weekly
+    # New releases wait a week before an update is proposed (supply-chain safety).
+    cooldown:
+      default-days: 7
+    groups:
+      pip:
+        patterns: ["*"]

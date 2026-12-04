@@ -129,7 +129,7 @@ pub fn start_evolved(tag: &str) -> Bank {
 
 /// A server on the data directory under `dir`, serving `schema` with the services above.
 fn up(dir: &Path, schema: &str) -> (tokio::runtime::Runtime, std::net::SocketAddr, std::net::SocketAddr) {
-    let mem = Arc::new(Memory::open(Config::new(dir.join("data"), [5u8; 32])).unwrap());
+    let mem = Arc::new(Memory::open(Config::new(dir.join("data"), oliviadb_testkit::key("master-5"))).unwrap());
     let schema = oliviadb_schema::load(&format!("{schema}{PROFILES}")).unwrap();
     let auth = AuthConfig {
         jwt: None,

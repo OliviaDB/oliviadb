@@ -1,0 +1,4 @@
+# The Python packages CI's check.sh needs. requirements-ci.txt is generated from this file
+# with every hash (pip install --require-hashes); after a change:
+#   uv pip compile --universal --python-version 3.12 --generate-hashes .github/requirements-ci.in -o .github/requirements-ci.txt
+jsonschema==4.26.0

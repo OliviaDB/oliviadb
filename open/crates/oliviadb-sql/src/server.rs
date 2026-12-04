@@ -660,7 +660,7 @@ pub const DEFAULT_SCAN_ROWS: u64 = 100_000;
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 
 /// Users from a configuration's `"users"` array: `{"name", "password" (a SCRAM-SHA-256
-/// verifier as `oliviadb-sql-server --scram` prints it, or `"plain:<password>"` for tests),
+/// verifier as `oliviadb-sql-server --scram` prints it from a password on standard input, or `"plain:<password>"` for tests),
 /// "psb" (agent PSB file, relative to `base`), "attrs" {..}, "scan_rows", "timeout_ms"}`.
 pub fn users_from_json(v: &serde_json::Value, base: &std::path::Path) -> Result<HashMap<String, User>, String> {
     let mut out = HashMap::new();

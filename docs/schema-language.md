@@ -481,7 +481,7 @@ holds settings and grants.
 | `consistency follower [max_lag DURATION]` | reads may come from a follower, while it is less than `max_lag` behind (else 503, retryable) | |
 | `..., as_of allowed` | after either consistency: reads as of a past version are allowed (else 403) | not allowed |
 | `txn scope aggregate` | a transaction writes within one aggregate record | `aggregate` |
-| `txn scope cross` | transactions across aggregate records: what imported PSBs say (a DL/I sync point commits every record the program changed); refused by `oliviadb schema check` in profiles for services and agents until transactions across aggregates exist | |
+| `txn scope cross [max N records] [on (A, B, ...)]` | a transaction writes any records the profile may write, all or none: at most `N` records (else 413; without `max` the server's bound, 16 by default), of the aggregates `on` names. Services may say it; agents only with `propose` grants; imported PSBs say it without `max` and `on` (a DL/I sync point commits every record the program changed). The server's `"cross_txn": false` refuses such service and agent profiles at start | |
 | `purpose "TEXT"` | why the principal reads the data, written to the audit log | |
 | `quota N calls/s\|min\|h` | calls allowed per second, minute or hour; more are answered 429 (retryable) | none |
 | `rows TYPE-PATH where FIELD = \| != \| in VALUES` | only records whose field matches are visible (and what is under them); a write that would leave a record the profile cannot see is refused. Values are strings or `$user.ATTRIBUTE`, taken from the caller's credentials; several in parentheses | every record |

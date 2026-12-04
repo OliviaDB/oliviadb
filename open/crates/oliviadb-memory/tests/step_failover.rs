@@ -40,7 +40,7 @@ fn rem(step: &str, text: &str, durability: Durability, claims: &[(&str, &str, &s
 }
 
 fn open(d: &Path, clock: &Arc<ManualClock>) -> Memory {
-    let mut c = Config::new(d, [7u8; 32]);
+    let mut c = Config::new(d, oliviadb_testkit::key("master-7"));
     c.clock = clock.clone();
     Memory::open(c).unwrap()
 }

@@ -14,7 +14,7 @@ fn main() {
     let n: usize = std::env::var("OLIVIADB_MEM_N").ok().and_then(|v| v.parse().ok()).unwrap_or(5000);
     let d = std::env::temp_dir().join(format!("oliviadb-mem-bench-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let m = Memory::open(Config::new(&d, [1u8; 32])).unwrap();
+    let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-1"))).unwrap();
     let people = ["Alice", "Bob", "Carol", "Dave", "Erin", "Frank", "Grace", "Heidi", "Ivan", "Judy"];
     let cities = ["Paris", "Lyon", "Oslo", "Bergen", "Rome", "Milan", "Porto", "Lisbon"];
     let topics = ["hiking", "chess", "painting", "the new job", "a trip", "a concert", "the garden", "a book"];
