@@ -43,9 +43,15 @@ HALDB extension); there is no fallback.
   segment a pointer points to moves the pointer to the next twin.
 * **Variable-length segments**, and the MSDB commit view (`VIEW=MSDB` on a DEDB PCB: REPL
   takes effect at the sync point).
-* **Positioning**: DEDB PCBs run with single positioning, and a DEDB PCB that asks for
-  multiple positioning (`POS=M`) is refused when the program is scheduled: IMS disregards
-  `POS=` on a DEDB and decides by the database, and its two manuals differ on how
+* **Positioning**: `POS=` is disregarded on a DEDB PCB, as IMS disregards it; the database
+  decides. A DEDB with more than two dependent segment types runs with multiple positioning
+  (IMS 15.5 Application Programming, "Multiple positioning", p.250, and Application
+  Programming APIs, "DB PCB statement", `POS=`, p.678, agree). A DEDB whose dependents form one
+  path (one dependent type, or two in a chain) runs with single positioning, which gives the
+  same results there. For two dependent types under the root the two pages differ (multiple
+  positioning only, p.250; single, p.678): each call runs under both readings, and a call the
+  two answer differently is refused with AO naming both pages. An unqualified GNP after a GNP
+  that ended GE ends GE again, as the reference run of suite fp1 shows
   ([status code coverage](dli-coverage.md)).
 
 ## Fast Path: MSDBs
@@ -122,7 +128,7 @@ if (oliviadb_terminate(p) != 0)      /* U1008: Fast Path changes after the last 
 | A DEDB, MSDB or HALDB database without the Enterprise extensions | the open core does not have them; the error names the extension |
 | DEDB or MSDB calls from a DB batch program | IMS does not allow them (Application Programming, "DB batch processing"): AO |
 | A BMP ending with Fast Path changes after its last sync point | U1008, as IMS |
-| `POS=M` on a DEDB PCB | IMS disregards `POS=` there; refused at schedule |
+| A call on a DEDB with two dependent types under the root that single and multiple positioning answer differently | the manuals differ there (Application Programming p.250, Application Programming APIs p.678): AO, naming both pages |
 | Terminal-related MSDBs, HSSP, DEDB areas as separate units, the Fast Path buffer statuses (FD, FF, FH, FI, FP, FR, FS, FV, FW, FY), GC | not built ([status code coverage](dli-coverage.md)) |
 | Repartitioning a HALDB in place | an unload and a reload |
 
@@ -130,7 +136,7 @@ if (oliviadb_terminate(p) != 0)      /* U1008: Fast Path changes after the last 
 
 The examples on this page need the Enterprise build, so this documentation's CI, which builds
 the open core, does not run them. OliviaDB Enterprise's own test suite runs every rule above
-(`oliviadb-dli-fp`: `tests/fastpath.rs`, `msdb.rs`, `haldb.rs`; the C ABI
+(`oliviadb-dli-fp`: `tests/fastpath.rs`, `msdb.rs`, `haldb.rs`, `dedb_positioning.rs`; the C ABI
 in `oliviadb-dli-ffi-ent`: `tests/haldb_abi.rs`, `ext_abi.rs`), and the reference replay compares
 the Fast Path runs of a real IMS (suite fp1, a DEDB with sequential dependents and subset
 pointers) call by call.
