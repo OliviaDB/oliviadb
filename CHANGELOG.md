@@ -14,6 +14,14 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
   calls differently without an error (`docs/dli-coverage.md`, "What is refused").
 
 ### Added
+- Docs: the Spring Boot page (`docs/spring.md`): the starter's typed client and DL/I in process,
+  `@Transactional`, `@AsOf`, `AggregateRepository`, layouts registered on first write, health
+  and metrics, and every on/off switch by its property name; its application runs in
+  `tools/docs-snippets.py` (group `guide-spring`, with `OLIVIADB_SDK_JAVA`) and in the release
+  smoke test against Maven Central (step `spring`).
+- Java DL/I binding (`liboliviadb_dli_jni`): `Native.callLayout(prog, pcb, json, variant)`, the
+  call site's layout of C ABI 16 (`oliviadb_call_layout`, spec `dli-programs.md` 3.5), in
+  process and in client mode (`docs/layouts.md`, "A host's call sites").
 - Agent state pages with cursors (spec `server-limits.md` 9; `docs/agent-memory.md`, "Reading
   everything: cursors"): `state_list`, `state_namespaces` and `state_search` (MCP and
   `/v1/state/...`) answer with `next`, an opaque cursor; passed back as `after` it reads the

@@ -29,6 +29,10 @@ FILE in GROUP's directory; each group is then run:
   SKIPPED, said loudly. guide-dli (the DL/I start page) also gets OLIVIADB_HOME: a directory laid
   out as a release archive (the binaries, liboliviadb_dli and oliviadb_dli.h side by side), and
   needs GnuCOBOL (`cobc`).
+  guide-spring (the Spring Boot page) builds a Maven application on the Java SDK: it needs
+  OLIVIADB_SDK_JAVA (the checkout's Spring modules are installed into the local Maven repository,
+  OLIVIADB_VERSION is their version) and liboliviadb_dli_jni in the target directory, else it is
+  SKIPPED, said loudly.
   guide-sql (the SQL projection page) starts `oliviadb-sql-server` and needs `psql` (package
   postgresql-client).
 * app-rust, app-java, app-js, app-python: the Get started application in each language, on the
@@ -264,6 +268,26 @@ def group_script(name, files, d, target):
     if name != "start" and any(f.endswith(".py") for f in files) and not py:
         print(f"docs-snippets: *** {name} SKIPPED: its scripts run Python on the client, OLIVIADB_SDK_PYTHON is not set ***")
         return False
+    if "pom.xml" in files:
+        # A Maven application on the Java SDK (guide-spring): the SDK checkout's Spring modules
+        # installed into the local Maven repository at the SDK's version, which the page's build
+        # takes from OLIVIADB_VERSION (the release smoke test sets the release instead, and
+        # resolves the artifacts from Maven Central). The DL/I library of the target directory
+        # stands in for the one the released jar carries.
+        java = os.environ.get("OLIVIADB_SDK_JAVA")
+        if not java:
+            print(f"docs-snippets: *** {name} SKIPPED: its scripts build a Maven application, OLIVIADB_SDK_JAVA is not set ***")
+            return False
+        sdk = pathlib.Path(java).resolve()
+        run(["mvn", "-B", "-q", "-f", str(sdk / "pom.xml"), "-DskipTests", "-pl",
+             "dli/oliviadb-spring-boot-starter,dli/spring-data-oliviadb", "-am", "install"])
+        version = run(["mvn", "-B", "-q", "-f", str(sdk / "pom.xml"), "-N", "help:evaluate",
+                       "-Dexpression=project.version", "-DforceStdout"], stdout=subprocess.PIPE, text=True).stdout.strip()
+        env["OLIVIADB_VERSION"] = version
+        lib = next((p for p in (target / "release").glob("*oliviadb_dli_jni.*") if p.suffix in (".so", ".dylib", ".dll")), None)
+        if lib is None:
+            sys.exit(f"docs-snippets: {name} needs liboliviadb_dli_jni in {target / 'release'} (cargo build -p oliviadb-dli-jni)")
+        env["OLIVIADB_JNI_LIB"] = str(lib)
     ts = sorted(f for f in files if f.endswith(".ts"))
     if ts:
         # TypeScript programs: the JS SDK checkout as @olivia-db/client, type-checked with its

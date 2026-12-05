@@ -145,6 +145,9 @@ works the same when the library runs in client mode against a server: the server
 and the library sends it again only before a call that writes. The exact rules are in
 [embedding the DL/I layer](integration.md), "C ABI version 16".
 
+The Java DL/I API calls the same function through its JNI binding (`Native.callLayout`, the
+same arguments), so a Java host gives a call site's layout as a C host does.
+
 ## Read a store directly
 
 On the machine that holds a DL/I store, without a server:

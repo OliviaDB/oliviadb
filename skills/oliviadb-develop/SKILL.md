@@ -1,6 +1,6 @@
 ---
 name: oliviadb-develop
-description: Build applications on OliviaDB, the hierarchical database. Use when running an OliviaDB server (Docker or binaries), connecting to it, creating a database or tenant, writing or changing a .olv schema (aggregates, indexes, access profiles), writing application code in Rust, Java, TypeScript/JavaScript or Python against it (reads of whole trees, writes, transactions, lookups), generating typed clients, giving AI agents memory (remember, recall, corrections, as-of recall, erasure, MCP, framework adapters, external embedding models), reading data with SQL (psql, JDBC, BI tools), using the Redis or Mem0-compatible interfaces, handling limits (429, 503, 413, cursors) and the security defaults, editor support for .olv files, or testing such code against a live server.
+description: Build applications on OliviaDB, the hierarchical database. Use when running an OliviaDB server (Docker or binaries), connecting to it, creating a database or tenant, writing or changing a .olv schema (aggregates, indexes, access profiles), writing application code in Rust, Java, TypeScript/JavaScript or Python against it (reads of whole trees, writes, transactions, lookups), Spring Boot applications (the starter: @Transactional, @AsOf, repositories, DL/I in process, health and metrics), generating typed clients, giving AI agents memory (remember, recall, corrections, as-of recall, erasure, MCP, framework adapters, external embedding models), reading data with SQL (psql, JDBC, BI tools), using the Redis or Mem0-compatible interfaces, handling limits (429, 503, 413, cursors) and the security defaults, editor support for .olv files, or testing such code against a live server.
 ---
 
 # Developing with OliviaDB
@@ -218,6 +218,25 @@ keeps running while it is open). Blocking calls from async code: Rust `spawn_blo
 `asyncio.to_thread`. Spring: a transaction belongs to the thread that began it. Details: docs
 page "Client libraries", "Concurrency and lifecycle".
 
+**Spring Boot** (`com.olivia-db:oliviadb-spring-boot-starter`; docs page "Spring Boot"). Typed
+client: generate the Java classes, set `oliviadb.client.native-address` (data) and/or
+`oliviadb.client.url` (HTTPS; health), `oliviadb.client.api-key` (or `token`), `ca-file`,
+`db-class` = the generated `<package>.<Schema>Db`. Beans: `AggregateTemplate` (get, tree, list,
+insert, update with the generated patch, delete, `unchangedSince`), base class
+`AggregateRepository<M, M.New, K, MPath, MColl>` (the profile must grant `get X/{id}/**`),
+`aggregateTransactionManager`: `@Transactional` makes the template's writes one transaction (the
+profile's `txn scope`; several records need `txn scope cross`); a write in another manager's or a
+read-only transaction is refused. `@AsOf long v` (`com.oliviadb.spring.client.AsOf`) on a bean
+method's parameter reads at that version; the profile needs `as_of allowed`. DL/I in process:
+`oliviadb.data-dir` + DBDs under `oliviadb.library` (default `classpath:dli/`), `@Segment`
+records with `spring-data-oliviadb` repositories (`@EnableOliviaDbRepositories`); read `@Child`
+lists inside the transaction that read the parent. With both sides the DL/I `transactionManager`
+is the default and the typed client's is named: `@Transactional("aggregateTransactionManager")`.
+Mapped classes register their layouts on first write (off: `oliviadb.data.record-layouts=false`).
+Actuator: health `oliviaDbClient`, `oliviaDb` (off: `management.health.oliviadb-client.enabled`,
+`management.health.oliviadb.enabled`), timers `oliviadb.client.requests`, `oliviadb.dli.calls`
+(off: `management.metrics.enable.oliviadb.client`, `...oliviadb.dli`).
+
 Untyped access, for tools and dynamic schemas:
 
 Paths alternate types and keys: `Customer/C1/Account/A1/Entry/2026-12-01T10:00:00Z,1` (key
@@ -373,7 +392,7 @@ Every server has agent memory; no setting switches it on. Page: Agent memory.
     of github.com/OliviaDB/oliviadb-python/releases (`pip install <wheel URL>`); on PyPI from the
     next release. Spring AI and LangChain4j: the jars `oliviadb-spring-ai-0.1.3.jar` and
     `oliviadb-langchain4j-0.1.3.jar` of github.com/OliviaDB/oliviadb-java/releases (install into
-    the local repository with `mvn install:install-file`); not on Maven Central. Check
+    the local repository with `mvn install:install-file`); on Maven Central from the next release. Check
     `SHA256SUMS` of the release.
 * Search by meaning needs the built-in models (`models` block, page Built-in models); after
   changing the embedder or masker, stop the server and run

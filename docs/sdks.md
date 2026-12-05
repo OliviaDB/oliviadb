@@ -28,7 +28,7 @@ protocol the server speaks, and the same calls on both where both serve them:
 | A service with a schema, that wants `Customer` and `Account` types instead of paths and JSON | [typed code](typed-clients.md) (`oliviadb codegen`), on either client | operations the profile does not grant do not compile |
 | A script, a tool, a serverless function, a browser backend | the HTTP client | no connection to keep, works through any HTTPS proxy |
 | A program that makes DL/I calls (GU, GN, ISRT, ...) | the DL/I binding of the language (`oliviadb-dli` packages) | calls on a store in the process, or through a DL/I server ([Start: a COBOL DL/I program](dli-quickstart.md#the-same-calls-from-c-rust-java-and-python)) |
-| A Spring Boot application with DL/I programs | `com.olivia-db:oliviadb-spring-boot-starter` (repository `oliviadb-java`) | the DL/I system, a template, repositories and a transaction manager as beans, from `oliviadb.*` properties |
+| A Spring Boot application | `com.olivia-db:oliviadb-spring-boot-starter` (repository `oliviadb-java`; [Spring Boot](spring.md)) | the typed client (`oliviadb.client.*`: a template, repositories, `@Transactional`, `@AsOf`) and DL/I databases in process (`oliviadb.data-dir`: a template, Spring Data repositories, a transaction manager), health and metrics |
 | A language without a library | the network API itself, or the Redis protocol ([facades](facades.md)) | any HTTP or Redis client works |
 
 A service can hold both clients: the native one for its records, the HTTP one for memory.

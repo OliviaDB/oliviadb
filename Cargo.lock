@@ -1667,7 +1667,14 @@ name = "oliviadb-dli-jni"
 version = "0.1.3"
 dependencies = [
  "jni",
+ "oliviadb-core",
+ "oliviadb-dli",
  "oliviadb-dli-ffi",
+ "oliviadb-mcp",
+ "oliviadb-memory",
+ "oliviadb-server",
+ "oliviadb-testkit",
+ "tokio",
 ]
 
 [[package]]

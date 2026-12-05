@@ -4,13 +4,13 @@
 # public registries and run as a user runs them. See README.md here.
 #
 # usage: smoke.sh VERSION WORKDIR [STEP...]
-#   steps (default all, in this order): release dli image clients adapters sql getstarted skills site
+#   steps (default all, in this order): release dli image clients adapters sql getstarted spring skills site
 # Prints "ok"/"FAIL" lines; exit status 1 when anything failed.
 set -uo pipefail
 VERSION=$1
 WORK=$2
 shift 2
-STEPS=${*:-release dli image clients adapters sql getstarted skills site}
+STEPS=${*:-release dli image clients adapters sql getstarted spring skills site}
 HERE=$(cd "$(dirname "$0")" && pwd)
 P=$HERE/programs
 DOCS=${OLIVIADB_DOCS:-https://docs.olivia-db.com/latest}
@@ -235,6 +235,43 @@ cleanup_image() {
 step_getstarted() {
   cleanup_image
   "$HERE/getstarted.sh" "$VERSION" "$WORK/getstarted" "$DOCS" || touch "$WORK/.failed"
+}
+
+# --- spring: the Spring Boot page's application, its artifacts from Maven Central ------------
+# The page's blocks as a reader copies them, built with the release's Spring artifacts resolved
+# from Maven Central into an empty local repository (MAVEN_ARGS), run with the release archive's
+# oliviadb and oliviadb-server (the release step) and the DL/I library the oliviadb-dli jar
+# carries for this platform. Each script's output is compared with the page's.
+step_spring() {
+  cleanup_image
+  [ -x "$REL/oliviadb-server" ] || { fail "spring: no release archive (run the release step)"; return; }
+  local d=$WORK/spring U=$DOCS/spring/ J=src/main/java/com/example/shop
+  rm -rf "$d" && mkdir -p "$d/$J" "$d/src/main/resources/dli" && cd "$d" || return
+  b() { python3 -I "$HERE/blocks.py" "$U" --has "$1" > "$2" || fail "spring: no block with $1 on $U"; }
+  b "schema shop version 1" shop.olv
+  b '"schema": "shop.olv"' 01-server.sh
+  b "oliviadb codegen shop.olv" 02-codegen.sh
+  b "<artifactId>shop</artifactId>" pom.xml
+  b "oliviadb.client.db-class=" src/main/resources/application.properties
+  b "DBD   NAME=PARTDB" src/main/resources/dli/PARTDB.dbd
+  b "public class Customers" $J/Customers.java
+  b "public class Accounts" $J/Accounts.java
+  b "public interface Parts" $J/Parts.java
+  b "public class Inventory" $J/Inventory.java
+  b "public class ShopApp" $J/ShopApp.java
+  b "mvn -B -q package" 03-run.sh
+  b "committed: SP1 present true" 03-run.out
+  b "--switches" 04-switches.sh
+  b "health {oliviaDbHealthIndicator=UP}" 04-switches.out
+  b "oliviadb layouts list --store" 05-layouts.sh
+  b "dli-store-2:" 05-layouts.out
+  local e="PATH=$REL:$PATH OLIVIADB_VERSION=$VERSION MAVEN_ARGS=-Dmaven.repo.local=$WORK/m2"
+  run spring-server env $e sh -eu 01-server.sh
+  run spring-codegen env $e sh -eu 02-codegen.sh
+  for s in 03-run 04-switches 05-layouts; do
+    run "spring-$s" sh -c "env $e sh -eu $s.sh | sed 's/ *\$//' | diff $s.out -"
+  done
+  [ -f oliviadb.pid ] && kill "$(cat oliviadb.pid)"
 }
 
 # --- skills: the README's install command, into a scratch HOME -----------------------------

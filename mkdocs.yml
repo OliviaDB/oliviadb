@@ -82,6 +82,7 @@ nav:
   - Build:
       - Client libraries: sdks.md
       - Typed clients: typed-clients.md
+      - Spring Boot: spring.md
       - Network API: network-api.md
       - HTTP API by example: http-examples.md
       - SQL projection: sql.md

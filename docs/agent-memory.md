@@ -420,8 +420,8 @@ Stop the server with `kill $(cat oliviadb.pid)`; its memory stays in `data/`.
 | OpenAI Agents SDK | `oliviadb-openai-agents` (Python) | a session (`OliviaDBSession`): a conversation's items in order | the wheel of the [GitHub Release](https://github.com/OliviaDB/oliviadb-python/releases) (PyPI from the next release) |
 | Vercel AI SDK | `@olivia-db/ai-sdk` (TypeScript) | memory tools the model calls (`oliviaDbMemoryTools`) and a middleware that recalls into the system prompt and remembers each exchange (`withOliviaDbMemory`) | npm |
 | Mastra | `@olivia-db/mastra` (TypeScript) | Mastra's `MemoryStorage` (`OliviaDBMemoryStorage`): threads, messages, resources, working memory | npm |
-| Spring AI | `com.olivia-db:oliviadb-spring-ai` (Java) | a chat memory repository (`OliviaDbChatMemoryRepository`) and a vector store (`OliviaDbVectorStore`) | the jar of the [GitHub Release](https://github.com/OliviaDB/oliviadb-java/releases) (not on Maven Central yet) |
-| LangChain4j | `com.olivia-db:oliviadb-langchain4j` (Java) | a chat memory store (`OliviaDbChatMemoryStore`) and an embedding store (`OliviaDbEmbeddingStore`) | the jar of the [GitHub Release](https://github.com/OliviaDB/oliviadb-java/releases) (not on Maven Central yet) |
+| Spring AI | `com.olivia-db:oliviadb-spring-ai` (Java) | a chat memory repository (`OliviaDbChatMemoryRepository`) and a vector store (`OliviaDbVectorStore`) | Maven Central, published with the next release; until then the jar of the [GitHub Release](https://github.com/OliviaDB/oliviadb-java/releases) |
+| LangChain4j | `com.olivia-db:oliviadb-langchain4j` (Java) | a chat memory store (`OliviaDbChatMemoryStore`) and an embedding store (`OliviaDbEmbeddingStore`) | Maven Central, published with the next release; until then the jar of the [GitHub Release](https://github.com/OliviaDB/oliviadb-java/releases) |
 
 Each adapter's README, in the `adapters/` directory of its client repository, has a worked
 example. Adapters that keep histories, sessions and checkpoints use the **agent state** calls

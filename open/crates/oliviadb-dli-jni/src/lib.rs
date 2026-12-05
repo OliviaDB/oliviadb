@@ -514,6 +514,27 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_setSegmentLayout<'l>(
     })
 }
 
+/// C ABI 16: `oliviadb_call_layout`, a call site's layout (spec/dli-programs.md 3.5): the layout
+/// of the I/O area of the program's next call through database PCB `pcb` (1: the PSB's first),
+/// JSON with its source text; `variant` the REDEFINES variant (-1: none). In process and in
+/// client mode alike. Returns the layout's local number, or -1 with `lastError`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_callLayout<'l>(
+    mut e: EnvUnowned<'l>,
+    _c: JClass<'l>,
+    prog: jlong,
+    pcb: jint,
+    json: JString<'l>,
+    variant: jint,
+) -> jlong {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return -1 };
+    let prog = _use.ptr() as jlong;
+    with(&mut e, |env| {
+        let Some(j) = cstr(env, &json) else { return -1 };
+        unsafe { oliviadb_call_layout(prog as *mut OliviaDbProgram, pcb, j.as_ptr(), j.as_bytes().len(), variant) }
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_setLayoutRegistration(_e: EnvUnowned, _c: JClass, sys: jlong, allowed: jint) -> jint {
     let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
