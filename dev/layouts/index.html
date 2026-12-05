@@ -1163,6 +1163,8 @@
       
         
       
+        
+      
     
     
     
@@ -1254,6 +1256,34 @@
     
   
     Typed clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
   
 
     
@@ -3260,6 +3290,8 @@ number; the copybook's text is kept once) and the ISRT records it in the stored 
 works the same when the library runs in client mode against a server: the server registers it,
 and the library sends it again only before a call that writes. The exact rules are in
 <a href="../integration/">embedding the DL/I layer</a>, "C ABI version 16".</p>
+<p>The Java DL/I API calls the same function through its JNI binding (<code>Native.callLayout</code>, the
+same arguments), so a Java host gives a call site's layout as a C host does.</p>
 <h2 id="read-a-store-directly">Read a store directly<a class="headerlink" href="#read-a-store-directly" title="Permanent link">&para;</a></h2>
 <p>On the machine that holds a DL/I store, without a server:</p>
 <div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>layouts<span class="w"> </span>list<span class="w"> </span>--store<span class="w"> </span>data/store<span class="w"> </span>--lib<span class="w"> </span>lib
