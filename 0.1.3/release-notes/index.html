@@ -1159,6 +1159,8 @@
       
         
       
+        
+      
     
     
     
@@ -1247,6 +1249,34 @@
     
   
     Typed clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
   
 
     
@@ -3442,6 +3472,14 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
 </ul>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li>Docs: the Spring Boot page (<code>docs/spring.md</code>): the starter's typed client and DL/I in process,
+  <code>@Transactional</code>, <code>@AsOf</code>, <code>AggregateRepository</code>, layouts registered on first write, health
+  and metrics, and every on/off switch by its property name; its application runs in
+  <code>tools/docs-snippets.py</code> (group <code>guide-spring</code>, with <code>OLIVIADB_SDK_JAVA</code>) and in the release
+  smoke test against Maven Central (step <code>spring</code>).</li>
+<li>Java DL/I binding (<code>liboliviadb_dli_jni</code>): <code>Native.callLayout(prog, pcb, json, variant)</code>, the
+  call site's layout of C ABI 16 (<code>oliviadb_call_layout</code>, spec <code>dli-programs.md</code> 3.5), in
+  process and in client mode (<code>docs/layouts.md</code>, "A host's call sites").</li>
 <li>Agent state pages with cursors (spec <code>server-limits.md</code> 9; <code>docs/agent-memory.md</code>, "Reading
   everything: cursors"): <code>state_list</code>, <code>state_namespaces</code> and <code>state_search</code> (MCP and
   <code>/v1/state/...</code>) answer with <code>next</code>, an opaque cursor; passed back as <code>after</code> it reads the

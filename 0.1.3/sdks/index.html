@@ -1163,6 +1163,8 @@
       
         
       
+        
+      
     
     
     
@@ -1406,6 +1408,34 @@
     
   
     Typed clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
   
 
     
@@ -3284,9 +3314,9 @@ protocol the server speaks, and the same calls on both where both serve them:</p
 <td>calls on a store in the process, or through a DL/I server (<a href="../dli-quickstart/#the-same-calls-from-c-rust-java-and-python">Start: a COBOL DL/I program</a>)</td>
 </tr>
 <tr>
-<td>A Spring Boot application with DL/I programs</td>
-<td><code>com.olivia-db:oliviadb-spring-boot-starter</code> (repository <code>oliviadb-java</code>)</td>
-<td>the DL/I system, a template, repositories and a transaction manager as beans, from <code>oliviadb.*</code> properties</td>
+<td>A Spring Boot application</td>
+<td><code>com.olivia-db:oliviadb-spring-boot-starter</code> (repository <code>oliviadb-java</code>; <a href="../spring/">Spring Boot</a>)</td>
+<td>the typed client (<code>oliviadb.client.*</code>: a template, repositories, <code>@Transactional</code>, <code>@AsOf</code>) and DL/I databases in process (<code>oliviadb.data-dir</code>: a template, Spring Data repositories, a transaction manager), health and metrics</td>
 </tr>
 <tr>
 <td>A language without a library</td>
