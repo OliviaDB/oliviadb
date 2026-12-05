@@ -1159,6 +1159,8 @@
       
         
       
+        
+      
     
     
     
@@ -1331,6 +1333,34 @@
     
   
     SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
   
 
     
@@ -3350,6 +3380,14 @@ documents themselves; <code>COMPATIBILITY.md</code> maps them to releases.</p>
 </ul>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li>Layouts (<code>schema.md</code> 4.2): a registration's source may carry its text (the copybook, the
+  class, the schema declaration); the registry keeps it once under its SHA-256 (<code>L/x/</code>), the
+  source names it by digest; identity and numbers do not change.</li>
+<li>DL/I programs (<code>dli-programs.md</code> 2.2, 3.5): C ABI version 16, <code>oliviadb_call_layout</code>, a
+  call site's layout with its copybook text, in process and in client mode (frames
+  <code>DLI_LAYOUT</code> 0x39 and <code>DLI_LAYOUT_NUMBER</code> 0x3A); the writes of the next call record it.</li>
+<li>Network API (<code>oliviadb-api.openapi.json</code>): <code>GET /v1/admin/layouts</code> and
+  <code>/v1/admin/layouts/{id}</code>, the layout registries read only, with source texts.</li>
 <li>DL/I programs through a server (<code>dli-programs.md</code> 4): <code>randomizers</code> in the <code>dli</code> section,
   the installation's HDAM and PHDAM randomizing modules (module name or <code>*</code> to a shared
   library, or <code>OLVHASH1</code>); a database whose module is registered neither way is refused.</li>

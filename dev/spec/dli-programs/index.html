@@ -1159,6 +1159,8 @@
       
         
       
+        
+      
     
     
     
@@ -1331,6 +1333,34 @@
     
   
     SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
   
 
     
@@ -2339,6 +2369,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#22-c-abi-version-16-additive" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 C ABI version 16 (additive)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2394,6 +2435,17 @@
     <span class="md-ellipsis">
       
         3.4 When the connection ends
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#35-call-site-layouts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.5 Call-site layouts
       
     </span>
   </a>
@@ -3094,6 +3146,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#22-c-abi-version-16-additive" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 C ABI version 16 (additive)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3149,6 +3212,17 @@
     <span class="md-ellipsis">
       
         3.4 When the connection ends
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#35-call-site-layouts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.5 Call-site layouts
       
     </span>
   </a>
@@ -3321,7 +3395,8 @@ Python bindings and the C hosts work either way.</p>
 <li>Functions that act on the local engine (randomizer, exit and resolver registration,
   dataset transfer, layout registration, mapping a database to a directory, unload) fail
   with -1 and an error that names the function and client mode: the server's configuration
-  holds those.</li>
+  holds those. The one layout function that works in client mode is a call site's layout
+  (<code>oliviadb_call_layout</code>, section 3.5): the server registers it.</li>
 <li>A server that cannot be reached, or refuses the credential, fails <code>oliviadb_open</code> (NULL,
   the reason in <code>oliviadb_last_error()</code>). The library never falls back to opening the store
   itself.</li>
@@ -3353,6 +3428,22 @@ no server is named.</p>
 </table>
 <p><code>OLIVIADB_LOST</code> (-5, the value of <code>OLIVIADB_LOCAL_LOST</code> of version 10) is returned by a call
 when the connection to the server ended.</p>
+<h3 id="22-c-abi-version-16-additive">2.2 C ABI version 16 (additive)<a class="headerlink" href="#22-c-abi-version-16-additive" title="Permanent link">&para;</a></h3>
+<p><code>oliviadb_abi_version()</code> returns 16. Every function of version 15 keeps its behaviour.</p>
+<table>
+<thead>
+<tr>
+<th>function</th>
+<th>does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>oliviadb_call_layout(prog, pcb, json, len, variant)</code></td>
+<td>a call site's layout (section 3.5): the layout of the I/O area of the program's next call through database PCB <code>pcb</code> (1: the PSB's first database PCB), JSON as <code>schema.md</code> 4.1 with its <code>source</code> (<code>kind</code>, <code>name</code>, <code>text</code>); <code>variant</code> the REDEFINES variant the writes record (-1: none). Returns the layout's local number, or -1 with <code>oliviadb_last_error()</code>; in client mode <code>OLIVIADB_LOST</code> when the connection ended</td>
+</tr>
+</tbody>
+</table>
 <h2 id="3-the-dli-frames-of-the-native-protocol">3. The DL/I frames of the native protocol<a class="headerlink" href="#3-the-dli-frames-of-the-native-protocol" title="Permanent link">&para;</a></h2>
 <p>A DL/I program runs on a connection of the native protocol (<code>native-protocol.md</code>, sections
 1 to 3: HELLO, READY, AUTH, AUTH_OK; TLS on TCP, none on a Unix socket). HELLO's options
@@ -3414,6 +3505,16 @@ request, one answer.</p>
 <td>server → client</td>
 <td><code>members: varint count, (kind: u8 (0 DBD, 1 PSB), name: str, hash: u64, source: lp)*</code>: every member, its source hash and its source</td>
 </tr>
+<tr>
+<td><code>0x39 DLI_LAYOUT</code></td>
+<td>client → server</td>
+<td><code>program: u32</code>; <code>pcb: u16</code> (1 the PSB's first database PCB); <code>variant: i32</code> (-1 none); <code>layout: lp</code> (UTF-8 JSON, <code>schema.md</code> 4.1, with its <code>source</code>): a call site's layout, section 3.5</td>
+</tr>
+<tr>
+<td><code>0x3A DLI_LAYOUT_NUMBER</code></td>
+<td>server → client</td>
+<td><code>number: u32</code>: the layout's local number in the registry of the PCB's database</td>
+</tr>
 </tbody>
 </table>
 <p>INQY through the AIB (<code>pcb</code> <code>0xFFFF</code>): <code>areas</code> are the AIB (its 128-byte fixed part) and, when
@@ -3452,6 +3553,24 @@ commit as the unit of work), and <code>oliviadb_outcome</code> gives the answer.
 repeat calls on its own; the program restarts from its last checkpoint (XRST), as after an
 abnormal end. The abnormal-end code a program should get when its server is lost is not one
 IMS defines for this case; it is reported as <code>OLIVIADB_LOST</code> and the error text.</p>
+<h3 id="35-call-site-layouts">3.5 Call-site layouts<a class="headerlink" href="#35-call-site-layouts" title="Permanent link">&para;</a></h3>
+<p>A host that compiled the program knows the layout of the I/O area at each call site (the
+copybook of <code>CALL 'CBLTDLI' USING ... IO-AREA</code>, the <code>INTO</code> or <code>FROM</code> area of <code>EXEC DLI</code>). It
+gives it before the call with <code>oliviadb_call_layout</code>, the copybook's text in the layout's
+<code>source</code>; the registry keeps it as <code>schema.md</code> 4.2 says, and the call's writes of the layout's
+node type (ISRT, REPL) record it in their version headers with the variant given (4.3). The
+binding holds for the next call of the program only, as <code>oliviadb_set_write_layout</code>'s does.</p>
+<p>In client mode the library sends DLI_LAYOUT; the server registers the layout in the PCB's
+database under the program's connection and sets it for the program's next call, and answers
+DLI_LAYOUT_NUMBER. The library keeps the numbers it got, by PCB, variant and JSON: a layout it
+already sent is not sent again before a call that does not write, and is sent again (the
+server finds the same entry) before an ISRT or REPL, so that one round trip is added only to
+writes. Refusals, answered with ERROR and a problem document (422): no such database PCB, a
+layout that does not parse or does not fit the segment (<code>schema.md</code> 4.1), a segment the
+database does not have, a registry that refuses registration (a standby, 4.2), more than 256
+different layouts registered by one scheduled program. A refusal leaves the program
+scheduled; the next call records what it would have recorded without the call site's layout.
+The layout and its text must fit in one frame (<code>max_frame</code>, <code>native-protocol.md</code>).</p>
 <h2 id="4-server-configuration">4. Server configuration<a class="headerlink" href="#4-server-configuration" title="Permanent link">&para;</a></h2>
 <p>The <code>dli</code> section of the server (<code>docs/network-api.md</code>, "DL/I databases") gains:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">"dli"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"store"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dli/system"</span><span class="p">,</span><span class="w"> </span><span class="nt">"library"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dli/library"</span><span class="p">,</span><span class="w"> </span><span class="nt">"runtime"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ebcdic"</span><span class="p">,</span>
@@ -3488,6 +3607,8 @@ then visited in another order than IMS visits them, the data are the same.</p>
   out and its locks released; a server killed and restarted keeps exactly the committed
   units of work, and DLI_OUTCOME answers for the commit point in flight.</li>
 <li>The read-only view during writes: a reader sees a unit of work whole or not at all.</li>
+<li>Call-site layouts (section 3.5), in process and in client mode with the same outcome: the
+  number, the version headers of the writes, the source text by its digest, the refusals.</li>
 </ul>
 <h2 id="6-open">6. Open<a class="headerlink" href="#6-open" title="Permanent link">&para;</a></h2>
 <ul>

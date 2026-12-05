@@ -1159,6 +1159,8 @@
       
         
       
+        
+      
     
     
     
@@ -1331,6 +1333,34 @@
     
   
     SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
   
 
     
@@ -2126,6 +2156,17 @@
     <span class="md-ellipsis">
       
         C ABI version 15: BMPs and the partition order of an exit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-16-the-layout-of-a-call-sites-io-area" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 16: the layout of a call site's I/O area
       
     </span>
   </a>
@@ -3480,6 +3521,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#c-abi-version-16-the-layout-of-a-call-sites-io-area" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 16: the layout of a call site's I/O area
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-dli-backend-interface-for-an-existing-runtime" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3588,7 +3640,7 @@ terminate or abort at step end. Keep our DL/I tests and show they pass unchanged
 </code></pre></div>
 </div>
 <h2 id="c-abi-versions">C ABI versions<a class="headerlink" href="#c-abi-versions" title="Permanent link">&para;</a></h2>
-<p><code>oliviadb_abi_version()</code> returns 15. Versions only add: a host built against an older version
+<p><code>oliviadb_abi_version()</code> returns 16. Versions only add: a host built against an older version
 keeps working. Each version's section below says what it added: 2 host-owned masks, calls
 with lengths, randomizers with context, mapped databases, data sets, unload and reload; 3
 online use (several programs and threads); 4 the replica; 5 HALDB; 6 layouts; 7 BKO= and the
@@ -4501,7 +4553,25 @@ server is named. Tests: <code>oliviadb-dli-lib/tests/c_abi_client.rs</code> (the
   <code>RMNAME=</code> module is registered neither way is refused when its database is first used.</p>
 </li>
 </ul>
-<p><code>oliviadb_abi_version()</code> returns 15.</p>
+<p><code>oliviadb_abi_version()</code> returns 15 for these.</p>
+<h2 id="c-abi-version-16-the-layout-of-a-call-sites-io-area">C ABI version 16: the layout of a call site's I/O area<a class="headerlink" href="#c-abi-version-16-the-layout-of-a-call-sites-io-area" title="Permanent link">&para;</a></h2>
+<p>A host that compiles the program knows the record layout of the I/O area at each call site:
+the copybook of <code>CALL 'CBLTDLI' USING function, pcb, io-area</code> or the <code>INTO</code>/<code>FROM</code> area of
+<code>EXEC DLI</code>. It passes it before the call, with the copybook's text:</p>
+<div class="highlight"><pre><span></span><code><span class="kt">int64_t</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">oliviadb_call_layout</span><span class="p">(</span><span class="n">prog</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="cm">/* database PCB 1 */</span><span class="p">,</span><span class="w"> </span><span class="n">json</span><span class="p">,</span><span class="w"> </span><span class="n">strlen</span><span class="p">(</span><span class="n">json</span><span class="p">),</span><span class="w"> </span><span class="mi">-1</span><span class="w"> </span><span class="cm">/* no variant */</span><span class="p">);</span>
+</code></pre></div>
+<p><code>json</code> is a layout (spec/schema.md 4.1: <code>node_type</code> the segment, <code>length</code>, <code>fields</code> with
+<code>offset</code>, <code>length</code>, <code>encoding</code>) whose <code>source</code> names the copybook and carries its text:
+<code>{"kind": "copybook", "name": "ACCTREC", "text": "       01 ACCT-REC. ..."}</code>. The layout is
+registered in the database's layout registry (the same layout keeps its number; the text is
+kept once, under its SHA-256) and the next call's ISRT or REPL of that segment records it in
+the version header, so the change stream, the JSON export and the SQL projection decode that
+version with it. The result is the layout's number, or -1 with <code>oliviadb_last_error()</code> (no
+such PCB, a layout that does not parse or fit the segment, a segment the database does not
+have). It works the same in client mode: the server registers the layout (one extra round
+trip, before writes only). The registered layouts and their texts are listed by
+<code>GET /v1/admin/layouts</code> and the <code>oliviadb layouts</code> command (<a href="../layouts/">layouts</a>).</p>
+<p><code>oliviadb_abi_version()</code> returns 16.</p>
 <h2 id="a-dli-backend-interface-for-an-existing-runtime">A DL/I backend interface for an existing runtime<a class="headerlink" href="#a-dli-backend-interface-for-an-existing-runtime" title="Permanent link">&para;</a></h2>
 <p>A runtime that already parses <code>CALL 'CBLTDLI'</code> and has its own DL/I emulation can switch to
 OliviaDB behind one trait-shaped seam:</p>

@@ -1083,6 +1083,459 @@
         "summary": "Confirm a request (the step-up outside the channel that made it): by a principal with the admin profile other than the one that asked; the request is then repeated with its request_state"
       }
     },
+    "/v1/admin/layouts": {
+      "get": {
+        "operationId": "layouts_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "layouts": {
+                      "items": {
+                        "properties": {
+                          "dbd": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "length": {
+                            "type": "integer"
+                          },
+                          "node_type": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "registry": {
+                            "properties": {
+                              "kind": {
+                                "enum": [
+                                  "native",
+                                  "dli"
+                                ],
+                                "type": "string"
+                              },
+                              "store": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "type": "object"
+                          },
+                          "sources": {
+                            "items": {
+                              "properties": {
+                                "digest": {
+                                  "description": "sha256:<hex> of the source text, when one was registered",
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "name"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "registry",
+                          "number",
+                          "id",
+                          "node_type",
+                          "length",
+                          "sources"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "layouts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "every registered layout"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "oliviadb.admin"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "The layout registries, read only: every layout of the native aggregates and of the served DL/I databases, with its sources (layouts are registered by their writers, not here)"
+      }
+    },
+    "/v1/admin/layouts/{id}": {
+      "get": {
+        "operationId": "layouts_get",
+        "parameters": [
+          {
+            "description": "sha256:<64 hex digits>",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "dbd": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "layout": {
+                      "description": "the layout's canonical JSON (spec/schema.md 4.1)",
+                      "type": "object"
+                    },
+                    "length": {
+                      "type": "integer"
+                    },
+                    "node_type": {
+                      "type": "string"
+                    },
+                    "registries": {
+                      "items": {
+                        "properties": {
+                          "number": {
+                            "type": "integer"
+                          },
+                          "registry": {
+                            "properties": {
+                              "kind": {
+                                "enum": [
+                                  "native",
+                                  "dli"
+                                ],
+                                "type": "string"
+                              },
+                              "store": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "sources": {
+                      "items": {
+                        "properties": {
+                          "digest": {
+                            "description": "sha256:<hex> of the source text, when one was registered",
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "description": "the source text (copybook, class, schema), when one was registered",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "node_type",
+                    "length",
+                    "layout",
+                    "registries",
+                    "sources"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "the layout, where it is registered, and its sources with their texts"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "oliviadb.admin"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "One registered layout by id, with the source texts it was registered with (read only)"
+      }
+    },
     "/v1/admin/memory/index/purge": {
       "post": {
         "description": "Flush and fully compact the memory trees so that no live file or log holds a deleted recall-index entry (after an erasure); reads wait meanwhile.",
