@@ -1699,7 +1699,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1728,6 +1728,8 @@
   
     
     
+      
+        
       
         
       
@@ -1924,6 +1926,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1939,6 +1969,8 @@
   
     
     
+      
+        
       
         
       
@@ -2008,6 +2040,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -3095,10 +3155,12 @@ OliviaDB databases (<a href="../guide-mainframe/">migrate from the mainframe</a>
   (Enterprise, <a href="../agent-data/">Agent data access</a>).</li>
 </ul>
 <h2 id="step-0-give-your-coding-agent-the-oliviadb-skills">Step 0: give your coding agent the OliviaDB skills<a class="headerlink" href="#step-0-give-your-coding-agent-the-oliviadb-skills" title="Permanent link">&para;</a></h2>
-<p>Most code is written through a coding agent today. OliviaDB ships two skills for them:
+<p>Most code is written through a coding agent today. OliviaDB ships three skills for them:
 <strong>oliviadb-develop</strong> (run the server, model aggregates, write schemas and profiles, use the
-clients and transactions, test) and <strong>oliviadb-migrate</strong> (move a relational schema or an
-IMS/DL/I application). Install them into Claude Code with one command:</p>
+clients and transactions, SQL, facades, limits, test), <strong>oliviadb-migrate</strong> (move a relational
+schema or an IMS/DL/I application) and <strong>oliviadb-operate</strong> (run it in production: the image,
+backups, upgrades, rotation, monitoring, limits, high availability). Install all three into
+Claude Code with one command:</p>
 <div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>~/.claude/skills<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz<span class="w"> </span><span class="p">|</span><span class="w"> </span>tar<span class="w"> </span>-xz<span class="w"> </span>-C<span class="w"> </span>~/.claude/skills<span class="w"> </span>--strip-components<span class="o">=</span><span class="m">2</span><span class="w"> </span>oliviadb-main/skills
 </code></pre></div>
 <p>For other agents (Codex, Cursor, Gemini CLI, ...), and for a project-level installation:

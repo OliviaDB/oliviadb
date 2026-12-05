@@ -78,7 +78,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#editors-the-olv-language-server" class="md-skip">
+        <a href="#editor-support" class="md-skip">
           Skip to content
         </a>
       
@@ -1393,6 +1393,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editor support
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -1409,6 +1427,69 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-get-the-language-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Get the language server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-install-the-plugin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Install the plugin
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-check-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Check it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-language-server-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the language server does
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -1612,7 +1693,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1641,6 +1722,8 @@
   
     
     
+      
+        
       
         
       
@@ -1837,6 +1920,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1852,6 +1963,8 @@
   
     
     
+      
+        
       
         
       
@@ -1921,6 +2034,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -2824,6 +2965,58 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-get-the-language-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Get the language server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-install-the-plugin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Install the plugin
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-check-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Check it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-language-server-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the language server does
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -2843,12 +3036,135 @@
 
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
-<h1 id="editors-the-olv-language-server">Editors: the <code>.olv</code> language server<a class="headerlink" href="#editors-the-olv-language-server" title="Permanent link">&para;</a></h1>
+<h1 id="editor-support">Editor support<a class="headerlink" href="#editor-support" title="Permanent link">&para;</a></h1>
+<p>Schemas and access profiles are written in OliviaDB's schema language, in <code>.olv</code> files
+(<a href="../schema-language/">schema language</a>). Editor support checks them while you type: an error is
+underlined where it is, with the message <code>oliviadb schema check</code> would print, before the file
+reaches a server. It also completes statements, types and names, explains each keyword (with its
+IMS equivalent: <code>aggregate</code> is a DBD, <code>child</code> a SEGM, <code>profile</code> a PSB), jumps to declarations and
+formats the file.</p>
+<p>There are two plugins, both Apache-2.0:</p>
+<ul>
+<li><strong>VS Code</strong>: the extension of the repository <code>oliviadb-vscode</code>;</li>
+<li><strong>IntelliJ IDEA</strong> 2024.1 and later (and the other IntelliJ-based IDEs): the plugin of
+  <code>oliviadb-intellij</code>. It also has an explorer of a server's records (tool window <em>OliviaDB</em>).</li>
+</ul>
+<p>Both get their checks from the same program, the language server <code>oliviadb-lsp</code>, which the
+editor starts as a separate process. Without it the plugins only highlight the syntax.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 300" role="img" aria-label="VS Code and IntelliJ start oliviadb-lsp as a separate process and speak the Language Server Protocol over its standard input and output; the server checks the .olv text with the same code as oliviadb schema check"><title>VS Code and IntelliJ start oliviadb-lsp as a separate process and speak the Language Server Protocol over its standard input and output; the server checks the .olv text with the same code as oliviadb schema check</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="220" height="64" rx="6"/>
+<text x="130.0" y="67.5" font-size="14" text-anchor="middle" font-weight="650">VS Code</text>
+<text x="130.0" y="85.5" font-size="13" text-anchor="middle">extension oliviadb-vscode</text>
+</g>
+<g class="d-g"><rect x="20" y="170" width="220" height="64" rx="6"/>
+<text x="130.0" y="197.6" font-size="14" text-anchor="middle" font-weight="650">IntelliJ IDEA</text>
+<text x="130.0" y="215.6" font-size="13" text-anchor="middle">plugin + LSP4IJ</text>
+</g>
+<g class="d-o"><rect x="340" y="100" width="220" height="74" rx="6"/>
+<text x="450.0" y="132.6" font-size="14" text-anchor="middle" font-weight="650">oliviadb-lsp</text>
+<text x="450.0" y="150.6" font-size="13" text-anchor="middle">one process per editor</text>
+</g>
+<path class="d-l" d="M240,72 L290,72 L290,125 L340,125" marker-end="url(#a)" marker-start="url(#a)"/>
+<path class="d-l" d="M240,202 L290,202 L290,150 L340,150" marker-end="url(#a)" marker-start="url(#a)"/>
+<text class="d-n" x="290" y="258" font-size="12" text-anchor="middle">LSP 3.17 on stdin/stdout</text>
+<g class="d-s"><rect x="640" y="100" width="240" height="74" rx="6"/>
+<text x="760.0" y="132.6" font-size="14" text-anchor="middle" font-weight="650">schema checks</text>
+<text x="760.0" y="150.6" font-size="13" text-anchor="middle">as oliviadb schema check</text>
+</g>
+<path class="d-l" d="M560,137 L640,137" marker-end="url(#a)"/>
+<text class="d-n" x="450" y="214" font-size="12" text-anchor="middle">diagnostics, completion, hover,</text>
+<text class="d-n" x="450" y="230" font-size="12" text-anchor="middle">definition, formatting</text>
+</svg></p>
+<figcaption>VS Code and IntelliJ start oliviadb-lsp as a separate process and speak the Language Server Protocol over its standard input and output; it checks the text with the same code as oliviadb schema check</figcaption>
+</figure>
+<h2 id="1-get-the-language-server">1. Get the language server<a class="headerlink" href="#1-get-the-language-server" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb-lsp</code> is in every release archive of OliviaDB, beside <code>oliviadb</code> and <code>oliviadb-server</code>
+(<a href="../run/">run the server</a> shows how to download and unpack one). Put that directory on your
+<code>PATH</code>, or note the program's full path for the settings below. To build it instead, from a
+checkout of the core repository:</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>oliviadb-lsp<span class="w">      </span><span class="c1"># target/release/oliviadb-lsp</span>
+</code></pre></div>
+<h2 id="2-install-the-plugin">2. Install the plugin<a class="headerlink" href="#2-install-the-plugin" title="Permanent link">&para;</a></h2>
+<p>The plugins are not on the VS Code Marketplace or the JetBrains Marketplace yet. Each
+repository's release workflow attaches the package to its GitHub release (a <code>.vsix</code> for VS Code,
+a <code>.zip</code> for IntelliJ); until a release is published there, build the package from source.</p>
+<div class="tabbed-set tabbed-alternate" data-tabs="1:2"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">VS Code</label><label for="__tabbed_1_2">IntelliJ IDEA</label></div>
+<div class="tabbed-content">
+<div class="tabbed-block">
+<p>Needs Node.js 22. Build the <code>.vsix</code> and install it:</p>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/OliviaDB/oliviadb-vscode<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>oliviadb-vscode
+npm<span class="w"> </span>ci<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>npx<span class="w"> </span>tsc<span class="w"> </span>-p<span class="w"> </span>.<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>npx<span class="w"> </span>vsce<span class="w"> </span>package<span class="w"> </span>--no-update-package-json<span class="w"> </span>-o<span class="w"> </span>oliviadb.vsix
+code<span class="w"> </span>--install-extension<span class="w"> </span>oliviadb.vsix
+</code></pre></div>
+<p>(In the editor instead: <em>Extensions</em> view, <code>...</code> menu, <em>Install from VSIX...</em>.)</p>
+<p>Then tell it where the language server is, unless <code>oliviadb-lsp</code> is on <code>PATH</code>: the
+setting <code>oliviadb.lsp.path</code> (<em>Settings</em>, search "oliviadb"), or the environment variable
+<code>OLIVIADB_LSP</code> of the editor's process. <code>oliviadb.lsp.args</code> adds arguments. After a new
+build of the server, run the command <em>OliviaDB: Restart the schema language server</em>.</p>
+</div>
+<div class="tabbed-block">
+<p>Needs JDK 21 to build. Build the plugin's <code>.zip</code>:</p>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/OliviaDB/oliviadb-intellij<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>oliviadb-intellij
+./gradlew<span class="w"> </span>buildPlugin<span class="w">      </span><span class="c1"># build/distributions/oliviadb-intellij-&lt;version&gt;.zip</span>
+</code></pre></div>
+<p>In the IDE:</p>
+<ol>
+<li><em>Settings → Plugins → Marketplace</em>: install <strong>LSP4IJ</strong> (Red Hat's language server
+   client; the OliviaDB plugin depends on it and does not bundle it).</li>
+<li><em>Settings → Plugins → ⚙ → Install Plugin from Disk...</em>: choose the <code>.zip</code>, restart the
+   IDE.</li>
+<li>The IDE finds the language server on <code>PATH</code>, or through the environment variable
+   <code>OLIVIADB_LSP</code> of the IDE's process (or <code>lspPath</code> in the project's
+   <code>.idea/oliviadb.xml</code>).</li>
+</ol>
+<p>The <em>OliviaDB</em> tool window takes the server's node URLs, a CA file and the API key (kept
+in the IDE's password safe) for the explorer.</p>
+</div>
+</div>
+</div>
+<h2 id="3-check-it-works">3. Check it works<a class="headerlink" href="#3-check-it-works" title="Permanent link">&para;</a></h2>
+<p>Open a <code>.olv</code> file. A valid schema shows no marks:</p>
+<!-- test: schema-editors/shelf.olv -->
+<div class="highlight"><pre><span></span><code>schema shelf version 1
+
+aggregate Shelf {
+  key id: string(16)
+  1 label: string(40)
+  2 count: int32
+}
+</code></pre></div>
+<p>Type a wrong type name, <code>int23</code> instead of <code>int32</code>:</p>
+<!-- test: schema-editors/shelf.bad.olv -->
+<div class="highlight"><pre><span></span><code>schema shelf version 1
+
+aggregate Shelf {
+  key id: string(16)
+  1 label: string(40)
+  2 count: int23
+}
+</code></pre></div>
+<p>The editor underlines <code>int23</code> on line 6 and shows the message <code>oliviadb schema check</code>
+prints for the file (both examples are checked in CI, <code>tools/docs-snippets.py</code>, group
+<code>schema-editors</code>):</p>
+<!-- test: schema-editors/shelf.bad.err -->
+<div class="highlight"><pre><span></span><code>shelf.bad.olv:6:12: unknown type "int23" (string(n), bytes(n), int8..int64, uint8..uint64, decimal(p,s), date, timestamp, bool, float64, text, enum {...}, ref)
+</code></pre></div>
+<p>If nothing is underlined, the language server did not start: VS Code says so once in a
+notification, IntelliJ in <em>LSP Consoles</em> (<em>View → Tool Windows</em>). Check the path above.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, set up OliviaDB schema editing for this repository:
+install oliviadb-lsp from the release archive, add a .vscode/settings.json with
+oliviadb.lsp.path, and add a CI step that runs `oliviadb schema check` and
+`oliviadb profile check` on every .olv file, so what the editor flags also fails the build.
+</code></pre></div>
+</div>
+<h2 id="what-the-language-server-does">What the language server does<a class="headerlink" href="#what-the-language-server-does" title="Permanent link">&para;</a></h2>
 <p><code>oliviadb-lsp</code> (crate <code>open/crates/oliviadb-lsp</code>) is a language server of the schema
-language (<code>spec/schema.md</code> 7) over the Language Server Protocol 3.17, on stdin and stdout.
-Editor plugins start it as a separate process: the VS Code extension (repository
-<code>oliviadb-vscode</code>) and the IntelliJ plugin (<code>oliviadb-intellij</code>), both Apache-2.0, find it on <code>PATH</code>
-or at a configured path.</p>
+language (<code>spec/schema.md</code> 7) over the Language Server Protocol 3.17, on standard input and
+output. Any editor with an LSP client can use it the same way (Neovim, Emacs, Helix, Zed):
+start <code>oliviadb-lsp</code> for files ending in <code>.olv</code>, language id <code>olv</code>.</p>
 <table>
 <thead>
 <tr>
@@ -2882,9 +3198,10 @@ or at a configured path.</p>
 <p>Positions are converted between the protocol's UTF-16 code units and the schema's
 characters with each line's text. Names stay known from the last text that parsed while a
 text is being edited.</p>
-<p>Tests: <code>open/crates/oliviadb-lsp/tests/protocol.rs</code> (the binary spoken to as an editor does).
+<p>Tests: <code>open/crates/oliviadb-lsp/tests/protocol.rs</code> (the binary spoken to as an editor does);
+each plugin's repository tests its own side (<code>./check.sh</code> there).
 Open: comments kept by the formatter; references and rename; completion of grant paths
-segment by segment.</p>
+segment by segment; the plugins on their Marketplaces.</p>
 
 
 

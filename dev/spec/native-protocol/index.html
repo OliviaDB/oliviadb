@@ -1597,7 +1597,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1626,6 +1626,8 @@
   
     
     
+      
+        
       
         
       
@@ -1822,6 +1824,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1837,6 +1867,8 @@
   
     
     
+      
+        
       
         
       
@@ -1906,6 +1938,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -3428,8 +3488,9 @@ key for this (section 54.2.8). Here the stream id names the request.</p>
   ERROR (protocol error P11) and the connection closes.</li>
 <li><code>idle_timeout</code> (default 300 s): a connection with no frame in either direction for that
   long is closed. Clients send PING to keep a quiet connection open.</li>
-<li><code>max_connections</code> (default 1024 per listener): a connection beyond it gets ERROR 503 right
-  after READY and is closed.</li>
+<li><code>max_connections</code> (default 1024 per listener) and <code>max_connections_per_address</code> (default
+  256 from one client address, 0 for no limit of its own; <code>server-limits.md</code> 8): a connection
+  beyond either gets ERROR 503 right after READY and is closed.</li>
 <li>Authentication failures: after a failed AUTH the server waits before it answers, 100 ms
   doubling per further failure from the same address up to 5 s (the count drops after 10
   minutes without a failure), and closes the connection after the third failure on it.

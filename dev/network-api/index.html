@@ -1332,6 +1332,51 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#your-first-request" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Your first request
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#turn-it-on-change-it-turn-it-off" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Turn it on, change it, turn it off
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reference">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
   <a href="#one-implementation-two-transports" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1339,6 +1384,11 @@
       
     </span>
   </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1814,7 +1864,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1843,6 +1893,8 @@
   
     
     
+      
+        
       
         
       
@@ -2039,6 +2091,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2054,6 +2134,8 @@
   
     
     
+      
+        
       
         
       
@@ -2123,6 +2205,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -3033,6 +3143,51 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#your-first-request" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Your first request
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#turn-it-on-change-it-turn-it-off" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Turn it on, change it, turn it off
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reference">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
   <a href="#one-implementation-two-transports" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3040,6 +3195,11 @@
       
     </span>
   </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -3219,14 +3379,168 @@
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
 <h1 id="network-api">Network API<a class="headerlink" href="#network-api" title="Permanent link">&para;</a></h1>
-<p>Crate <code>open/crates/oliviadb-server</code>, binary <code>oliviadb-server --config FILE</code>: agent memory over
-HTTPS, REST/JSON with server-sent events for watches. Enterprise binary
-<code>oliviadb-agent-server</code> (crate <code>oliviadb-enterprise/crates/oliviadb-agent-server</code>) adds the replica's
-databases as layer-1 data under agent PSBs. Contract: [<code>spec/oliviadb-api.openapi.json</code>]
-(../spec/oliviadb-api.openapi.json) (OpenAPI 3.1, Apache-2.0), generated from the MCP tool
-catalogue, so request bodies are exactly the MCP tools' arguments and responses their
-structured results (a test fails when the file is stale).</p>
-<h2 id="one-implementation-two-transports">One implementation, two transports<a class="headerlink" href="#one-implementation-two-transports" title="Permanent link">&para;</a></h2>
+<p>The network API is OliviaDB's HTTPS interface: one address that takes everything an application
+does with OliviaDB, as JSON. Your records (the aggregates of your schema), agent memory and agent
+state, the change stream, read access to DL/I databases and the operator's reports are all
+routes under <code>/v1/</code>.</p>
+<p>Use it when:</p>
+<ul>
+<li>your language has an HTTP client and no OliviaDB library, or you want no library at all
+  (a shell script, a serverless function, a browser behind your own backend);</li>
+<li>you work with agent memory or agent state, which only the network API serves;</li>
+<li>you want to try a call by hand with <code>curl</code> before writing code.</li>
+</ul>
+<p>For many reads and writes of records at a high rate, the native protocol is faster
+(<a href="../sdks/#which-client">client libraries</a>); it serves the same records under the same rules.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 330" role="img" aria-label="An application sends HTTPS requests with its API key to oliviadb-server; each route family reaches the same store under the key's access profile, and answers come back as JSON"><title>An application sends HTTPS requests with its API key to oliviadb-server; each route family reaches the same store under the key's access profile, and answers come back as JSON</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="120" width="170" height="90" rx="6"/>
+<text x="105.0" y="151.6" font-size="14" text-anchor="middle" font-weight="650">your application</text>
+<text x="105.0" y="169.6" font-size="13" text-anchor="middle">curl, fetch, requests,</text>
+<text x="105.0" y="187.6" font-size="13" text-anchor="middle">an OliviaDB client</text>
+</g>
+<path class="d-l" d="M190,155 L290,155" marker-end="url(#a)"/>
+<path class="d-l" d="M290,177 L190,177" marker-end="url(#a)"/>
+<text class="d-n" x="240" y="143" font-size="12" text-anchor="middle">HTTPS + key</text>
+<text class="d-n" x="240" y="198" font-size="12" text-anchor="middle">JSON</text>
+<g class="d-g"><rect x="290" y="20" width="400" height="290" rx="6"/></g>
+<text class="d-h" x="304" y="42" font-size="14" font-weight="650">oliviadb-server</text>
+<g class="d-s"><rect x="310" y="46" width="360" height="44" rx="6"/>
+<text x="490.0" y="63.7" font-size="13" text-anchor="middle" font-weight="650">/v1/aggregates, /v1/txn</text>
+<text x="490.0" y="80.7" font-size="12" text-anchor="middle">your records: read, write, transactions</text>
+</g>
+<g class="d-s"><rect x="310" y="98" width="360" height="44" rx="6"/>
+<text x="490.0" y="115.7" font-size="13" text-anchor="middle" font-weight="650">/v1/memory, /v1/state</text>
+<text x="490.0" y="132.7" font-size="12" text-anchor="middle">agent memory and agent state</text>
+</g>
+<g class="d-s"><rect x="310" y="150" width="360" height="44" rx="6"/>
+<text x="490.0" y="167.7" font-size="13" text-anchor="middle" font-weight="650">/v1/changes, /v1/watches</text>
+<text x="490.0" y="184.7" font-size="12" text-anchor="middle">what changed, as a stream</text>
+</g>
+<g class="d-s"><rect x="310" y="202" width="360" height="44" rx="6"/>
+<text x="490.0" y="219.7" font-size="13" text-anchor="middle" font-weight="650">/v1/dli</text>
+<text x="490.0" y="236.7" font-size="12" text-anchor="middle">DL/I databases, read only</text>
+</g>
+<g class="d-s"><rect x="310" y="254" width="360" height="44" rx="6"/>
+<text x="490.0" y="271.7" font-size="13" text-anchor="middle" font-weight="650">/v1/admin, /metrics</text>
+<text x="490.0" y="288.7" font-size="12" text-anchor="middle">operator reports (admin key)</text>
+</g>
+<g class="d-o"><rect x="740" y="120" width="140" height="90" rx="6"/>
+<text x="810.0" y="160.6" font-size="14" text-anchor="middle" font-weight="650">store</text>
+<text x="810.0" y="178.6" font-size="13" text-anchor="middle">one per server</text>
+</g>
+<path class="d-l" d="M690,165 L740,165" marker-end="url(#a)"/>
+<text class="d-n" x="450" y="322" font-size="12" text-anchor="middle">every route checks the key's access profile first: what it may read, write and see</text>
+</svg></p>
+<figcaption>An application sends HTTPS requests with its API key; every route family reaches the same store under the key's access profile, and answers come back as JSON</figcaption>
+</figure>
+<h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Your application opens an HTTPS connection to the server (<code>oliviadb-server</code>; in the
+   container image, port 8443).</li>
+<li>Each request carries a credential: an API key in the header <code>Authorization: Token &lt;key&gt;</code>,
+   or an OAuth access token as <code>Authorization: Bearer &lt;token&gt;</code> (see
+   <a href="#authentication">Authentication</a>). The key names who is calling (a tenant and a principal)
+   and what it may do (its profiles).</li>
+<li>The server checks the request against the caller's access profile: which records it may
+   read or change, which fields it sees, how many rows a listing may return.</li>
+<li>The answer is JSON. An error is JSON too (<code>application/problem+json</code>), with an HTTP status
+   and a <code>retryable</code> member that says whether sending the same request again is safe.</li>
+</ol>
+<h2 id="your-first-request">Your first request<a class="headerlink" href="#your-first-request" title="Permanent link">&para;</a></h2>
+<p>You need a running server and an API key. With the container image of
+<a href="../run/">Get started</a> both are there: the server listens on <code>https://localhost:8443</code>, and the
+key is in the container (<code>docker exec oliviadb cat /data/api-key</code>). Set two variables, and let
+<code>curl</code> trust the image's self-signed certificate:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_URL</span><span class="o">=</span>https://localhost:8443
+<span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_KEY</span><span class="o">=</span><span class="k">$(</span>docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>oliviadb<span class="w"> </span>cat<span class="w"> </span>/data/api-key<span class="k">)</span>
+docker<span class="w"> </span>cp<span class="w"> </span>oliviadb:/data/tls/server.pem<span class="w"> </span>oliviadb-ca.pem
+<span class="nb">export</span><span class="w"> </span><span class="nv">CURL_CA_BUNDLE</span><span class="o">=</span><span class="nv">$PWD</span>/oliviadb-ca.pem
+</code></pre></div>
+<p>The requests below use the <code>Shelf</code> aggregate of <a href="../http-examples/#the-schema">the HTTP examples' schema</a>
+(a shelf with its books); with the image's demo schema, use one of its aggregates instead.
+They ask whether the server is up, create one shelf, and read it back:</p>
+<!-- test: http/00-first-request.sh -->
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span>-w<span class="w"> </span><span class="s1">'\n'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/healthz"</span>
+curl<span class="w"> </span>-fsS<span class="w"> </span>-w<span class="w"> </span><span class="s1">'\n'</span><span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/aggregates/Shelf/first"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'content-type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"fields": {"label": "My first shelf", "count": 0}}'</span>
+curl<span class="w"> </span>-fsS<span class="w"> </span>-w<span class="w"> </span><span class="s1">'\n'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/aggregates/Shelf/first"</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span>
+</code></pre></div>
+<p>It prints three answers (your versions and layout id differ):</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"status"</span><span class="p">:</span><span class="s2">"ok"</span><span class="p">}</span>
+<span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="s2">"Shelf/first"</span><span class="p">,</span><span class="nt">"version"</span><span class="p">:</span><span class="s2">"117731298176532480"</span><span class="p">}</span>
+<span class="p">{</span><span class="nt">"fields"</span><span class="p">:{</span><span class="nt">"count"</span><span class="p">:</span><span class="mi">0</span><span class="p">,</span><span class="nt">"label"</span><span class="p">:</span><span class="s2">"My first shelf"</span><span class="p">},</span><span class="nt">"key"</span><span class="p">:{</span><span class="nt">"id"</span><span class="p">:</span><span class="s2">"first"</span><span class="p">},</span><span class="nt">"layout"</span><span class="p">:</span><span class="s2">"sha256:f4ed0c00..."</span><span class="p">,</span><span class="nt">"path"</span><span class="p">:</span><span class="s2">"Shelf/first"</span><span class="p">,</span><span class="nt">"type"</span><span class="p">:</span><span class="s2">"Shelf"</span><span class="p">,</span><span class="nt">"version"</span><span class="p">:</span><span class="s2">"117731298176532480"</span><span class="p">}</span>
+</code></pre></div>
+<ul>
+<li><code>/healthz</code> needs no key: it answers as soon as the server is up.</li>
+<li>In <code>/v1/aggregates/Shelf/first</code>, <code>Shelf</code> is the aggregate type of the schema and <code>first</code> the
+  record's key. A child is addressed below its parent: <code>Shelf/first/Book/9780000000017</code>.</li>
+<li><code>POST</code> creates the record (201; 409 when it exists), <code>GET</code> reads it, <code>PATCH</code> changes fields,
+  <code>DELETE</code> removes it with everything below it.</li>
+<li>The answer names the record (<code>path</code>, <code>key</code>), its <code>fields</code>, the <code>layout</code> the fields were
+  decoded with, and the <code>version</code> it was read at (a transaction time; pass it as <code>?as_of=</code> to
+  read the record as it was then).</li>
+<li><code>curl -f</code> turns an HTTP error into a non-zero exit code; leave it out to see the error's JSON.</li>
+</ul>
+<p>More requests, each one run in CI: <a href="../http-examples/">HTTP API by example</a>.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, write a small HTTP client for our service that reads
+OLIVIADB_URL and OLIVIADB_KEY, creates and reads a Shelf record over the network API,
+retries 429 and 503 answers after their Retry-After, and treats 504 as "outcome unknown"
+(read before writing again). Test it against a local oliviadb-server.
+</code></pre></div>
+</div>
+<h2 id="turn-it-on-change-it-turn-it-off">Turn it on, change it, turn it off<a class="headerlink" href="#turn-it-on-change-it-turn-it-off" title="Permanent link">&para;</a></h2>
+<p>The network API is <code>oliviadb-server</code>'s HTTPS listener; the server always has it.</p>
+<table>
+<thead>
+<tr>
+<th>What</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Address</td>
+<td><code>"listen": "0.0.0.0:8443"</code> in the server's configuration file (<code>oliviadb-server --config FILE</code>); the image listens on 8443</td>
+</tr>
+<tr>
+<td>TLS</td>
+<td><code>"tls": {"cert": "server.pem", "key": "server.key"}</code>; without it the server answers plain HTTP only on a loopback address (<code>127.0.0.1</code>) and refuses to start on any other</td>
+</tr>
+<tr>
+<td>Who may call</td>
+<td><code>"api_keys"</code> (each stored as the SHA-256 of the key: <code>oliviadb-server --hash-key</code>), <code>"jwt"</code> for OAuth tokens; the image makes one key in <code>/data/api-key</code> and, with <code>OLIVIADB_ADMIN_KEY=1</code>, an operator key</td>
+</tr>
+<tr>
+<td>What each caller may do</td>
+<td>the access profiles of <code>"schema"</code> (a <code>.olv</code> file); see <a href="#access-profiles">Access profiles</a></td>
+</tr>
+<tr>
+<td>Limits</td>
+<td><code>"http_limits"</code> (connections, request rate, work at a time): <a href="../limits/">limits</a></td>
+</tr>
+<tr>
+<td>Other front ends on the same server</td>
+<td><code>"native_listen"</code> (the native protocol), <code>"resp_listen"</code> (the <a href="../facades/">Redis facade</a>); each is off unless configured</td>
+</tr>
+<tr>
+<td>Off</td>
+<td>not available: to keep clients away, do not publish the port (<code>docker run</code> without <code>-p 8443:8443</code>) or listen on <code>127.0.0.1</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link">&para;</a></h2>
+<p>The server is the binary <code>oliviadb-server --config FILE</code> (crate <code>open/crates/oliviadb-server</code>).
+The enterprise binary <code>oliviadb-agent-server</code> (crate
+<code>oliviadb-enterprise/crates/oliviadb-agent-server</code>) adds the replica's databases as layer-1 data
+under agent PSBs. Contract: <a href="../spec/oliviadb-api.openapi.json"><code>spec/oliviadb-api.openapi.json</code></a>
+(OpenAPI 3.1, Apache-2.0), generated from the MCP tool catalogue, so request bodies are exactly
+the MCP tools' arguments and responses their structured results (a test fails when the file is
+stale).</p>
+<h3 id="one-implementation-two-transports">One implementation, two transports<a class="headerlink" href="#one-implementation-two-transports" title="Permanent link">&para;</a></h3>
 <p>Each request is authenticated, becomes a session of the caller's identity over the
 process's shared core (<code>oliviadb_mcp::Core</code>: memory, the handle sealing key, watches, packs,
 confirmation nonces) and calls the same tool code as <code>tools/call</code>
@@ -3292,7 +3606,7 @@ attributes).</p>
 </tr>
 <tr>
 <td><code>POST /v1/state/put</code>, <code>/append</code>, <code>/delete</code>, <code>/get</code>, <code>/list</code>, <code>/namespaces</code>, <code>/search</code></td>
-<td>agent state: namespaced JSON documents (<code>state_*</code> tools)</td>
+<td>agent state: namespaced JSON documents (<code>state_*</code> tools); an item written with <code>"visibility": "tenant"</code> is read by the whole tenant but changed and deleted only by the principal that created it, or, created with <code>"shared": true</code>, changed by any principal with <code>expected_version</code> (403 <code>forbidden</code> otherwise)</td>
 <td>memory (writes) / read</td>
 </tr>
 <tr>
@@ -3386,7 +3700,9 @@ The clients take every node's URL (<code>OliviaDbClient(["https://a:8443", "http
 <p>Errors: <code>application/problem+json</code> (RFC 9457) with <code>retryable</code>; 401 unauthenticated, 403
 tool not granted or confirmation missing, 404 not found or not visible (the same), 409
 version conflict, 412 not yet visible, 413 body over 1 MiB, 422 invalid, 429 over the
-quota, 503 unavailable, 504 outcome unknown. Data responses carry <code>Cache-Control: private,
+quota or the request rate (<code>rate-limited</code>: by default 1 000 requests a second from one
+address and 500 of one caller, <code>http_limits</code> in <code>spec/server-limits.md</code> 8), 503 unavailable
+(or <code>busy</code>: more requests in work than <code>http_limits.max_blocking</code>), 504 outcome unknown. Data responses carry <code>Cache-Control: private,
 no-store</code>.</p>
 <p><code>retryable: true</code> (with <code>Retry-After</code>) means sending the same request again, here after
 <code>Retry-After</code> or to the node the answer names, cannot apply it twice: on 429 and 503 the
@@ -3660,6 +3976,12 @@ the same change stream on the other node).</p>
   no PCB names, a segment type no SENSEG names, and a segment outside the ROWS predicates are
   not found (404). Fields outside SENFLD are left out; MASK fields show their mask. PDATA is
   refused at start.</li>
+<li><code>randomizers</code> (optional): the installation's randomizing modules for HDAM and PHDAM
+  databases, <code>{"MODULE": "lib/libmodule.so"}</code> with the module name of the DBD's <code>RMNAME=</code> (or
+  <code>*</code> for every module not named) and a shared library that exports <code>oliviadb_randomizer</code>, or
+  <code>"OLVHASH1"</code> for OliviaDB's own order of roots. Without an entry for its module an HDAM or
+  PHDAM database is refused, naming the module
+  (<a href="../integration/#hdam-and-phdam-root-order-your-own-randomizing-routine">HDAM and PHDAM root order</a>).</li>
 </ul>
 <p><strong>The server holds these stores.</strong> At start the server opens the DL/I system and every
 store of the databases the views name, and holds each exclusively until it ends (the store
@@ -3727,7 +4049,8 @@ on loopback unless <code>native_plaintext_remote</code> (which logs a warning). 
 the credentials the <code>Authorization</code> header takes, then REQUEST frames, each one of the HTTP routes
 above (GET, LOOKUP, SEARCH, TXN, WRITE, DLI) answered through the same handler: the JSON text of
 the HTTP answer, or its status and problem document. Limits (<code>native_limits</code>): frame size,
-streams in flight, connections, handshake and idle timeouts; a failed authentication is
+streams in flight, connections in all and from one address, handshake and idle timeouts
+(<code>spec/server-limits.md</code> 8, which also gives the HTTP listener's <code>http_limits</code>); a failed authentication is
 answered after a back-off per address (100 ms doubling up to 5 s; the connection closes at
 the third), which the HTTP listener applies too.</p>
 <p>Reads (GET, DLI) answer in row form: each node's stored key component and value bytes, described
@@ -3808,6 +4131,9 @@ each user or assistant message is one memory as written; search ranks by the ser
 embedder (cosine, <code>threshold</code> applies); filters <code>AND</code>/<code>OR</code>/<code>NOT</code>, <code>in</code>, <code>gte</code>, <code>lte</code>, <code>gt</code>,
 <code>lt</code>, <code>ne</code>, <code>contains</code>, <code>icontains</code>, <code>*</code> on entity ids, dates, categories and metadata, other
 fields refused (400); exports, summaries, profiles, projects and webhooks answer 501.
+A memory's history is the caller's own: an id the caller has no history of (never added, or
+another principal's; the two are not told apart) is 404 <code>Memory not found</code>, as Get Memory
+answers, and the history of a deleted memory stays, ending with its <code>DELETE</code> event.
 Evidence: <code>adapters/mem0-compat</code> of the <code>oliviadb-python</code> repository runs Mem0's own client against OliviaDB (add, search with
 filters and thresholds, pagination, get, update, history, delete, delete all, entities,
 batch, feedback, expiry, the async client, a wrong key refused).</p>

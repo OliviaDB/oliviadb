@@ -1826,7 +1826,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1855,6 +1855,8 @@
   
     
     
+      
+        
       
         
       
@@ -2051,6 +2053,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2066,6 +2096,8 @@
   
     
     
+      
+        
       
         
       
@@ -2135,6 +2167,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -3322,7 +3382,9 @@ checks each fact against the text (its value and entity must appear in it), then
 new fact, the same value again (it gains support), or a new value (it <strong>supersedes</strong> the old
 one, which is kept with an end date). The episode, the facts and their entries in the recall
 index are written in one commit. A call names a <code>step_id</code>: sending the same step again (a retry
-after a timeout) writes nothing twice and returns the first answer.</p>
+after a timeout) writes nothing twice and returns the first answer. Steps are the caller's own:
+another principal sending the same <code>step_id</code> writes its own step and learns nothing of the
+first.</p>
 <p><strong>Recall.</strong> A question and a budget in tokens. Memory searches five ways at once: by the
 entities the question names, by its words, by meaning (vectors), by the recent episodes of the
 same conversation thread, and one hop through related entities. It ranks what it finds, fits the
@@ -3330,8 +3392,10 @@ best of it into the budget, and returns a <strong>pack</strong>: text in which e
 such as <code>[m151488]</code>, the list of items, and a handle for the pack. An agent that tells memory
 which references its answer used (<code>feedback</code>) makes the next recall rank better.</p>
 <p><strong>Who sees what.</strong> Every record belongs to a tenant and is written by a principal (the
-identity of the key or token). Episodes and facts are visible to the whole tenant unless
-written with <code>"visibility": "private"</code>. Profiles decide the calls: <code>read</code> recalls, expands
+identity of the key or token). Episodes and facts are private to the principal that wrote
+them unless written with <code>"visibility": "tenant"</code> (every principal of the tenant then reads
+them). A fact is retracted by its author, or by a principal with the <code>admin</code> profile when it
+can see the fact; anyone else gets the answer a missing fact gets. Profiles decide the calls: <code>read</code> recalls, expands
 and navigates; <code>memory</code> also writes (remember, correct, retract, feedback, watches, agent state);
 <code>admin</code> exports and erases data subjects and maintains the index.</p>
 <h3 id="two-times-of-every-fact">Two times of every fact<a class="headerlink" href="#two-times-of-every-fact" title="Permanent link">&para;</a></h3>
@@ -3518,7 +3582,7 @@ cat<span class="w"> </span>lyon.json
 </tr>
 <tr>
 <td><code>visibility</code></td>
-<td><code>tenant</code> (default: every principal of the tenant) or <code>private</code> (the writer only)</td>
+<td><code>private</code> (default: the writer only) or <code>tenant</code> (every principal of the tenant)</td>
 </tr>
 </tbody>
 </table>
@@ -3560,7 +3624,8 @@ grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'Ann Lee 
 </code></pre></div>
 <p>The decision is <code>Supersede</code> with the old and the new fact's ids; recall now answers Paris. A
 fact that was simply wrong (not a change in the world) is retracted instead:
-<code>POST /v1/memory/facts/retract</code> with <code>fact_id</code> and <code>reason</code> keeps it for audit and never
+<code>POST /v1/memory/facts/retract</code> with <code>fact_id</code> and <code>reason</code> (by the fact's author, or an
+<code>admin</code> that can see it) keeps it for audit and never
 recalls it again.</p>
 <h3 id="5-ask-the-past">5. Ask the past<a class="headerlink" href="#5-ask-the-past" title="Permanent link">&para;</a></h3>
 <!-- test: guide-memory/05-as-of.sh -->
@@ -3813,6 +3878,33 @@ finds nothing about the customer afterwards.
 example. Adapters that keep histories, sessions and checkpoints use the <strong>agent state</strong> calls
 (<code>/v1/state/...</code>: JSON documents under a namespace and key, with versions, TTL and search; the
 internals page has the details).</p>
+<p><strong>Reading everything: cursors.</strong> A page of <code>/v1/state/list</code>, <code>/namespaces</code> or <code>/search</code> holds
+at most 1000 items (<code>limit</code>). Each answer has <code>next</code>: pass it back as <code>after</code>, with the rest of
+the request unchanged, until <code>next</code> is <code>null</code>. That reads a namespace of any size, and every
+item that is there for the whole reading is returned exactly once, even while other agents
+write. <code>offset</code> works too, but only up to 10 000; a cursor works only for the caller and the
+request that got it (anything else is 422 <code>invalid cursor</code>).</p>
+<!-- test: http/06-state-cursor.sh -->
+<div class="highlight"><pre><span></span><code><span class="c1"># 25 conversation items of one thread...</span>
+<span class="k">for</span><span class="w"> </span>i<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="k">$(</span>seq<span class="w"> </span>-w<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="m">25</span><span class="k">)</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>curl<span class="w"> </span>-fsS<span class="w"> </span>-o<span class="w"> </span>/dev/null<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/state/put"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'content-type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-d<span class="w"> </span><span class="s2">"{\"namespace\": [\"chat\", \"t-42\"], \"key\": \"m</span><span class="nv">$i</span><span class="s2">\", \"value\": {\"text\": \"message </span><span class="nv">$i</span><span class="s2">\"}}"</span>
+<span class="k">done</span>
+<span class="c1"># ...read back 10 at a time (use up to 1000), following next until it is null.</span>
+<span class="nv">body</span><span class="o">=</span><span class="s1">'{"namespace": ["chat", "t-42"], "limit": 10}'</span>
+<span class="nv">n</span><span class="o">=</span><span class="m">0</span>
+<span class="k">while</span><span class="w"> </span>:<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span><span class="nv">page</span><span class="o">=</span><span class="k">$(</span>curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/state/list"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'content-type: application/json'</span><span class="w"> </span>-d<span class="w"> </span><span class="s2">"</span><span class="nv">$body</span><span class="s2">"</span><span class="k">)</span>
+<span class="w">  </span><span class="nv">n</span><span class="o">=</span><span class="k">$((</span><span class="nv">n</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="k">$(</span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$page</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span><span class="s1">'.items | length'</span><span class="k">)))</span>
+<span class="w">  </span><span class="nv">next</span><span class="o">=</span><span class="k">$(</span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$page</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.next'</span><span class="k">)</span>
+<span class="w">  </span><span class="o">[</span><span class="w"> </span><span class="s2">"</span><span class="nv">$next</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>null<span class="w"> </span><span class="o">]</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="k">break</span>
+<span class="w">  </span><span class="nv">body</span><span class="o">=</span><span class="k">$(</span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$body</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-c<span class="w"> </span>--arg<span class="w"> </span>c<span class="w"> </span><span class="s2">"</span><span class="nv">$next</span><span class="s2">"</span><span class="w"> </span><span class="s1">'.after = $c'</span><span class="k">)</span>
+<span class="k">done</span>
+<span class="nb">echo</span><span class="w"> </span><span class="s2">"read </span><span class="nv">$n</span><span class="s2"> items"</span><span class="w">   </span><span class="c1"># read 25 items</span>
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="nv">$n</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">25</span>
+</code></pre></div>
 <p>The memory routes of the HTTP API (all <code>POST</code>, JSON in and out; the tool of the same name in
 MCP takes the same members):</p>
 <table>
@@ -3853,7 +3945,7 @@ MCP takes the same members):</p>
 <td><code>/v1/memory/facts</code></td>
 <td><code>memory_assert</code></td>
 <td>memory</td>
-<td>a fact without an episode, with evidence; <code>expected_version</code> for compare-and-set</td>
+<td>a fact without an episode, with evidence; <code>expected_version</code> for compare-and-set; private to the caller unless <code>"visibility": "tenant"</code></td>
 </tr>
 <tr>
 <td><code>/v1/memory/facts/retract</code></td>
@@ -3927,7 +4019,7 @@ MCP takes the same members):</p>
 <td><code>models</code></td>
 <td>server configuration</td>
 <td>none: lexical search</td>
-<td>the built-in models (search by meaning, reranking, injection guard, personal-data detector): <a href="../models/">Built-in models</a></td>
+<td>the built-in models (search by meaning, reranking, injection guard, personal-data detector), or an embedder and reranker behind a service: <a href="../models/">Models</a></td>
 </tr>
 <tr>
 <td><code>public_url</code></td>

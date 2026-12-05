@@ -1597,7 +1597,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1626,6 +1626,8 @@
   
     
     
+      
+        
       
         
       
@@ -1822,6 +1824,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1837,6 +1867,8 @@
   
     
     
+      
+        
       
         
       
@@ -1906,6 +1938,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -2518,6 +2578,67 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#8-connections-and-deadlines-of-the-listeners" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Connections and deadlines of the listeners
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8. Connections and deadlines of the listeners">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#request-rates-and-the-blocking-pool-http" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Request rates and the blocking pool (HTTP)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-context-packs-and-pages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Context packs and pages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-api-keys-ids-and-expiry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. API keys: ids and expiry
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-models-behind-a-network-service" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Models behind a network service
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3021,6 +3142,67 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#8-connections-and-deadlines-of-the-listeners" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Connections and deadlines of the listeners
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8. Connections and deadlines of the listeners">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#request-rates-and-the-blocking-pool-http" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Request rates and the blocking pool (HTTP)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-context-packs-and-pages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Context packs and pages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-api-keys-ids-and-expiry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. API keys: ids and expiry
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-models-behind-a-network-service" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Models behind a network service
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3140,6 +3322,12 @@ configuration error and the server does not start.</p>
   <code>detail</code> says which limit. A stream's place is given back when it ends (the client closes
   it, or the watch it follows is gone).</li>
 <li>A <code>GET /v1/changes</code> answered as JSON (one batch) is not a stream and is not counted.</li>
+<li><strong>Work of open streams.</strong> A stream does not look for changes on a timer of its own: one
+  notifier per server compares what could change (the agent memory's latest transaction time,
+  and the version of the operational data where the server knows it) every
+  <code>watch_interval</code> (250 ms) while any stream is open, and wakes the streams when it moved; a
+  stream also looks at its keep-alive comment (<code>: keep-alive</code>, every 15 s). Where the version
+  of the operational data is not known, the notifier wakes the streams every interval.</li>
 <li><strong>Watch stream ids.</strong> Each <code>change</code> event of <code>GET /v1/watches/{id}/events</code> has as <code>id:</code> its
   position (section 1). A client resumes with <code>Last-Event-ID: p</code> and gets the events after
   position <code>p</code>; when some of them were dropped (<code>p + 1 &lt; first</code>), the stream goes on from the
@@ -3287,6 +3475,294 @@ does not start and names the profile.</p>
   that ran with locks after optimistic attempts conflicted); <code>oliviadb_txn_records_total</code>
   (records the several-record transactions wrote); <code>oliviadb_txn_refused_total{status}</code>
   (transactions refused by a scope, a bound or a limit: 403 or 413).</li>
+</ul>
+<h2 id="8-connections-and-deadlines-of-the-listeners">8. Connections and deadlines of the listeners<a class="headerlink" href="#8-connections-and-deadlines-of-the-listeners" title="Permanent link">&para;</a></h2>
+<p>The HTTP listener (<code>listen</code>: the network API, MCP, the console) and the native protocol's
+listener (<code>native_listen</code>, <code>native-protocol.md</code> 3) bound how many connections they hold and
+how long a connection may take before it does useful work, so that clients that connect and
+then send nothing, or send slowly, cannot hold the server's connections and tasks.</p>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>HTTP default (<code>http_limits</code>)</th>
+<th>Native default (<code>native_limits</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Open connections of the listener</td>
+<td>1024 (<code>max_connections</code>)</td>
+<td>1024 (<code>max_connections</code>)</td>
+</tr>
+<tr>
+<td>Open connections from one client address</td>
+<td>256 (<code>max_connections_per_address</code>, 0: none)</td>
+<td>256 (<code>max_connections_per_address</code>, 0: none)</td>
+</tr>
+<tr>
+<td>From the accepted connection to the end of the TLS handshake</td>
+<td>10 s (<code>handshake_timeout_ms</code>)</td>
+<td>within <code>handshake_timeout_ms</code> (10 s), which also covers HELLO through AUTH_OK</td>
+</tr>
+<tr>
+<td>A request's head (HTTP/1.1 request line and headers), from its first byte</td>
+<td>10 s (<code>header_timeout_ms</code>)</td>
+<td>not applicable</td>
+</tr>
+<tr>
+<td>A request's whole body, from the end of its head</td>
+<td>60 s (<code>body_timeout_ms</code>)</td>
+<td>not applicable (frames)</td>
+</tr>
+<tr>
+<td>No request in flight</td>
+<td>60 s (<code>idle_timeout_ms</code>)</td>
+<td>300 s with no frame either way (<code>idle_timeout_ms</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>Each setting is optional; when present a positive integer (milliseconds for <code>*_ms</code>), except
+<code>max_connections_per_address</code>, which may be 0 for no limit of its own. Anything else is a
+configuration error and the server does not start, naming the key.</p>
+<ul>
+<li><strong>Over a connection limit, HTTP.</strong> The connection is closed as soon as it is accepted:
+  nothing is read from it and nothing is sent (no TLS handshake, so no HTTP status can be
+  given). A place is given back when one of the counted connections ends.</li>
+<li><strong>Over a connection limit, native.</strong> As <code>native-protocol.md</code> 3: ERROR 503 right after READY,
+  then the connection is closed. Its handshake is bounded by <code>handshake_timeout_ms</code>.</li>
+<li><strong>Handshake.</strong> A connection that has not finished the TLS handshake within
+  <code>handshake_timeout_ms</code> of being accepted is closed without an answer.</li>
+<li><strong>Request head.</strong> An HTTP/1.1 request whose head has not been received whole within
+  <code>header_timeout_ms</code> of its first byte is not served and the connection is closed.</li>
+<li><strong>Body.</strong> A body not received whole within <code>body_timeout_ms</code> is answered <strong>408</strong> (problem
+  type <code>request-timeout</code>, <code>retryable</code> true); the <code>detail</code> names the setting. Nothing of the
+  request is carried out.</li>
+<li><strong>Idle.</strong> An HTTP connection is idle while no request is in flight on it: before its first
+  request, between requests of a kept-alive connection, and while a request head is still
+  arriving. A request is in flight from the end of its head until its answer has been sent
+  whole, so an open event stream (section 2) is never idle. An idle connection is closed
+  after <code>idle_timeout_ms</code>, whatever bytes trickle in meanwhile.</li>
+<li><strong>One client address</strong> is the peer's IP address as the listener sees it. Behind a reverse
+  proxy or a load balancer every client has the proxy's address: raise
+  <code>max_connections_per_address</code> there, or set it to 0 and let the proxy limit clients.</li>
+</ul>
+<h3 id="request-rates-and-the-blocking-pool-http">Request rates and the blocking pool (HTTP)<a class="headerlink" href="#request-rates-and-the-blocking-pool-http" title="Permanent link">&para;</a></h3>
+<p>Past the connection limits, the HTTP listener bounds how many requests a client may send
+and how many it works on at once:</p>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Default (<code>http_limits</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Requests a second from one client address, and the burst after a quiet time</td>
+<td>1000 (<code>requests_per_second_per_address</code>), 2000 (<code>burst_per_address</code>)</td>
+</tr>
+<tr>
+<td>Requests a second of one caller, and its burst</td>
+<td>500 (<code>requests_per_second_per_caller</code>), 1000 (<code>burst_per_caller</code>)</td>
+</tr>
+<tr>
+<td>Requests worked on at a time (memory, agent state, aggregates, MCP)</td>
+<td>256 (<code>max_blocking</code>)</td>
+</tr>
+<tr>
+<td>How long a request waits for one of those places</td>
+<td>5 s (<code>blocking_wait_ms</code>)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Each rate is a token bucket: it holds up to the burst and refills at the rate. A request
+  that finds it empty is answered <strong>429</strong> (problem type <code>rate-limited</code>, <code>retryable</code> true) with
+  <code>Retry-After</code> in whole seconds (at least 1, RFC 9110 10.2.3), and is not carried out. A rate
+  of 0 switches that limit off.</li>
+<li>The address's rate is counted before the request's credentials are read (so wrong keys
+  count too); <code>/healthz</code>, <code>/readyz</code>, <code>/v1/openapi.json</code> and the console's files are not
+  counted. An IPv6 client counts by its /64 prefix, an IPv4-mapped address as its IPv4
+  address. The caller's rate is counted after authentication: by the API key's <code>id</code> when it
+  has one (section 10), else by tenant and principal.</li>
+<li>At most 65 536 buckets are kept for each kind; past that, buckets that are full again (a
+  client quiet long enough) are forgotten first.</li>
+<li>A request that finds no place within <code>blocking_wait_ms</code> is answered <strong>503</strong> (problem type
+  <code>busy</code>, <code>retryable</code> true, <code>Retry-After: 1</code>) and is not carried out.</li>
+<li>
+<p>Behind a reverse proxy every client has the proxy's address: raise or switch off the
+  address's rate there and let the proxy limit clients.</p>
+</li>
+<li>
+<p>The Redis-protocol facade (<code>resp_listen</code>) takes <code>max_connections</code>,
+  <code>max_connections_per_address</code> and <code>handshake_timeout_ms</code> of <code>http_limits</code>, counted for its
+  own listener, and closes a connection over a limit at once, as HTTP does. Its connections
+  have no idle deadline (as Redis's own <code>timeout 0</code>). The SQL projection has the limits of
+  section 3.</p>
+</li>
+</ul>
+<h2 id="9-context-packs-and-pages">9. Context packs and pages<a class="headerlink" href="#9-context-packs-and-pages" title="Permanent link">&para;</a></h2>
+<p>What a caller's reads leave behind, and how much one read may ask for. The bounds are
+fixed (not settings) and hold for the network API, MCP and embedded use alike.</p>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Bound</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Time a context pack (<code>memory_recall</code>'s <code>pack</code>) can be expanded</td>
+<td>24 hours (its handle's lifetime)</td>
+</tr>
+<tr>
+<td>Packs kept for <code>memory_expand</code>, per principal (tenant and principal)</td>
+<td>the newest 256</td>
+</tr>
+<tr>
+<td>Packs kept by one server</td>
+<td>16,384</td>
+</tr>
+<tr>
+<td>Items or namespaces of one agent state page (<code>limit</code> of <code>state_list</code>, <code>state_namespaces</code>, <code>state_search</code>)</td>
+<td>1 to 1000</td>
+</tr>
+<tr>
+<td>Where a page starts (<code>offset</code> of <code>state_namespaces</code>, <code>state_search</code>)</td>
+<td>at most 10,000 (deeper pages are read with the cursor <code>next</code>)</td>
+</tr>
+<tr>
+<td>Components of a search vector (<code>vector</code> of <code>state_search</code>)</td>
+<td>at most 4096</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Packs.</strong> A recall keeps its pack's references so that <code>memory_expand</code> can open them. When
+  a principal holds 256 packs, its oldest is dropped for a new one; when the server holds
+  16,384, the oldest of all is. Expanding a pack that is no longer kept, or has expired, is
+  refused as an unknown reference (the error says the pack is no longer kept); recall again.</li>
+<li><strong>Pages and vectors.</strong> A <code>limit</code>, <code>offset</code> or vector beyond its bound is refused with
+  <strong>422</strong>, the error naming the bound; nothing is clamped silently.</li>
+<li><strong>Cursors: the way to read everything.</strong> Each answer of <code>state_list</code>, <code>state_namespaces</code>
+  and <code>state_search</code> carries <code>next</code>: an opaque cursor for the following page, or <code>null</code> on
+  the last one. The next request is the same request with <code>after</code> set to it (and <code>offset</code>
+  0 or absent: a cursor with a non-zero <code>offset</code> is refused with <strong>422</strong>). Reading page after
+  page so has no depth bound, and the pages hold together while others write: an item (a
+  namespace) that is there for the whole reading and keeps its place is returned exactly
+  once; one written or deleted meanwhile may be returned or not. The place of an item is its
+  key (lists, and searches without a query or vector: the caller's own items, then the
+  tenant's, each in namespace and key order), its namespace (namespaces), or its score and
+  key (ranked searches: a vector search's scores are the item's own, while a text query's
+  depend on the other items, so a ranked page after writes may miss or repeat an item whose
+  score moved across the cursor).</li>
+<li><strong>What a cursor is bound to.</strong> A cursor is sealed (authenticated encryption under the
+  tenant's key) with the operation, the tenant, the principal and the request's other
+  arguments (namespace and <code>reverse</code>; prefix, suffix and <code>max_depth</code>; namespace prefix,
+  query, vector, filter and <code>semantic</code>). It opens only for that caller and that request: a
+  changed, made-up, another tenant's or another principal's cursor, or one passed to another
+  request, is refused with <strong>422</strong> <code>invalid cursor</code>. A cursor does not expire and holds only a
+  position, never an item's value. Cursors start with <code>~c1.</code>; <code>after</code> of <code>state_list</code> that
+  does not start so is a key (the older form: the page starts after that key, before it when
+  <code>reverse</code>).</li>
+<li><strong>Offsets.</strong> <code>offset</code> stays for small listings within its bound; a reader that needs
+  everything uses cursors.</li>
+</ul>
+<h2 id="10-api-keys-ids-and-expiry">10. API keys: ids and expiry<a class="headerlink" href="#10-api-keys-ids-and-expiry" title="Permanent link">&para;</a></h2>
+<p>An entry of <code>api_keys</code> in the server's configuration may have, besides <code>sha256</code> and its
+identity:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Value</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>id</code></td>
+<td>a string, unique among the keys</td>
+<td>names the key in the audit log (<code>"key"</code> of each request's line) instead of the key itself</td>
+</tr>
+<tr>
+<td><code>expires</code></td>
+<td>an RFC 3339 timestamp (<code>2026-12-31T00:00:00Z</code>)</td>
+<td>from that instant the key is refused with <strong>401</strong> (<code>API key &lt;id&gt; expired</code>) over every listener, without a restart</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Two entries with one <code>id</code>, or an <code>expires</code> that is not a timestamp, are a configuration error:
+  the server does not start and names the key.</li>
+<li>A rotation with an overlap is two entries of one identity, the old one with <code>expires</code>.</li>
+<li>The configuration holds the SHA-256 of each key, which is a lookup, not a password hash: keys
+  are meant to be random (at least 128 bits, for example <code>openssl rand -hex 24</code>).</li>
+</ul>
+<h2 id="11-models-behind-a-network-service">11. Models behind a network service<a class="headerlink" href="#11-models-behind-a-network-service" title="Permanent link">&para;</a></h2>
+<p>An embedder or a reranker of the <code>models</code> block may be a model behind a network service (an
+object with <code>provider</code>: <code>openai</code> for the OpenAI embeddings API, <code>cohere</code> for the Cohere
+rerank API). The server's client of each:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Range</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>timeout_ms</code></td>
+<td>10 000</td>
+<td>100 to 600 000</td>
+<td>connecting, sending and reading one request together; also the longest wait for a free connection</td>
+</tr>
+<tr>
+<td><code>retries</code></td>
+<td>2</td>
+<td>0 to 10</td>
+<td>further tries after a refused connection, a timeout, <code>429</code>, <code>500</code>, <code>502</code>, <code>503</code> or <code>504</code>; none after any other answer</td>
+</tr>
+<tr>
+<td><code>batch</code></td>
+<td>64 texts (embedder), 100 passages (reranker)</td>
+<td>1 to 2048</td>
+<td>texts or passages of one request</td>
+</tr>
+<tr>
+<td><code>concurrency</code></td>
+<td>4</td>
+<td>1 to 256</td>
+<td>requests to the service at a time, per model</td>
+</tr>
+<tr>
+<td><code>dims</code></td>
+<td>required (embedder)</td>
+<td>1 to 16 384</td>
+<td>components of every vector; an answer with another number is a failure</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The tries wait 250 ms, 500 ms, 1 s, 2 s, 4 s (at most 4 s, plus up to a quarter at random),
+  or the answer's <code>Retry-After</code> in seconds, at most 10 s.</li>
+<li>An answer's head is at most 64 KiB and its body at most 256 MiB; more is a failure.</li>
+<li>The key comes from the environment variable <code>api_key_env</code> names, read at start, and is sent
+  as <code>Authorization: Bearer</code>. It is never written to the log or to an error, and an answer
+  that repeats it has it replaced by <code>[redacted]</code>. The server refuses to start when the key
+  would go over plain <code>http</code> to a host other than a loopback address, unless the block says
+  <code>insecure_http: true</code>.</li>
+<li><code>send_masked: true</code> sends the text through the memory's personal-data masker first (the
+  start is refused without one).</li>
+<li>At start the embedder is asked for one vector: an answer with another number of dimensions,
+  or a refusal (<code>4xx</code> other than <code>429</code>), stops the start; a service that does not answer is
+  logged and the server starts.</li>
+<li>A memory or agent-state request whose model fails is answered <strong>503</strong> <code>unavailable</code>
+  (<code>retryable</code>), with nothing written.</li>
 </ul>
 
 

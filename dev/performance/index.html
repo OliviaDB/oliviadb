@@ -1597,7 +1597,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1626,6 +1626,8 @@
   
     
     
+      
+        
       
         
       
@@ -1822,6 +1824,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1837,6 +1867,8 @@
   
     
     
+      
+        
       
         
       
@@ -1906,6 +1938,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -2603,6 +2663,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#the-method-in-plain-words" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The method in plain words
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#results" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2890,6 +2961,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#the-method-in-plain-words" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The method in plain words
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#results" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2936,6 +3018,55 @@
 <p>The same bank data and the same five operations, run against OliviaDB over its native
 protocol and against PostgreSQL over its own, on the same machine. Where the two are level,
 the table says so.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 346" role="img" aria-label="OliviaDB against PostgreSQL: operations per second, 16 clients, round 1"><title>OliviaDB against PostgreSQL: operations per second, 16 clients, round 1</title>
+<rect class="d-c-o" x="270" y="14" width="14" height="14" rx="3"/><text class="d-h" x="290" y="26" font-size="14">OliviaDB</text>
+<rect class="d-c-p" x="380" y="14" width="14" height="14" rx="3"/><text class="d-h" x="400" y="26" font-size="14">PostgreSQL 16</text>
+<text class="d-n" x="880" y="26" font-size="13" text-anchor="end">OliviaDB ÷ PostgreSQL</text>
+<line class="d-grid" x1="270.0" y1="54" x2="270.0" y2="304"/>
+<text class="d-n" x="270.0" y="322" font-size="12" text-anchor="middle">0</text>
+<line class="d-grid" x1="443.3" y1="54" x2="443.3" y2="304"/>
+<text class="d-n" x="443.3" y="322" font-size="12" text-anchor="middle">10k</text>
+<line class="d-grid" x1="616.7" y1="54" x2="616.7" y2="304"/>
+<text class="d-n" x="616.7" y="322" font-size="12" text-anchor="middle">20k</text>
+<line class="d-grid" x1="790.0" y1="54" x2="790.0" y2="304"/>
+<text class="d-n" x="790.0" y="322" font-size="12" text-anchor="middle">30k</text>
+<text class="d-n" x="790" y="336" font-size="12" text-anchor="end">operations per second</text>
+<text class="d-h" x="258" y="82" font-size="14" text-anchor="end">Read a customer (dossier)</text>
+<path class="d-c-o" d="M270,62 H501.2 Q505.2,62 505.2,66 V73 Q505.2,77 501.2,77 H270 Z"><title>Read a customer (dossier): OliviaDB 13,568 operations per second</title></path>
+<path class="d-c-p" d="M270,79 H383.6 Q387.6,79 387.6,83 V90 Q387.6,94 383.6,94 H270 Z"><title>Read a customer (dossier): PostgreSQL 6,782 operations per second</title></path>
+<text class="d-h" x="880" y="82" font-size="14" text-anchor="end" font-weight="650">2.00×</text>
+<text class="d-h" x="258" y="132" font-size="14" text-anchor="end">Payment</text>
+<path class="d-c-o" d="M270,112 H435.5 Q439.5,112 439.5,116 V123 Q439.5,127 435.5,127 H270 Z"><title>Payment: OliviaDB 9,776 operations per second</title></path>
+<path class="d-c-p" d="M270,129 H384.8 Q388.8,129 388.8,133 V140 Q388.8,144 384.8,144 H270 Z"><title>Payment: PostgreSQL 6,852 operations per second</title></path>
+<text class="d-h" x="880" y="132" font-size="14" text-anchor="end" font-weight="650">1.43×</text>
+<text class="d-h" x="258" y="182" font-size="14" text-anchor="end">One week of transactions (range)</text>
+<path class="d-c-o" d="M270,162 H753.6 Q757.6,162 757.6,166 V173 Q757.6,177 753.6,177 H270 Z"><title>One week of transactions (range): OliviaDB 28,128 operations per second</title></path>
+<path class="d-c-p" d="M270,179 H750.9 Q754.9,179 754.9,183 V190 Q754.9,194 750.9,194 H270 Z"><title>One week of transactions (range): PostgreSQL 27,976 operations per second</title></path>
+<text class="d-h" x="880" y="182" font-size="14" text-anchor="end" font-weight="650">1.01×</text>
+<text class="d-h" x="258" y="232" font-size="14" text-anchor="end">A page of 50 customers (page)</text>
+<path class="d-c-o" d="M270,212 H698.2 Q702.2,212 702.2,216 V223 Q702.2,227 698.2,227 H270 Z"><title>A page of 50 customers (page): OliviaDB 24,934 operations per second</title></path>
+<path class="d-c-p" d="M270,229 H690.9 Q694.9,229 694.9,233 V240 Q694.9,244 690.9,244 H270 Z"><title>A page of 50 customers (page): PostgreSQL 24,512 operations per second</title></path>
+<text class="d-h" x="880" y="232" font-size="14" text-anchor="end" font-weight="650">1.02×</text>
+<text class="d-h" x="258" y="282" font-size="14" text-anchor="end">Find by card number (lookup)</text>
+<path class="d-c-o" d="M270,262 H763.4 Q767.4,262 767.4,266 V273 Q767.4,277 763.4,277 H270 Z"><title>Find by card number (lookup): OliviaDB 28,698 operations per second</title></path>
+<path class="d-c-p" d="M270,279 H771.6 Q775.6,279 775.6,283 V290 Q775.6,294 771.6,294 H270 Z"><title>Find by card number (lookup): PostgreSQL 29,169 operations per second</title></path>
+<text class="d-h" x="880" y="282" font-size="14" text-anchor="end" font-weight="650">0.98×</text>
+</svg></p>
+<figcaption>Operations per second with 16 clients, round 1 of the table below; the right
+column is OliviaDB's throughput divided by PostgreSQL's</figcaption>
+</figure>
+<p><strong>In short:</strong> reading a whole customer is twice as fast in OliviaDB, a payment 1.4 times as
+fast, and pages, ranges and lookups are level with PostgreSQL.</p>
+<h2 id="the-method-in-plain-words">The method in plain words<a class="headerlink" href="#the-method-in-plain-words" title="Permanent link">&para;</a></h2>
+<p>Both databases got the same data (10,000 customers with their accounts, transactions and
+cards), the same machine and the same limits: each ran in its own container with 4 CPUs and
+2 GiB of memory, with TLS on. Sixteen clients each sent one kind of request as fast as the
+answers came back, for 20 seconds, and we counted the answers. Each client turned every
+answer into text, so neither database got credit for an answer nobody read. We ran
+everything twice, the second time in the opposite order, and checked that both databases
+returned the same accounts, transactions and cards. The details, and the raw records, are
+under <a href="#how-it-was-measured">how it was measured</a>.</p>
 <h2 id="results">Results<a class="headerlink" href="#results" title="Permanent link">&para;</a></h2>
 <p>Throughput in operations per second, 16 clients, two rounds. The ratio is OliviaDB's
 throughput divided by PostgreSQL's; p99 latencies are in milliseconds.</p>
@@ -3022,6 +3153,15 @@ throughput divided by PostgreSQL's; p99 latencies are in milliseconds.</p>
   run with the client and server CPU per operation and the bytes on the wire, and the host
   load during each round.</li>
 </ul>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Rerun the OliviaDB against PostgreSQL comparison on this machine with bench/run.sh
+(TARGETS="pg olivia-native", then ORDER=alt for a second round), build the table of
+docs/performance.md from bench/results with bench/table.py, and tell me which ratios
+moved by more than 5 % and whether the host was busy during those runs (the .load.jsonl
+file).
+</code></pre></div>
+</div>
 <p>How the numbers got here, run by run, including the runs where PostgreSQL was ahead and
 what was changed in response, is in the <a href="../benchmarks/">lab notes</a>.</p>
 

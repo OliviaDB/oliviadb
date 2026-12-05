@@ -11,10 +11,10 @@
         <link rel="canonical" href="https://docs.olivia-db.com/dev/operate/">
       
       
-        <link rel="prev" href="../integration/">
+        <link rel="prev" href="../fastpath-haldb/">
       
       
-        <link rel="next" href="../docker/">
+        <link rel="next" href="../enterprise/">
       
       
         
@@ -1597,7 +1597,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1626,6 +1626,8 @@
   
     
     
+      
+        
       
         
       
@@ -1822,6 +1824,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1839,6 +1869,8 @@
   
     
     
+      
+        
       
         
       
@@ -2032,6 +2064,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -3075,7 +3135,8 @@ by task: when you need it, the exact command, what it prints, and what to do whe
   (<a href="../guide-mainframe/">migrate from the mainframe</a>).</li>
 <li><strong><code>oliviadb-sql-server</code></strong>, optional: the SQL projection of DL/I databases for reports.</li>
 <li><strong>High availability</strong> (OliviaDB Enterprise): two data nodes and a witness, one primary at a
-  time (<a href="../ha/">high availability</a>).</li>
+  time (<a href="../ha/">high availability</a>). What else the commercial edition adds, and how it is
+  licensed: <a href="../enterprise/">OliviaDB Enterprise</a>.</li>
 </ul>
 <h2 id="sizing">Sizing<a class="headerlink" href="#sizing" title="Permanent link">&para;</a></h2>
 <table>
@@ -3111,9 +3172,10 @@ by task: when you need it, the exact command, what it prints, and what to do whe
 </table>
 <p>Measured numbers for one node against PostgreSQL are on <a href="../performance/">performance</a>.</p>
 <h2 id="backups">Backups<a class="headerlink" href="#backups" title="Permanent link">&para;</a></h2>
-<p>Back up the data directory with <code>oliviadb backup</code> while the server runs, then the keys
-directory and the master key, and keep them on another disk or site. Restore into a new
-directory and start the server on it. The exact commands, and how a backup interacts with
+<p>Back up the data directory with <code>oliviadb backup --server-dir</code> while the server runs (the
+trees, the keys and the master key in one command), and keep the backup on another disk or
+site. Restore into a new directory with <code>oliviadb restore --server-dir</code> and start the
+server on it. The exact commands, and how a backup interacts with
 erasure: <a href="../operations/#back-up-and-restore">operations, back up and restore</a>.</p>
 <h2 id="monitoring">Monitoring<a class="headerlink" href="#monitoring" title="Permanent link">&para;</a></h2>
 <table>
@@ -3194,9 +3256,9 @@ named in the release notes and in the server's refusal when it is skipped (for e
 </table>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
-<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, write a production runbook for our OliviaDB server:
+<div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, write a production runbook for our OliviaDB server:
 a systemd unit, the data directory on /srv/oliviadb, a nightly backup with oliviadb
-backup plus the keys and master key to /backup, Prometheus scraping /metrics with an
+backup --server-dir to /backup, Prometheus scraping /metrics with an
 admin key, and alerts on /readyz and on writes frozen. Test the backup by restoring it
 into a scratch directory and starting a server on it.
 </code></pre></div>
@@ -3238,7 +3300,7 @@ into a scratch directory and starting a server on it.
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../integration/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Embedding the DL/I layer">
+          <a href="../fastpath-haldb/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Fast Path and HALDB (Enterprise)">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -3248,20 +3310,20 @@ into a scratch directory and starting a server on it.
                 Previous
               </span>
               <div class="md-ellipsis">
-                Embedding the DL/I layer
+                Fast Path and HALDB (Enterprise)
               </div>
             </div>
           </a>
         
         
           
-          <a href="../docker/" class="md-footer__link md-footer__link--next" aria-label="Next: The container image">
+          <a href="../enterprise/" class="md-footer__link md-footer__link--next" aria-label="Next: OliviaDB Enterprise">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                The container image
+                OliviaDB Enterprise
               </div>
             </div>
             <div class="md-footer__button md-icon">

@@ -1173,6 +1173,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#the-limits-your-application-meets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The limits your application meets
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#everything-the-code-enforces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Everything the code enforces
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-other-systems-publish" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1660,7 +1682,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1689,6 +1711,8 @@
   
     
     
+      
+        
       
         
       
@@ -1885,6 +1909,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1900,6 +1952,8 @@
   
     
     
+      
+        
       
         
       
@@ -1969,6 +2023,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -2879,6 +2961,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#the-limits-your-application-meets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The limits your application meets
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#everything-the-code-enforces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Everything the code enforces
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-other-systems-publish" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2911,6 +3015,125 @@
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <h1 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h1>
+<p>An application meets a few limits on every request: how many connections it may open, how
+fast it may send, how much work the server takes at a time, and how large a request, a page
+or a transaction may be. Each one answers with a definite error when it is reached, and most
+can be changed in the server's configuration.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 190" role="img" aria-label="The limits a request meets, in order: connections, rate, work at a time, then the request itself"><title>The limits a request meets, in order: connections, rate, work at a time, then the request itself</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="150" height="60" rx="6"/>
+<text x="95.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">your application</text>
+<text x="95.0" y="83.9" font-size="13" text-anchor="middle">HTTP or native</text></g>
+<g class="d-s"><rect x="198" y="40" width="150" height="60" rx="6"/>
+<text x="273.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">connection</text>
+<text x="273.0" y="83.9" font-size="13" text-anchor="middle">1,024; 256 per address</text></g>
+<path class="d-l" d="M170,70 L198,70" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M273.0,100 L273.0,132" marker-end="url(#a)"/>
+<text class="d-n" x="273.0" y="150" font-size="13" text-anchor="middle">over it: closed / 503</text>
+<g class="d-s"><rect x="376" y="40" width="150" height="60" rx="6"/>
+<text x="451.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">rate (HTTP)</text>
+<text x="451.0" y="83.9" font-size="13" text-anchor="middle">1,000/s per address</text></g>
+<path class="d-l" d="M348,70 L376,70" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M451.0,100 L451.0,132" marker-end="url(#a)"/>
+<text class="d-n" x="451.0" y="150" font-size="13" text-anchor="middle">over it: 429 Retry-After</text>
+<g class="d-s"><rect x="554" y="40" width="150" height="60" rx="6"/>
+<text x="629.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">work (HTTP)</text>
+<text x="629.0" y="83.9" font-size="13" text-anchor="middle">256 at a time</text></g>
+<path class="d-l" d="M526,70 L554,70" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M629.0,100 L629.0,132" marker-end="url(#a)"/>
+<text class="d-n" x="629.0" y="150" font-size="13" text-anchor="middle">over it: 503 busy</text>
+<g class="d-o"><rect x="732" y="40" width="150" height="60" rx="6"/>
+<text x="807.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">request</text>
+<text x="807.0" y="83.9" font-size="13" text-anchor="middle">1 MiB body, pages</text></g>
+<path class="d-l" d="M704,70 L732,70" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M807.0,100 L807.0,132" marker-end="url(#a)"/>
+<text class="d-n" x="807.0" y="150" font-size="13" text-anchor="middle">over it: 413, 422</text>
+<text class="d-n" x="20" y="176" font-size="12">Most are keys of http_limits (native_limits for the native protocol) in the server configuration; the table below gives each.</text>
+</svg></p>
+<figcaption>The limits a request meets, in order, and what a client gets past each</figcaption>
+</figure>
+<h2 id="the-limits-your-application-meets">The limits your application meets<a class="headerlink" href="#the-limits-your-application-meets" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Default</th>
+<th>Past it, the client gets</th>
+<th>Change it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Connections to the network API (the listener)</td>
+<td>1,024 in all, 256 from one client address</td>
+<td>the connection is closed at once</td>
+<td><code>http_limits</code>: <code>max_connections</code>, <code>max_connections_per_address</code> (0: no limit)</td>
+</tr>
+<tr>
+<td>Connections over the native protocol</td>
+<td>1,024 in all, 256 from one client address</td>
+<td><code>ERROR 503</code></td>
+<td><code>native_limits</code></td>
+</tr>
+<tr>
+<td>Time to connect and send a request</td>
+<td>TLS handshake 10 s, request head 10 s, body 60 s; a connection idle 60 s is closed (native protocol: handshake 10 s, idle 300 s)</td>
+<td>HTTP 408 <code>request-timeout</code>, or the connection closed</td>
+<td><code>http_limits</code>: <code>handshake_timeout_ms</code>, <code>header_timeout_ms</code>, <code>body_timeout_ms</code>, <code>idle_timeout_ms</code>; <code>native_limits</code></td>
+</tr>
+<tr>
+<td>Request rate</td>
+<td>1,000 requests a second from one client address (bursts of 2,000), 500 a second from one caller (bursts of 1,000)</td>
+<td>HTTP 429 <code>rate-limited</code> with <code>Retry-After</code>: wait that long and send again</td>
+<td><code>http_limits</code>: <code>requests_per_second_per_address</code>, <code>burst_per_address</code>, <code>requests_per_second_per_caller</code>, <code>burst_per_caller</code> (0: no limit)</td>
+</tr>
+<tr>
+<td>Requests worked on at a time</td>
+<td>256; a request waits at most 5 s for a place</td>
+<td>HTTP 503 <code>busy</code>: send again later</td>
+<td><code>http_limits</code>: <code>max_blocking</code>, <code>blocking_wait_ms</code></td>
+</tr>
+<tr>
+<td>Request body</td>
+<td>1 MiB</td>
+<td>HTTP 413</td>
+<td>fixed</td>
+</tr>
+<tr>
+<td>A page of a list</td>
+<td><code>limit</code> 1 to 1,000 entries; <code>offset</code> at most 10,000</td>
+<td>HTTP 422</td>
+<td>past 10,000 entries, page on with the cursor: pass the page's <code>next</code> as <code>after</code> (no depth limit)</td>
+</tr>
+<tr>
+<td>A transaction (unit of work)</td>
+<td>one commit up to 4 GiB of changes, held in memory until it commits</td>
+<td><code>invalid: commit too large ...</code>; nothing is written</td>
+<td>fixed; commit in smaller units long before memory runs short</td>
+</tr>
+<tr>
+<td>Context packs of agent memory</td>
+<td>kept 24 hours, the newest 256 per principal, 16,384 per server</td>
+<td>HTTP 404 on <code>memory_expand</code> of a dropped pack</td>
+<td>fixed</td>
+</tr>
+<tr>
+<td>A DL/I call waiting for a lock (server)</td>
+<td><code>oliviadb serve</code>: 30 s; the network server: no limit unless set</td>
+<td><code>oliviadb serve</code>: a refusal the client retries; the network server: the program ends with U3310, backed out</td>
+<td><code>oliviadb serve --lock-wait</code>; the <code>dli</code> section's <code>programs.lock_timeout_s</code></td>
+</tr>
+</tbody>
+</table>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, make our client handle OliviaDB's limits: retry HTTP 429
+after its Retry-After and 503 busy with backoff, page lists with next/after instead of
+offset, and keep each transaction small. Then write a test that sends 1,500 requests a
+second from one address against a local server and shows the 429s are retried.
+</code></pre></div>
+</div>
+<h2 id="everything-the-code-enforces">Everything the code enforces<a class="headerlink" href="#everything-the-code-enforces" title="Permanent link">&para;</a></h2>
 <p>What OliviaDB enforces today, read from the code as of 2026-12-01 (operations utilities: <code>docs/operations.md</code>), and what has no limit yet.
 "No limit" means the code does not check one; such a value is bounded only by memory and
 disk, and each is listed as open: an explicit limit with an explicit error belongs there.
@@ -3031,6 +3254,30 @@ A value that would silently wrap is refused with an error naming it.</p>
 <td>Network API request body</td>
 <td>1 MiB (HTTP 413 above)</td>
 <td><code>open/crates/oliviadb-server/src/lib.rs</code> (<code>MAX_BODY</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td>Network API connections and deadlines</td>
+<td>1 024 connections, 256 from one client address (0: none); TLS handshake 10 s, request head 10 s, body 60 s (then 408 <code>request-timeout</code>), 60 s without a request in flight; over a connection limit the connection is closed at once. Server configuration <code>http_limits</code> (<code>max_connections</code>, <code>max_connections_per_address</code>, <code>handshake_timeout_ms</code>, <code>header_timeout_ms</code>, <code>body_timeout_ms</code>, <code>idle_timeout_ms</code>); the Redis facade takes the connection limits and the handshake deadline</td>
+<td><code>open/crates/oliviadb-server/src/limits.rs</code>, spec <code>server-limits.md</code> 8</td>
+<td></td>
+</tr>
+<tr>
+<td>Network API request rates and work at a time</td>
+<td>1 000 requests a second from one client address (bursts of 2 000) and 500 of one caller (bursts of 1 000), then 429 <code>rate-limited</code> with <code>Retry-After</code>; 256 requests worked on at a time, a request waiting more than 5 s for a place gets 503 <code>busy</code>. <code>http_limits</code> keys <code>requests_per_second_per_address</code>, <code>burst_per_address</code>, <code>requests_per_second_per_caller</code>, <code>burst_per_caller</code> (0: no limit), <code>max_blocking</code>, <code>blocking_wait_ms</code></td>
+<td><code>open/crates/oliviadb-server/src/limits.rs</code>, spec <code>server-limits.md</code> 8</td>
+<td></td>
+</tr>
+<tr>
+<td>Context packs and agent state pages</td>
+<td>packs kept for <code>memory_expand</code>: 24 hours, the newest 256 per principal, 16 384 per server (an expand of a dropped pack is 404); state pages: <code>limit</code> 1 to 1000, <code>offset</code> at most 10 000 (deeper with the cursor <code>next</code> passed as <code>after</code>, no depth bound), search vectors at most 4096 components (422 beyond); agent views of the enterprise server: 16 per principal, 1 024 in all</td>
+<td><code>open/crates/oliviadb-mcp/src/lib.rs</code> (<code>MAX_PACKS*</code>), <code>open/crates/oliviadb-memory/src/state.rs</code> (<code>MAX_PAGE</code>), spec <code>server-limits.md</code> 9</td>
+<td>a ranked search scores every candidate under its prefix for each page; a reversed list reads its namespace from the start to the cursor</td>
+</tr>
+<tr>
+<td>Native protocol connections</td>
+<td>1 024 connections, 256 from one client address (0: none), ERROR 503 beyond; handshake (TLS through AUTH_OK) 10 s, idle 300 s. Server configuration <code>native_limits</code></td>
+<td><code>open/crates/oliviadb-server/src/wire.rs</code>, spec <code>native-protocol.md</code> 3</td>
 <td></td>
 </tr>
 <tr>

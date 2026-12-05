@@ -841,6 +841,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#which-skill-covers-which-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which skill covers which page
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#claude-code" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1682,7 +1693,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1711,6 +1722,8 @@
   
     
     
+      
+        
       
         
       
@@ -1907,6 +1920,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1922,6 +1963,8 @@
   
     
     
+      
+        
       
         
       
@@ -1991,6 +2034,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -2901,6 +2972,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#which-skill-covers-which-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which skill covers which page
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#claude-code" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2955,7 +3037,7 @@
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
 <h1 id="skills-for-coding-agents">Skills for coding agents<a class="headerlink" href="#skills-for-coding-agents" title="Permanent link">&para;</a></h1>
-<p>OliviaDB ships two skills, in the repository's <code>skills/</code> directory:</p>
+<p>OliviaDB ships three skills, in the repository's <code>skills/</code> directory:</p>
 <table>
 <thead>
 <tr>
@@ -2966,11 +3048,15 @@
 <tbody>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/blob/main/skills/oliviadb-develop/SKILL.md"><code>oliviadb-develop</code></a></td>
-<td>running a server (container or binaries), connecting, databases and tenants, writing and changing <code>.olv</code> schemas and profiles, application code in Rust, Java, TypeScript and Python (tree reads, writes, transactions, lookups, idempotency, errors), typed clients, tests against a live server</td>
+<td>running a server (container or binaries), connecting, databases and tenants, writing and changing <code>.olv</code> schemas and profiles, application code in Rust, Java, TypeScript and Python (tree reads, writes, transactions, lookups, idempotency, errors), typed clients, agent memory, limits and the security defaults, SQL, the Redis and Mem0-compatible interfaces, editor support, tests against a live server</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/blob/main/skills/oliviadb-migrate/SKILL.md"><code>oliviadb-migrate</code></a></td>
-<td>moving a relational schema and its data (modelling tables as aggregates, loading, rewriting queries) and IMS DL/I applications (DBDs and PSBs, unloads, COBOL programs in process or through a server, coverage)</td>
+<td>moving a relational schema and its data (modelling tables as aggregates, loading, rewriting queries) and IMS DL/I applications (DBDs and PSBs, unloads, COBOL programs in process or through a server, HDAM randomizers, multiple positioning, program isolation, the coverage check)</td>
+</tr>
+<tr>
+<td><a href="https://github.com/OliviaDB/oliviadb/blob/main/skills/oliviadb-operate/SKILL.md"><code>oliviadb-operate</code></a></td>
+<td>running it in production: the hardened image and every variable, backup and restore, upgrades, key and certificate rotation, monitoring and the audit log, write freeze, limits and sizing, the SQL projection server, the Enterprise HA pair</td>
 </tr>
 </tbody>
 </table>
@@ -3018,6 +3104,85 @@ path and the <a href="../guide-bank/">guides</a> teach, in the form an agent wor
 </svg></p>
 <figcaption>What a skill gives a coding agent, and what you check</figcaption>
 </figure>
+<h2 id="which-skill-covers-which-page">Which skill covers which page<a class="headerlink" href="#which-skill-covers-which-page" title="Permanent link">&para;</a></h2>
+<p>A skill carries the commands and rules; the pages hold the detail. When an agent needs more
+than its skill says, these are the pages to read:</p>
+<table>
+<thead>
+<tr>
+<th>Topic</th>
+<th>Skill</th>
+<th>Pages</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Run a server, connect, databases, schemas</td>
+<td>develop</td>
+<td><a href="../get-started/">Get started</a>, <a href="../run/">run</a>, <a href="../connect/">connect</a>, <a href="../databases/">databases</a>, <a href="../schemas/">schemas</a>, <a href="../schema-language/">schema language</a></td>
+</tr>
+<tr>
+<td>Application code, typed clients, transactions</td>
+<td>develop</td>
+<td><a href="../sdks/">client libraries</a>, <a href="../typed-clients/">typed clients</a>, <a href="../network-api/">network API</a>, <a href="../http-examples/">HTTP API by example</a>, <a href="../guide-bank/">a banking application</a></td>
+</tr>
+<tr>
+<td>Limits, paging, 429/503/413</td>
+<td>develop, operate</td>
+<td><a href="../limits/">limits</a>, <a href="../spec/server-limits/">server limits</a></td>
+</tr>
+<tr>
+<td>Agent memory, agent state, security defaults</td>
+<td>develop</td>
+<td><a href="../agent-memory/">agent memory</a>, <a href="../mcp/">MCP server</a>, <a href="../network-api/#authentication">network API</a></td>
+</tr>
+<tr>
+<td>External and built-in models, reindex</td>
+<td>develop, operate</td>
+<td><a href="../models/">models</a></td>
+</tr>
+<tr>
+<td>SQL over DL/I databases</td>
+<td>develop, operate</td>
+<td><a href="../sql/">SQL projection</a></td>
+</tr>
+<tr>
+<td>Redis and Mem0-compatible interfaces</td>
+<td>develop</td>
+<td><a href="../facades/">protocol facades</a>, <a href="../network-api/">network API</a></td>
+</tr>
+<tr>
+<td>Editor support (<code>.olv</code>)</td>
+<td>develop</td>
+<td><a href="../editors/">editor support</a></td>
+</tr>
+<tr>
+<td>From a relational database</td>
+<td>migrate</td>
+<td><a href="../guide-relational/">migrate from a relational database</a></td>
+</tr>
+<tr>
+<td>From IMS DL/I</td>
+<td>migrate</td>
+<td><a href="../guide-mainframe/">migrate from the mainframe</a>, <a href="../dli-quickstart/">Start: a COBOL DL/I program</a>, <a href="../dli-coverage/">status code coverage</a>, <a href="../integration/">embedding the DL/I layer</a></td>
+</tr>
+<tr>
+<td>The image, variables, hardening, upgrades</td>
+<td>operate</td>
+<td><a href="../docker/">the container image</a>, <a href="../operate/">operate</a></td>
+</tr>
+<tr>
+<td>Backups, rotation, monitoring, audit, freeze</td>
+<td>operate</td>
+<td><a href="../operations/">operations</a></td>
+</tr>
+<tr>
+<td>High availability (Enterprise)</td>
+<td>operate</td>
+<td><a href="../ha/">high availability</a></td>
+</tr>
+</tbody>
+</table>
 <h2 id="claude-code">Claude Code<a class="headerlink" href="#claude-code" title="Permanent link">&para;</a></h2>
 <p>Claude Code loads skills from <code>~/.claude/skills/&lt;name&gt;/SKILL.md</code> (for you, in every project)
 and from <code>.claude/skills/&lt;name&gt;/SKILL.md</code> in a project (for everyone working on it).</p>
@@ -3040,7 +3205,8 @@ cat<span class="w"> </span>&gt;&gt;<span class="w"> </span>AGENTS.md<span class=
 <span class="s">## OliviaDB</span>
 <span class="s">This project uses OliviaDB. Before working on its schema (`*.olv`), its data access code or a</span>
 <span class="s">migration to it, read and follow docs/agents/oliviadb-develop/SKILL.md; for migrations also</span>
-<span class="s">docs/agents/oliviadb-migrate/SKILL.md.</span>
+<span class="s">docs/agents/oliviadb-migrate/SKILL.md; for deploying and running it,</span>
+<span class="s">docs/agents/oliviadb-operate/SKILL.md.</span>
 <span class="s">EOF</span>
 </code></pre></div>
 <h2 id="what-to-ask">What to ask<a class="headerlink" href="#what-to-ask" title="Permanent link">&para;</a></h2>
@@ -3060,6 +3226,8 @@ and read back with curl.
   it against the deployed schema, deploy it, and add a lookup to our service with a test.</em></li>
 <li><em>Using the oliviadb-develop skill, give the support agent a profile that sees only its
   branch's customers with the tax id masked, and test that it cannot write.</em></li>
+<li><em>Using the oliviadb-operate skill, write a nightly backup job for our OliviaDB server with
+  a restore test that reads a known record back, and alert on /readyz and write freezes.</em></li>
 <li><em>Using the oliviadb-migrate skill, propose aggregates for the tables in db/schema.sql and
   explain each boundary by the transactions in src/.</em></li>
 <li><em>Using the oliviadb-migrate skill, run the COBOL batch program PAYROLL against OliviaDB with

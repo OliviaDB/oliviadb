@@ -1117,6 +1117,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#at-a-glance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        At a glance
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-server-and-the-command-line-tools" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1693,7 +1704,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1722,6 +1733,8 @@
   
     
     
+      
+        
       
         
       
@@ -1918,6 +1931,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1933,6 +1974,8 @@
   
     
     
+      
+        
       
         
       
@@ -2002,6 +2045,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -2912,6 +2983,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#at-a-glance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        At a glance
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-server-and-the-command-line-tools" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2979,6 +3061,74 @@
 <h1 id="platforms-and-languages">Platforms and languages<a class="headerlink" href="#platforms-and-languages" title="Permanent link">&para;</a></h1>
 <p>What OliviaDB 0.1 runs on and what it is used from. "Built" means the release builds it for
 that platform; "tested" that CI runs the test suites there.</p>
+<h2 id="at-a-glance">At a glance<a class="headerlink" href="#at-a-glance" title="Permanent link">&para;</a></h2>
+<p>What runs where in 0.1. <strong>Tested</strong>: CI runs the test suites there; <strong>built</strong>: the release
+builds it there and it is not tested by CI; <strong>–</strong>: not provided.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Linux x86_64 (glibc)</th>
+<th>Linux arm64 (glibc)</th>
+<th>Linux, musl (x86_64, arm64)</th>
+<th>macOS arm64</th>
+<th>macOS x86_64</th>
+<th>Windows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Server and command-line tools</td>
+<td>tested</td>
+<td>tested</td>
+<td>built (static)</td>
+<td>built</td>
+<td>tested</td>
+<td>– (planned for 0.2)</td>
+</tr>
+<tr>
+<td>Container image</td>
+<td><code>linux/amd64</code></td>
+<td><code>linux/arm64</code></td>
+<td>–</td>
+<td>through Docker's Linux VM</td>
+<td>through Docker's Linux VM</td>
+<td>through Docker's Linux VM</td>
+</tr>
+<tr>
+<td>DL/I library <code>liboliviadb_dli</code></td>
+<td>in the archive</td>
+<td>in the archive</td>
+<td>–</td>
+<td>in the archive</td>
+<td>in the archive</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Python wheels with the DL/I library</td>
+<td>manylinux</td>
+<td>manylinux</td>
+<td>–</td>
+<td>yes</td>
+<td>yes</td>
+<td>–</td>
+</tr>
+</tbody>
+</table>
+<p>The client libraries (Rust, Java, JavaScript, Python) are language packages without native
+code, except the DL/I bindings, which load <code>liboliviadb_dli</code>: they run where their language
+does, against a server on any of the platforms above.</p>
+<p>The sections below give the details: archive names, minimum language versions, which
+COBOL compilers were used.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, check that our build and deployment targets are
+covered by docs/platforms.md: list our servers' OS, architecture and C library, the
+language versions of our services, and our COBOL compiler; tell me which ones are
+tested, which only built, and which are not provided, with the archive or package to use
+for each.
+</code></pre></div>
+</div>
 <h2 id="the-server-and-the-command-line-tools">The server and the command-line tools<a class="headerlink" href="#the-server-and-the-command-line-tools" title="Permanent link">&para;</a></h2>
 <p><code>oliviadb-server</code>, <code>oliviadb</code> (command line), <code>oliviadb-sql-server</code>, <code>oliviadb-lsp</code>:</p>
 <table>
@@ -3119,7 +3269,7 @@ API. Typed models and queries are generated for all four languages
 <tbody>
 <tr>
 <td>Library</td>
-<td><code>liboliviadb_dli</code> (shared and static) with <code>oliviadb_dli.h</code>, C ABI version 14, in the Linux glibc and macOS release archives (<a href="../integration/">embedding the DL/I layer</a>)</td>
+<td><code>liboliviadb_dli</code> (shared and static) with <code>oliviadb_dli.h</code>, C ABI version 15, in the Linux glibc and macOS release archives (<a href="../integration/">embedding the DL/I layer</a>)</td>
 </tr>
 <tr>
 <td>Entry points</td>

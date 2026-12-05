@@ -1597,7 +1597,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1626,6 +1626,8 @@
   
     
     
+      
+        
       
         
       
@@ -1822,6 +1824,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1837,6 +1867,8 @@
   
     
     
+      
+        
       
         
       
@@ -1906,6 +1938,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -3099,6 +3159,20 @@
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
 <h1 id="public-long-term-memory-benchmarks-retrieval-against-labelled-evidence">Public long-term memory benchmarks: retrieval against labelled evidence<a class="headerlink" href="#public-long-term-memory-benchmarks-retrieval-against-labelled-evidence" title="Permanent link">&para;</a></h1>
+<p><strong>In short.</strong> These are the lab notes behind the published numbers: every run, including
+the ones that went against OliviaDB, and what was changed after each.</p>
+<ul>
+<li><strong>Agent memory recall</strong> (LoCoMo, LongMemEval-S): with short turns (LoCoMo) OliviaDB's
+  recall equals hybrid retrieval at every budget (0.70 of the evidence at 1,000 tokens, 0.87
+  at 4,000). With long rounds (LongMemEval) its full-text context is far below the baselines
+  at small budgets; its wide "any form" coverage is pointers an agent must expand, not
+  evidence. Recall takes 0.7 ms at the median.</li>
+<li><strong>Against PostgreSQL</strong>: the summary with its chart is <a href="../performance/">OliviaDB against
+  PostgreSQL</a>: a customer's whole dossier twice as fast, payments 1.4 times,
+  pages, ranges and lookups level. The runs that led there are in the second part below.</li>
+<li><strong>To rerun</strong>: <code>cargo run --release -p oliviadb-models --example memory_bench -- locomo</code>
+  (the memory benchmarks) and <code>bench/run.sh</code> (both databases in containers, about an hour).</li>
+</ul>
 <p>This page has two parts: recall quality on public memory benchmarks (first), and
 <a href="#oliviadb-and-postgresql-the-same-workloads-in-two-containers">OliviaDB and PostgreSQL: the same workloads in two containers</a>
 (second; it opens with how to read its tables).</p>

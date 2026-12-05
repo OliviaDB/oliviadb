@@ -1416,6 +1416,40 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#turn-it-on-and-off" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Turn it on and off
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-first-session" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A first session
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reference">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
   <a href="#principles" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1425,8 +1459,8 @@
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
+        
+          <li class="md-nav__item">
   <a href="#candidates" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1434,6 +1468,11 @@
       
     </span>
   </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1754,7 +1793,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1783,6 +1822,8 @@
   
     
     
+      
+        
       
         
       
@@ -1979,6 +2020,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1994,6 +2063,8 @@
   
     
     
+      
+        
       
         
       
@@ -2063,6 +2134,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -2973,6 +3072,40 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#turn-it-on-and-off" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Turn it on and off
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-first-session" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A first session
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reference">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
   <a href="#principles" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2982,8 +3115,8 @@
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
+        
+          <li class="md-nav__item">
   <a href="#candidates" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2991,6 +3124,11 @@
       
     </span>
   </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -3097,14 +3235,122 @@
   
 
 
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
 <h1 id="protocol-facades">Protocol facades<a class="headerlink" href="#protocol-facades" title="Permanent link">&para;</a></h1>
-<p>A facade lets an application keep its client library and talk to OliviaDB: the protocol of the
-system being replaced, over OliviaDB's own data and rules. OliviaDB already speaks DL/I (IMS
-programs), the Mem0 API, MCP and the PostgreSQL wire protocol (the read-only SQL
-projection, <code>docs/sql.md</code>). This page is about facades for the native mode: aggregates of
-the schema language (<code>spec/schema.md</code>) served by <code>oliviadb-server</code> (<code>docs/network-api.md</code>,
-"Native aggregates").</p>
-<h2 id="principles">Principles<a class="headerlink" href="#principles" title="Permanent link">&para;</a></h2>
+<p>A facade lets a program talk to OliviaDB in a protocol it already speaks. Today that is the
+<strong>Redis protocol</strong>: <code>redis-cli</code> and the Redis client library of any language read and write your
+records, with no OliviaDB library in the program.</p>
+<p>Use it when:</p>
+<ul>
+<li>a service already uses a Redis client and you want its records in OliviaDB without rewriting
+  its data access;</li>
+<li>you want to look at or change a record from a shell with <code>redis-cli</code>;</li>
+<li>a language has a mature Redis client but no OliviaDB library.</li>
+</ul>
+<p>It is not a Redis server. Keys are the paths of your schema's records, a record is a hash of its
+typed fields, and every command runs under the caller's access profile, as over HTTP. Strings,
+lists, sets, expiry and pub/sub are not there (<a href="#differences-from-redis">Differences from Redis</a>).</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 300" role="img" aria-label="A Redis client speaks RESP to the facade, which turns each command into a call of the same native data plane HTTP and native clients use, under the same access profile, audit and transactions"><title>A Redis client speaks RESP to the facade, which turns each command into a call of the same native data plane HTTP and native clients use, under the same access profile, audit and transactions</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="190" height="64" rx="6"/>
+<text x="115.0" y="67.5" font-size="13" text-anchor="middle">redis-cli, a Redis</text>
+<text x="115.0" y="85.5" font-size="13" text-anchor="middle">client library</text>
+</g>
+<g class="d-g"><rect x="20" y="180" width="190" height="64" rx="6"/>
+<text x="115.0" y="207.6" font-size="13" text-anchor="middle">HTTP and native</text>
+<text x="115.0" y="225.6" font-size="13" text-anchor="middle">clients</text>
+</g>
+<g class="d-s"><rect x="280" y="40" width="220" height="64" rx="6"/>
+<text x="390.0" y="67.5" font-size="14" text-anchor="middle" font-weight="650">Redis facade</text>
+<text x="390.0" y="85.5" font-size="13" text-anchor="middle">resp_listen, RESP2/RESP3</text>
+</g>
+<path class="d-l" d="M210,72 L280,72" marker-end="url(#a)"/>
+<text class="d-n" x="245" y="62" font-size="12" text-anchor="middle">TLS</text>
+<g class="d-o"><rect x="560" y="100" width="200" height="90" rx="6"/>
+<text x="660.0" y="131.6" font-size="14" text-anchor="middle" font-weight="650">native data plane</text>
+<text x="660.0" y="149.6" font-size="13" text-anchor="middle">profile, quota, audit,</text>
+<text x="660.0" y="167.6" font-size="13" text-anchor="middle">transactions</text>
+</g>
+<path class="d-l" d="M500,72 L530,72 L530,125 L560,125" marker-end="url(#a)"/>
+<path class="d-l" d="M210,212 L530,212 L530,165 L560,165" marker-end="url(#a)"/>
+<g class="d-s"><rect x="800" y="115" width="80" height="60" rx="6"/>
+<text x="840.0" y="149.6" font-size="14" text-anchor="middle" font-weight="650">store</text>
+</g>
+<path class="d-l" d="M760,145 L800,145" marker-end="url(#a)"/>
+<text class="d-n" x="390" y="280" font-size="12" text-anchor="middle">HGETALL Shelf/s1 is GET /v1/aggregates/Shelf/s1; MULTI ... EXEC is POST /v1/txn</text>
+</svg></p>
+<figcaption>A Redis client speaks RESP to the facade, which turns each command into a call of the same data plane the HTTP and native clients use, under the same access profile, audit and transactions</figcaption>
+</figure>
+<h2 id="turn-it-on-and-off">Turn it on and off<a class="headerlink" href="#turn-it-on-and-off" title="Permanent link">&para;</a></h2>
+<p>The facade is a listener of <code>oliviadb-server</code>, off unless its configuration names an address:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"listen"</span><span class="p">:</span><span class="w"> </span><span class="s2">"0.0.0.0:8443"</span><span class="p">,</span><span class="w"> </span><span class="nt">"resp_listen"</span><span class="p">:</span><span class="w"> </span><span class="s2">"0.0.0.0:6380"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"tls"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"cert"</span><span class="p">:</span><span class="w"> </span><span class="s2">"server.pem"</span><span class="p">,</span><span class="w"> </span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"server.key"</span><span class="p">},</span><span class="w"> </span><span class="nt">"schema"</span><span class="p">:</span><span class="w"> </span><span class="s2">"shelf.olv"</span><span class="p">,</span><span class="w"> </span><span class="nt">"api_keys"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">...</span><span class="p">]}</span>
+</code></pre></div>
+<ul>
+<li><code>resp_listen</code>: the address of the Redis protocol. Leave it out (the default) and there is no
+  facade. 6380 keeps it apart from a real Redis on 6379.</li>
+<li>It uses the server's certificate (<code>tls</code>), keys (<code>api_keys</code>, <code>jwt</code>) and access profiles
+  (<code>schema</code>); plain connections are accepted only on a loopback address.</li>
+<li>Connections count against the same limits as HTTP (<code>http_limits</code>: <code>max_connections</code>,
+  <code>max_connections_per_address</code>, the TLS handshake deadline).</li>
+</ul>
+<p>The container image does not configure it (<code>docs/docker.md</code>); give the server a configuration
+of your own to use it there.</p>
+<h2 id="a-first-session">A first session<a class="headerlink" href="#a-first-session" title="Permanent link">&para;</a></h2>
+<p>With the server of <a href="../http-examples/">the HTTP examples</a> (its <code>Shelf</code> schema), <code>resp_listen</code>
+set, and the server's CA certificate in <code>OLIVIADB_CA_FILE</code>: authenticate with the API key, write
+a shelf as a hash, read it back, and write two records in one transaction:</p>
+<!-- test: http/07-redis.sh -->
+<div class="highlight"><pre><span></span><code><span class="nv">R</span><span class="o">=</span><span class="s2">"redis-cli --tls --cacert </span><span class="nv">$OLIVIADB_CA_FILE</span><span class="s2"> -h localhost -p </span><span class="nv">$OLIVIADB_RESP_PORT</span><span class="s2"> --no-auth-warning -a </span><span class="nv">$OLIVIADB_KEY</span><span class="s2"> -e"</span>
+<span class="nv">$R</span><span class="w"> </span>HSET<span class="w"> </span>Shelf/r1<span class="w"> </span>label<span class="w"> </span>Garage<span class="w"> </span>count<span class="w"> </span><span class="m">1</span>
+<span class="nv">$R</span><span class="w"> </span>HGETALL<span class="w"> </span>Shelf/r1
+<span class="nv">$R</span><span class="w"> </span>HSET<span class="w"> </span>Shelf/r1/Book/9780000000079<span class="w"> </span>title<span class="w"> </span>Nails<span class="w"> </span>price<span class="w"> </span><span class="m">3</span>.50
+<span class="nv">$R</span><span class="w"> </span>GET<span class="w"> </span>Shelf/r1/Book/9780000000079
+<span class="nb">printf</span><span class="w"> </span><span class="s1">'%s\n'</span><span class="w"> </span>MULTI<span class="w"> </span><span class="s1">'HSET Shelf/r1 count 2'</span><span class="w"> </span><span class="s1">'HSET Shelf/r1/Book/9780000000086 title Screws price 2.75'</span><span class="w"> </span>EXEC<span class="w"> </span><span class="p">|</span><span class="w"> </span><span class="nv">$R</span>
+<span class="nv">$R</span><span class="w"> </span>SCAN<span class="w"> </span><span class="m">0</span><span class="w"> </span>MATCH<span class="w"> </span><span class="s1">'Shelf/r1/Book/*'</span>
+</code></pre></div>
+<p>It prints, command by command (<code>HSET</code> answers how many fields it set on a new record, 0 on an
+existing one; the transaction's answers come after <code>EXEC</code>):</p>
+<div class="highlight"><pre><span></span><code>2
+count
+1
+label
+Garage
+2
+{"fields":{"price":"3.50","title":"Nails"},"key":{"isbn":"9780000000079"},"layout":"sha256:7c3e40f0...","path":"Shelf/r1/Book/9780000000079","type":"Book","version":"117731298183872512"}
+OK
+QUEUED
+QUEUED
+0
+2
+0
+Shelf/r1/Book/9780000000079
+Shelf/r1/Book/9780000000086
+</code></pre></div>
+<p>The last three lines are the <code>SCAN</code>: the next cursor (0: the listing is complete), then the keys.</p>
+<ul>
+<li><code>-a $OLIVIADB_KEY</code> sends <code>AUTH</code> with the API key; until then every command answers <code>NOAUTH</code>.</li>
+<li><code>Shelf/r1</code> is the path of the record, as in <code>/v1/aggregates/Shelf/r1</code>. <code>HSET</code> with every field
+  creates it; on an existing record it changes the fields given.</li>
+<li><code>HGETALL</code> gives the fields the profile lets the caller see, as text; <code>GET</code> gives the whole
+  record as JSON, with its <code>version</code>.</li>
+<li><code>MULTI</code> ... <code>EXEC</code> is one transaction: both writes or neither.</li>
+<li><code>SCAN ... MATCH</code> names one listing (the books of <code>Shelf/r1</code>), in key order.</li>
+</ul>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, point this service's Redis client at OliviaDB's Redis
+facade (resp_listen, TLS, AUTH with the API key): store each record as a hash at its path
+of our schema, group related writes in MULTI/EXEC, and replace the commands the facade
+refuses. Then run its tests against a local oliviadb-server with resp_listen set.
+</code></pre></div>
+</div>
+<h2 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link">&para;</a></h2>
+<p>OliviaDB already speaks DL/I (IMS programs), the Mem0 API, MCP and the PostgreSQL wire protocol
+(the read-only <a href="../sql/">SQL projection</a>). This reference is about facades for the native mode:
+aggregates of the schema language (<code>spec/schema.md</code>) served by <code>oliviadb-server</code>
+(<a href="../network-api/#native-aggregates">network API</a>).</p>
+<h3 id="principles">Principles<a class="headerlink" href="#principles" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>A facade is a front end, not a second data plane.</strong> Every request becomes a call of
   the native data plane (<code>oliviadb_server::native::handle</code>) as the caller: the same access
@@ -3121,7 +3367,7 @@ the schema language (<code>spec/schema.md</code>) served by <code>oliviadb-serve
   (<code>Customer/C1/Account/A1</code>; key parts percent-encoded and joined by <code>,</code>, twins by
   <code>~ordinal</code>): ordered keys, as the engine stores them.</li>
 </ul>
-<h2 id="candidates">Candidates<a class="headerlink" href="#candidates" title="Permanent link">&para;</a></h2>
+<h3 id="candidates">Candidates<a class="headerlink" href="#candidates" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
 <tr>

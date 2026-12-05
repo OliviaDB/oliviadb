@@ -1597,7 +1597,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1628,6 +1628,8 @@
   
     
     
+      
+        
       
         
       
@@ -2012,6 +2014,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2027,6 +2057,8 @@
   
     
     
+      
+        
       
         
       
@@ -2096,6 +2128,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -3679,6 +3739,11 @@ API</a>):</p>
 <td>read access over HTTP and the native protocol: <code>{"principal": "view.psb"}</code></td>
 </tr>
 <tr>
+<td><code>randomizers</code></td>
+<td>none: an HDAM or PHDAM database is refused, naming its module</td>
+<td>the installation's randomizing modules: <code>{"MODULE": "lib.so"}</code> (the module name of the DBD's <code>RMNAME=</code>, or <code>*</code> for every module not named, to a shared library that exports <code>oliviadb_randomizer</code>), or <code>"OLVHASH1"</code> for OliviaDB's own; see <a href="../integration/#hdam-and-phdam-root-order-your-own-randomizing-routine">HDAM and PHDAM root order</a></td>
+</tr>
+<tr>
 <td><code>programs.grants</code></td>
 <td>required with <code>programs</code></td>
 <td><code>{"principal": ["PSB", ...]}</code>: who may schedule which PSB</td>
@@ -3706,7 +3771,7 @@ waits there until the lock is granted; with <code>lock_timeout_s</code> it ends 
 A deadlock ends one program with BC (when it issued INIT STATUS GROUPB) or U0777, in both
 modes. A program whose connection ends is backed out to its last commit point; after a
 lost commit (<code>OLIVIADB_LOST</code>, -5) <code>oliviadb_outcome</code> says whether it committed.</p>
-<p><strong>The C ABI version.</strong> <code>oliviadb_abi_version()</code> returns 14 in this release. Each version
+<p><strong>The C ABI version.</strong> <code>oliviadb_abi_version()</code> returns 15 in this release. Each version
 only added functions; a program built for an older version keeps working. What each version
 added: <a href="../integration/#c-abi-versions">embedding the DL/I layer</a>.</p>
 <table>
@@ -3752,6 +3817,10 @@ added: <a href="../integration/#c-abi-versions">embedding the DL/I layer</a>.</p
 <tr>
 <td>14</td>
 <td>client mode: <code>OLIVIADB_DLI_SERVER</code>, <code>oliviadb_connect</code>, <code>oliviadb_outcome</code></td>
+</tr>
+<tr>
+<td>15</td>
+<td><code>oliviadb_set_bmp</code> (a program run as a BMP), <code>oliviadb_register_partition_selector2</code> (the exit's partition order), <code>oliviadb_register_olvhash1</code></td>
 </tr>
 </tbody>
 </table>

@@ -78,7 +78,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#client-libraries-and-protocols" class="md-skip">
+        <a href="#client-libraries" class="md-skip">
           Skip to content
         </a>
       
@@ -1276,6 +1276,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#which-client" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which client
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#install" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#concurrency-and-lifecycle" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1732,7 +1754,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1761,6 +1783,8 @@
   
     
     
+      
+        
       
         
       
@@ -1957,6 +1981,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1972,6 +2024,8 @@
   
     
     
+      
+        
       
         
       
@@ -2041,6 +2095,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -2951,6 +3033,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#which-client" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which client
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#install" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#concurrency-and-lifecycle" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3054,17 +3158,115 @@
 
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
-<h1 id="client-libraries-and-protocols">Client libraries and protocols<a class="headerlink" href="#client-libraries-and-protocols" title="Permanent link">&para;</a></h1>
-<p>OliviaDB speaks two protocols:</p>
+<h1 id="client-libraries">Client libraries<a class="headerlink" href="#client-libraries" title="Permanent link">&para;</a></h1>
+<p>OliviaDB has client libraries for Rust, Java, JavaScript/TypeScript and Python. A program uses
+one to read and write its records, to remember and recall as an agent, and to follow changes,
+without writing HTTP requests or wire frames itself. Each library has two clients, one per
+protocol the server speaks, and the same calls on both where both serve them:</p>
 <ul>
-<li><strong>HTTP</strong> (the <a href="../network-api/">network API</a>): everything, JSON in and out.</li>
-<li><strong>The native protocol</strong> (<a href="../spec/native-protocol/">specification</a>, server side in
-  <a href="../network-api/#native-protocol">the network API</a>): one long-lived connection (TCP, TLS or a
-  Unix socket) carrying many requests at once. <strong>Reads come back in rows</strong> (each node's
-  stored key and value bytes, described once per connection and decoded only when a field is
-  read), <strong>writes are acknowledged in JSON</strong> (the HTTP route's status and answer), and
-  <strong>agent memory and agent state stay on HTTP</strong>.</li>
+<li><strong>The HTTP client</strong> speaks the <a href="../network-api/">network API</a>: everything, JSON in and out.</li>
+<li><strong>The native client</strong> speaks the <a href="../spec/native-protocol/">native protocol</a>: one long-lived
+  connection (TCP with TLS, or a Unix socket) carrying many requests at once. Reads come back as
+  rows, decoded only when a field is read; writes are acknowledged in JSON. It serves records
+  only: agent memory and agent state stay on HTTP.</li>
 </ul>
+<h2 id="which-client">Which client<a class="headerlink" href="#which-client" title="Permanent link">&para;</a></h2>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 370" role="img" aria-label="Which client to use: the HTTP client for agent memory, state and operator calls; the native client for many reads and writes of records; typed code over either for models from the schema; the DL/I binding for programs that make DL/I calls"><title>Which client to use: the HTTP client for agent memory, state and operator calls; the native client for many reads and writes of records; typed code over either for models from the schema; the DL/I binding for programs that make DL/I calls</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-n" x="130" y="22" font-size="13" text-anchor="middle">you need</text>
+<text class="d-n" x="560" y="22" font-size="13" text-anchor="middle">use</text>
+<text class="d-n" x="800" y="22" font-size="13" text-anchor="middle">it talks</text>
+<g class="d-g"><rect x="20" y="36" width="230" height="64" rx="6"/>
+<text x="135.0" y="63.5" font-size="13" text-anchor="middle">agent memory, agent state,</text>
+<text x="135.0" y="81.5" font-size="13" text-anchor="middle">admin, change streams</text>
+</g>
+<path class="d-l" d="M250,68 L450,68" marker-end="url(#a)"/>
+<g class="d-s"><rect x="450" y="36" width="220" height="64" rx="6"/>
+<text x="560.0" y="63.5" font-size="14" text-anchor="middle" font-weight="650">HTTP client</text>
+<text x="560.0" y="81.5" font-size="13" text-anchor="middle">OliviaDbClient / Client</text>
+</g>
+<text class="d-n" x="790" y="73" font-size="12" text-anchor="middle">HTTPS, JSON</text>
+<g class="d-g"><rect x="20" y="118" width="230" height="64" rx="6"/>
+<text x="135.0" y="145.6" font-size="13" text-anchor="middle">many reads and writes of records,</text>
+<text x="135.0" y="163.6" font-size="13" text-anchor="middle">low latency, small answers</text>
+</g>
+<path class="d-l" d="M250,150 L450,150" marker-end="url(#a)"/>
+<g class="d-o"><rect x="450" y="118" width="220" height="64" rx="6"/>
+<text x="560.0" y="145.6" font-size="14" text-anchor="middle" font-weight="650">native client</text>
+<text x="560.0" y="163.6" font-size="13" text-anchor="middle">NativeClient / Native</text>
+</g>
+<text class="d-n" x="790" y="155" font-size="12" text-anchor="middle">one TLS connection, rows</text>
+<g class="d-g"><rect x="20" y="200" width="230" height="64" rx="6"/>
+<text x="135.0" y="227.6" font-size="13" text-anchor="middle">models and paths from your</text>
+<text x="135.0" y="245.6" font-size="13" text-anchor="middle">schema, checked when you build</text>
+</g>
+<path class="d-l" d="M250,232 L450,232" marker-end="url(#a)"/>
+<g class="d-s"><rect x="450" y="200" width="220" height="64" rx="6"/>
+<text x="560.0" y="227.6" font-size="14" text-anchor="middle" font-weight="650">typed code</text>
+<text x="560.0" y="245.6" font-size="13" text-anchor="middle">oliviadb codegen → Db</text>
+</g>
+<text class="d-n" x="790" y="237" font-size="12" text-anchor="middle">over either client</text>
+<g class="d-g"><rect x="20" y="282" width="230" height="64" rx="6"/>
+<text x="135.0" y="309.6" font-size="13" text-anchor="middle">COBOL-style programs that</text>
+<text x="135.0" y="327.6" font-size="13" text-anchor="middle">call DL/I (GU, GN, ISRT ...)</text>
+</g>
+<path class="d-l" d="M250,314 L450,314" marker-end="url(#a)"/>
+<g class="d-s"><rect x="450" y="282" width="220" height="64" rx="6"/>
+<text x="560.0" y="309.6" font-size="14" text-anchor="middle" font-weight="650">DL/I binding</text>
+<text x="560.0" y="327.6" font-size="13" text-anchor="middle">oliviadb-dli packages</text>
+</g>
+<text class="d-n" x="790" y="319" font-size="12" text-anchor="middle">in-process or a DL/I server</text>
+</svg></p>
+<figcaption>Which client to use: the HTTP client for agent memory, state and operator calls; the native client for many reads and writes of records; typed code over either for models from your schema; the DL/I binding for programs that make DL/I calls</figcaption>
+</figure>
+<table>
+<thead>
+<tr>
+<th>You are building</th>
+<th>Use</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>An agent, or anything that uses agent memory or agent state</td>
+<td>the HTTP client</td>
+<td>memory and state are served over HTTP only</td>
+</tr>
+<tr>
+<td>A service that reads and writes records at a high rate, or needs low tail latency</td>
+<td>the native client</td>
+<td>one connection shared by every thread, small binary answers: reading a customer with all its accounts and entries, 3 times the throughput of HTTP and a p99 of 3.7 ms against 44 ms; small reads are close on both (<a href="../benchmarks/#oliviadb-over-its-native-protocol-postgresql-over-its-own-2026-12-02">lab notes</a>)</td>
+</tr>
+<tr>
+<td>A service with a schema, that wants <code>Customer</code> and <code>Account</code> types instead of paths and JSON</td>
+<td><a href="../typed-clients/">typed code</a> (<code>oliviadb codegen</code>), on either client</td>
+<td>operations the profile does not grant do not compile</td>
+</tr>
+<tr>
+<td>A script, a tool, a serverless function, a browser backend</td>
+<td>the HTTP client</td>
+<td>no connection to keep, works through any HTTPS proxy</td>
+</tr>
+<tr>
+<td>A program that makes DL/I calls (GU, GN, ISRT, ...)</td>
+<td>the DL/I binding of the language (<code>oliviadb-dli</code> packages)</td>
+<td>calls on a store in the process, or through a DL/I server (<a href="../dli-quickstart/#the-same-calls-from-c-rust-java-and-python">Start: a COBOL DL/I program</a>)</td>
+</tr>
+<tr>
+<td>A Spring Boot application with DL/I programs</td>
+<td><code>com.olivia-db:oliviadb-spring-boot-starter</code> (repository <code>oliviadb-java</code>)</td>
+<td>the DL/I system, a template, repositories and a transaction manager as beans, from <code>oliviadb.*</code> properties</td>
+</tr>
+<tr>
+<td>A language without a library</td>
+<td>the network API itself, or the Redis protocol (<a href="../facades/">facades</a>)</td>
+<td>any HTTP or Redis client works</td>
+</tr>
+</tbody>
+</table>
+<p>A service can hold both clients: the native one for its records, the HTTP one for memory.</p>
+<h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
 <tr>
@@ -3072,7 +3274,7 @@
 <th>Package</th>
 <th>Repository</th>
 <th>HTTP client</th>
-<th>Native protocol</th>
+<th>Native client</th>
 </tr>
 </thead>
 <tbody>
@@ -3119,8 +3321,16 @@ pip<span class="w"> </span>install<span class="w"> </span>oliviadb
 <p>Each library's contract tests run against a server built from the core; the native clients'
 tests check that a read's rows, given as JSON, are the HTTP answer to the same read. The
 DL/I layer is embedded through its C ABI, the Rust API or the Java binding:
-<a href="../integration/">embedding the DL/I layer</a>. DL/I calls from Rust, Java and Python programs: the
-packages <code>oliviadb-dli</code> of each, in <a href="../dli-quickstart/#the-same-calls-from-c-rust-java-and-python">Start: a COBOL DL/I program</a>. Editors: <a href="../editors/">editors</a>.</p>
+<a href="../integration/">embedding the DL/I layer</a>. Editors: <a href="../editors/">editors</a>.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, pick the OliviaDB client for this service from the
+"Which client" table of the client libraries page: native for its record reads and writes,
+HTTP for agent memory. Add the package, create each client once at start-up from
+OLIVIADB_URL, OLIVIADB_KEY, OLIVIADB_NATIVE_HOST, OLIVIADB_NATIVE_PORT and OLIVIADB_CA_FILE,
+close it at shutdown, and test one write and one read against a local server.
+</code></pre></div>
+</div>
 <h2 id="concurrency-and-lifecycle">Concurrency and lifecycle<a class="headerlink" href="#concurrency-and-lifecycle" title="Permanent link">&para;</a></h2>
 <p><strong>One client per process, shared by every thread.</strong> Each library's clients are safe to use from
 many threads (or, in JavaScript, from many requests in flight at once). The native client is one
@@ -3459,8 +3669,7 @@ server from <code>OLIVIADB_URL</code>, <code>OLIVIADB_KEY</code>, <code>OLIVIADB
 <code>oliviadb/1</code> (the image's native port, <code>OLIVIADB_NATIVE=1</code>); each client verifies the chain
 (the platform's roots, or the CA file) and the server name. Over HTTP, the Rust client takes the
 CA file itself; Java, Node.js and Python take it from their trust settings (a trust store,
-<code>NODE_EXTRA_CA_CERTS</code>, <code>SSL_CERT_FILE</code>).
-use the schema of <a href="../http-examples/">the HTTP examples</a>, and are run by
+<code>NODE_EXTRA_CA_CERTS</code>, <code>SSL_CERT_FILE</code>). They use the schema of <a href="../http-examples/">the HTTP examples</a>, and are run by
 <code>tools/docs-snippets.py</code> against a checkout of each library.</p>
 <h3 id="rust">Rust<a class="headerlink" href="#rust" title="Permanent link">&para;</a></h3>
 <!-- test: rust/main.rs -->
