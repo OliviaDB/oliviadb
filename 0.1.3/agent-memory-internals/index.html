@@ -1597,7 +1597,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1626,6 +1626,8 @@
   
     
     
+      
+        
       
         
       
@@ -1822,6 +1824,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1837,6 +1867,8 @@
   
     
     
+      
+        
       
         
       
@@ -1906,6 +1938,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -3409,7 +3469,16 @@ namespaces under a prefix with suffix and depth; search under a namespace prefix
 filters (<code>$eq</code>, <code>$ne</code>, <code>$gt</code>, <code>$gte</code>, <code>$lt</code>, <code>$lte</code>, <code>$in</code> on fields) and ranking by a
 query (BM25 and the embedder, fused) or by a vector given with the items. Values are
 sealed under a key per tenant; the search structures are rebuilt in memory at open.
-Tests: <code>oliviadb-memory/tests/state.rs</code>. Not built: TTL refresh on read, "as of" reads of
+Pages (<code>StateStore::list_page</code>, <code>namespaces_page</code>, <code>search_page</code>) end with a cursor: the
+position reached (a key; a namespace; a scope and stored key; a score and stored key),
+sealed under the tenant's key with the operation, principal and request as associated data,
+so it opens only for the same caller and request and reveals nothing. Each scope is read
+from the position on and only as far as the page needs (namespaces skip whole subtrees cut
+at <code>max_depth</code>); a ranked search still scores every candidate and drops those up to the
+position (spec <code>server-limits.md</code> 9).
+Tests: <code>oliviadb-memory/tests/state.rs</code>, <code>oliviadb-server/tests/state_cursors.rs</code> (25 000
+items, namespaces and search hits read through cursors while others write, each once;
+refused cursors). Not built: TTL refresh on read, "as of" reads of
 state, subject erasure reaching into state (items are not linked to entities).</p>
 <h3 id="transactions-over-agent-state">Transactions over agent state<a class="headerlink" href="#transactions-over-agent-state" title="Permanent link">&para;</a></h3>
 <p><code>StateStore::transact(tenant, principal, policy, body)</code> runs <code>body</code> as an optimistic

@@ -1597,7 +1597,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1626,6 +1626,8 @@
   
     
     
+      
+        
       
         
       
@@ -1822,6 +1824,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1839,6 +1869,8 @@
   
     
     
+      
+        
       
         
       
@@ -1911,6 +1943,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -2106,6 +2166,28 @@
     <span class="md-ellipsis">
       
         Timing
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-a-standby-catches-up" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When a standby catches up
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits-on-the-nodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits on the nodes
       
     </span>
   </a>
@@ -3011,6 +3093,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#when-a-standby-catches-up" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When a standby catches up
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits-on-the-nodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits on the nodes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#not-built-yet" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3125,22 +3229,25 @@ by the master key, so both need the same 32-byte file:</p>
 <code>oliviadb-server</code> (<a href="../run/">run the server</a>): <code>listen</code>, <code>tls</code> (the certificate clients see,
 not the cluster's), <code>api_keys</code> or <code>jwt</code>, and optionally <code>schema</code> and <code>audit_log</code>. The <code>dir</code>
 member is not used: the node keeps its data in <code>--dir</code>.</p>
-<p><strong>4. Start the witness, then the nodes.</strong> Each process reads commands on its standard input
-and stops when it ends, so keep it open (under systemd, <code>StandardInput=</code> a socket or a pipe;
-by hand, as below).</p>
+<p><strong>4. Start the witness, then the nodes.</strong> Each process runs until it is signalled (SIGTERM
+or SIGINT); its standard input may be <code>/dev/null</code>, as under systemd. By hand, as below; under
+systemd, one unit per process with the command line as <code>ExecStart=</code> and
+<code>Restart=on-failure</code> (a data node whose disk fails exits with status 3 and is started again).
+Older builds of <code>oliviadb-ha-node</code> stopped when their standard input ended (the enterprise
+changelog's "runs until signalled" fix); keep it open for those (<code>tail -f /dev/null | ...</code>).</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># on the witness</span>
-tail<span class="w"> </span>-f<span class="w"> </span>/dev/null<span class="w"> </span><span class="p">|</span><span class="w"> </span>oliviadb-ha-node<span class="w"> </span>--role<span class="w"> </span>witness<span class="w"> </span>--id<span class="w"> </span>witness<span class="w"> </span>--listen<span class="w"> </span><span class="m">10</span>.0.0.3:7700<span class="w"> </span><span class="se">\</span>
+oliviadb-ha-node<span class="w"> </span>--role<span class="w"> </span>witness<span class="w"> </span>--id<span class="w"> </span>witness<span class="w"> </span>--listen<span class="w"> </span><span class="m">10</span>.0.0.3:7700<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--peer<span class="w"> </span>node-a<span class="o">=</span><span class="m">10</span>.0.0.1:7700<span class="w"> </span>--peer<span class="w"> </span>node-b<span class="o">=</span><span class="m">10</span>.0.0.2:7700<span class="w"> </span>--state<span class="w"> </span>/srv/oliviadb/witness.state<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--ca<span class="w"> </span>ca.pem<span class="w"> </span>--cert<span class="w"> </span>witness.pem<span class="w"> </span>--key<span class="w"> </span>witness.key
 
 <span class="c1"># on node-a: --initial makes it the first primary</span>
-tail<span class="w"> </span>-f<span class="w"> </span>/dev/null<span class="w"> </span><span class="p">|</span><span class="w"> </span>oliviadb-ha-node<span class="w"> </span>--role<span class="w"> </span>data<span class="w"> </span>--id<span class="w"> </span>node-a<span class="w"> </span>--listen<span class="w"> </span><span class="m">10</span>.0.0.1:7700<span class="w"> </span><span class="se">\</span>
+oliviadb-ha-node<span class="w"> </span>--role<span class="w"> </span>data<span class="w"> </span>--id<span class="w"> </span>node-a<span class="w"> </span>--listen<span class="w"> </span><span class="m">10</span>.0.0.1:7700<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--peer<span class="w"> </span>node-b<span class="o">=</span><span class="m">10</span>.0.0.2:7700<span class="w"> </span>--witness<span class="w"> </span><span class="nv">witness</span><span class="o">=</span><span class="m">10</span>.0.0.3:7700<span class="w"> </span>--dir<span class="w"> </span>/srv/oliviadb<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--ca<span class="w"> </span>ca.pem<span class="w"> </span>--cert<span class="w"> </span>node-a.pem<span class="w"> </span>--key<span class="w"> </span>node-a.key<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--memory<span class="w"> </span>--master-key<span class="w"> </span>master.key<span class="w"> </span>--serve<span class="w"> </span>server.json<span class="w"> </span>--peer-url<span class="w"> </span>https://10.0.0.2:8443<span class="w"> </span>--initial
 
 <span class="c1"># on node-b</span>
-tail<span class="w"> </span>-f<span class="w"> </span>/dev/null<span class="w"> </span><span class="p">|</span><span class="w"> </span>oliviadb-ha-node<span class="w"> </span>--role<span class="w"> </span>data<span class="w"> </span>--id<span class="w"> </span>node-b<span class="w"> </span>--listen<span class="w"> </span><span class="m">10</span>.0.0.2:7700<span class="w"> </span><span class="se">\</span>
+oliviadb-ha-node<span class="w"> </span>--role<span class="w"> </span>data<span class="w"> </span>--id<span class="w"> </span>node-b<span class="w"> </span>--listen<span class="w"> </span><span class="m">10</span>.0.0.2:7700<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--peer<span class="w"> </span>node-a<span class="o">=</span><span class="m">10</span>.0.0.1:7700<span class="w"> </span>--witness<span class="w"> </span><span class="nv">witness</span><span class="o">=</span><span class="m">10</span>.0.0.3:7700<span class="w"> </span>--dir<span class="w"> </span>/srv/oliviadb<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--ca<span class="w"> </span>ca.pem<span class="w"> </span>--cert<span class="w"> </span>node-b.pem<span class="w"> </span>--key<span class="w"> </span>node-b.key<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--memory<span class="w"> </span>--master-key<span class="w"> </span>master.key<span class="w"> </span>--serve<span class="w"> </span>server.json<span class="w"> </span>--peer-url<span class="w"> </span>https://10.0.0.1:8443
@@ -3202,7 +3309,7 @@ tests (<code>oliviadb-ha/tests/e2e*.rs</code>) run the three processes, kill the
 <code>/readyz</code>, and give clients both URLs.</p>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
-<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, write the systemd units and the certificates for an
+<div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, write the systemd units and the certificates for an
 OliviaDB HA pair on node-a, node-b and a witness, with our server.json on both nodes.
 Then test failover on staging: kill the primary, time until the standby's /readyz is
 200, check a write acknowledged before the kill is there, and bring the old primary
@@ -3330,6 +3437,32 @@ comes back as the standby.</p>
 <p>The node refuses to start unless <code>t_lease &gt; t_fail + drift_margin</code>, <code>t_sync &lt; t_lease</code> and
 <code>t_lease &gt; 2 * drift_margin</code>. Shorter values fail over sooner and fail over more often on a
 slow network.</p>
+<h2 id="when-a-standby-catches-up">When a standby catches up<a class="headerlink" href="#when-a-standby-catches-up" title="Permanent link">&para;</a></h2>
+<p>A standby that was away longer than the primary keeps commits for (a restart, a long network
+cut, a new standby) is sent the data again as a <strong>snapshot</strong>: every stored version of every
+key, streamed from the primary's disk in chunks of about 1 MiB while the primary goes on
+serving.</p>
+<ul>
+<li><strong>Memory stays bounded</strong> on both nodes: at most four chunks in flight beyond what the
+  standby has confirmed, and the standby writes what it receives into a new tree as it goes
+  (in tests, a 16 MB history moved with at most four 64 KiB chunks held). The size of the
+  data decides how long it takes, not how much memory it needs.</li>
+<li><strong>The window</strong>: until the snapshot is complete, the primary has no up-to-date standby, so
+  durable writes wait for it and are refused (503 <code>standby behind</code>, retryable) as when the
+  standby is away. Plan a new standby, or one that was down for long, outside peak hours.</li>
+<li><strong>Interruptions</strong>: a stalled transfer is asked for again; one the standby has not mentioned
+  for <code>t_fail</code> is given up and a restarted standby asks for a new one. Nothing is
+  half-installed: the standby switches to the new tree only when the last chunk is in.</li>
+<li><strong>Overflow</strong>: when writes during a long transfer overflow the primary's buffer, the standby
+  finishes behind the buffer and is sent another snapshot; a write load that keeps doing so
+  keeps the standby resynchronising, so start such a transfer at a quiet time.</li>
+</ul>
+<p>Details: <a href="../ha-internals/">high availability internals</a>, "Resynchronisation".</p>
+<h2 id="limits-on-the-nodes">Limits on the nodes<a class="headerlink" href="#limits-on-the-nodes" title="Permanent link">&para;</a></h2>
+<p>Each data node serves the network API with the <code>http_limits</code> of the configuration given with
+<code>--serve</code> (connections, request rates, work at a time), exactly as a single <code>oliviadb-server</code>
+does (<a href="../limits/">limits</a>); set them in that file. The cluster's own port (7700 above) only
+accepts the other processes' mutual TLS certificates.</p>
 <h2 id="not-built-yet">Not built yet<a class="headerlink" href="#not-built-yet" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Rotating the cluster's certificates without a restart, and revocation lists.</li>

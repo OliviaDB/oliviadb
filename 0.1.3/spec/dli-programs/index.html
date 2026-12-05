@@ -1597,7 +1597,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1626,6 +1626,8 @@
   
     
     
+      
+        
       
         
       
@@ -1822,6 +1824,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1837,6 +1867,8 @@
   
     
     
+      
+        
       
         
       
@@ -1906,6 +1938,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -3402,6 +3462,20 @@ IMS defines for this case; it is reported as <code>OLIVIADB_LOST</code> and the 
 <p><code>programs</code> turns the DL/I frames on (on the native listener and, with <code>unix</code>, on that socket);
 <code>grants</code> names, per principal, the PSBs it may schedule (a principal not named schedules
 none). The read-only view (<code>views</code>) is served beside the programs, at committed versions.</p>
+<p><code>randomizers</code> (optional) names the installation's randomizing modules for HDAM and PHDAM
+databases, as the standalone server's <code>--randomizer NAME=LIB</code> does:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">"randomizers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"*"</span><span class="p">:</span><span class="w"> </span><span class="s2">"OLVHASH1"</span><span class="p">,</span><span class="w"> </span><span class="nt">"CUSTRAND"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/opt/site/lib/libcustrand.so"</span><span class="p">}</span>
+</code></pre></div>
+<p>Each key is a module name as a DBD's <code>RMNAME=</code> gives it, or <code>*</code> for every module not named;
+each value is the path of a shared library that exports the C ABI's randomizer routine
+(<code>oliviadb_randomizer</code>, the signature of <code>oliviadb_register_randomizer2</code>'s callback with a
+NULL context), relative to the configuration file, or <code>OLVHASH1</code>, OliviaDB's own module. A
+database whose module is registered neither by its name nor under <code>*</code> is refused, naming the
+module, when the server first opens its store: at start for a database <code>views</code> serve (the
+server does not start), else when a program schedules or calls on it. A library that cannot be loaded or does not
+export the routine stops the server at start too, naming the entry. <code>"*": "OLVHASH1"</code> is the
+installation's explicit choice of OliviaDB's order of roots over its own module's: roots are
+then visited in another order than IMS visits them, the data are the same.</p>
 <h2 id="5-tests-the-implementation-carries">5. Tests the implementation carries<a class="headerlink" href="#5-tests-the-implementation-carries" title="Permanent link">&para;</a></h2>
 <ul>
 <li>The existing scenarios, unchanged, in client mode: the C ABI tests, the GnuCOBOL programs

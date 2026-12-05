@@ -14,7 +14,7 @@
         <link rel="prev" href="../semantic-catalog/">
       
       
-        <link rel="next" href="../operate/">
+        <link rel="next" href="../fastpath-haldb/">
       
       
         
@@ -1597,7 +1597,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1628,6 +1628,8 @@
   
     
     
+      
+        
       
         
       
@@ -2120,6 +2122,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#c-abi-version-15-bmps-and-the-partition-order-of-an-exit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 15: BMPs and the partition order of an exit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-dli-backend-interface-for-an-existing-runtime" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2150,6 +2163,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2165,6 +2206,8 @@
   
     
     
+      
+        
       
         
       
@@ -2234,6 +2277,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -3398,6 +3469,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#c-abi-version-15-bmps-and-the-partition-order-of-an-exit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 15: BMPs and the partition order of an exit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-dli-backend-interface-for-an-existing-runtime" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3506,12 +3588,13 @@ terminate or abort at step end. Keep our DL/I tests and show they pass unchanged
 </code></pre></div>
 </div>
 <h2 id="c-abi-versions">C ABI versions<a class="headerlink" href="#c-abi-versions" title="Permanent link">&para;</a></h2>
-<p><code>oliviadb_abi_version()</code> returns 14. Versions only add: a host built against an older version
+<p><code>oliviadb_abi_version()</code> returns 15. Versions only add: a host built against an older version
 keeps working. Each version's section below says what it added: 2 host-owned masks, calls
 with lengths, randomizers with context, mapped databases, data sets, unload and reload; 3
 online use (several programs and threads); 4 the replica; 5 HALDB; 6 layouts; 7 BKO= and the
 batch log; 8 extensions; 9 OliviaDB names; 10 the local call path; 11 exit routines; 12 the
-AIB, INQY, STAT and SNAP; 13 callers without the variadic convention; 14 client mode.</p>
+AIB, INQY, STAT and SNAP; 13 callers without the variadic convention; 14 client mode; 15 BMPs
+and the partition order of a selection exit.</p>
 <p>The sections below are the reference, interface by interface and version by version.</p>
 <h2 id="rust-api">Rust API<a class="headerlink" href="#rust-api" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="k">use</span><span class="w"> </span><span class="n">oliviadb_dli</span><span class="p">::{</span><span class="n">System</span><span class="p">,</span><span class="w"> </span><span class="n">Runtime</span><span class="p">,</span><span class="w"> </span><span class="n">PcbRef</span><span class="p">,</span><span class="w"> </span><span class="n">Status</span><span class="p">};</span>
@@ -3624,9 +3707,12 @@ their stores while it runs (<a href="../network-api/">network API</a>, "DL/I dat
 a DEDB) is the order the database's randomizing routine gives: by block, then root anchor
 point, then key within an anchor point. That routine is the installation's (the <code>RMNAME=</code>
 module of the DBD). OliviaDB does not include, reconstruct or imitate any vendor's module.</p>
-<p><strong>OliviaDB's order when the module is not registered.</strong> A DBD that names a module that is not
-registered is opened with OliviaDB's own <code>OLVHASH1</code>, and the substitution is reported
-(<code>System::notes</code>). <code>OLVHASH1</code> takes the FNV-1a hash of the root key's bytes (64-bit offset
+<p><strong>When the module is not registered.</strong> A DBD that names a module that is not registered is
+refused when the database is first used: the call fails (AO) and the error names the module
+(<code>randomizing module X is not registered</code>). IMS does not run an HDAM database without its
+module, and another module would give another order. An installation that accepts
+OliviaDB's order registers <code>OLVHASH1</code> under the name <code>*</code> (<code>oliviadb_register_olvhash1(sys, "*")</code>, C ABI 15, or <code>System::randomizers.register("*", Arc::new(OlvHash1))</code>
+in Rust), which serves every module not registered itself. <code>OLVHASH1</code> takes the FNV-1a hash of the root key's bytes (64-bit offset
 basis X'CBF29CE484222325', prime X'00000100000001B3'), <code>h</code>; the relative block is
 <code>1 + h mod blocks</code> and the anchor point <code>1 + (h / blocks) mod anchors</code>, with blocks and anchor
 points from the DBD's <code>RMNAME=</code>. An unqualified GN then visits roots by relative block, then
@@ -3663,6 +3749,11 @@ name its DBDs use, before the database is first used:</p>
   module name of RMNAME= or <code>*</code>. A library that cannot be loaded, or exports no such
   function, stops the server from starting (<code>docs/operations.md</code>).</p>
 </li>
+<li><strong>The network server:</strong> <code>"randomizers"</code> in its <code>dli</code> section, the same pairs as a JSON
+  object: <code>{"*": "OLVHASH1", "CUSTRAND": "lib/libcustrand.so"}</code> (paths relative to the
+  configuration file; spec <code>dli-programs.md</code>, section 4). A database the server serves is
+  refused when its store is first opened if its module is registered neither way; an entry
+  whose library cannot be loaded stops the server from starting.</li>
 </ul>
 <h2 id="c-abi-version-2">C ABI version 2<a class="headerlink" href="#c-abi-version-2" title="Permanent link">&para;</a></h2>
 <p><code>oliviadb_abi_version()</code> returns 2; every version 1 function keeps working. Version 2 adds:</p>
@@ -3745,8 +3836,12 @@ Nothing a program sees depends on the mapping:</p>
   child is inserted, replaced and deleted with its pair in the other store, delete rules P,
   L, V and B look at the logical children in their store.</li>
 <li><strong>Locks.</strong> Lock names carry the store, so equal keys in two stores do not collide. A call
-  through a logical DBD locks the database record of the logical root's physical root, as it
-  does in one store.</li>
+  through a logical DBD locks every physical database record on the path of the segment it
+  reaches (the logical root's, and each concatenated segment's logical child and destination
+  parent), in its own store, under the name a physical PCB of that database uses; an insert,
+  replace or delete of a physically paired logical child locks the record of its pair too.
+  Two programs reaching one record through different paths are kept apart, as IMS keeps them
+  (Database Administration, "Locking to provide program isolation").</li>
 <li><strong>Commit.</strong> A unit of work that changed several stores commits them as one (spec
   storage-format.md, "Units of work across trees"); after a crash at any step its writes
   stand in every store or are rolled back in every store when the stores are next opened.</li>
@@ -3918,6 +4013,12 @@ are backed out either way (Application Programming APIs, "INIT call", INIT STATU
 <code>liboliviadb_dli_jni_enterprise</code> (enterprise crate <code>oliviadb-dli-jni-ent</code>; Java loads it with
 <code>-Doliviadb.jni.lib=&lt;file&gt;</code>). In Rust, a library registers its functions with
 <code>oliviadb_dli_ffi::ext::register</code> (trait <code>oliviadb_dli_ffi::ext::Extensions</code>).</p>
+<p>The JNI binding gives Java opaque handle numbers, never the C ABI's pointers: a number that was
+not given out, one of the other kind, or one already closed is refused (-1, 0 for a new handle)
+with the reason in <code>lastError</code>; closing twice does nothing the second time, and a close waits
+for calls in progress on that handle. The C ABI checks every length a caller gives (and the
+product <code>reclen * count</code> of <code>oliviadb_dataset_write</code>) against <code>isize::MAX</code> before it reads
+through a pointer, and refuses a larger one with -1.</p>
 <h2 id="c-abi-version-9-oliviadb-names">C ABI version 9: OliviaDB names<a class="headerlink" href="#c-abi-version-9-oliviadb-names" title="Permanent link">&para;</a></h2>
 <p><code>oliviadb_abi_version()</code> returns 9. Version 9 is version 8 with every name changed to the
 product's name OliviaDB; arguments, results and behaviour are those of version 8.</p>
@@ -4372,6 +4473,35 @@ calls to the server when told to.</p>
 <p><code>oliviadb_abi_version()</code> returns 14; every function of version 13 keeps its behaviour when no
 server is named. Tests: <code>oliviadb-dli-lib/tests/c_abi_client.rs</code> (the C programs of
 <code>tests/c</code> against a server, and the client mode's own cases).</p>
+<h2 id="c-abi-version-15-bmps-and-the-partition-order-of-an-exit">C ABI version 15: BMPs and the partition order of an exit<a class="headerlink" href="#c-abi-version-15-bmps-and-the-partition-order-of-an-exit" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>A program run as a BMP.</strong> <code>oliviadb_set_bmp(prog, 1)</code> after <code>oliviadb_schedule</code>: the
+  program may use DEDBs and MSDBs, and one that ends with Fast Path calls after its last
+  sync point ends abnormally (<code>oliviadb_terminate</code> returns -1 and <code>oliviadb_last_error()</code>
+  names U1008; its changes since then are backed out). A program that is neither a BMP nor
+  in an online system (<code>oliviadb_set_online</code>) is a DB batch program, and IMS gives a DB
+  batch program no access to DEDBs or MSDBs (Application Programming, "DB batch
+  processing"): its calls on them get AO and <code>oliviadb_last_error()</code> says why. Not in
+  client mode.</li>
+<li>
+<p><strong>The partition order of a selection exit.</strong>
+  <code>oliviadb_register_partition_selector2(sys, name, select, next, ctx)</code> is
+  <code>oliviadb_register_partition_selector</code> with a second callback: <code>next(ctx, id, &amp;next_id)</code>
+  sets the partition processed after partition <code>id</code> (asked with 0 for the first) and 0 at
+  the end. IMS asks the exit for the first and the next partition, and sequential
+  processing visits the partitions in that order (Database Administration, "Partition
+  selection using a partition selection exit routine"); with
+  <code>oliviadb_register_partition_selector</code> they are visited in partition ID order. An order
+  that leaves a partition out or names one twice is refused when the database is first
+  used.</p>
+</li>
+<li>
+<p><strong>OliviaDB's own randomizing module.</strong> <code>oliviadb_register_olvhash1(sys, name)</code> registers
+  <code>OLVHASH1</code> under <code>name</code> (<code>"*"</code>: every module not registered by its own name). A DBD whose
+  <code>RMNAME=</code> module is registered neither way is refused when its database is first used.</p>
+</li>
+</ul>
+<p><code>oliviadb_abi_version()</code> returns 15.</p>
 <h2 id="a-dli-backend-interface-for-an-existing-runtime">A DL/I backend interface for an existing runtime<a class="headerlink" href="#a-dli-backend-interface-for-an-existing-runtime" title="Permanent link">&para;</a></h2>
 <p>A runtime that already parses <code>CALL 'CBLTDLI'</code> and has its own DL/I emulation can switch to
 OliviaDB behind one trait-shaped seam:</p>
@@ -4484,13 +4614,13 @@ view. C ABI: <code>oliviadb_abend_code</code>, return values -2 and -3.</p>
         
         
           
-          <a href="../operate/" class="md-footer__link md-footer__link--next" aria-label="Next: Overview">
+          <a href="../fastpath-haldb/" class="md-footer__link md-footer__link--next" aria-label="Next: Fast Path and HALDB (Enterprise)">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Overview
+                Fast Path and HALDB (Enterprise)
               </div>
             </div>
             <div class="md-footer__button md-icon">

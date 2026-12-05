@@ -1595,7 +1595,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1624,6 +1624,8 @@
   
     
     
+      
+        
       
         
       
@@ -1820,6 +1822,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1835,6 +1865,8 @@
   
     
     
+      
+        
       
         
       
@@ -1904,6 +1936,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -2839,6 +2899,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#added" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2861,7 +2932,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed" class="md-nav__link">
+  <a href="#changed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2889,7 +2960,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#changed_1" class="md-nav__link">
+  <a href="#changed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2928,7 +2999,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_2" class="md-nav__link">
+  <a href="#changed_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -2978,7 +3049,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_3" class="md-nav__link">
+  <a href="#changed_4" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -3028,7 +3099,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_4" class="md-nav__link">
+  <a href="#changed_5" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -3090,6 +3161,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#added" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3112,7 +3194,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed" class="md-nav__link">
+  <a href="#changed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -3140,7 +3222,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#changed_1" class="md-nav__link">
+  <a href="#changed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -3179,7 +3261,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_2" class="md-nav__link">
+  <a href="#changed_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -3229,7 +3311,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_3" class="md-nav__link">
+  <a href="#changed_4" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -3279,7 +3361,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_4" class="md-nav__link">
+  <a href="#changed_5" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -3321,8 +3403,41 @@
 <a href="https://semver.org/">Semantic Versioning</a> (before 1.0, minor versions may break
 compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions).</p>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<ul>
+<li>DL/I: a PSB whose DB PCB asks for multiple positioning (<code>POS=M</code> or <code>POS=MULTIPLE</code>) is
+  refused when it is loaded, naming it, and so is a profile carrying it: multiple positioning
+  is not built, and running such a program with single positioning (as before) answered its
+  calls differently without an error (<code>docs/dli-coverage.md</code>, "What is refused").</li>
+</ul>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li>Agent state pages with cursors (spec <code>server-limits.md</code> 9; <code>docs/agent-memory.md</code>, "Reading
+  everything: cursors"): <code>state_list</code>, <code>state_namespaces</code> and <code>state_search</code> (MCP and
+  <code>/v1/state/...</code>) answer with <code>next</code>, an opaque cursor; passed back as <code>after</code> it reads the
+  next page, with no depth bound, each item that stays in place exactly once while others
+  write. Cursors are sealed under the tenant's key with the operation, principal and request:
+  any other is refused with 422. A namespaces page skips whole subtrees cut at <code>max_depth</code>; an
+  unranked search reads only as far as its page. <code>StateStore::list_page</code>, <code>namespaces_page</code>,
+  <code>search_page</code> in <code>oliviadb-memory</code>. The Mem0-compatible routes follow the cursors.</li>
+<li>Models behind a network service (<code>docs/models.md</code>, "Your own models"; spec
+  <code>server-limits.md</code> 11): the <code>models</code> block's <code>embedder</code> and <code>reranker</code> may be an object with
+  a <code>provider</code>: <code>openai</code> (any OpenAI-compatible embeddings API: OpenAI, a LiteLLM proxy in
+  front of Bedrock, Ollama ...) and <code>cohere</code> (a Cohere-compatible rerank API), with timeouts,
+  retries with backoff on 429 and 5xx, batches, a cap on requests at a time, the vectors'
+  dimensions checked (and probed at start), <code>ca_file</code> for a private CA. The embedder and
+  reranker interfaces of <code>oliviadb-memory</code> have fallible forms (<code>try_embed</code>,
+  <code>try_embed_batch</code>, <code>try_score</code>): a model that fails refuses the request with 503,
+  retryable, nothing written; a write's vectors are asked for in one batch, outside the
+  index's lock for a re-index. The recall index records <code>&lt;provider&gt;:&lt;model&gt;[+masked]</code> and the
+  dimensions, so another model needs <code>memory-index reindex</code>. Agent state keeps each item's
+  vector of a stored embedder, so opening the store asks a service for none. The image takes
+  the block in <code>OLIVIADB_MODELS_BLOCK</code>.</li>
+<li><code>oliviadb backup --server-dir DIR --out DIR</code> and <code>oliviadb restore --backup DIR
+  --server-dir NEWDIR</code>: a server's whole data directory in one command, taken while the
+  server writes: its three trees at one version, then the keys and the master key (0600 in
+  0700 directories whatever the umask), each key checked to open with that master key; the
+  restore refuses any other backup and removes its directory again when a step fails.</li>
 <li>Storage engine (<code>oliviadb-core</code>): a tree's stored versions read in pages of bounded size
   (<code>VersionCursor</code>, <code>Db::next_versions</code>: key order, each key's versions newest first, up to
   the version the reading started at, while the tree goes on committing and compacting), and
@@ -3345,6 +3460,89 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
 </ul>
 <h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
 <ul>
+<li>Network API request rates (security review SEC-04; spec <code>server-limits.md</code> 8): token
+  buckets per client address (1 000 requests a second, bursts of 2 000; an IPv6 client by its
+  /64) and per caller (500, bursts of 1 000), past them 429 <code>rate-limited</code> with <code>Retry-After</code>;
+  <code>http_limits</code> keys <code>requests_per_second_per_address</code>, <code>burst_per_address</code>,
+  <code>requests_per_second_per_caller</code>, <code>burst_per_caller</code> (0: none). The blocking pool is bounded:
+  256 requests in work at a time (<code>max_blocking</code>), a request waiting more than 5 s
+  (<code>blocking_wait_ms</code>) for a place gets 503 <code>busy</code>, retryable.</li>
+<li>Event streams (security review SEC-06; spec <code>server-limits.md</code> 2): one notifier per server
+  wakes the open streams when the memory (or operational data whose version the provider
+  gives, <code>Provider::change_mark</code>) changed, instead of each stream polling every 250 ms;
+  <code>oliviadb_stream_polls_total</code> in <code>/metrics</code>. Agent state listings read about one page per
+  scope instead of the whole namespace (<code>StateStore::records_read</code>).</li>
+<li>Models behind a service: the key only from the environment variable <code>api_key_env</code> names,
+  never in the log, an error or a <code>Debug</code> form (an answer repeating it is redacted); no key
+  over plain <code>http</code> to another host without <code>insecure_http</code>; <code>send_masked</code> masks personal
+  data before text leaves the server.</li>
+<li>Agent memory: a step (<code>step_id</code>) is idempotent per principal: another principal sending the
+  same step id writes its own step and is no longer answered with the first step's episode
+  and decisions (steps recorded before count only for the principal whose episode they made).
+  A fact is retracted by its author, or by an <code>admin</code> that can see it; anyone else, and any
+  other tenant, gets the answer of a missing fact. <code>memory_remember</code> without <code>visibility</code> is
+  private to its writer (was: the whole tenant). Regression tests with two principals of one
+  tenant and a third in another (<code>oliviadb-mcp</code> tests <code>object_auth.rs</code>).</li>
+<li>Agent state: an item of the tenant (<code>"visibility": "tenant"</code>) records the principal that
+  created it; only that principal changes or deletes it. Created with <code>"shared": true</code> (state
+  put, append, update), any principal of the tenant changes it with <code>expected_version</code>
+  (<code>state_update</code> is that compare-and-set), and none deletes it but its creator; 403
+  <code>forbidden</code> otherwise. Items written before have no creator and count as shared.</li>
+<li>Container image: the generated API key has the profiles read and memory, no longer admin;
+  an operator key (read and admin) is a second key, opt in with <code>OLIVIADB_ADMIN_KEY=1</code>
+  (generated into <code>/data/admin-key</code>) or a key of your own in <code>OLIVIADB_ADMIN_KEY</code>, principal
+  <code>OLIVIADB_ADMIN_PRINCIPAL</code> (default <code>admin</code>).</li>
+<li>Mem0-compatible API: Memory History of an id the caller has no history of (never added, or
+  another principal's) is 404 <code>Memory not found</code>, as Get Memory, instead of <code>200 []</code>; Get
+  Memories, delete-by-filter and entities read the caller's memories in pages of 1000 (the
+  state page bound) instead of one search of up to 1 000 000. Test <code>oliviadb-server</code>
+  <code>tests/mem0.rs</code>.</li>
+<li>Sealed handles (context packs, the erasure's request state) carry the tenant as well as the
+  principal, and are refused in another tenant: a principal of the same name in another
+  tenant could use them before (one server's sealing key serves every tenant). Test
+  <code>oliviadb-mcp</code> <code>object_auth.rs</code> <code>a_handle_is_bound_to_its_tenant</code>.</li>
+<li>DL/I C ABI and JNI binding: the C ABI checks the lengths callers give before it makes a
+  slice of them (<code>reclen * count</code> of <code>oliviadb_dataset_write</code> with <code>checked_mul</code>, every length
+  against <code>isize::MAX</code>; -1 with a message instead of a wrapped length). The JNI binding hands
+  Java opaque handle numbers instead of pointers: forged, stale, wrong-kind and closed handles
+  are refused with <code>lastError</code> set, a second close does nothing, and a close waits for calls in
+  progress on the handle (no use after free). Tests <code>oliviadb-dli-ffi</code> <code>tests/sizes.rs</code>,
+  <code>oliviadb-dli-jni</code> <code>tests/handles.rs</code>.</li>
+<li>Container image: OCI labels name the source repository and the commit built
+  (<code>org.opencontainers.image.revision</code>, <code>-dirty</code> for a changed tree, also
+  <code>/etc/oliviadb-revision</code>), set by the release workflow beside its provenance and SBOM
+  attestations; no file keeps a setuid or setgid bit; <code>docs/docker.md</code> gives a hardened run
+  line and compose file (read-only root file system, <code>/tmp</code> as tmpfs, <code>--cap-drop ALL</code>,
+  no-new-privileges) and how to verify an image, and <code>tools/docker-test.sh</code> checks the labels
+  and the bits and runs every check under those flags.</li>
+<li>API keys: an entry of <code>api_keys</code> may have an <code>id</code> (the audit log names the key by it, as
+  <code>"key"</code>) and an <code>expires</code> (RFC 3339; the key is refused with 401 from then on, without a
+  restart): a rotation with an overlap ends by itself. One id for two keys, or an expiry that
+  is not a timestamp, stops the server from starting (spec <code>server-limits.md</code> 10). Test
+  <code>oliviadb-server</code> <code>tests/api_keys.rs</code>.</li>
+<li>Agent memory and state: context packs kept for <code>memory_expand</code> are bounded (the newest 256
+  per principal, 16 384 in all, 24 hours; they were kept for ever) and agent state pages
+  (<code>limit</code> 1 to 1000, <code>offset</code> at most 10 000) and search vectors (4096 components) have
+  upper bounds, refused with 422 naming the bound (spec <code>server-limits.md</code> 9). Tests
+  <code>oliviadb-mcp</code> <code>tests/bounds.rs</code>.</li>
+<li>Agent memory: <code>memory_assert</code> (<code>POST /v1/memory/facts</code>) without <code>visibility</code> is private to
+  its writer, as <code>memory_remember</code> is; <code>"visibility": "tenant"</code> shares the fact (it was always
+  the tenant's). <code>Memory::assert_fact_as</code> takes the visibility; <code>Memory::assert_fact</code> stays the
+  tenant's (system feeds). Test <code>oliviadb-mcp</code> <code>object_auth.rs</code>.</li>
+<li>Network API listener (<code>oliviadb-server</code>): at most 1 024 connections, 256 from one client
+  address; a connection over either is closed at once, before TLS. The TLS handshake must end
+  within 10 s, a request's head within 10 s of its first byte, its body within 60 s (else 408
+  <code>request-timeout</code>), and a connection with no request in flight is closed after 60 s,
+  whatever bytes trickle in. Configured with <code>http_limits</code> (spec <code>server-limits.md</code> 8). The
+  native protocol's listener adds <code>max_connections_per_address</code> (256; ERROR 503 beyond), and
+  the Redis facade takes the connection limits and the handshake deadline. Before, a TCP
+  connection that never started TLS was held for as long as the client wished. Regression
+  tests <code>oliviadb-server</code> <code>tests/listener_limits.rs</code>, <code>tests/wire.rs</code>.</li>
+<li>Keys: the master key, the key files and their directories are created 0600 and 0700
+  whatever the umask (a direct start under umask 0022 made <code>master.key</code> 0644), never over an
+  existing file or through a symbolic link; a master key that others than its owner can read
+  or write is refused at start (chmod 600 it and rotate it if others could read it). The
+  server's data directory is created 0700.</li>
 <li>SQL projection (<code>oliviadb-sql-server</code>): at most <code>max_connections</code> connections (default 100;
   one more is refused with SQLSTATE 53300 without a thread), optionally
   <code>max_connections_per_address</code>; a client that has not authenticated within
@@ -3380,7 +3578,7 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
   overflow) is corruption, not a read of that size. A sparse multi-gigabyte file or a crafted
   length no longer makes the server allocate the size it claims.</li>
 </ul>
-<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>spec/</code> re-pinned: <code>server-limits.md</code> states the limits above (their defaults, settings and
   answers); the OpenAPI document gives 429 on <code>POST /v1/watches</code> and on event streams, and
@@ -3391,7 +3589,7 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
 lockstep with the Java client fix (<code>oliviadb-client</code> 0.1.3: an insert of a node whose key has
 several parts sent the parts out of their declared order in about every other JVM run, and the
 server refused it with 422).</p>
-<h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>
+<h3 id="changed_2">Changed<a class="headerlink" href="#changed_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Docs: typed Java code needs <code>oliviadb-client</code> 0.1.3 or later; install pages, Maven
   coordinates and archive names at 0.1.3; the Java examples whose HTTP client needs a trust
@@ -3423,7 +3621,7 @@ server refused it with 422).</p>
   registries, the GitHub Release archive and its signature, crates.io, PyPI, npm, Maven Central,
   the Get started pages as printed), to run after each release.</li>
 </ul>
-<h3 id="changed_2">Changed<a class="headerlink" href="#changed_2" title="Permanent link">&para;</a></h3>
+<h3 id="changed_3">Changed<a class="headerlink" href="#changed_3" title="Permanent link">&para;</a></h3>
 <ul>
 <li>The distributed engine (scale-out across nodes, ACID across ranges, failover) is in
   development for OliviaDB Enterprise, as high availability is; the single-node engine stays
@@ -3471,7 +3669,7 @@ server refused it with 422).</p>
 <li>Tests from processes: a client killed in a unit of work is backed out; a server that dies at a
   commit point keeps exactly the committed work and answers DLI_OUTCOME after its restart.</li>
 </ul>
-<h3 id="changed_3">Changed<a class="headerlink" href="#changed_3" title="Permanent link">&para;</a></h3>
+<h3 id="changed_4">Changed<a class="headerlink" href="#changed_4" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Install docs, the DL/I quickstart and the SDK pages point at 0.1.1.</li>
 </ul>
@@ -3502,7 +3700,7 @@ server refused it with 422).</p>
   backpressure limits (<code>max_immutable_memtables</code>, <code>l0_stop_trigger</code>).</li>
 <li>Benchmarks against PostgreSQL 16 (<code>bench/</code>, <code>docs/benchmarks.md</code>).</li>
 </ul>
-<h3 id="changed_4">Changed<a class="headerlink" href="#changed_4" title="Permanent link">&para;</a></h3>
+<h3 id="changed_5">Changed<a class="headerlink" href="#changed_5" title="Permanent link">&para;</a></h3>
 <ul>
 <li>A commit no longer waits for a table write or a compaction; write stalls of hundreds of
   milliseconds are gone (<code>docs/benchmarks.md</code>, "Write stalls").</li>

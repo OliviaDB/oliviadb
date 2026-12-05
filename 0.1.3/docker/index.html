@@ -11,7 +11,7 @@
         <link rel="canonical" href="https://docs.olivia-db.com/0.1.3/docker/">
       
       
-        <link rel="prev" href="../operate/">
+        <link rel="prev" href="../enterprise/">
       
       
         <link rel="next" href="../operations/">
@@ -1597,7 +1597,7 @@
   <span class="md-ellipsis">
     
   
-    Built-in models
+    Models
   
 
     
@@ -1626,6 +1626,8 @@
   
     
     
+      
+        
       
         
       
@@ -1822,6 +1824,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1839,6 +1869,8 @@
   
     
     
+      
+        
       
         
       
@@ -1911,6 +1943,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
   
 
     
@@ -2024,10 +2084,43 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#dli-programs-with-hdam-databases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DL/I programs with HDAM databases
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#your-own-configuration" class="md-nav__link">
     <span class="md-ellipsis">
       
         Your own configuration
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#run-it-hardened" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run it hardened
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verify-an-image" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verify an image
       
     </span>
   </a>
@@ -3011,10 +3104,43 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#dli-programs-with-hdam-databases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DL/I programs with HDAM databases
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#your-own-configuration" class="md-nav__link">
     <span class="md-ellipsis">
       
         Your own configuration
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#run-it-hardened" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run it hardened
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verify-an-image" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verify an image
       
     </span>
   </a>
@@ -3153,29 +3279,33 @@ Docker on a VM). Images: <code>ghcr.io/oliviadb/oliviadb</code> and Docker Hub, 
 </figure>
 <h2 id="quick-start">Quick start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span>--name<span class="w"> </span>oliviadb<span class="w"> </span>-p<span class="w"> </span><span class="m">8443</span>:8443<span class="w"> </span>-p<span class="w"> </span><span class="m">7655</span>:7655<span class="w"> </span>-p<span class="w"> </span><span class="m">5432</span>:5432<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_NATIVE</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>-v<span class="w"> </span>oliviadb-data:/data<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.1
-docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>oliviadb<span class="w"> </span>cat<span class="w"> </span>/data/api-key<span class="w"> </span>&gt;<span class="w"> </span>api-key<span class="w">          </span><span class="c1"># the generated API key</span>
+<span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_NATIVE</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_ADMIN_KEY</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>-v<span class="w"> </span>oliviadb-data:/data<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.1
+docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>oliviadb<span class="w"> </span>cat<span class="w"> </span>/data/api-key<span class="w"> </span>&gt;<span class="w"> </span>api-key<span class="w">          </span><span class="c1"># the application's key</span>
+docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>oliviadb<span class="w"> </span>cat<span class="w"> </span>/data/admin-key<span class="w"> </span>&gt;<span class="w"> </span>admin-key<span class="w">      </span><span class="c1"># the operator's key</span>
 docker<span class="w"> </span>cp<span class="w"> </span>oliviadb:/data/tls/server.pem<span class="w"> </span>server.pem<span class="w">         </span><span class="c1"># the self-signed certificate</span>
 curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>https://localhost:8443/readyz
 </code></pre></div>
 <p>It prints <code>{"status":"ok"}</code>. Then:</p>
 <ul>
 <li>the console: <code>https://localhost:8443/console</code>, enter the key;</li>
-<li>the API: <code>curl --cacert server.pem -H "Authorization: Bearer $(cat api-key)" https://localhost:8443/v1/admin/stats</code>;</li>
+<li>the API: <code>curl --cacert server.pem -H "Authorization: Bearer $(cat admin-key)" https://localhost:8443/v1/admin/stats</code>;</li>
 <li>SQL on the demo bank: <code>docker exec oliviadb cat /data/sql-password</code>, then
   <code>psql "host=localhost user=oliviadb dbname=oliviadb sslmode=require" -c 'SELECT * FROM bankdb.cust LIMIT 5'</code>;</li>
 <li>MCP clients: <code>https://localhost:8443/mcp</code> with <code>Authorization: Bearer &lt;key&gt;</code>
   (<a href="../mcp/">MCP server</a>).</li>
 </ul>
-<p>The generated key has the <code>read</code>, <code>memory</code> and <code>admin</code> profiles: it can do everything,
-operator reports included. For production give each application its own key and profile
-(below, "Your own configuration"), and keep this one for operators.</p>
+<p>The generated API key has the <code>read</code> and <code>memory</code> profiles: it is the application's key and
+cannot reach the operator routes (<code>/v1/admin/...</code>, <code>/metrics</code>). <code>OLIVIADB_ADMIN_KEY=1</code> adds a
+second key with the <code>read</code> and <code>admin</code> profiles for operators; leave it out where nobody
+operates through the API. For production give each application its own key and profile
+(below, "Your own configuration"). Images up to 0.1.3 made one key with all three profiles.</p>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
-<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, write a docker compose file for OliviaDB: the image
+<div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, write a docker compose file for OliviaDB: the image
 ghcr.io/oliviadb/oliviadb:0.1, a named volume for /data, our certificate mounted at
 /data/tls, OLIVIADB_NATIVE=1, no demo bank, and a healthcheck. Start it and show that
-/readyz answers and that a key from the volume reads /v1/admin/stats.
+/readyz answers, that the admin key from the volume reads /v1/admin/stats and that the
+API key is refused there (403).
 </code></pre></div>
 </div>
 <h2 id="ports-and-the-volume">Ports and the volume<a class="headerlink" href="#ports-and-the-volume" title="Permanent link">&para;</a></h2>
@@ -3225,8 +3355,8 @@ ghcr.io/oliviadb/oliviadb:0.1, a named volume for /data, our certificate mounted
 <td>yes, or keep them where you issue them</td>
 </tr>
 <tr>
-<td><code>api-key</code>, <code>sql-password</code></td>
-<td>generated secrets (mode 0600), when the environment does not give them</td>
+<td><code>api-key</code>, <code>admin-key</code>, <code>sql-password</code></td>
+<td>generated secrets (mode 0600), when the environment does not give them (<code>admin-key</code> only with <code>OLIVIADB_ADMIN_KEY=1</code>)</td>
 <td>yes, with the secrets</td>
 </tr>
 <tr>
@@ -3259,13 +3389,25 @@ the container.</p>
 <tr>
 <td><code>OLIVIADB_API_KEY</code></td>
 <td>generated into <code>/data/api-key</code></td>
-<td>the key of the one identity the image configures (profiles <code>read</code>, <code>memory</code>, <code>admin</code>)</td>
+<td>the application's key (profiles <code>read</code>, <code>memory</code>; no <code>admin</code>)</td>
 <td>give your own configuration instead (below)</td>
 </tr>
 <tr>
 <td><code>OLIVIADB_TENANT</code>, <code>OLIVIADB_PRINCIPAL</code></td>
 <td><code>demo</code>, <code>operator</code></td>
-<td>that identity's tenant and principal; the principal names its profile in a schema</td>
+<td>that key's tenant and principal; the principal names its profile in a schema</td>
+<td></td>
+</tr>
+<tr>
+<td><code>OLIVIADB_ADMIN_KEY</code></td>
+<td>none: no operator key</td>
+<td>an operator key (profiles <code>read</code>, <code>admin</code>) beside the API key: <code>1</code> generates one into <code>/data/admin-key</code>, any other value is the key itself; it must differ from the API key</td>
+<td>unset</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_ADMIN_PRINCIPAL</code></td>
+<td><code>admin</code></td>
+<td>the operator key's principal, in the same tenant</td>
 <td></td>
 </tr>
 <tr>
@@ -3309,6 +3451,12 @@ the container.</p>
 <td><code>1</code></td>
 <td>with <code>OLIVIADB_MODELS</code>: the reranker, the prompt-injection guard, the personal-data masker</td>
 <td><code>0</code> each</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_MODELS_BLOCK</code></td>
+<td>none</td>
+<td>the whole <code>models</code> block as JSON, for models behind a service; their keys in the variables its <code>api_key_env</code> names, given with <code>-e</code> (<a href="../models/#your-own-models-openai-compatible-litellm-bedrock">your own models</a>); not together with <code>OLIVIADB_MODELS</code></td>
+<td>unset</td>
 </tr>
 <tr>
 <td><code>OLIVIADB_SQL</code></td>
@@ -3394,10 +3542,46 @@ the container.</p>
 <td>the DL/I data's representation: <code>ebcdic</code>, <code>ascii-be</code> or <code>ascii-le</code></td>
 <td></td>
 </tr>
+<tr>
+<td><code>OLIVIADB_DLI_RANDOMIZERS</code></td>
+<td>none: an HDAM or PHDAM database is refused, naming its module</td>
+<td>the installation's randomizing modules, <code>MODULE=VALUE,...</code>: <code>MODULE</code> the DBD's <code>RMNAME=</code> module name, or <code>*</code> for every module not named; <code>VALUE</code> <code>OLVHASH1</code> (OliviaDB's own order of roots) or the path in the container of a shared library that exports <code>oliviadb_randomizer</code> (<a href="../integration/#hdam-and-phdam-root-order-your-own-randomizing-routine">HDAM and PHDAM root order</a>)</td>
+<td>unset</td>
+</tr>
 </tbody>
 </table>
 <p>A value the entrypoint cannot use stops the container with a message naming the variable
 (for example <code>OLIVIADB_DLI_STORE needs OLIVIADB_DLI_LIBRARY</code>); <code>docker logs oliviadb</code> shows it.</p>
+<h2 id="dli-programs-with-hdam-databases">DL/I programs with HDAM databases<a class="headerlink" href="#dli-programs-with-hdam-databases" title="Permanent link">&para;</a></h2>
+<p>An HDAM or PHDAM database places its roots with the randomizing module its DBD names
+(<code>RMNAME=</code>). The image does not guess one: until you name it, the server stops at start
+with <code>randomizing module DFSHDC40 is not registered</code> (with your DBD's module name).
+<code>OLIVIADB_DLI_RANDOMIZERS</code> names it, here OliviaDB's own order of roots for IBM's
+<code>DFSHDC40</code>:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span>--name<span class="w"> </span>oliviadb<span class="w"> </span>-v<span class="w"> </span>oliviadb-data:/data<span class="w"> </span>-v<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/dli:/dli:ro"</span><span class="w"> </span>-p<span class="w"> </span><span class="m">7655</span>:7655<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_NATIVE</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_DLI_STORE</span><span class="o">=</span>/data/dli<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_DLI_LIBRARY</span><span class="o">=</span>/dli/lib<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_DLI_PROGRAMS</span><span class="o">=</span>HPSB<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_DLI_SOCKET</span><span class="o">=</span>/data/dli.sock<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_DLI_RANDOMIZERS</span><span class="o">=</span><span class="nv">DFSHDC40</span><span class="o">=</span>OLVHASH1<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.1
+</code></pre></div>
+<ul>
+<li><code>DFSHDC40=OLVHASH1</code>: the module the DBD names, and what serves it. <code>*=OLVHASH1</code> serves every
+  module you do not name. With your installation's own routine, built as a shared library
+  for Linux, mount it and give its path: <code>DFSHDC40=/dli/librand.so</code>.</li>
+<li>A program reaches the server with <code>OLIVIADB_DLI_SERVER=unix:/data/dli.sock</code> (a container
+  that mounts the same volume) or <code>host:7655</code> (TLS), and <code>OLIVIADB_DLI_KEY_FILE</code>
+  (<a href="../dli-quickstart/#4-run-it-through-a-server">run it through a server</a>).</li>
+<li><code>tools/docker-test.sh</code> runs this with a C program on <code>liboliviadb_dli</code>
+  (<code>tools/docker-dli</code>): refused without the variable, served with it.</li>
+</ul>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, run our DL/I programs against the OliviaDB container:
+our DBDs and PSBs mounted read-only as the library, OLIVIADB_DLI_RANDOMIZERS naming the
+RMNAME= module of each HDAM DBD, the programs connecting over the Unix socket on the data
+volume; show that the container refuses to start without the variable and that each
+program's statuses match its in-process run.
+</code></pre></div>
+</div>
 <h2 id="your-own-configuration">Your own configuration<a class="headerlink" href="#your-own-configuration" title="Permanent link">&para;</a></h2>
 <p>The variables cover one identity. For several keys or JWT issuers, an audit log, a
 <code>public_url</code>, or limits, write <code>oliviadb-server</code>'s configuration yourself, mount it, and run
@@ -3405,6 +3589,82 @@ the server with it instead of the entrypoint (<code>docker run --entrypoint /usr
 ghcr.io/oliviadb/oliviadb:0.1 -- oliviadb-server --config /etc/oliviadb/server.json</code>; the
 entrypoint takes no arguments): its keys are described in the
 <a href="../network-api/">network API</a> and on <a href="../run/">run the server</a>.</p>
+<h2 id="run-it-hardened">Run it hardened<a class="headerlink" href="#run-it-hardened" title="Permanent link">&para;</a></h2>
+<p>The image runs as uid 10001 with no setuid or setgid file in it, and needs no capability and
+no writable place but <code>/data</code>. In production, tell Docker so, and the container can do no
+more than the server needs:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span>--name<span class="w"> </span>oliviadb<span class="w"> </span>-p<span class="w"> </span><span class="m">8443</span>:8443<span class="w"> </span>-p<span class="w"> </span><span class="m">7655</span>:7655<span class="w"> </span>-p<span class="w"> </span><span class="m">5432</span>:5432<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--read-only<span class="w"> </span>--tmpfs<span class="w"> </span>/tmp:rw,noexec,nosuid,size<span class="o">=</span>64m<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--cap-drop<span class="w"> </span>ALL<span class="w"> </span>--security-opt<span class="w"> </span>no-new-privileges<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_NATIVE</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>-v<span class="w"> </span>oliviadb-data:/data<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.1
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>What it takes away</th>
+<th>Turn off</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--read-only</code> (with <code>--tmpfs /tmp</code>)</td>
+<td>writing anywhere but the <code>/data</code> volume and a small <code>/tmp</code></td>
+<td>leave it out (nothing in the image needs it)</td>
+</tr>
+<tr>
+<td><code>--cap-drop ALL</code></td>
+<td>every Linux capability (the server binds ports above 1024 and needs none)</td>
+<td>leave it out</td>
+</tr>
+<tr>
+<td><code>--security-opt no-new-privileges</code></td>
+<td>gaining privileges through any executable</td>
+<td>leave it out</td>
+</tr>
+</tbody>
+</table>
+<p>The same in a compose file:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">services</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">oliviadb</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">image</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ghcr.io/oliviadb/oliviadb:0.1</span>
+<span class="w">    </span><span class="nt">ports</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"8443:8443"</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">"7655:7655"</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">"5432:5432"</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">environment</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">OLIVIADB_NATIVE</span><span class="p">:</span><span class="w"> </span><span class="s">"1"</span>
+<span class="w">    </span><span class="nt">volumes</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"oliviadb-data:/data"</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">read_only</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">    </span><span class="nt">tmpfs</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"/tmp:rw,noexec,nosuid,size=64m"</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">cap_drop</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">ALL</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">security_opt</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"no-new-privileges:true"</span><span class="p p-Indicator">]</span>
+<span class="nt">volumes</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">oliviadb-data</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{}</span>
+</code></pre></div>
+<p><code>tools/docker-test.sh</code> runs every check of the image under these flags. Behind them, keep the
+other layers: a real certificate (above), the ports reachable only from the networks that
+need them, and the operator key (<code>OLIVIADB_ADMIN_KEY</code>) only where someone operates.</p>
+<h2 id="verify-an-image">Verify an image<a class="headerlink" href="#verify-an-image" title="Permanent link">&para;</a></h2>
+<p>Each image says what it was built from. The labels give the source repository and the commit
+(<code>-dirty</code> when the tree had changes; <code>unknown</code> when the build was not told, as for images up
+to 0.1.3), and <code>/etc/oliviadb-revision</code> in the image holds the same commit:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>inspect<span class="w"> </span>--format<span class="w"> </span><span class="s1">'{{ index .Config.Labels "org.opencontainers.image.revision" }}'</span><span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.1
+docker<span class="w"> </span>inspect<span class="w"> </span>--format<span class="w"> </span><span class="s1">'{{ index .Config.Labels "org.opencontainers.image.source" }}'</span><span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.1
+</code></pre></div>
+<p>Release images also carry a build provenance (SLSA, with every build parameter) and an SPDX
+SBOM as attestations next to the image in the registry:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>buildx<span class="w"> </span>imagetools<span class="w"> </span>inspect<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.1<span class="w"> </span>--format<span class="w"> </span><span class="s1">'{{ json .Provenance }}'</span>
+docker<span class="w"> </span>buildx<span class="w"> </span>imagetools<span class="w"> </span>inspect<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.1<span class="w"> </span>--format<span class="w"> </span><span class="s1">'{{ json .SBOM }}'</span>
+</code></pre></div>
+<p>Check that the revision is a commit of the release's tag (<code>git rev-list -n 1 v0.1.4</code> in a
+clone), and, to rebuild it yourself, check that commit out and build with
+<code>--build-arg OLIVIADB_REVISION=&lt;commit&gt;</code> (above).</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, check the OliviaDB image we run: read its revision and
+source labels, compare the revision with the release tag in the repository, and print its
+provenance and SBOM attestations. Then run it with --read-only, --tmpfs /tmp, --cap-drop
+ALL and no-new-privileges, and show that /readyz answers.
+</code></pre></div>
+</div>
 <h2 id="upgrades">Upgrades<a class="headerlink" href="#upgrades" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Back up <code>/data/state</code> (<a href="../operations/#back-up-and-restore">operations</a>).</li>
@@ -3452,8 +3712,16 @@ oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.1 memory-index reindex --config
 <td><code>tini</code> (signals, zombies), then <code>docker/entrypoint.sh</code>, which starts <code>oliviadb-sql-server</code> and then <code>exec oliviadb-server</code></td>
 </tr>
 <tr>
+<td>Labels</td>
+<td><code>org.opencontainers.image.source</code>, <code>.revision</code> (the commit), <code>.version</code>, <code>.licenses</code> (above, "Verify an image")</td>
+</tr>
+<tr>
+<td>Setuid, setgid</td>
+<td>none: the bits are removed from every file at build time</td>
+</tr>
+<tr>
 <td>Build it yourself</td>
-<td><code>docker build -f docker/Dockerfile -t oliviadb:dev .</code></td>
+<td><code>docker build -f docker/Dockerfile --build-arg OLIVIADB_REVISION="$(git rev-parse HEAD)" -t oliviadb:dev .</code></td>
 </tr>
 </tbody>
 </table>
@@ -3502,8 +3770,11 @@ latest time and as of an earlier day; a closed account holds nothing.</p>
   healthy, uid 10001, TLS only (plain HTTP refused), the console page and its policy,
   agent memory (no key: 401; remember, then recall finds the fact), MCP <code>tools/list</code>, SQL
   with the <code>postgres:16</code> image's <code>psql</code> over TLS (customer count; no account whose balance
-  differs from the sum of its transactions), memory and data kept across a restart, and the
-  package list.</li>
+  differs from the sum of its transactions), memory and data kept across a restart, the
+  package list, the revision and source labels, no setuid or setgid file, all of it with the
+  container read-only, without capabilities and with no-new-privileges; a DL/I program in
+  client mode through the server's socket on an HDAM database whose module
+  <code>OLIVIADB_DLI_RANDOMIZERS</code> registers (refused without it, naming the module).</li>
 <li><code>oliviadb-server/tests/mcp_http.rs</code>: MCP over HTTP, the console's files, report refusals.</li>
 </ul>
 <p>Open: one identity configured by the entrypoint;
@@ -3546,7 +3817,7 @@ a test.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../operate/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Overview">
+          <a href="../enterprise/" class="md-footer__link md-footer__link--prev" aria-label="Previous: OliviaDB Enterprise">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -3556,7 +3827,7 @@ a test.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Overview
+                OliviaDB Enterprise
               </div>
             </div>
           </a>
