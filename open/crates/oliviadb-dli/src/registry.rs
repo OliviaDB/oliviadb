@@ -22,8 +22,9 @@
 //!
 //! Catalog keys (namespace 0): `L/d/<digest>` → number (u32 BE) ‖ canonical JSON;
 //! `L/n/<number>` → digest; `L/next` → the next number; `L/s/<digest><source JSON>` → ""
-//! (one per source); `L/def/<DBD> 0x00 <segment>` → number; `L/bind/<program> 0x00 <DBD>
-//! 0x00 <segment>` → number.
+//! (one per source); `L/x/<SHA-256 of a source text>` → the text (written once, shared by
+//! every source with the same text); `L/def/<DBD> 0x00 <segment>` → number; `L/bind/<program>
+//! 0x00 <DBD> 0x00 <segment>` → number.
 
 use crate::system::{CATALOG_NS, Error, Result, System};
 use oliviadb_core::Db;
@@ -136,8 +137,21 @@ impl LayoutTree {
 pub fn plan_register(db: &Db, layout: Layout, source: Option<Source>) -> Result<(LayoutEntry, Ops)> {
     let digest = layout.digest();
     let source_key = source.as_ref().map(|s| key(&[b"s/", &digest, s.to_json().canonical().as_bytes()]));
+    // The source's text, under the SHA-256 of its bytes (once for all sources that share it).
+    let mut text_op = None;
+    let source = source.map(|mut s| {
+        if let Some(t) = s.text.take() {
+            let k = key(&[b"x/", &oliviadb_core::sha256::digest(t.as_bytes())]);
+            text_op = Some((k, t.into_bytes()));
+        }
+        s
+    });
+    let text_op = match text_op {
+        Some((k, t)) if db.get(&k, u64::MAX)?.is_none() => Some((k, Some(t))),
+        _ => None,
+    };
     if let Some(mut e) = entry_by_digest(db, &digest, u64::MAX)? {
-        let mut ops = vec![];
+        let mut ops: Ops = text_op.into_iter().collect();
         if let (Some(k), Some(s)) = (source_key, source)
             && !e.sources.contains(&s)
         {
@@ -164,6 +178,7 @@ pub fn plan_register(db: &Db, layout: Layout, source: Option<Source>) -> Result<
     if let Some(k) = source_key {
         ops.push((k, Some(vec![])));
     }
+    ops.extend(text_op);
     Ok((LayoutEntry { number: next, digest, layout, sources: source.into_iter().collect() }, ops))
 }
 
@@ -199,6 +214,41 @@ pub fn entry_by_digest(db: &Db, digest: &[u8], at: u64) -> Result<Option<LayoutE
 pub fn entry_by_number(db: &Db, number: u32, at: u64) -> Result<Option<LayoutEntry>> {
     let Some(d) = db.get(&key(&[b"n/", &number.to_be_bytes()]), at)? else { return Ok(None) };
     entry_by_digest(db, &d, at)
+}
+
+/// Every entry of a registry tree in number order, as of a version.
+pub fn entries(db: &Db, at: u64) -> Result<Vec<LayoutEntry>> {
+    let pre = key(&[b"n/"]);
+    let mut digests = vec![];
+    let mut it = db.iter(at);
+    it.seek(&pre)?;
+    while it.valid() && it.key().starts_with(&pre) {
+        digests.push(it.value().to_vec());
+        it.next()?;
+    }
+    let mut out = vec![];
+    for d in digests {
+        out.extend(entry_by_digest(db, &d, at)?);
+    }
+    Ok(out)
+}
+
+/// The source text with this digest (`sha256:<hex>`, as a source names it) in a registry
+/// tree, as of a version; none when no registration carried it.
+pub fn source_text(db: &Db, digest: &str, at: u64) -> Result<Option<String>> {
+    let Some(raw) = parse_digest(digest) else { return Ok(None) };
+    let Some(v) = db.get(&key(&[b"x/", &raw]), at)? else { return Ok(None) };
+    String::from_utf8(v).map(Some).map_err(|_| Error::Invalid("layout registry: a source text is not UTF-8".into()))
+}
+
+/// The 32 bytes of a `sha256:<64 hex digits>` digest.
+pub fn parse_digest(id: &str) -> Option<[u8; 32]> {
+    let h = id.strip_prefix("sha256:").filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let mut d = [0u8; 32];
+    for (i, b) in d.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&h[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(d)
 }
 
 fn get_number(db: &Db, k: &[u8], at: u64) -> Result<Option<u32>> {
@@ -304,6 +354,23 @@ impl System {
     pub fn layout_by_digest(&mut self, dbd: &str, digest: &[u8; 32]) -> Result<Option<LayoutEntry>> {
         let ix = self.layout_store(dbd)?;
         self.with_registry(ix, |db| entry_by_digest(db, digest, u64::MAX))
+    }
+
+    /// Every layout of the registries of this system's stores (each store's own, or the one
+    /// layout tree of an HA node), as of a version: (store tree index, entry), in store and
+    /// number order. Read only.
+    pub fn layouts(&self, at: u64) -> Result<Vec<(usize, LayoutEntry)>> {
+        let trees = if self.layout_tree.is_some() { 1 } else { self.db_count() };
+        let mut out = vec![];
+        for ix in 0..trees {
+            out.extend(self.with_registry(ix, |db| entries(db, at))?.into_iter().map(|e| (ix, e)));
+        }
+        Ok(out)
+    }
+
+    /// A source text the registry serving store tree `ix` keeps, by its digest.
+    pub fn layout_source_text(&self, ix: usize, digest: &str, at: u64) -> Result<Option<String>> {
+        self.with_registry(ix, |db| source_text(db, digest, at))
     }
 
     /// The layout with this local number in the registry of database `dbd`, as of a version.

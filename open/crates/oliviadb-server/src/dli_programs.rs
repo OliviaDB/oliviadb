@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
 //! DL/I programs through the server (spec/dli-programs.md, docs/network-api.md "DL/I
-//! programs"): the native protocol's frames 0x30 to 0x38 run the calls of programs whose
+//! programs"): the native protocol's frames 0x30 to 0x3A run the calls of programs whose
 //! `liboliviadb_dli` works in client mode on the server's DL/I system
 //! ([`oliviadb_dli_serve::Engine`]). Each connection keeps its programs; a connection that
 //! ends ends them abnormally (a call waiting for a lock gives up, the unit of work is backed
@@ -28,10 +28,12 @@ pub mod op {
     pub const DLI_DONE: u8 = 0x36;
     pub const DLI_LIBRARY: u8 = 0x37;
     pub const DLI_MEMBERS: u8 = 0x38;
+    pub const DLI_LAYOUT: u8 = 0x39;
+    pub const DLI_LAYOUT_NUMBER: u8 = 0x3A;
 
     /// A frame a client sends to run DL/I programs.
     pub fn is_request(op: u8) -> bool {
-        matches!(op, DLI_SCHEDULE | DLI_CALL | DLI_END | DLI_OUTCOME | DLI_LIBRARY)
+        matches!(op, DLI_SCHEDULE | DLI_CALL | DLI_END | DLI_OUTCOME | DLI_LIBRARY | DLI_LAYOUT)
     }
 }
 
@@ -266,6 +268,26 @@ pub fn frame(app: &crate::App, caller: &Caller, session: &str, progs: &Mutex<Con
             };
             put_lp(&mut b, error.as_bytes());
             Ok((op::DLI_RESULT, b))
+        }
+        op::DLI_LAYOUT => {
+            // A call site's layout (spec/dli-programs.md 3.5): the I/O area of the program's
+            // next call through `pcb`, registered in its database.
+            let n = r.u32().map_err(bad)?;
+            let pcb = r.u16().map_err(bad)?;
+            let variant = r.u32().map_err(bad)? as i32;
+            let json =
+                std::str::from_utf8(r.lp().map_err(bad)?).map_err(|_| Problem::new(400, "invalid-request", "DLI_LAYOUT: the layout is not UTF-8"))?.to_string();
+            r.end().map_err(bad)?;
+            let prog = progs
+                .lock()
+                .unwrap()
+                .progs
+                .get(&n)
+                .cloned()
+                .ok_or_else(|| Problem::new(404, "not-found", format!("program {n} is not one of this connection's")))?;
+            let Ok(mut s) = prog.try_lock() else { return Err(Problem::new(409, "conflict", format!("program {n} has a call in flight"))) };
+            let number = engine.call_layout(&mut s, pcb as usize, &json, (variant >= 0).then_some(variant as u32)).map_err(refusal)?;
+            Ok((op::DLI_LAYOUT_NUMBER, number.to_be_bytes().to_vec()))
         }
         op::DLI_END => {
             let n = r.u32().map_err(bad)?;

@@ -68,6 +68,11 @@ pub struct OliviaDbProgram {
     r_abend: Option<String>,
     r_used: usize,
     r_updates: Vec<(usize, Status, Option<String>)>,
+    /// Client mode: the call-site layouts the server registered for this program, by
+    /// (PCB, variant, JSON), and the one given for the next call when it was registered
+    /// already ([`oliviadb_call_layout`]: sent again only before a call that writes).
+    r_layouts: std::collections::HashMap<(u16, i32, String), u32>,
+    r_pending: Option<(u16, i32, String)>,
 }
 
 thread_local! {
@@ -288,7 +293,18 @@ unsafe fn schedule_with(
         Arc::increment_strong_count(sys as *const OliviaDbSystem);
         Arc::from_raw(sys as *const OliviaDbSystem)
     };
-    Box::into_raw(Box::new(OliviaDbProgram { sys, prog, pcbs, host_masks: vec![None; n], remote: number, r_abend: None, r_used: 0, r_updates: vec![] }))
+    Box::into_raw(Box::new(OliviaDbProgram {
+        sys,
+        prog,
+        pcbs,
+        host_masks: vec![None; n],
+        remote: number,
+        r_abend: None,
+        r_used: 0,
+        r_updates: vec![],
+        r_layouts: Default::default(),
+        r_pending: None,
+    }))
 }
 
 #[unsafe(no_mangle)]
@@ -1026,11 +1042,21 @@ fn io_used_of(p: &OliviaDbProgram) -> usize {
 /// it; the mask comes back into `mem`. `Err` is the entry's return value (-1, LOST), the
 /// reason in `oliviadb_last_error`.
 fn remote_call(p: &mut OliviaDbProgram, pi: usize, func: &[u8], mem: &mut [u8], args: &mut [&mut [u8]]) -> Result<Status, c_int> {
+    let pending = p.r_pending.take();
     let Some((r, n)) = remote_of(p) else { return Err(-1) };
     let mut r = r.lock().unwrap();
     // A commit point takes the session's next sequence number (spec/dli-programs.md 3.4).
     let f = p.prog.rt.charset.decode(&func[..func.len().min(4)]);
     let seq = if pi == 0 && matches!(&f[..], b"CHKP" | b"SYNC") { r.next_seq() } else { 0 };
+    // A call-site layout registered before is sent again before a call that writes, so the
+    // server's program records it (spec/dli-programs.md 3.5).
+    if let Some((pcb, variant, json)) = pending
+        && matches!(&f[..], b"ISRT" | b"REPL")
+        && let Err(e) = r.layout(n, pcb, variant, &json)
+    {
+        set_error(format!("{}: layout: {}", String::from_utf8_lossy(&f).trim_end(), e.text()));
+        return Err(e.code());
+    }
     let areas: Vec<&[u8]> = args.iter().map(|a| &a[..]).collect();
     let x = match r.call(n, pi as u16, func, seq, mem, &areas) {
         Ok(x) => x,
@@ -1188,7 +1214,9 @@ pub extern "C" fn oliviadb_abi_version() -> c_int {
     // 14: client mode (oliviadb_connect, oliviadb_is_remote, oliviadb_outcome, OLIVIADB_LOST).
     // 15: oliviadb_set_bmp, oliviadb_register_partition_selector2 (the exit's partition order),
     // oliviadb_register_olvhash1.
-    15
+    // 16: oliviadb_call_layout (a call site's layout with its copybook text, also in client
+    // mode).
+    16
 }
 
 /// ABI 8. The extensions this library has, as bits: 1 Fast Path (DEDB, MSDB), 2 HALDB,
@@ -1956,6 +1984,57 @@ pub unsafe extern "C" fn oliviadb_register_layout(sys: *mut OliviaDbSystem, dbd:
         Ok(e) => e.number as i64,
         Err(e) => {
             set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+/// ABI 16. A call site's layout: the layout (JSON, `spec/schema.md` 4.1; its `source` with
+/// `kind`, `name` and the `text` of the copybook the host compiled the I/O area from) of the
+/// I/O area of the program's next call through database PCB `pcb` (1: the PSB's first
+/// database PCB). It is registered in the registry of that PCB's database (the same layout
+/// keeps its number, the text is kept once under its digest), and the next call's writes of
+/// its node type record it with `variant` (-1: none), as `oliviadb_set_write_layout` does. In
+/// client mode the server registers it (DLI_LAYOUT, `spec/dli-programs.md` 3.5). The layout's
+/// local number, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_call_layout(prog: *mut OliviaDbProgram, pcb: c_int, json: *const c_char, len: usize, variant: i32) -> i64 {
+    let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
+    if json.is_null() || pcb < 1 || pcb > u16::MAX as c_int {
+        set_error(format!("oliviadb_call_layout: no database PCB {pcb}"));
+        return -1;
+    }
+    let b = unsafe { std::slice::from_raw_parts(json as *const u8, len) };
+    let Ok(j) = std::str::from_utf8(b) else {
+        set_error("oliviadb_call_layout: the layout is not UTF-8");
+        return -1;
+    };
+    let variant = variant.max(-1);
+    let sys = p.sys.clone();
+    if let (Some(r), Some(n)) = (sys.remote.as_ref(), p.remote) {
+        let k = (pcb as u16, variant, j.to_string());
+        if let Some(&num) = p.r_layouts.get(&k) {
+            p.r_pending = Some(k);
+            return num as i64;
+        }
+        let got = r.lock().unwrap().layout(n, pcb as u16, variant, j);
+        return match got {
+            Ok(num) => {
+                p.r_pending = None;
+                p.r_layouts.insert(k, num);
+                num as i64
+            }
+            Err(e) => {
+                set_error(format!("oliviadb_call_layout: {}", e.text()));
+                e.code() as i64
+            }
+        };
+    }
+    let r = p.prog.call_layout(&mut p.sys.sys.lock().unwrap(), pcb as usize - 1, j, (variant >= 0).then_some(variant as u32));
+    match r {
+        Ok(n) => n as i64,
+        Err(e) => {
+            set_error(format!("oliviadb_call_layout: {e}"));
             -1
         }
     }

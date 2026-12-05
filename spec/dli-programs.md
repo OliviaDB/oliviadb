@@ -92,7 +92,8 @@ or a host calls `oliviadb_connect` (section 2.1) with the same settings. Then:
 * Functions that act on the local engine (randomizer, exit and resolver registration,
   dataset transfer, layout registration, mapping a database to a directory, unload) fail
   with -1 and an error that names the function and client mode: the server's configuration
-  holds those.
+  holds those. The one layout function that works in client mode is a call site's layout
+  (`oliviadb_call_layout`, section 3.5): the server registers it.
 * A server that cannot be reached, or refuses the credential, fails `oliviadb_open` (NULL,
   the reason in `oliviadb_last_error()`). The library never falls back to opening the store
   itself.
@@ -110,6 +111,14 @@ no server is named.
 
 `OLIVIADB_LOST` (-5, the value of `OLIVIADB_LOCAL_LOST` of version 10) is returned by a call
 when the connection to the server ended.
+
+### 2.2 C ABI version 16 (additive)
+
+`oliviadb_abi_version()` returns 16. Every function of version 15 keeps its behaviour.
+
+| function | does |
+|---|---|
+| `oliviadb_call_layout(prog, pcb, json, len, variant)` | a call site's layout (section 3.5): the layout of the I/O area of the program's next call through database PCB `pcb` (1: the PSB's first database PCB), JSON as `schema.md` 4.1 with its `source` (`kind`, `name`, `text`); `variant` the REDEFINES variant the writes record (-1: none). Returns the layout's local number, or -1 with `oliviadb_last_error()`; in client mode `OLIVIADB_LOST` when the connection ended |
 
 ## 3. The DL/I frames of the native protocol
 
@@ -131,6 +140,8 @@ request, one answer.
 | `0x36 DLI_DONE` | server → client | `result: u8` (DLI_END: 0 done; DLI_OUTCOME: 1 committed, 0 not) |
 | `0x37 DLI_LIBRARY` | client → server | `store: str`: the library of that store's DL/I system |
 | `0x38 DLI_MEMBERS` | server → client | `members: varint count, (kind: u8 (0 DBD, 1 PSB), name: str, hash: u64, source: lp)*`: every member, its source hash and its source |
+| `0x39 DLI_LAYOUT` | client → server | `program: u32`; `pcb: u16` (1 the PSB's first database PCB); `variant: i32` (-1 none); `layout: lp` (UTF-8 JSON, `schema.md` 4.1, with its `source`): a call site's layout, section 3.5 |
+| `0x3A DLI_LAYOUT_NUMBER` | server → client | `number: u32`: the layout's local number in the registry of the PCB's database |
 
 INQY through the AIB (`pcb` `0xFFFF`): `areas` are the AIB (its 128-byte fixed part) and, when
 the program passed one, the I/O area; the server finds the PCB by the AIB's resource name and
@@ -178,6 +189,27 @@ repeat calls on its own; the program restarts from its last checkpoint (XRST), a
 abnormal end. The abnormal-end code a program should get when its server is lost is not one
 IMS defines for this case; it is reported as `OLIVIADB_LOST` and the error text.
 
+### 3.5 Call-site layouts
+
+A host that compiled the program knows the layout of the I/O area at each call site (the
+copybook of `CALL 'CBLTDLI' USING ... IO-AREA`, the `INTO` or `FROM` area of `EXEC DLI`). It
+gives it before the call with `oliviadb_call_layout`, the copybook's text in the layout's
+`source`; the registry keeps it as `schema.md` 4.2 says, and the call's writes of the layout's
+node type (ISRT, REPL) record it in their version headers with the variant given (4.3). The
+binding holds for the next call of the program only, as `oliviadb_set_write_layout`'s does.
+
+In client mode the library sends DLI_LAYOUT; the server registers the layout in the PCB's
+database under the program's connection and sets it for the program's next call, and answers
+DLI_LAYOUT_NUMBER. The library keeps the numbers it got, by PCB, variant and JSON: a layout it
+already sent is not sent again before a call that does not write, and is sent again (the
+server finds the same entry) before an ISRT or REPL, so that one round trip is added only to
+writes. Refusals, answered with ERROR and a problem document (422): no such database PCB, a
+layout that does not parse or does not fit the segment (`schema.md` 4.1), a segment the
+database does not have, a registry that refuses registration (a standby, 4.2), more than 256
+different layouts registered by one scheduled program. A refusal leaves the program
+scheduled; the next call records what it would have recorded without the call site's layout.
+The layout and its text must fit in one frame (`max_frame`, `native-protocol.md`).
+
 ## 4. Server configuration
 
 The `dli` section of the server (`docs/network-api.md`, "DL/I databases") gains:
@@ -223,6 +255,8 @@ then visited in another order than IMS visits them, the data are the same.
   out and its locks released; a server killed and restarted keeps exactly the committed
   units of work, and DLI_OUTCOME answers for the commit point in flight.
 * The read-only view during writes: a reader sees a unit of work whole or not at all.
+* Call-site layouts (section 3.5), in process and in client mode with the same outcome: the
+  number, the version headers of the writes, the source text by its digest, the refusals.
 
 ## 6. Open
 

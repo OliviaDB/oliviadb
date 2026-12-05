@@ -63,6 +63,13 @@
 //! "interval_ms": 500}`; the principal is one of `api_keys` (its profiles, attributes and
 //! access profile apply), the position is kept in `F.position`.
 //!
+//! `sql` (optional): the SQL projection over the PostgreSQL protocol, `{"listen", "users", ...}`;
+//! on while the section is there. The section is kept as it is written and read by the server
+//! that serves the projection: `oliviadb-server` reads it as [`crate::sql::SqlConfig`] (data
+//! described by an OliviaDB schema, docs/sql.md) when it starts, and refuses a section it
+//! cannot read there; a server that embeds this configuration and serves data described by a
+//! DBD/PSB reads its users (`psb`) itself.
+//!
 //! `dli` (optional): DL/I databases served read only over `GET /v1/dli/...` and native route
 //! 0x07 (`crate::dli::DliConfig`): `{"store", "library", "databases", "runtime", "views"}`.
 //! The server holds their stores exclusively while it runs.
@@ -119,6 +126,9 @@ pub struct Config {
     pub recall_index_bytes: Option<usize>,
     /// DL/I databases served read only.
     pub dli: Option<crate::dli::DliConfig>,
+    /// The `sql` section as written (the SQL projection; read by the server that serves it,
+    /// [`crate::sql::SqlConfig::from_json`] for `oliviadb-server`).
+    pub sql: Option<Value>,
     /// The built-in models of the agent memory (`models`; `crate::models`).
     pub models: Option<crate::models::ModelsConfig>,
 }
@@ -399,9 +409,15 @@ impl Config {
             Value::Null => None,
             d => Some(crate::dli::DliConfig::from_json(d, &|p| rel(p))?),
         };
+        let sql = match &v["sql"] {
+            Value::Null => None,
+            q @ Value::Object(_) => Some(q.clone()),
+            _ => return Err("sql: an object is required".into()),
+        };
         Ok(Config {
             models: crate::models::ModelsConfig::parse(&v["models"], base)?,
             dli,
+            sql,
             native_listen: s("native_listen"),
             native_socket: s("native_socket").map(|p| rel(&p)),
             native_plaintext_remote: v["native_plaintext_remote"].as_bool().unwrap_or(false),
@@ -500,6 +516,28 @@ mod tests {
         assert_eq!(load(r#", "listen": "0.0.0.0:8443""#), Ok("http://localhost:8443".into()));
         assert_eq!(load(r#", "public_url": "https://db.example.com/""#), Ok("https://db.example.com".into()));
         assert!(load(r#", "public_url": "db.example.com""#).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The `sql` section is read by the server that serves the projection: a section whose
+    /// users name PSBs (data described by a DBD/PSB, as a server embedding this configuration
+    /// serves it) loads, and `oliviadb-server`'s own reading refuses it when it starts.
+    #[test]
+    fn sql_section_read_by_its_server() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-sql-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let load = |extra: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x"{extra}}}"#)).unwrap();
+            Config::load(&p).map(|c| c.sql)
+        };
+        let psb = r#"{"listen": "127.0.0.1:5432", "users": [{"name": "teller", "password": "plain:demo", "psb": "psb/teller.psb"}]}"#;
+        let got = load(&format!(r#", "sql": {psb}"#)).unwrap().unwrap();
+        assert_eq!(got["users"][0]["psb"], "psb/teller.psb");
+        let e = crate::sql::SqlConfig::from_json(&got).err().unwrap();
+        assert!(e.contains("tenant missing"), "{e}");
+        assert_eq!(load(""), Ok(None));
+        assert_eq!(load(r#", "sql": "on""#), Err("sql: an object is required".into()));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

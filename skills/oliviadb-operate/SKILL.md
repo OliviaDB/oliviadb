@@ -115,6 +115,7 @@ memory-index reindex --config /data/server.json`).
 | requests, statuses, transactions | `GET /metrics` (Prometheus: `oliviadb_http_requests_total`, `oliviadb_http_in_flight`, `oliviadb_txn_*`) | `admin` (403 otherwise) |
 | trees, caches, write freeze | `GET /v1/admin/stats` (`frozen`) | `admin` |
 | storage integrity | `GET /v1/admin/check` (`result`), or `oliviadb check --store DIR --lib DIR [--online]` for DL/I stores | `admin` |
+| layouts and their sources | `GET /v1/admin/layouts[/{id}]` (with the source texts: copybooks, schema declarations), or `oliviadb layouts list`, `show ID`, `copybook ID` with `--store DIR --lib DIR`; `oliviadb layouts copybook --from FILE` writes a COBOL copybook (docs page "Layouts and copybooks") | `admin` |
 | who did what | `"audit_log": FILE`: one JSON line per request (`tenant`, `principal`, `user`, `key` id, `method`, `path`, `status`, `traceparent`); rotate with `copytruncate` | file readers |
 
 Alert on: `/readyz` failing, a rising share of 5xx, `"frozen": true`, disk space. **Write
@@ -137,10 +138,17 @@ Sizing: memory = block caches (64 MiB per tree, or one `cache_mb`) + recall inde
 at least twice the data (history, write-ahead logs, compaction), watch the trees' bytes in
 `/v1/admin/stats`; CPU for requests, compaction and the models.
 
-## 7. The SQL projection server
+## 7. The SQL projection
 
-`oliviadb-sql-server --config sql.json` (the image starts it unless `OLIVIADB_SQL=0`): read-only
-SQL over the PostgreSQL protocol on DL/I databases only. Keys: `listen` (127.0.0.1:5432),
+One read-only SQL projection over the PostgreSQL protocol serves the store's data, by the kind of
+schema that describes it. **OliviaDB schema (DDL)**: the `sql` section of the server's
+configuration turns it on (`listen`, `users`: `name`, `password` verifier from
+`oliviadb-sql-server --scram`, `tenant`, `principal`, `attrs`, `scan_rows`, `timeout_ms`;
+`max_connections`, `max_connections_per_address`, `auth_timeout_ms`, `idle_timeout_ms`; the
+server's `tls`); rights are the schema's access profile of each user's principal (give an
+analyst principal its own profile with `list` grants, `fields`/`except`, `rows`, `mask`; `as_of
+allowed` for `AS OF`). Remove the section to turn it off. **DBD/PSB**:
+`oliviadb-sql-server --config sql.json` (the image starts it unless `OLIVIADB_SQL=0`). Keys: `listen` (127.0.0.1:5432),
 `replica`, `library`, `databases`, `users` (`name`, `password` verifier, `psb` agent PSB,
 `attrs`, `scan_rows` 100,000, `timeout_ms` 30,000), `tls`, `key_file` (TOKEN masks as the agent
 API), `max_connections` 100, `max_connections_per_address`, `auth_timeout_ms` 60,000,

@@ -1106,8 +1106,8 @@ them with `bench/table.py <file>.jsonl`.
 `remember` and `recall` on PostgreSQL are what an application would build with it, not the
 same function: RECALL also ranks by recency and facts, assembles a context within a token
 budget and applies policies. They are there to show the cost, not to claim equivalence.
-The SQL projection of OliviaDB (PostgreSQL wire) serves DL/I databases, not native
-aggregates, so it is not part of this comparison.
+The SQL projection of OliviaDB (PostgreSQL wire) is read only and was not part of this
+comparison when it was measured.
 
 ## Measures
 

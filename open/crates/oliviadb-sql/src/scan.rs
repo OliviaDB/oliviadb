@@ -24,7 +24,8 @@ pub const CHUNK: usize = 512;
 /// A fixed key at one level: the key's text and, for twins, the occurrence.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fixed {
-    pub key: Option<String>,
+    /// The level's key parts as text (all of them: a level is fixed by its whole key).
+    pub key: Option<Vec<String>>,
     pub nth: Option<u32>,
 }
 
@@ -40,7 +41,8 @@ pub struct Budget {
 }
 
 impl Budget {
-    fn charge(&self, keyed: bool) -> Result<(), String> {
+    /// Count one entry read (`keyed`: by a key lookup, outside the scan limit).
+    pub fn charge(&self, keyed: bool) -> Result<(), String> {
         self.read.set(self.read.get() + 1);
         if !keyed && let Some(l) = self.scan_limit {
             if self.scanned.get() >= l {
@@ -108,7 +110,7 @@ pub fn scan(
         let mut comps = vec![];
         for (lvl, fx) in fixed.iter().enumerate().take(depth) {
             let s = path[lvl];
-            let kb = match (&fx.key, src.key_field(&st.dbd, s)) {
+            let kb = match (fx.key.as_ref().and_then(|k| k.first()), src.key_field(&st.dbd, s)) {
                 (Some(k), Some(kf)) => match encode(&kf, k, rt) {
                     Some(b) => Some(b),
                     None => return Ok(()),

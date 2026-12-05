@@ -43,8 +43,8 @@ pub struct User {
 }
 
 pub struct Server {
-    pub src: Arc<ReplicaSource>,
-    pub users: HashMap<String, User>,
+    /// The users and what their sessions read.
+    pub provider: Arc<dyn crate::data::Provider>,
     pub tls: Option<Arc<rustls::ServerConfig>>,
     pub serving: Serving,
     /// Key of TOKEN masks.
@@ -136,10 +136,15 @@ fn param_count(q: &str) -> usize {
 }
 
 impl Server {
+    /// The DL/I projection of a replica for these users.
     pub fn new(src: Arc<ReplicaSource>, users: HashMap<String, User>, serving: Serving, key: [u8; 32]) -> Server {
+        Server::with_provider(Arc::new(crate::data::DliProvider { src, users }), serving, key)
+    }
+
+    /// A server over any source of tables (the network server's native aggregates).
+    pub fn with_provider(provider: Arc<dyn crate::data::Provider>, serving: Serving, key: [u8; 32]) -> Server {
         Server {
-            src,
-            users,
+            provider,
             tls: None,
             serving,
             key,
@@ -255,9 +260,9 @@ impl Server {
         let user = get("user").unwrap_or_default();
         let database = get("database").unwrap_or_else(|| user.clone());
         // SCRAM-SHA-256 (an unknown user goes through the same exchange and fails).
-        let known = self.users.get(&user);
-        let verifier = match known {
-            Some(u) => u.verifier.clone(),
+        let known = self.provider.user(&user);
+        let verifier = match &known {
+            Some((v, _)) => v.clone(),
             None => Verifier::from_password(&hex(&random_bytes::<16>()), &random_bytes::<16>(), 4096),
         };
         let mut mech = b"SCRAM-SHA-256\0".to_vec();
@@ -293,7 +298,7 @@ impl Server {
             Ok(f) if known.is_some() => f,
             _ => return fail(&mut out, &mut *d, &format!("password authentication failed for user \"{user}\"")),
         };
-        let u = known.unwrap();
+        let (_, limits) = known.unwrap();
         out.auth(12, fin.as_bytes());
         // The node must serve SQL.
         let node = match (self.serving)() {
@@ -303,7 +308,7 @@ impl Server {
                 return out.flush(&mut *d).map_err(|e| e.to_string());
             }
         };
-        let (tables, rights) = match crate::model::build(&self.src, &u.psb, u.attrs.clone(), self.key, self.masker.clone()) {
+        let (tables, data) = match self.provider.open(&user, self.key, self.masker.clone()) {
             Ok(x) => x,
             Err(e) => {
                 out.error("28000", &format!("the profile of user {user} cannot be applied: {e}"), true);
@@ -317,11 +322,10 @@ impl Server {
         self.cancels.lock().unwrap().insert(pid, (secret, cancel.clone()));
         let serving = self.serving.clone();
         let mut sess = Session {
-            src: self.src.clone(),
+            data,
             tables,
-            rights,
             vars: HashMap::new(),
-            limits: u.limits.clone(),
+            limits,
             user: user.clone(),
             database: database.clone(),
             node: Arc::new(move || serving().unwrap_or_else(|e| NodeInfo { role: format!("not serving: {e}") })),

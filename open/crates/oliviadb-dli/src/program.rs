@@ -1254,6 +1254,23 @@ impl Program {
         }
     }
 
+    /// A call site's layout (`spec/schema.md` 4.1 JSON, its `source` carrying the copybook
+    /// text a host has): the layout of the I/O area of the program's next call through
+    /// database PCB `pcb` (0-based among the database PCBs). It is registered in the registry
+    /// of the PCB's database (the same layout keeps its number; the source text is kept once,
+    /// 4.2), and the next call's writes of its node type record it with `variant`, as
+    /// [`Program::set_write_layout`] does. The layout's local number.
+    pub fn call_layout(&mut self, sys: &mut System, pcb: usize, json: &str, variant: Option<u32>) -> Result<u32> {
+        let Some(p) = self.pcbs.get(pcb) else { return Err(Error::Invalid(format!("no database PCB {}", pcb + 1))) };
+        if p.def.kind != PcbKind::Db {
+            return Err(Error::Invalid(format!("PCB {} is not a database PCB", pcb + 1)));
+        }
+        let dbd = p.def.dbd.clone();
+        let e = sys.register_layout(&dbd, json)?;
+        self.set_write_layout(&e.layout.node_type, e.number, variant);
+        Ok(e.number)
+    }
+
     /// Read everything at `version`, take no locks, refuse updates (AM).
     pub(crate) fn set_snapshot(&mut self, version: u64) {
         self.snapshot = Some(version);

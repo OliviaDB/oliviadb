@@ -42,6 +42,9 @@ pub struct SegmentEntry {
     pub layout: SegLayout,
     /// Where the layout came from: program, record, copybook.
     pub source: String,
+    /// The copybook's text when the record comes from one (kept with the layout in the
+    /// registry, `spec/schema.md` 4.2).
+    pub source_text: Option<String>,
     pub read_by: BTreeSet<String>,
     pub written_by: BTreeSet<String>,
     pub discriminators: Vec<Discriminator>,
@@ -200,6 +203,7 @@ impl SemanticCatalog {
                 let e = cat.segments.entry(key.clone()).or_insert_with(|| SegmentEntry {
                     layout: SegLayout::default(),
                     source: String::new(),
+                    source_text: None,
                     read_by: BTreeSet::new(),
                     written_by: BTreeSet::new(),
                     discriminators: vec![],
@@ -225,6 +229,7 @@ impl SemanticCatalog {
                 }
                 let disc = discriminators(p, r, i, &groups, &mut lay);
                 sizes.insert(key, lay.fields.len());
+                e.source_text = member.as_deref().and_then(|m| p.member_text(m)).map(String::from);
                 e.source = format!("program {}, record {}{}", p.name, r.name().unwrap_or("?"), member.map(|m| format!(", copybook {m}")).unwrap_or_default());
                 lay.description = Some(format!("layout from {}", e.source));
                 e.layout = lay;
@@ -260,7 +265,7 @@ impl SemanticCatalog {
             let st = sys.store(dbd).map_err(|x| x.to_string())?;
             let Some(si) = st.dbd.segment(seg) else { continue };
             let len = st.dbd.segments[si].bytes;
-            let json = e.layout.to_registry_json(dbd, seg, len, rt, Some(("copybook", &e.source)))?;
+            let json = e.layout.to_registry_json(dbd, seg, len, rt, Some(("copybook", &e.source, e.source_text.as_deref())))?;
             let n = sys.register_layout(dbd, &json).map_err(|x| x.to_string())?.number;
             for p in &e.written_by {
                 sys.bind_layout(p, dbd, seg, n).map_err(|x| x.to_string())?;

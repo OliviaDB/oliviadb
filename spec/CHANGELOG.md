@@ -34,6 +34,14 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
   and `max_connections_per_address` (256) of the native protocol (`native-protocol.md` 3).
 
 ### Added
+- Layouts (`schema.md` 4.2): a registration's source may carry its text (the copybook, the
+  class, the schema declaration); the registry keeps it once under its SHA-256 (`L/x/`), the
+  source names it by digest; identity and numbers do not change.
+- DL/I programs (`dli-programs.md` 2.2, 3.5): C ABI version 16, `oliviadb_call_layout`, a
+  call site's layout with its copybook text, in process and in client mode (frames
+  `DLI_LAYOUT` 0x39 and `DLI_LAYOUT_NUMBER` 0x3A); the writes of the next call record it.
+- Network API (`oliviadb-api.openapi.json`): `GET /v1/admin/layouts` and
+  `/v1/admin/layouts/{id}`, the layout registries read only, with source texts.
 - DL/I programs through a server (`dli-programs.md` 4): `randomizers` in the `dli` section,
   the installation's HDAM and PHDAM randomizing modules (module name or `*` to a shared
   library, or `OLVHASH1`); a database whose module is registered neither way is refused.

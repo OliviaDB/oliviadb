@@ -367,6 +367,8 @@ oliviadb schema  export --lib DIR... [--name NAME] [--json]
 oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json]
 oliviadb schema  apply FILE --store DIR [--lib DIR...]
 oliviadb profile check FILE [--profile NAME]
+oliviadb layouts list|show ID|copybook ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--json] [--out FILE]
+oliviadb layouts copybook --from FILE|- [--out FILE]
 ```
 
 `--store` is a DL/I system's directory, `--map` a database kept in a store of its own (as

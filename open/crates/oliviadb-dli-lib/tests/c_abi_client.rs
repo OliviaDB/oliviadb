@@ -416,3 +416,58 @@ fn load_k001(d: &Path, srv: &Server) {
     let out = Command::new(&exe).env("OLIVIADB_DLI_SERVER", format!("unix:{}", srv.sock().display())).env("OLIVIADB_DLI_KEY", KEY).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
 }
+
+/// What layout.c leaves in database LAYDB: the first two inserts record layout 1 in their
+/// version headers (spec/schema.md 4.3: flags 1, then the number), the third none (flags 0,
+/// the node type having no default); the registry holds the one layout, its source the
+/// copybook ACCTREC, the text under its SHA-256 (4.2).
+fn layout_c_store(sys: &mut oliviadb_dli::System) {
+    let st = sys.store("LAYDB").unwrap();
+    let mut it = sys.db_at(st.db_ix).iter(u64::MAX);
+    it.seek(&st.prefix()).unwrap();
+    let mut got = vec![];
+    while it.valid() && it.key().starts_with(&st.prefix()) {
+        got.push(it.value().to_vec());
+        it.next().unwrap();
+    }
+    let want: Vec<Vec<u8>> = [(&[1u8, 1][..], "A00001100       "), (&[1, 1], "A00002200       "), (&[0], "A00003300       ")]
+        .iter()
+        .map(|(h, d)| [*h, d.as_bytes()].concat())
+        .collect();
+    assert_eq!(got, want);
+    let copybook = "       01 ACCT-REC.\n          05 ACCTNO PIC X(6).\n          05 BAL    PIC X(10).\n";
+    let all = sys.layouts(u64::MAX).unwrap();
+    assert_eq!(all.len(), 1);
+    let s = &all[0].1.sources[0];
+    assert_eq!((s.kind.as_str(), s.name.as_str(), s.digest.clone()), ("copybook", "ACCTREC", Some(oliviadb_core::layout::text_digest(copybook))));
+    assert_eq!(sys.layout_source_text(all[0].0, s.digest.as_deref().unwrap(), u64::MAX).unwrap().as_deref(), Some(copybook));
+}
+
+/// ABI 16, oliviadb_call_layout: layout.c in process and in client mode, with the same
+/// outcome in the store (the server registers the layout and records it on the writes).
+#[test]
+fn call_layout_in_process_and_in_client_mode() {
+    let d = tmp("calllayout");
+    let exe = d.join("layout");
+    if !compile("layout.c", &exe) {
+        return;
+    }
+    let local = d.join("local");
+    let out = Command::new(&exe).arg(&local).env_remove("OLIVIADB_DLI_SERVER").output().unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let mut sys = oliviadb_dli::System::open(oliviadb_core::vfs::OsVfs::arc(), local.to_str().unwrap(), oliviadb_core::Options::default()).unwrap();
+    sys.define_dbd(&c_sources("layout.c")[0]).unwrap();
+    layout_c_store(&mut sys);
+    drop(sys);
+    let mut srv = Server::start(&d, &c_sources("layout.c"));
+    let out = Command::new(&exe)
+        .arg(d.join("unused"))
+        .env("OLIVIADB_DLI_SERVER", format!("unix:{}", srv.sock().display()))
+        .env("OLIVIADB_DLI_KEY", KEY)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    srv.app.as_ref().unwrap().dli.as_ref().unwrap().engine().with_system(layout_c_store);
+    srv.stop();
+    let _ = std::fs::remove_dir_all(&d);
+}

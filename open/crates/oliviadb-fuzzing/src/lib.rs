@@ -9,7 +9,7 @@
 //! | Function | What it reads |
 //! |---|---|
 //! | [`native_frames`] | native protocol frames and the connection's handshake state machine |
-//! | [`dli_frames`] | DL/I program frames 0x30 to 0x38 against a served DL/I system |
+//! | [`dli_frames`] | DL/I program frames 0x30 to 0x3A against a served DL/I system |
 //! | [`pg_wire`] | PostgreSQL startup packet, typed messages and their fields |
 //! | [`sql_text`] | the SQL text the PostgreSQL projection parses |
 //! | [`scram`] | SCRAM-SHA-256 client messages and stored verifiers |
@@ -238,13 +238,24 @@ fn dli_app() -> &'static Arc<oliviadb_server::App> {
 
 /// DL/I program frames (spec/dli-programs.md section 3) on one connection: the input is a
 /// sequence of `[selector][length: u16 big-endian][body]`; the selector picks one of the
-/// opcodes 0x30 to 0x38 (requests and the server's own answers, which a client must not
+/// opcodes 0x30 to 0x3A (requests and the server's own answers, which a client must not
 /// send). The calls run against a real DL/I system, so a SCHEDULE followed by CALLs
 /// reaches the call path. At the end the connection ends as a dropped socket does.
 pub fn dli_frames(data: &[u8]) {
     use oliviadb_server::dli_programs::{ConnPrograms, end_connection, frame, op};
-    const OPS: [u8; 9] =
-        [op::DLI_SCHEDULE, op::DLI_CALL, op::DLI_END, op::DLI_OUTCOME, op::DLI_LIBRARY, op::DLI_SCHEDULED, op::DLI_RESULT, op::DLI_DONE, op::DLI_MEMBERS];
+    const OPS: [u8; 11] = [
+        op::DLI_SCHEDULE,
+        op::DLI_CALL,
+        op::DLI_END,
+        op::DLI_OUTCOME,
+        op::DLI_LIBRARY,
+        op::DLI_LAYOUT,
+        op::DLI_SCHEDULED,
+        op::DLI_RESULT,
+        op::DLI_DONE,
+        op::DLI_MEMBERS,
+        op::DLI_LAYOUT_NUMBER,
+    ];
     let app = dli_app();
     let caller = oliviadb_server::auth::Caller {
         key_id: None,

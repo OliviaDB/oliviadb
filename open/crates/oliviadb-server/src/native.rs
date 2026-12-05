@@ -135,6 +135,10 @@ pub(crate) struct IndexInfo {
 }
 
 pub(crate) struct Agg {
+    /// The aggregate's declaration in the schema language (the deployed schema reduced to
+    /// it, as `oliviadb schema fmt` writes it): the source text its layouts are registered
+    /// with (`spec/schema.md` 4.2).
+    pub source: String,
     pub name: String,
     pub core: oliviadb_core::schema::Schema,
     pub types: Vec<TypeInfo>,
@@ -178,7 +182,8 @@ impl From<oliviadb_core::Error> for Problem {
 pub use oliviadb_schema::codec::unservable;
 
 // The layout registry of native data: `d/<digest>` -> number (4 bytes) and the canonical
-// JSON; `n/<number>` -> digest; `next` -> the next number; `s/<digest><source>`.
+// JSON; `n/<number>` -> digest; `next` -> the next number; `s/<digest><source>`; `x/<SHA-256
+// of a source text>` -> the text.
 fn rk(kind: &[u8], rest: &[u8]) -> Vec<u8> {
     [NATIVE_LAYOUTS, kind, rest].concat()
 }
@@ -201,6 +206,12 @@ fn register(tx: &mut OTx, l: &Layout, source: &oliviadb_core::layout::Source) ->
     let sk = rk(b"s/", &[&d[..], source.to_json().canonical().as_bytes()].concat());
     if tx.get(&sk)?.is_none() {
         tx.put(&sk, b"");
+    }
+    if let Some(t) = &source.text {
+        let xk = rk(b"x/", &oliviadb_core::sha256::digest(t.as_bytes()));
+        if tx.get(&xk)?.is_none() {
+            tx.put(&xk, t.as_bytes());
+        }
     }
     Ok(n)
 }
@@ -505,7 +516,9 @@ impl Native {
                 }
             }
             let history_ms = a.history.as_deref().map(|h| oliviadb_schema::ir::duration_ms(h).ok_or_else(|| format!("{}: history {h}", a.name))).transpose()?;
-            aggs.insert(a.name.clone(), Agg { name: a.name.clone(), core, types, subject: a.subject.is_some(), history_ms });
+            let only = Schema { name: schema.name.clone(), version: schema.version, aggregates: vec![a.clone()], indexes: vec![], profiles: vec![] };
+            let source = oliviadb_schema::fmt::format(&only);
+            aggs.insert(a.name.clone(), Agg { source, name: a.name.clone(), core, types, subject: a.subject.is_some(), history_ms });
         }
         // References into aggregates not served here cannot be checked.
         let names: Vec<String> = aggs.keys().cloned().collect();

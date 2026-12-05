@@ -4,8 +4,9 @@
 //! joins (the inner side planned again for every outer row, so a join on the foreign key
 //! is a key lookup per row), filters, grouping and aggregates, ordering, limits, EXPLAIN.
 
-use crate::model::{Rights, Table, TableKind, in_variant};
-use crate::scan::{Budget, Fixed, scan};
+use crate::data::Data;
+use crate::model::{Table, TableKind};
+use crate::scan::{Budget, Fixed};
 use crate::sql::{AsOf, Expr, FromItem, Item, JoinKind, Select, Stmt};
 use crate::value::{Dec, SqlType, Val};
 use oliviadb_dli_view::replica::ReplicaSource;
@@ -50,9 +51,9 @@ pub enum Outcome {
 pub type Virtual = (Vec<(String, SqlType)>, Vec<Vec<Val>>);
 
 pub struct Session {
-    pub src: Arc<ReplicaSource>,
+    /// What the session reads, with its profile's rights.
+    pub data: Box<dyn Data>,
     pub tables: Vec<Table>,
-    pub rights: Rights,
     pub vars: HashMap<String, String>,
     pub limits: Limits,
     pub user: String,
@@ -717,11 +718,15 @@ impl Session {
         limits: Limits,
         key: [u8; 32],
     ) -> Result<Session, String> {
-        let (tables, rights) = crate::model::build(&src, psb, attrs, key, None)?;
-        Ok(Session {
-            src,
+        let (tables, data) = crate::data::dli_session(src, psb, attrs, key, None)?;
+        Ok(Session::with_data(tables, data, limits))
+    }
+
+    /// A session of a single node over any source's tables and data.
+    pub fn with_data(tables: Vec<Table>, data: Box<dyn Data>, limits: Limits) -> Session {
+        Session {
+            data,
             tables,
-            rights,
             vars: HashMap::new(),
             limits,
             user: "oliviadb".into(),
@@ -730,7 +735,7 @@ impl Session {
             cancel: Arc::new(AtomicBool::new(false)),
             pid: 1,
             in_txn: false,
-        })
+        }
     }
 
     /// Parse and run one statement; its rows (a command gives none).
@@ -753,13 +758,12 @@ impl Session {
     }
 
     pub fn now_version(&self) -> u64 {
-        self.src.system().lock().unwrap().last_version()
+        self.data.now_version()
     }
 
     /// The source time of the newest change applied (0: none).
     pub fn position(&self) -> u64 {
-        let mut sys = self.src.system().lock().unwrap();
-        self.src.databases().iter().filter_map(|d| sys.source_position(d).ok().flatten()).max().unwrap_or(0)
+        self.data.position()
     }
 
     pub fn show(&self, name: &str) -> Result<String, String> {
@@ -857,6 +861,8 @@ impl Session {
                 }))
             }
             Stmt::Select(s) => {
+                // Checks per statement of the source (a profile's quota and consistency).
+                self.data.begin(self.as_of(s)?.is_some())?;
                 let rs = self.select(s, params)?;
                 Ok(Outcome::Rows(rs))
             }
@@ -866,29 +872,7 @@ impl Session {
     /// The version a read as of `a` uses (for the database `dbd` when it is a source
     /// time).
     fn version_of(&self, a: &AsOf, dbd: Option<&str>) -> Result<u64, String> {
-        let mut sys = self.src.system().lock().unwrap();
-        let now = sys.last_version();
-        let time = match a {
-            AsOf::Version(v) => {
-                if *v > now {
-                    return Err(format!("22023:version {v} is not reached yet (this node holds up to {now})"));
-                }
-                return Ok(*v);
-            }
-            AsOf::Source(t) => *t,
-            AsOf::Timestamp(ts) => stck_of(ts).ok_or_else(|| format!("22007:invalid timestamp '{ts}' (YYYY-MM-DD HH:MM:SS[.ffffff], UTC)"))?,
-        };
-        let dbds: Vec<String> = match dbd {
-            Some(d) => vec![d.to_string()],
-            None => self.src.databases().to_vec(),
-        };
-        let mut best = None;
-        for d in &dbds {
-            if let Some(v) = sys.version_at(d, time).map_err(|e| e.to_string())? {
-                best = Some(best.map_or(v, |b: u64| b.max(v)));
-            }
-        }
-        best.ok_or_else(|| format!("22023:nothing was applied at or before source time {time}"))
+        self.data.version_of(a, dbd)
     }
 
     fn as_of(&self, s: &Select) -> Result<Option<AsOf>, String> {
@@ -1018,15 +1002,23 @@ impl Session {
     fn fixed(&self, t: &Table, keys: &HashMap<usize, Expr>, val: &mut dyn FnMut(&Expr) -> Result<Val, String>) -> Result<Option<Vec<Fixed>>, String> {
         let mut out = vec![];
         for lvl in 0..t.path.len() {
-            let kc = t.key_col(lvl).filter(|&c| t.columns[c].plain());
+            // A level is fixed by all its key parts, each shown plainly to the session.
+            let kcs: Vec<usize> = t.key_cols(lvl).into_iter().filter(|&c| t.columns[c].plain()).collect();
             let qc = t.seq_col(lvl);
-            let key = match (t.keyed[lvl], kc.and_then(|c| keys.get(&c))) {
-                (true, Some(e)) => match val(e)? {
-                    Val::Null => return Ok(None),
-                    v => Some(v.as_text().unwrap_or_default()),
-                },
-                (true, None) => break,
-                (false, _) => None,
+            let parts = t.key_parts[lvl];
+            let key = if parts == 0 {
+                None
+            } else if kcs.len() == parts && kcs.iter().all(|c| keys.contains_key(c)) {
+                let mut vs = vec![];
+                for c in &kcs {
+                    match val(&keys[c])? {
+                        Val::Null => return Ok(None),
+                        v => vs.push(v.as_text().unwrap_or_default()),
+                    }
+                }
+                Some(vs)
+            } else {
+                break;
             };
             let nth = match qc.and_then(|c| keys.get(&c)) {
                 Some(e) => match val(e)?.as_dec().and_then(Dec::to_i64) {
@@ -1340,6 +1332,7 @@ impl Session {
                         Val::Int(i) if i32::try_from(*i).is_ok() => SqlType::Int4,
                         Val::Int(_) => SqlType::Int8,
                         Val::Num(_) => SqlType::Numeric(0, 0),
+                        Val::Float(_) => SqlType::Float8,
                         Val::Bool(_) => SqlType::Bool,
                         Val::Bytes(_) => SqlType::Bytea,
                         Val::Text(_) => SqlType::Text,
@@ -1396,10 +1389,10 @@ impl Session {
                     let fixed = self.fixed(t, &keys, &mut probe)?.unwrap_or_default();
                     let mut cols = vec![];
                     for (lvl, f) in fixed.iter().enumerate() {
-                        if f.key.is_some()
-                            && let Some(c) = t.key_col(lvl)
-                        {
-                            cols.push(format!("{} = {}", t.columns[c].name, show_expr(&keys[&c])));
+                        if f.key.is_some() {
+                            for c in t.key_cols(lvl) {
+                                cols.push(format!("{} = {}", t.columns[c].name, show_expr(&keys[&c])));
+                            }
                         }
                         if f.nth.is_some()
                             && let Some(c) = t.seq_col(lvl)
@@ -1423,7 +1416,7 @@ impl Session {
                             lines.push(format!("{pre}  Variant: {} IN ({}) or recorded by the writer", v.field, v.values.join(", ")));
                         }
                     }
-                    if self.rights.policies.get(&t.dbd).is_some_and(|p| !p.predicates.is_empty()) {
+                    if self.data.row_rule(t) {
                         lines.push(format!("{pre}  Row predicate: the profile's ROWS"));
                     }
                 }
@@ -1517,23 +1510,10 @@ impl Levels<'_> {
                     s.fixed(t, &keys, &mut val)?
                 };
                 if let Some(fixed) = fixed {
-                    let ancestors = s.rights.policies.get(&t.dbd).is_some_and(|p| !p.predicates.is_empty());
-                    let mut cand = vec![Val::Null; t.columns.len()];
                     let budget = self.budget;
                     let version = self.versions[i];
-                    scan(&s.src, &t.dbd, t.seg, version, &fixed, ancestors, budget, &mut |lineage| {
-                        if !s.rights.admits(t, lineage) {
-                            return Ok(true);
-                        }
-                        if let Some(v) = &t.variant
-                            && !lineage.last().is_some_and(|(_, d)| in_variant(v, d))
-                        {
-                            return Ok(true);
-                        }
-                        for (ci, c) in t.columns.iter().enumerate() {
-                            cand[ci] = s.rights.value(c, lineage);
-                        }
-                        let more = self.emit(i, &cand, row, true, &mut matched)?;
+                    s.data.rows(t, version, &fixed, budget, &mut |cand| {
+                        let more = self.emit(i, cand, row, true, &mut matched)?;
                         go = more;
                         Ok(more)
                     })?;

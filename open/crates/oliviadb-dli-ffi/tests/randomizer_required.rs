@@ -13,7 +13,7 @@ const PSB: &str = "         PCB   TYPE=DB,DBDNAME=HDB3,PROCOPT=A,KEYLEN=4\n     
 
 #[test]
 fn an_unregistered_module_is_refused_until_the_host_chooses_olvhash1() {
-    assert_eq!(oliviadb_abi_version(), 15);
+    assert_eq!(oliviadb_abi_version(), 16);
     let d = std::env::temp_dir().join(format!("oliviadb-ffi-rand-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let dir = CString::new(d.to_str().unwrap()).unwrap();

@@ -1,6 +1,6 @@
 ---
 name: oliviadb-develop
-description: Build applications on OliviaDB, the hierarchical database. Use when running an OliviaDB server (Docker or binaries), connecting to it, creating a database or tenant, writing or changing a .olv schema (aggregates, indexes, access profiles), writing application code in Rust, Java, TypeScript/JavaScript or Python against it (reads of whole trees, writes, transactions, lookups), generating typed clients, giving AI agents memory (remember, recall, corrections, as-of recall, erasure, MCP, framework adapters, external embedding models), reading DL/I data with SQL (psql, JDBC, BI tools), using the Redis or Mem0-compatible interfaces, handling limits (429, 503, 413, cursors) and the security defaults, editor support for .olv files, or testing such code against a live server.
+description: Build applications on OliviaDB, the hierarchical database. Use when running an OliviaDB server (Docker or binaries), connecting to it, creating a database or tenant, writing or changing a .olv schema (aggregates, indexes, access profiles), writing application code in Rust, Java, TypeScript/JavaScript or Python against it (reads of whole trees, writes, transactions, lookups), generating typed clients, giving AI agents memory (remember, recall, corrections, as-of recall, erasure, MCP, framework adapters, external embedding models), reading data with SQL (psql, JDBC, BI tools), using the Redis or Mem0-compatible interfaces, handling limits (429, 503, 413, cursors) and the security defaults, editor support for .olv files, or testing such code against a live server.
 ---
 
 # Developing with OliviaDB
@@ -417,9 +417,16 @@ caller and the request that got it (422 `invalid cursor` otherwise).
 ## 9. Other ways in
 
 * **SQL projection** (docs page "SQL projection"): read-only SQL over the PostgreSQL protocol
-  for psql, JDBC, ODBC and BI tools, for reports. **It serves DL/I (hierarchical) databases
-  only today, not native aggregates**: segment types are tables, fields columns, parents' keys
-  foreign keys. Server `oliviadb-sql-server --config sql.json` (`listen`, `replica`,
+  for psql, JDBC, ODBC and BI tools, for reports. One projection serves the store's data
+  whichever way it is described: node types are tables, fields columns, parents' keys foreign
+  keys. **Data described by an OliviaDB schema (your aggregates)**: add `"sql": {"listen":
+  "127.0.0.1:5433", "users": [{"name", "password", "tenant", "principal", "attrs"}]}` to the
+  server's configuration (off without it); a schema per aggregate, a table per node type, typed
+  columns (`decimal` numeric, `timestamp` timestamptz, `date`, `int*`, `float64` double
+  precision), each user reading as its principal under the schema's profile (grants, `fields`,
+  `except`, `rows`, `mask`, `pii masked`; `get` only: key lookups only, a scan is 42501);
+  `AS OF VERSION n` / `AS OF TIMESTAMP '...'` when the profile has `as_of allowed`. **Data
+  described by a DBD/PSB**: server `oliviadb-sql-server --config sql.json` (`listen`, `replica`,
   `library`, `users` with `name`, `psb` (an agent PSB: SENSEG, SENFLD, ROWS, MASK), `password`
   as a SCRAM-SHA-256 verifier from `printf '%s\n' "$PW" | oliviadb-sql-server --scram`), or
   the image's port 5432 (user `OLIVIADB_SQL_USER`, default `oliviadb`; password in

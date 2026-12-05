@@ -146,7 +146,13 @@ pub struct Scheduled {
     /// Set when the program's client went away: a call waiting for a lock gives up
     /// ([`Engine::cancel`]).
     cancelled: Arc<AtomicBool>,
+    /// The layouts the program's call sites registered ([`Engine::call_layout`]).
+    layouts: Vec<u32>,
 }
+
+/// The different layouts one scheduled program may register through its call sites
+/// (`spec/dli-programs.md` 3.5).
+pub const MAX_CALL_LAYOUTS: usize = 256;
 
 /// Schedule options of a DL/I batch step (as `oliviadb_schedule_batch` takes them).
 #[derive(Debug, Clone, Copy, Default)]
@@ -286,7 +292,7 @@ impl Engine {
             masks.push(m);
         }
         drop(sys);
-        Ok(Scheduled { engine: self.clone(), prog: Some(p), observing, profile, masks, cancelled: Arc::default() })
+        Ok(Scheduled { engine: self.clone(), prog: Some(p), observing, profile, masks, cancelled: Arc::default(), layouts: vec![] })
     }
 
     /// One attempt of a DL/I call of `s` on PCB `pcb_no` (0: the I/O PCB) with the mask kept
@@ -513,6 +519,26 @@ impl Engine {
         drop(sys);
         self.changed.notify_all();
         out
+    }
+
+    /// A call site's layout for the next call of `s` through PCB `pcb_no` (1: the PSB's first
+    /// database PCB, as DLI_CALL numbers them): registered in the PCB's database, recorded by
+    /// the next call's writes of its node type ([`oliviadb_dli::Program::call_layout`]). Its
+    /// local number. A program registers at most [`MAX_CALL_LAYOUTS`] different layouts.
+    pub fn call_layout(&self, s: &mut Scheduled, pcb_no: usize, json: &str, variant: Option<u32>) -> Result<u32, Refusal> {
+        if pcb_no == 0 || pcb_no >= s.masks.len() {
+            return Err(Refusal::new(format!("no database PCB {pcb_no}")));
+        }
+        let Some(p) = s.prog.as_mut() else { return Err(Refusal::new("no program scheduled")) };
+        let mut sys = self.sys.lock().unwrap();
+        let n = p.call_layout(&mut sys, pcb_no - 1, json, variant).map_err(|e| Refusal::new(format!("layout: {e}")))?;
+        if !s.layouts.contains(&n) {
+            if s.layouts.len() >= MAX_CALL_LAYOUTS {
+                return Err(Refusal::new(format!("layout: a program registers at most {MAX_CALL_LAYOUTS} different layouts")));
+            }
+            s.layouts.push(n);
+        }
+        Ok(n)
     }
 
     /// Back `s` out to its last commit point; it stays scheduled.

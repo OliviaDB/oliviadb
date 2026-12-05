@@ -20,6 +20,7 @@ pub mod config;
 pub mod console;
 pub mod dli;
 pub mod dli_programs;
+pub mod layouts;
 pub mod limits;
 pub mod mcp;
 pub mod mem0;
@@ -29,6 +30,7 @@ pub mod native;
 pub mod openapi;
 pub mod reports;
 pub mod resp;
+pub mod sql;
 pub mod wire;
 
 use auth::{AuthConfig, Caller};
@@ -590,6 +592,9 @@ fn handle_sync(
     if let Some(r) = dli::handle(app, caller, method, path, q) {
         return r.map(|(st, v)| (st, native::Reply::Json(v)));
     }
+    if let Some(r) = layouts::handle(app, caller, method, path) {
+        return r.map(|(st, v)| (st, native::Reply::Json(v)));
+    }
     handle_other(app, caller, method, path, q, headers, body).map(|(st, v)| (st, native::Reply::Json(v)))
 }
 
@@ -783,6 +788,9 @@ fn route_label(path: &str) -> String {
     if path.starts_with("/v1/layouts/") {
         return "/v1/layouts/{id}".into();
     }
+    if path.starts_with("/v1/admin/layouts/") {
+        return "/v1/admin/layouts/{id}".into();
+    }
     if path.starts_with("/v1/dli/") {
         return "/v1/dli/{path}".into();
     }
@@ -808,6 +816,7 @@ fn route_label(path: &str) -> String {
                 | "/v1/changes"
                 | "/v1/txn"
                 | "/v1/admin/aggregates/erase"
+                | "/v1/admin/layouts"
         )
     {
         path.to_string()

@@ -77,7 +77,7 @@ API. Typed models and queries are generated for all four languages
 
 | | |
 |---|---|
-| Library | `liboliviadb_dli` (shared and static) with `oliviadb_dli.h`, C ABI version 15, in the Linux glibc and macOS release archives ([embedding the DL/I layer](integration.md)) |
+| Library | `liboliviadb_dli` (shared and static) with `oliviadb_dli.h`, C ABI version 16, in the Linux glibc and macOS release archives ([embedding the DL/I layer](integration.md)) |
 | Entry points | `CBLTDLI`, `AIBTDLI`, `CEETDLI`, `ASMTDLI`, `PLITDLI`, and `oliviadb_call`; variadic, with fixed-argument twins for callers on Apple arm64 |
 | COBOL | GnuCOBOL: 3.1.2 (Ubuntu 24.04, in CI) and 3.2 (macOS arm64); the quick start's program is built with `cobc -x` and run in CI ([DL/I quick start](dli-quickstart.md)) |
 | C | any C99 compiler (the C examples are built with the system `cc`) |

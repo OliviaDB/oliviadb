@@ -153,8 +153,8 @@ fn tail_json(f: &crate::ir::Field, when: Option<(u32, &[String])>) -> Json {
 }
 
 /// The source member of a schema-language layout (registry metadata).
-pub fn dsl_source(aggregate: &str, type_path: &str) -> oliviadb_core::layout::Source {
-    oliviadb_core::layout::Source { kind: "dsl".into(), name: format!("{aggregate}:{type_path}"), digest: None }
+pub fn dsl_source(aggregate: &str, type_path: &str, text: &str) -> oliviadb_core::layout::Source {
+    oliviadb_core::layout::Source::with_text("dsl", &format!("{aggregate}:{type_path}"), text)
 }
 
 #[derive(Debug, Clone)]

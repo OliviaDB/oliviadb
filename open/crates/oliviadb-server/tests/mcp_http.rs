@@ -167,6 +167,12 @@ async fn console_and_reports() {
     // The open server's own report over its storage (no provider report here).
     let c = get("/v1/admin/check", Some("key-adm")).await;
     assert!(c.starts_with("HTTP/1.1 200") && c.contains("\"result\":\"clean\""), "{c}");
+    // The read-only layouts view: a tab of the page, reading the admin route it needs.
+    assert!(page.contains("data-tab=\"layouts\""), "{page}");
+    assert!(get("/console/app.js", None).await.contains("\"/v1/admin/layouts\""));
+    assert!(get("/v1/admin/layouts", Some("key-ro")).await.starts_with("HTTP/1.1 403"));
+    let l = get("/v1/admin/layouts", Some("key-adm")).await;
+    assert!(l.starts_with("HTTP/1.1 200") && l.contains("\"layouts\":[]"), "{l}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

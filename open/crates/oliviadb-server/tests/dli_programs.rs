@@ -225,6 +225,20 @@ impl Client {
         body[0]
     }
 
+    fn layout_body(prog: u32, pcb: u16, variant: i32, json: &str) -> Vec<u8> {
+        let mut b = prog.to_be_bytes().to_vec();
+        b.extend_from_slice(&pcb.to_be_bytes());
+        b.extend_from_slice(&variant.to_be_bytes());
+        wire::put_lp(&mut b, json.as_bytes());
+        b
+    }
+
+    fn layout(&mut self, prog: u32, pcb: u16, variant: i32, json: &str) -> u32 {
+        let (o, body) = self.ask(dop::DLI_LAYOUT, &Client::layout_body(prog, pcb, variant, json));
+        assert_eq!(o, dop::DLI_LAYOUT_NUMBER, "{}", String::from_utf8_lossy(&body));
+        u32::from_be_bytes(body[..4].try_into().unwrap())
+    }
+
     fn outcome(&mut self, seq: u64) -> u8 {
         let (o, body) = self.ask(dop::DLI_OUTCOME, &seq.to_be_bytes());
         assert_eq!(o, dop::DLI_DONE, "{}", String::from_utf8_lossy(&body));
@@ -602,4 +616,54 @@ fn a_server_that_dies_at_a_commit_point() {
         drop(srv);
         let _ = std::fs::remove_dir_all(&d);
     }
+}
+
+/// A call site's layout (spec/dli-programs.md 3.5): DLI_LAYOUT registers the layout the host
+/// knows for the I/O area, with its copybook text, in the PCB's database (spec/schema.md 4.2:
+/// local numbers from 1, the same layout keeps its number, the text kept under its SHA-256),
+/// and the program's next write of that segment records it in the version header (4.3: flags
+/// 1 then the number; a write without one, the node type having no default, flags 0). A PCB
+/// the PSB does not have, a layout that does not parse and a segment the database does not
+/// have are refused (422), and the program goes on.
+#[test]
+fn call_site_layouts_are_registered() {
+    let d = tmp("layout");
+    let app = app(&d, None);
+    let a = serve(app.clone(), None);
+    let mut c = Client::tcp(a, "k-batch", "S-LAYOUT");
+    let (p, masks) = c.schedule("ACCTPSB");
+    let copybook = "       01 ACCT-REC.\n          05 ACCTNO PIC X(6).\n          05 BAL    PIC X(10).\n";
+    let layout = |seg: &str| {
+        format!(
+            r#"{{"fields":[{{"encoding":"char(819)","length":6,"name":"ACCTNO","number":1,"offset":0}},{{"encoding":"char(819)","length":10,"name":"BAL","number":2,"offset":6}}],"length":16,"node_type":"{seg}","source":{{"kind":"copybook","name":"ACCTREC","text":{}}},"variants":[]}}"#,
+            serde_json::to_string(copybook).unwrap()
+        )
+    };
+    assert_eq!(c.layout(p, 1, -1, &layout("ACCT")), 1);
+    assert_eq!(c.call(p, 1, b"ISRT", 0, &masks[1], &[b"A00001100       ", b"ACCT     "]).rc, 0);
+    assert_eq!(c.call(p, 1, b"ISRT", 0, &masks[1], &[b"A00002200       ", b"ACCT     "]).rc, 0);
+    assert_eq!(c.layout(p, 1, -1, &layout("ACCT")), 1, "the same layout keeps its number");
+    assert_eq!(c.refused(dop::DLI_LAYOUT, &Client::layout_body(p, 2, -1, &layout("ACCT"))), 422);
+    assert_eq!(c.refused(dop::DLI_LAYOUT, &Client::layout_body(p, 1, -1, "{")), 422);
+    assert_eq!(c.refused(dop::DLI_LAYOUT, &Client::layout_body(p, 1, -1, &layout("NOSUCH"))), 422);
+    assert_eq!(c.end(p, 0, 0), 0);
+    let engine = app.dli.as_ref().unwrap().engine();
+    engine.with_system(|sys| {
+        let st = sys.store("ACCTDB").unwrap();
+        let mut it = sys.db_at(st.db_ix).iter(u64::MAX);
+        it.seek(&st.prefix()).unwrap();
+        let mut heads = vec![];
+        while it.valid() && it.key().starts_with(&st.prefix()) {
+            heads.push(it.value().to_vec());
+            it.next().unwrap();
+        }
+        assert_eq!(heads, vec![[&[1u8, 1][..], b"A00001100       "].concat(), [&[0u8][..], b"A00002200       "].concat()]);
+        let all = sys.layouts(u64::MAX).unwrap();
+        assert_eq!(all.len(), 1);
+        let src = &all[0].1.sources[0];
+        assert_eq!((src.kind.as_str(), src.name.as_str()), ("copybook", "ACCTREC"));
+        let digest = src.digest.clone().unwrap();
+        assert_eq!(digest, oliviadb_core::layout::text_digest(copybook));
+        assert_eq!(sys.layout_source_text(all[0].0, &digest, u64::MAX).unwrap().as_deref(), Some(copybook));
+    });
 }

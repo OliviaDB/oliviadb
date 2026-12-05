@@ -25,7 +25,9 @@ by task: when you need it, the exact command, what it prints, and what to do whe
 * **DL/I stores** (directories of DL/I databases), when you migrated IMS data: held by the
   server that serves them, or opened by one batch program at a time
   ([migrate from the mainframe](guide-mainframe.md)).
-* **`oliviadb-sql-server`**, optional: the SQL projection of DL/I databases for reports.
+* **The SQL projection**, optional, for reports: `oliviadb-sql-server` beside a store whose data
+  a DBD/PSB describes, or the `sql` section of `oliviadb-server` for data an OliviaDB schema
+  describes.
 * **High availability** (OliviaDB Enterprise): two data nodes and a witness, one primary at a
   time ([high availability](ha.md)). What else the commercial edition adds, and how it is
   licensed: [OliviaDB Enterprise](enterprise.md).

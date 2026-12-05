@@ -36,7 +36,19 @@ fn ns_of(s: &Session, schema: &str) -> u32 {
     schemas(s).into_iter().find(|(_, n)| n == schema).map_or(0, |x| x.0)
 }
 
-const TYPES: [SqlType; 7] = [SqlType::Bool, SqlType::Bytea, SqlType::Int8, SqlType::Int4, SqlType::Text, SqlType::Varchar(0), SqlType::Numeric(0, 0)];
+const TYPES: [SqlType; 11] = [
+    SqlType::Bool,
+    SqlType::Bytea,
+    SqlType::Int8,
+    SqlType::Int2,
+    SqlType::Int4,
+    SqlType::Text,
+    SqlType::Float8,
+    SqlType::Varchar(0),
+    SqlType::Date,
+    SqlType::Timestamptz,
+    SqlType::Numeric(0, 0),
+];
 
 /// A catalog table by (schema, name); `None` when there is no such catalog.
 pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Virtual> {
@@ -591,26 +603,63 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
 /// objects OliviaDB never has (publications, triggers): answered with no rows and the
 /// columns the client reads. `None`: not such a query.
 pub fn psql(_s: &Session, q: &str) -> Option<Result<crate::exec::ResultSet, String>> {
-    let empty = |n: usize| {
-        Some(Ok(crate::exec::ResultSet {
-            cols: (0..n).map(|i| (if i == 0 { "pubname".to_string() } else { "?column?".into() }, SqlType::Text)).collect(),
-            rows: vec![],
-            tag: "SELECT 0".into(),
-        }))
-    };
-    let flat: String = q.split_whitespace().collect::<Vec<_>>().join(" ");
+    let n = empty_catalog_query(q)?;
+    Some(Ok(crate::exec::ResultSet {
+        cols: (0..n).map(|i| (if i == 0 { "pubname".to_string() } else { "?column?".into() }, SqlType::Text)).collect(),
+        rows: vec![],
+        tag: "SELECT 0".into(),
+    }))
+}
+
+/// The number of columns of a catalog query `psql` answers with no rows, or `None`.
+/// psql from release 19 starts each query of its describe commands with a comment that says
+/// what it reads (`/* Get publications that publish this table */`); the comments are
+/// skipped before the query is recognised, as the server's lexer skips them ("Lexical
+/// Structure", 4.1.5 Comments).
+fn empty_catalog_query(q: &str) -> Option<usize> {
+    let flat: String = skip_comments(q).split_whitespace().collect::<Vec<_>>().join(" ");
     // psql's \d: the publications a table is in (three columns from PostgreSQL 15 on).
     if flat.starts_with("SELECT pubname , NULL , NULL FROM pg_catalog.pg_publication p") {
-        return empty(3);
+        return Some(3);
     }
     if flat.starts_with("SELECT pubname FROM pg_catalog.pg_publication p") {
-        return empty(1);
+        return Some(1);
     }
     // psql's \d: a table's triggers (OliviaDB has none).
     if flat.starts_with("SELECT t.tgname, pg_catalog.pg_get_triggerdef(") {
-        return empty(5);
+        return Some(5);
     }
     None
+}
+
+/// `q` without the comments before its first token: `-- ...` to the end of the line and
+/// `/* ... */` (PostgreSQL documentation, "Lexical Structure", 4.1.5 Comments,
+/// https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-SYNTAX-COMMENTS).
+fn skip_comments(q: &str) -> &str {
+    let mut q = q.trim_start();
+    loop {
+        if let Some(r) = q.strip_prefix("--") {
+            q = r.find('\n').map_or("", |e| &r[e + 1..]).trim_start();
+        } else if let Some(r) = q.strip_prefix("/*") {
+            // Block comments nest (4.1.5): count the openings and closings.
+            let (mut depth, b) = (1usize, r.as_bytes());
+            let mut i = 0;
+            while i < b.len() && depth > 0 {
+                if b[i..].starts_with(b"/*") {
+                    depth += 1;
+                    i += 2;
+                } else if b[i..].starts_with(b"*/") {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            q = r[i..].trim_start();
+        } else {
+            return q;
+        }
+    }
 }
 
 /// A query of a known client with constructs OliviaDB answers more simply: psql asks for the
@@ -677,8 +726,12 @@ pub fn format_type(oid: u32, typmod: i32) -> String {
         16 => SqlType::Bool,
         17 => SqlType::Bytea,
         20 => SqlType::Int8,
+        21 => SqlType::Int2,
         23 => SqlType::Int4,
         25 => SqlType::Text,
+        701 => SqlType::Float8,
+        1082 => SqlType::Date,
+        1184 => SqlType::Timestamptz,
         1043 => SqlType::Varchar(if typmod > 4 { typmod as usize - 4 } else { 0 }),
         1700 => {
             let m = if typmod >= 4 { typmod - 4 } else { 0 };
@@ -714,4 +767,47 @@ pub fn constraintdef(s: &Session, oid: u32) -> Option<String> {
     }
     let fk = x.fk.as_ref()?;
     Some(format!("FOREIGN KEY ({}) REFERENCES {}.{}({})", names(&fk.cols), x.schema, fk.parent, fk.parent_cols.join(", ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The query psql 19 sends for `\d TABLE` to list the publications of a table, as
+    /// `psql -E` echoes it (PostgreSQL's src/bin/psql/describe.c, describeOneTableDetails):
+    /// a comment first, then the three-column UNION of PostgreSQL 15 on. OliviaDB has no
+    /// publications, so it is answered with no rows and three columns.
+    #[test]
+    fn psql_19_describe_queries_start_with_a_comment() {
+        let q = "/* Get publications that publish this table */\nSELECT pubname\n     , NULL\n     , NULL\nFROM pg_catalog.pg_publication p\n     JOIN pg_catalog.pg_publication_namespace pn ON p.oid = pn.pnpubid\n     JOIN pg_catalog.pg_class pc ON pc.relnamespace = pn.pnnspid\nWHERE pc.oid ='16384' and pg_catalog.pg_relation_is_publishable('16384')\nUNION\nSELECT pubname\n\t\t, NULL\n\t\t, NULL\nFROM pg_catalog.pg_publication p\nWHERE p.puballtables AND pg_catalog.pg_relation_is_publishable('16384')\nORDER BY 1;";
+        assert_eq!(empty_catalog_query(q), Some(3));
+        // Without the comment, as psql 15 to 18 send it.
+        assert_eq!(empty_catalog_query(q.split_once('\n').unwrap().1), Some(3));
+        // Line comments and nested block comments (PostgreSQL "Lexical Structure", 4.1.5).
+        assert_eq!(skip_comments("-- a\n  /* b /* c */ d */ SELECT 1"), "SELECT 1");
+        assert_eq!(skip_comments("/* open"), "");
+        assert_eq!(empty_catalog_query("SELECT 1 /* pg_publication */"), None);
+    }
+
+    /// `format_type` of every type a column of the projection has, as PostgreSQL names them
+    /// (PostgreSQL documentation, "Data Types", Table 8.1; the object ids of pg_type), which
+    /// psql's `\d` shows in its Type column.
+    #[test]
+    fn format_type_names_every_column_type() {
+        for (oid, name) in [
+            (16, "boolean"),
+            (17, "bytea"),
+            (20, "bigint"),
+            (21, "smallint"),
+            (23, "integer"),
+            (25, "text"),
+            (701, "double precision"),
+            (1082, "date"),
+            (1184, "timestamp with time zone"),
+        ] {
+            assert_eq!(format_type(oid, -1), name, "oid {oid}");
+        }
+        assert_eq!(format_type(1043, 12), "character varying(8)");
+        assert_eq!(format_type(1700, ((9 << 16) | 2) + 4), "numeric(9,2)");
+    }
 }

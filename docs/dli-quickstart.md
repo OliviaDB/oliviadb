@@ -494,7 +494,7 @@ A deadlock ends one program with BC (when it issued INIT STATUS GROUPB) or U0777
 modes. A program whose connection ends is backed out to its last commit point; after a
 lost commit (`OLIVIADB_LOST`, -5) `oliviadb_outcome` says whether it committed.
 
-**The C ABI version.** `oliviadb_abi_version()` returns 15 in this release. Each version
+**The C ABI version.** `oliviadb_abi_version()` returns 16 in this release. Each version
 only added functions; a program built for an older version keeps working. What each version
 added: [embedding the DL/I layer](integration.md#c-abi-versions).
 

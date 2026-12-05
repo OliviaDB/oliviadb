@@ -25,6 +25,11 @@ impl Program {
         self.expanded.origins.get(l.checked_sub(1)?).and_then(|o| o.member.clone())
     }
 
+    /// The text of a member (copybook) as the library gave it, if the program copied it.
+    pub fn member_text(&self, name: &str) -> Option<&str> {
+        self.expanded.members.get(name).map(String::as_str)
+    }
+
     pub fn record_of(&self, item: &str) -> Option<(&data::Record, usize)> {
         self.records.iter().find_map(|r| r.find(item).map(|i| (r, i)))
     }

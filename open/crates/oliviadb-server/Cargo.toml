@@ -16,6 +16,7 @@ oliviadb-dli-view = { path = "../oliviadb-dli-view" }
 oliviadb-mcp = { path = "../oliviadb-mcp" }
 oliviadb-memory = { path = "../oliviadb-memory" }
 oliviadb-schema = { path = "../oliviadb-schema" }
+oliviadb-sql = { path = "../oliviadb-sql" }
 oliviadb-models = { path = "../oliviadb-models", optional = true }
 serde_json = "1.0.128"
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "macros", "time", "sync", "io-util"] }

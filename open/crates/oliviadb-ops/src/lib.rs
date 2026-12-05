@@ -13,6 +13,7 @@ pub mod backup;
 pub mod cli;
 pub mod client;
 pub mod demo;
+mod layouts_cmd;
 mod local;
 pub use oliviadb_dli_serve::rmlib;
 pub mod schema_cmd;

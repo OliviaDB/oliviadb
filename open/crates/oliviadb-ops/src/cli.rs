@@ -35,11 +35,16 @@ pub const USAGE: &str = "usage:
   oliviadb schema  apply FILE --store DIR [--lib DIR...]
   oliviadb schema  client FILE --lang rust|ts --profile NAME --out DIR
   oliviadb profile check FILE [--profile NAME]
+  oliviadb layouts list     --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--json]
+  oliviadb layouts show     ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--out FILE]
+  oliviadb layouts copybook ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--out FILE]
+  oliviadb layouts copybook --from FILE|- [--out FILE]
   (oliviadb database ... and oliviadb psb ... are synonyms of oliviadb schema ... and oliviadb profile ...)";
 
 #[derive(Default)]
 struct Args {
     store: Option<PathBuf>,
+    from: Option<PathBuf>,
     maps: Vec<(String, PathBuf)>,
     libs: Vec<PathBuf>,
     at: Option<u64>,
@@ -117,6 +122,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--schema" => a.schema = Some(val()?.into()),
             "--environment" => a.environment = Some(val()?),
             "--audit" => a.audit = Some(val()?.into()),
+            "--from" => a.from = Some(val()?.into()),
             "--format" => a.format = Some(val()?),
             "--lrecl" => a.lrecl = Some(val()?.parse().map_err(|_| "--lrecl takes a number")?),
             "--overflow" => a.overflow = Some(val()?.into()),
@@ -202,7 +208,9 @@ pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ing
         "profile" | "psb" => Some("profile"),
         _ => None,
     };
-    let r = if cmd == "codegen" {
+    let r = if cmd == "layouts" {
+        layouts(&argv[1..], out)
+    } else if cmd == "codegen" {
         crate::schema_cmd::run("schema", argv, out)
     } else if let Some(k) = kind {
         crate::schema_cmd::run(k, &argv[1..], out)
@@ -226,6 +234,18 @@ pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ing
             3
         }
     }
+}
+
+/// `oliviadb layouts SUB [ID] FLAGS...` (`crate::layouts_cmd`).
+fn layouts(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
+    let sub = argv.first().ok_or_else(|| format!("oliviadb layouts: list, show or copybook\n{USAGE}"))?.clone();
+    let id = argv.get(1).filter(|s| !s.starts_with("--")).cloned();
+    let a = parse(&argv[1 + id.is_some() as usize..])?;
+    let opts = crate::layouts_cmd::Opts { from: a.from.as_deref(), out: a.out.as_deref(), json: a.json, at: a.at };
+    let open = || -> Result<(System, Option<PathBuf>), String> {
+        if a.online { snapshot(&a).map(|(s, t)| (s, Some(t))) } else { Ok((open_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?, None)) }
+    };
+    crate::layouts_cmd::run(&sub, id.as_deref(), &opts, open, out)
 }
 
 fn check(a: &Args, out: &mut dyn Write) -> Result<i32, String> {

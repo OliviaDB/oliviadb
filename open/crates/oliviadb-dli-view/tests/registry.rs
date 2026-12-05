@@ -31,6 +31,9 @@ fn f(name: &str, offset: usize, len: usize, enc: Enc, cond: Option<(&str, &[&str
     }
 }
 
+/// The copybook the test's layout stands for (written here for the test).
+const ACCTREC: &str = "       01 ACCT-REC.\n           05 ACCT-NO     PIC X(4).\n           05 ACCT-KIND   PIC X.\n           05 ACCT-BAL    PIC S9(9)V99 COMP-3.\n           05 ACCT-LIMIT  REDEFINES ACCT-BAL PIC 9(9) BINARY.\n";
+
 #[test]
 fn catalog_layouts_are_registered_and_bound() {
     let mut cat = SemanticCatalog::default();
@@ -49,6 +52,7 @@ fn catalog_layouts_are_registered_and_bound() {
         SegmentEntry {
             layout,
             source: "ACCTUPD, ACCT-REC, ACCTREC".into(),
+            source_text: Some(ACCTREC.into()),
             read_by: Default::default(),
             written_by: ["ACCTUPD".to_string()].into(),
             discriminators: vec![],
@@ -70,6 +74,11 @@ fn catalog_layouts_are_registered_and_bound() {
          {\"discriminator\":2,\"fields\":[{\"encoding\":\"packed\",\"length\":6,\"name\":\"ACCT-BAL\",\"number\":3,\"offset\":5,\"scale\":2,\"signed\":true}],\"values\":[\"S\"]}]}"
     );
     assert_eq!(e.sources[0].kind, "copybook");
+    // The copybook's text is kept with the layout, under its digest.
+    let d = e.sources[0].digest.clone().unwrap();
+    assert_eq!(d, oliviadb_core::layout::text_digest(ACCTREC));
+    assert_eq!(sys.layouts(u64::MAX).unwrap()[0].1.sources[0].digest.as_deref(), Some(d.as_str()));
+    assert_eq!(sys.layout_source_text(0, &d, u64::MAX).unwrap().as_deref(), Some(ACCTREC));
     // Writes by the program record the copybook's layout; others the default (none here).
     assert_eq!(sys.writer_layout(Some("ACCTUPD"), "ACCTDB", "ACCT").unwrap(), 1);
     assert_eq!(sys.writer_layout(Some("REPORTS"), "ACCTDB", "ACCT").unwrap(), 0);

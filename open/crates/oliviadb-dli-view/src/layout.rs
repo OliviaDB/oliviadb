@@ -355,7 +355,7 @@ impl SegLayout {
     /// character set and byte order, conditional fields as variants of their discriminator
     /// (a condition on a field that is itself conditional is refused); derived fields and
     /// labels are not part of a layout.
-    pub fn to_registry_json(&self, dbd: &str, seg: &str, length: usize, rt: Runtime, source: Option<(&str, &str)>) -> Result<String, String> {
+    pub fn to_registry_json(&self, dbd: &str, seg: &str, length: usize, rt: Runtime, source: Option<(&str, &str, Option<&str>)>) -> Result<String, String> {
         use serde_json::{Value, json};
         let mut fs: Vec<&FieldLayout> = self.fields.iter().collect();
         fs.sort_by(|a, b| (a.offset, &a.name).cmp(&(b.offset, &b.name)));
@@ -397,8 +397,11 @@ impl SegLayout {
         }
         let variants: Vec<Value> = groups.into_iter().map(|((d, vals), fs)| json!({"discriminator": d, "fields": fs, "values": vals})).collect();
         let mut l = json!({"fields": common, "ims": {"dbd": dbd}, "length": length, "node_type": seg, "variants": variants});
-        if let Some((kind, name)) = source {
+        if let Some((kind, name, text)) = source {
             l["source"] = json!({"kind": kind, "name": name});
+            if let Some(t) = text {
+                l["source"]["text"] = json!(t);
+            }
         }
         Ok(l.to_string())
     }

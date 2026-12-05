@@ -39,9 +39,10 @@ many programs share the databases with program isolation and the server's view
 (`POST /mcp`) or stdio (`oliviadb-mcp`): memory tools (remember, recall, facts, watches) and
 read access to operational data through agent views with their masks and row rules (the sources of systems of record are in OliviaDB Enterprise).
 
-**PostgreSQL wire protocol** ([SQL projection](sql.md)). `oliviadb-sql-server`: DL/I databases
-(an IMS replica) as read-only SQL tables for psql, JDBC, ODBC and BI tools; on the standby
-of a pair, so reports do not load the primary.
+**PostgreSQL wire protocol** ([SQL projection](sql.md)). The store's data as read-only SQL
+tables for psql, JDBC, ODBC and BI tools: data a DBD/PSB describes through
+`oliviadb-sql-server` (on the standby of a pair, so reports do not load the primary), data an
+OliviaDB schema describes through the `sql` section of `oliviadb-server`.
 
 **Redis protocol** ([facades](facades.md)). RESP2/RESP3 over native aggregates: a key is a
 node's path, a node a hash, `MULTI`/`EXEC` a transaction. For applications that already
@@ -52,7 +53,7 @@ speak Redis.
 | | HTTP / JSON | Native protocol | DL/I in process | DL/I through the server | MCP | PostgreSQL wire | Redis protocol |
 |---|---|---|---|---|---|---|---|
 | For | any application, scripts, other languages | services in Rust, Java, Node.js, Python | IMS batch programs | IMS programs sharing databases, online | AI agents | reports, BI, ad-hoc SQL | Redis clients |
-| Data | aggregates, memory, state, DL/I views | aggregates, DL/I views | DL/I databases | DL/I databases | memory, operational views | DL/I databases | aggregates |
+| Data | aggregates, memory, state, DL/I views | aggregates, DL/I views | DL/I databases | DL/I databases | memory, operational views | aggregates; data a DBD/PSB describes | aggregates |
 | Reads | JSON documents | binary rows, decoded per field | the program's I/O area | the program's I/O area | JSON tool results | text rows | hashes |
 | Writes | yes | yes (JSON acknowledgements) | yes | yes | memory only | no (read only) | yes |
 | Transactions | `POST /v1/txn`, the records the profile's `txn scope` admits | the same | sync points (CHKP, end of program) | sync points, program isolation | per tool call | read only | `MULTI`/`EXEC`, `WATCH` |

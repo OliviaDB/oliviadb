@@ -291,3 +291,48 @@ fn unload_format_2_keeps_writer_layouts() {
     let mut v1 = open(&v1_vfs);
     assert_eq!(v1.import_database("CUSTDB", &mut a.as_slice(), Runtime::EBCDIC).unwrap(), 3);
 }
+
+/// Sources with their text (spec/schema.md 4.2): the text is kept once under its SHA-256,
+/// the source's JSON carries the digest, the layout keeps its identity and number; the
+/// listing shows every entry with its sources, and the text is read back as given, as of a
+/// version (a read before the registration does not see it).
+#[test]
+fn source_texts_with_the_layouts() {
+    let vfs = SimVfs::new(11);
+    let mut sys = open(&vfs);
+    let copybook = "       01 CUST-REC.\n          05 CNO   PIC X(4).\n          05 CNAME PIC X(6).\n";
+    let with_text = |name: &str| {
+        cust("CNAME", "char(37)", None).replacen(
+            "\"length\":10",
+            &format!(
+                "\"length\":10,\"source\":{{\"kind\":\"copybook\",\"name\":\"{name}\",\"text\":{}}}",
+                oliviadb_core::json::Json::Str(copybook.into()).canonical()
+            ),
+            1,
+        )
+    };
+    let before = sys.db.last_ts();
+    let a = sys.register_layout("CUSTDB", &with_text("CUSTREC")).unwrap();
+    let plain = sys.register_layout("CUSTDB", &cust("CNAME", "char(37)", Some("a.Cust"))).unwrap();
+    assert_eq!((a.number, plain.number), (1, 1), "a text changes neither identity nor number");
+    // A second source with the same text: one copy of the text.
+    let b = sys.register_layout("CUSTDB", &with_text("CUSTREC2")).unwrap();
+    assert_eq!(b.sources.len(), 3);
+    let digest = oliviadb_core::layout::text_digest(copybook);
+    let texts = b.sources.iter().filter(|s| s.digest.as_deref() == Some(digest.as_str())).count();
+    assert_eq!(texts, 2);
+    assert!(b.sources.iter().all(|s| s.text.is_none()), "entries name the text by digest");
+    let all = sys.layouts(u64::MAX).unwrap();
+    assert_eq!(all.len(), 1);
+    let (ix, e) = &all[0];
+    assert_eq!((e.number, e.id()), (1, a.id()));
+    assert_eq!(sys.layout_source_text(*ix, &digest, u64::MAX).unwrap().as_deref(), Some(copybook));
+    assert_eq!(sys.layout_source_text(*ix, &digest, before).unwrap(), None, "not yet registered then");
+    assert_eq!(sys.layout_source_text(*ix, "sha256:00", u64::MAX).unwrap(), None);
+    drop(sys);
+    // Kept across a reopen.
+    let sys = open(&vfs);
+    let all = sys.layouts(u64::MAX).unwrap();
+    assert_eq!(all[0].1.sources.len(), 3);
+    assert_eq!(sys.layout_source_text(all[0].0, &digest, u64::MAX).unwrap().as_deref(), Some(copybook));
+}

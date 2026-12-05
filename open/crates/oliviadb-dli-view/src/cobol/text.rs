@@ -19,6 +19,8 @@ pub struct Expanded {
     pub origins: Vec<Origin>,
     /// Members that could not be found.
     pub missing: Vec<String>,
+    /// The text of each member read, by name, as the library gave it.
+    pub members: std::collections::BTreeMap<String, String>,
 }
 
 /// The program text of fixed-form source: columns 8-72; comment and debugging lines
@@ -224,6 +226,7 @@ fn expand_into(lines: &[String], name: Option<&str>, member: &dyn Fn(&str) -> Op
         }
         match member(&m) {
             Some(text) => {
+                ex.members.entry(m.clone()).or_insert_with(|| text.clone());
                 let mut rr: Vec<(String, String)> = r;
                 rr.extend(reps.iter().cloned());
                 expand_into(&reduce(&text), Some(&m), member, depth + 1, ex, &rr);
@@ -266,6 +269,8 @@ mod tests {
         let at = ex.text.lines().position(|l| l.contains("WS-NO")).unwrap();
         assert_eq!(ex.origins[at], Origin { member: Some("CUSTREC".into()), line: 2 });
         assert!(ex.missing.is_empty());
+        // The member's text is kept as the library gave it (before REPLACING).
+        assert_eq!(ex.members.get("CUSTREC"), mem("CUSTREC").as_ref());
         let ex = expand(&fixed(&["     COPY NOPE."]), &mem);
         assert_eq!(ex.missing, ["NOPE"]);
     }

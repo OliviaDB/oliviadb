@@ -39,6 +39,9 @@ use std::sync::Arc;
 pub enum ColSrc {
     /// The sequence field of the node at this level.
     Key(usize),
+    /// Part `.1` of the key of the node at level `.0` (a key of several parts: native
+    /// aggregates).
+    KeyPart(usize, usize),
     /// The occurrence number among twins at this level.
     Seq(usize),
     /// A field of the row's own node.
@@ -99,6 +102,8 @@ pub struct Table {
     pub unique: Vec<bool>,
     /// Whether each level has a sequence field.
     pub keyed: Vec<bool>,
+    /// The number of key parts of each level (0, or 1 for a DL/I sequence field).
+    pub key_parts: Vec<usize>,
     /// Variants of the column layout (for the base table's description).
     pub variants: Vec<Cond>,
 }
@@ -115,6 +120,22 @@ impl Table {
     /// The key column of a level, if the session sees it.
     pub fn key_col(&self, level: usize) -> Option<usize> {
         self.columns.iter().position(|c| c.src == ColSrc::Key(level))
+    }
+
+    /// The columns of a level's key parts the session sees, in part order.
+    pub fn key_cols(&self, level: usize) -> Vec<usize> {
+        let mut v: Vec<(usize, usize)> = self
+            .columns
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| match c.src {
+                ColSrc::Key(l) if l == level => Some((0, i)),
+                ColSrc::KeyPart(l, p) if l == level => Some((p, i)),
+                _ => None,
+            })
+            .collect();
+        v.sort();
+        v.into_iter().map(|(_, i)| i).collect()
     }
 
     pub fn seq_col(&self, level: usize) -> Option<usize> {
@@ -311,6 +332,7 @@ pub fn build(
                 columns: cols,
                 pk,
                 fk,
+                key_parts: keyed.iter().map(|&k| k as usize).collect(),
                 unique,
                 keyed,
                 variants: variants.clone(),
@@ -363,6 +385,7 @@ impl Rights {
     pub fn value(&self, c: &Column, lineage: &[Node]) -> Val {
         let raw: Option<String> = match &c.src {
             ColSrc::Key(l) => lineage.get(*l).and_then(|(e, _)| e.key.clone()),
+            ColSrc::KeyPart(..) => None,
             ColSrc::Seq(l) => return lineage.get(*l).map_or(Val::Null, |(e, _)| Val::Int(e.nth as i64)),
             ColSrc::Field(n) => lineage.last().and_then(|(_, d)| d.fields.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone())),
         };

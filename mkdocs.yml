@@ -85,6 +85,7 @@ nav:
       - Network API: network-api.md
       - HTTP API by example: http-examples.md
       - SQL projection: sql.md
+      - Layouts and copybooks: layouts.md
       - Protocol facades: facades.md
       - Editor support: editors.md
   - AI agents:

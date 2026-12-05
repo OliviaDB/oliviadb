@@ -65,15 +65,41 @@ pub struct Variant {
     pub fields: Vec<Field>,
 }
 
-/// Where a layout came from (metadata of the registry, not part of the identity).
+/// The largest source text a registration carries (bytes of UTF-8).
+pub const MAX_SOURCE_TEXT: usize = 1 << 20;
+
+/// Where a layout came from (metadata of the registry, not part of the identity): its kind
+/// (`copybook`, `java`, `dsl`, ...), a name, and optionally the source text itself (the
+/// copybook, the class, the schema) with its digest, `sha256:` and the SHA-256 of the text's
+/// UTF-8 bytes in lower-case hexadecimal (`spec/schema.md` 4.2).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Source {
     pub kind: String,
     pub name: String,
     pub digest: Option<String>,
+    /// The source text; kept by the registry under its digest, never part of the source's
+    /// JSON ([`Source::to_json`]).
+    pub text: Option<String>,
+}
+
+/// `sha256:` and the SHA-256 of a source text, as [`Source::digest`] holds it.
+pub fn text_digest(text: &str) -> String {
+    format!("sha256:{}", sha256::hex(&sha256::digest(text.as_bytes())))
 }
 
 impl Source {
+    /// A source without text.
+    pub fn named(kind: &str, name: &str) -> Source {
+        Source { kind: kind.into(), name: name.into(), digest: None, text: None }
+    }
+
+    /// A source with its text (the digest computed from it).
+    pub fn with_text(kind: &str, name: &str, text: &str) -> Source {
+        Source { kind: kind.into(), name: name.into(), digest: Some(text_digest(text)), text: Some(text.into()) }
+    }
+
+    /// The source as the registry identifies it: kind, name and digest (the text is kept
+    /// apart, under its digest).
     pub fn to_json(&self) -> Json {
         let mut o = BTreeMap::new();
         o.insert("kind".into(), Json::Str(self.kind.clone()));
@@ -84,13 +110,28 @@ impl Source {
         Json::Obj(o)
     }
 
+    /// The source from its JSON form: `kind`, `name`, and optionally `text` and `digest`.
+    /// With `text`, the digest is computed from it; a `digest` given with it must be that
+    /// digest. A text longer than [`MAX_SOURCE_TEXT`] is refused.
     pub fn from_json(j: &Json) -> Result<Source> {
         let s = |k: &str| j.get(k).and_then(|v| v.as_str()).map(String::from);
-        Ok(Source {
-            kind: s("kind").ok_or_else(|| bad("source without kind"))?,
-            name: s("name").ok_or_else(|| bad("source without name"))?,
-            digest: s("digest"),
-        })
+        let text = match j.get("text") {
+            None | Some(Json::Null) => None,
+            Some(Json::Str(t)) => Some(t.clone()),
+            Some(_) => return Err(bad("the source's text is not a string")),
+        };
+        let mut digest = s("digest");
+        if let Some(t) = &text {
+            if t.len() > MAX_SOURCE_TEXT {
+                return Err(bad(format!("the source text has {} bytes, more than the {MAX_SOURCE_TEXT} a registration carries", t.len())));
+            }
+            let d = text_digest(t);
+            if digest.as_ref().is_some_and(|g| *g != d) {
+                return Err(bad(format!("the source's digest {} is not the digest of its text, {d}", digest.unwrap_or_default())));
+            }
+            digest = Some(d);
+        }
+        Ok(Source { kind: s("kind").ok_or_else(|| bad("source without kind"))?, name: s("name").ok_or_else(|| bad("source without name"))?, digest, text })
     }
 }
 
@@ -219,6 +260,29 @@ mod tests {
         assert_eq!(s2.unwrap().name, "a.B");
         assert_eq!(l.dbd(), Some("BANKDB"));
         assert_eq!(l.fields[2].encoding, Encoding::Char(37));
+    }
+
+    /// A source's text is metadata like its name: the layout's identity does not change,
+    /// the source's JSON carries the text's digest (SHA-256 of the UTF-8 bytes, FIPS 180-4)
+    /// and not the text, and a digest that is not the text's is refused.
+    #[test]
+    fn source_text() {
+        let base = "{\"fields\":[],\"length\":4,\"node_type\":\"X\"}";
+        let text = "       01 X-REC.\n          05 X-A PIC X(4).\n";
+        let with = base.replacen('{', &format!("{{\"source\":{{\"kind\":\"copybook\",\"name\":\"XREC\",\"text\":{}}},", Json::Str(text.into()).canonical()), 1);
+        let (l, s) = Layout::parse(&with).unwrap();
+        assert_eq!(l.id(), Layout::parse(base).unwrap().0.id());
+        let s = s.unwrap();
+        assert_eq!(s.text.as_deref(), Some(text));
+        let d = format!("sha256:{}", sha256::hex(&sha256::digest(text.as_bytes())));
+        assert_eq!(s.digest.as_deref(), Some(d.as_str()));
+        assert_eq!(s.to_json().canonical(), format!("{{\"digest\":\"{d}\",\"kind\":\"copybook\",\"name\":\"XREC\"}}"));
+        // The FIPS 180-4 example "abc" (Appendix B.1 of the standard): the digest is SHA-256.
+        assert_eq!(text_digest("abc"), "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let wrong = with.replacen("\"kind\"", "\"digest\":\"sha256:00\",\"kind\"", 1);
+        assert!(Layout::parse(&wrong).unwrap_err().to_string().contains("not the digest of its text"));
+        let big = base.replacen('{', &format!("{{\"source\":{{\"kind\":\"java\",\"name\":\"a.B\",\"text\":\"{}\"}},", "x".repeat(MAX_SOURCE_TEXT + 1)), 1);
+        assert!(Layout::parse(&big).unwrap_err().to_string().contains("more than"));
     }
 
     #[test]

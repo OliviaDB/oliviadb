@@ -42,7 +42,7 @@ pass each call with its PCB, I/O area and SSAs, then terminate (commit) or abort
 
 ## C ABI versions
 
-`oliviadb_abi_version()` returns 15. Versions only add: a host built against an older version
+`oliviadb_abi_version()` returns 16. Versions only add: a host built against an older version
 keeps working. Each version's section below says what it added: 2 host-owned masks, calls
 with lengths, randomizers with context, mapped databases, data sets, unload and reload; 3
 online use (several programs and threads); 4 the replica; 5 HALDB; 6 layouts; 7 BKO= and the
@@ -758,7 +758,31 @@ server is named. Tests: `oliviadb-dli-lib/tests/c_abi_client.rs` (the C programs
   `OLVHASH1` under `name` (`"*"`: every module not registered by its own name). A DBD whose
   `RMNAME=` module is registered neither way is refused when its database is first used.
 
-`oliviadb_abi_version()` returns 15.
+`oliviadb_abi_version()` returns 15 for these.
+
+## C ABI version 16: the layout of a call site's I/O area
+
+A host that compiles the program knows the record layout of the I/O area at each call site:
+the copybook of `CALL 'CBLTDLI' USING function, pcb, io-area` or the `INTO`/`FROM` area of
+`EXEC DLI`. It passes it before the call, with the copybook's text:
+
+```c
+int64_t n = oliviadb_call_layout(prog, 1 /* database PCB 1 */, json, strlen(json), -1 /* no variant */);
+```
+
+`json` is a layout (spec/schema.md 4.1: `node_type` the segment, `length`, `fields` with
+`offset`, `length`, `encoding`) whose `source` names the copybook and carries its text:
+`{"kind": "copybook", "name": "ACCTREC", "text": "       01 ACCT-REC. ..."}`. The layout is
+registered in the database's layout registry (the same layout keeps its number; the text is
+kept once, under its SHA-256) and the next call's ISRT or REPL of that segment records it in
+the version header, so the change stream, the JSON export and the SQL projection decode that
+version with it. The result is the layout's number, or -1 with `oliviadb_last_error()` (no
+such PCB, a layout that does not parse or fit the segment, a segment the database does not
+have). It works the same in client mode: the server registers the layout (one extra round
+trip, before writes only). The registered layouts and their texts are listed by
+`GET /v1/admin/layouts` and the `oliviadb layouts` command ([layouts](layouts.md)).
+
+`oliviadb_abi_version()` returns 16.
 
 ## A DL/I backend interface for an existing runtime
 

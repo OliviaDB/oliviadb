@@ -1674,6 +1674,7 @@ dependencies = [
 name = "oliviadb-dli-lib"
 version = "0.1.3"
 dependencies = [
+ "oliviadb-core",
  "oliviadb-dli",
  "oliviadb-dli-ffi",
  "oliviadb-mcp",
@@ -1833,6 +1834,7 @@ dependencies = [
  "oliviadb-memory",
  "oliviadb-models",
  "oliviadb-schema",
+ "oliviadb-sql",
  "oliviadb-testkit",
  "rcgen",
  "ring",

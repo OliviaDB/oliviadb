@@ -145,10 +145,16 @@ fn main() {
     for (sink, every) in sinks {
         sink.spawn(app.clone(), every);
     }
-    let tls = cfg.tls.as_ref().map(|(c, k)| {
+    let pem = cfg.tls.as_ref().map(|(c, k)| {
         let rd = |p: &std::path::Path| std::fs::read(p).unwrap_or_else(|e| die(format!("{}: {e}", p.display())));
-        oliviadb_server::tls_config(&rd(c), &rd(k)).unwrap_or_else(|e| die(e))
+        (rd(c), rd(k))
     });
+    let tls = pem.as_ref().map(|(c, k)| oliviadb_server::tls_config(c, k).unwrap_or_else(|e| die(e)));
+    if let Some(q) = &cfg.sql {
+        let q = oliviadb_server::sql::SqlConfig::from_json(q).unwrap_or_else(|e| die(format!("sql: {e}")));
+        let at = oliviadb_server::sql::start(app.clone(), &q, pem.as_ref().map(|(c, k)| (&c[..], &k[..]))).unwrap_or_else(|e| die(e));
+        eprintln!("oliviadb-server SQL projection of the native aggregates on {at} (PostgreSQL protocol, read only)");
+    }
     let rt = tokio::runtime::Runtime::new().unwrap_or_else(|e| die(e.to_string()));
     rt.block_on(async {
         if let Some(addr) = &cfg.resp_listen {

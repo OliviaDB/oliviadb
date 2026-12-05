@@ -32,7 +32,7 @@ than its skill says, these are the pages to read:
 | Limits, paging, 429/503/413 | develop, operate | [limits](limits.md), [server limits](spec/server-limits.md) |
 | Agent memory, agent state, security defaults | develop | [agent memory](agent-memory.md), [MCP server](mcp.md), [network API](network-api.md#authentication) |
 | External and built-in models, reindex | develop, operate | [models](models.md) |
-| SQL over DL/I databases | develop, operate | [SQL projection](sql.md) |
+| SQL over the store (DBD/PSB-described or schema-described data) | develop, operate | [SQL projection](sql.md) |
 | Redis and Mem0-compatible interfaces | develop | [protocol facades](facades.md), [network API](network-api.md) |
 | Editor support (`.olv`) | develop | [editor support](editors.md) |
 | From a relational database | migrate | [migrate from a relational database](guide-relational.md) |

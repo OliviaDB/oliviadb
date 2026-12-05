@@ -8,7 +8,10 @@
 //! * [`sql`], [`exec`]: the SQL subset and its execution (EXPLAIN, AS OF, limits).
 //! * [`pgcat`]: the catalogs clients read (`information_schema`, `pg_catalog`).
 //! * [`wire`], [`server`]: the protocol, authentication and the listener.
+//! * [`data`]: what sessions read, the DL/I replica or another source (the network
+//!   server's native aggregates), behind one engine.
 
+pub mod data;
 pub mod exec;
 pub mod model;
 pub mod pgcat;

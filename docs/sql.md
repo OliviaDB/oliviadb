@@ -1,41 +1,52 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The SQL projection
 
-The SQL projection shows your hierarchical (DL/I) databases as read-only SQL tables, served over
-the PostgreSQL protocol. `psql`, JDBC (pgJDBC), ODBC and BI tools connect to it as to a
-PostgreSQL server, with no driver of OliviaDB's own. Each segment type is a table, each field a
-column, and a child's table carries its parents' keys, so a report joins the hierarchy as it
-would join relational tables.
+The SQL projection shows the data of an OliviaDB store as read-only SQL tables, served over the
+PostgreSQL protocol. `psql`, JDBC (pgJDBC), ODBC and BI tools connect to it as to a PostgreSQL
+server, with no driver of OliviaDB's own. Each node type is a table, each field a column, and a
+child's table carries its parents' keys, so a report joins the hierarchy as it would join
+relational tables.
+
+There is one engine and one storage model; what differs is how the data is described, and the
+projection serves both kinds:
+
+| The data is described by | Tables show | The user's profile is | The projection runs in |
+|---|---|---|---|
+| a **DBD and PSB** (IMS segments, bytes as IMS wrote them) | segment types; columns from the layout (copybook, DBD fields) | an agent PSB (SENSEG, SENFLD, ROWS, MASK) | `oliviadb-sql-server` beside the store, or `oliviadb-ha-node --sql` |
+| an **OliviaDB schema** (DDL, the `.olv` language) | aggregate node types; typed columns from the schema | the schema's access profile for the user's principal (grants, `fields`, `except`, `rows`, `mask`, `pii masked`) | the network server, `oliviadb-server`, with its `sql` section |
 
 Use it when:
 
-* analysts and BI tools need reports on data that DL/I programs keep;
+* analysts and BI tools need reports on the data;
 * you check a migration: count and compare records with SQL instead of a program;
-* a team that knows SQL needs to read the data without learning DL/I calls.
+* a team that knows SQL needs to read the data without learning DL/I calls or the network API.
 
-It does not write. The hierarchy stays the system of record, changed only by the programs;
-`INSERT`, `UPDATE`, `DELETE` and DDL are refused. Each user sees only what a profile (an agent
-PSB) grants: segment types, fields, rows, masked values.
+It does not write. Programs and applications change the data; `INSERT`, `UPDATE`, `DELETE` and
+DDL are refused. Each user sees only what its profile grants: node types, fields, rows, masked
+values.
 
 <figure class="olv-diagram" markdown>
 
 --8<-- "docs/assets/diagrams/sql.svg"
 
-<figcaption>Programs write the hierarchical databases; the SQL projection serves them read only over the PostgreSQL protocol, each user seeing only what its profile grants; on an HA pair it runs on the standby</figcaption>
+<figcaption>Programs and applications write one store; one SQL projection serves it read only over the PostgreSQL protocol, data described by a DBD/PSB and data described by an OliviaDB schema alike, each user seeing only what its profile grants</figcaption>
 </figure>
 
 ## Turn it on and off
 
-The projection is a server of its own, `oliviadb-sql-server --config FILE`, beside the
-databases it reads. It is on while that process runs.
+For data described by a DBD/PSB the projection is a server of its own, `oliviadb-sql-server
+--config FILE`, beside the store it reads; it is on while that process runs. For data described
+by an OliviaDB schema it runs inside the network server: on while the server's configuration
+has an `sql` section ([below](#data-described-by-an-oliviadb-schema)), off without one.
 
 | Where | On | Off |
 |---|---|---|
+| The network server (schema-described data) | `"sql": {"listen": "127.0.0.1:5433", "users": [...]}` in `config.json` | leave out `sql` |
 | One machine | run `oliviadb-sql-server --config sql.json` (the file below) | stop the process |
 | The container image | on by default: port 5432, the demo bank's databases (`OLIVIADB_REPLICA`, `OLIVIADB_LIBRARY` and `OLIVIADB_AGENT_PSB` choose others), user `OLIVIADB_SQL_USER` (default `oliviadb`) with the password `OLIVIADB_SQL_PASSWORD` or the generated `/data/sql-password` | `OLIVIADB_SQL=0` ([the container image](docker.md)) |
 | An HA pair (Enterprise) | `oliviadb-ha-node ... --sql sql.json` on each node: the standby serves, the primary refuses sessions while it has a standby | leave out `--sql` |
 
-The configuration file is JSON; paths in it are relative to the file:
+The configuration file of `oliviadb-sql-server` is JSON; paths in it are relative to the file:
 
 | Key | Meaning | Default |
 |---|---|---|
@@ -52,7 +63,7 @@ The configuration file is JSON; paths in it are relative to the file:
 
 ## A first session
 
-This session serves the parts database of [the DL/I start page](dli-quickstart.md) to a
+This session serves the parts database, described by a DBD, of [the DL/I start page](dli-quickstart.md) to a
 reporting user. Every block runs in CI, in order, in one directory (`tools/docs-snippets.py`,
 group `guide-sql`), with `oliviadb`, `oliviadb-sql-server` and `psql` on `PATH`.
 
@@ -183,9 +194,129 @@ ERROR:  25006: cannot execute UPDATE in a read-only transaction (the SQL project
 
 Stop the projection with `kill $(cat oliviadb.pid)`.
 
+## Data described by an OliviaDB schema
+
+The same projection serves aggregates described in the schema language, from the network
+server that holds them: a schema per aggregate, a table per node type, typed columns, and each
+SQL user reading as a principal under the profile the schema declares for it, exactly as that
+principal reads through the network API.
+
+This part continues in the same directory. It stops the projection of the parts database,
+starts a network server with a small schema, an API key for the application that writes, and
+an `sql` section with two SQL users, then writes two customers over HTTPS:
+
+<!-- test: guide-sql/05-native.sh -->
+```sh
+kill $(cat oliviadb.pid)
+cat > shop.olv <<'OLV'
+schema shop version 1
+aggregate Customer {
+  key id: string(8)
+  1 name: string(20)
+  2 tax_id: string(12)
+  3 branch: string(4)
+  child Order [no: int32] unique {
+    1 total: decimal(9,2)
+    2 placed: timestamp
+  }
+}
+profile app for service "shop-app" {
+  get Customer/{id}/**
+  insert Customer
+  insert Customer/{id}/Order
+}
+profile analyst for service "reports" {
+  rows Customer where branch = $user.branch
+  mask Customer.tax_id partial(4)
+  list Customer limit 100
+  list Customer/{id}/Order
+}
+OLV
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
+  -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
+  -keyout server.key -out server.pem 2>/dev/null
+(umask 077; openssl rand -hex 24 > api-key)
+cat > config.json <<EOF2
+{"listen": "127.0.0.1:8443", "dir": "data", "schema": "shop.olv",
+ "tls": {"cert": "server.pem", "key": "server.key"},
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
+               "principal": "shop-app", "profiles": ["read", "memory"]}],
+ "sql": {"listen": "127.0.0.1:5433",
+         "users": [{"name": "north", "password": "$(oliviadb-sql-server --scram < reports-password)",
+                    "tenant": "shop", "principal": "reports", "attrs": {"branch": "N"}}]}}
+EOF2
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+until pg_isready -q -h 127.0.0.1 -p 5433; do sleep 0.2; done
+put() {
+  curl -fsS --cacert server.pem -H "authorization: Token $(cat api-key)" \
+    -H 'content-type: application/json' -X POST "https://localhost:8443/v1/aggregates/$1" -d "$2" > /dev/null
+}
+put Customer/C1 '{"fields": {"name": "Ada", "tax_id": "123456789012", "branch": "N"}}'
+put Customer/C2 '{"fields": {"name": "Bo", "tax_id": "999888777666", "branch": "S"}}'
+put Customer/C1/Order/1 '{"fields": {"total": "19.9", "placed": "2026-03-01T10:00:00Z"}}'
+put Customer/C2/Order/1 '{"fields": {"total": "5", "placed": "2026-03-02T11:30:00.5Z"}}'
+```
+
+The SQL user `north` reads as the principal `reports`: its branch's customers only, the tax id
+showing its last four characters, the orders of those customers, every column typed by the
+schema:
+
+<!-- test: guide-sql/06-native-query.sh -->
+```sh
+export PGPASSWORD=$(cat reports-password)
+psql -X "host=127.0.0.1 port=5433 user=north dbname=oliviadb" \
+  -c 'SELECT c.id, c.name, c.tax_id, o.no, o.total, o.placed FROM customer.customer c JOIN customer."order" o ON o.customer_id = c.id' \
+  -c '\dt customer.*'
+```
+
+<!-- test: guide-sql/06-native-query.out -->
+```text
+ id | name |    tax_id    | no | total |         placed
+----+------+--------------+----+-------+------------------------
+ C1 | Ada  | ********9012 |  1 | 19.90 | 2026-03-01 10:00:00+00
+(1 row)
+
+             List of tables
+  Schema  |   Name   | Type  |  Owner
+----------+----------+-------+----------
+ customer | customer | table | oliviadb
+ customer | order    | table | oliviadb
+(2 rows)
+```
+
+* The schema `customer` is the aggregate; the tables `customer` and `order` its node types.
+* A type the profile does not reach is no table; a field a grant leaves out (`fields`,
+  `except`) is no column; a masked field is `text`.
+* `AS OF VERSION n` and `AS OF TIMESTAMP '...'` read an older version when the profile allows
+  it (`consistency ..., as_of allowed`); versions are those the network API names.
+
 !!! agent "Ask your agent"
     ```text
-    Using the oliviadb-migrate skill, set up OliviaDB's SQL projection for our DL/I databases:
+    Using the oliviadb-develop skill, add an sql section to our oliviadb-server configuration
+    so that the analysts' principal can read the Customer aggregate with psql: one SQL user per
+    branch with its branch attribute, SCRAM verifiers made with oliviadb-sql-server --scram,
+    and a psql script that shows each user sees only its branch's rows, the masked tax id, and
+    that an UPDATE is refused with SQLSTATE 25006.
+    ```
+
+Stop the server with `kill $(cat oliviadb.pid)`.
+
+The `sql` section of the network server's configuration:
+
+| Key | Meaning | Default |
+|---|---|---|
+| `listen` | the address of the PostgreSQL protocol | required |
+| `users` | each `{"name", "password", "tenant", "principal", "attrs", "scan_rows", "timeout_ms"}`: the password as a SCRAM-SHA-256 verifier (`oliviadb-sql-server --scram`), the tenant and principal the user reads as (the schema's profile for that principal applies), the attributes its `rows` rules read (`$user.<attribute>`), the user's [limits](#limits) | required |
+| `max_connections`, `max_connections_per_address`, `auth_timeout_ms`, `idle_timeout_ms` | as for `oliviadb-sql-server` | as there |
+
+The server's `tls` certificate serves the projection too. `OLIVIADB_SQL_LOG=1` logs statements.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-migrate skill, set up OliviaDB's SQL projection for our IMS data (DBD/PSB):
     an agent PSB per reporting role (SENSEG, SENFLD, ROWS, MASK), a sql.json with SCRAM
     verifiers and TLS, and a psql script that checks each role sees only its tables, columns
     and rows and that writes are refused. Run it against a local oliviadb-sql-server and show
@@ -225,7 +356,7 @@ The projection is the open crate `oliviadb-sql` (`open/crates/oliviadb-sql`): th
   (`standby`, `primary`, `single`). The startup parameters report `in_hot_standby` and
   `default_transaction_read_only = on`.
 
-### Tables
+### Tables (data described by a DBD/PSB)
 
 | SQL | hierarchy |
 |---|---|
@@ -258,7 +389,7 @@ The projection is the open crate `oliviadb-sql` (`open/crates/oliviadb-sql`): th
   else the variant whose discriminator values the row's discriminator field has.
 * Without `ORDER BY` rows come in hierarchic sequence (key order of the source).
 
-### Rights
+### Rights (data described by a DBD/PSB)
 
 A user's profile is an agent PSB (`docs/agent-data.md`): PSBGEN source with SENSEG,
 SENFLD and PROCOPT, plus OliviaDB's ROWS, MASK and PDATA statements. It is compiled by the same
@@ -274,6 +405,43 @@ code as for agents (`oliviadb_dli_view::agentpsb::AgentPsb::compile`), from the 
 
 Masks and predicates are applied by the engine to every row before anything else sees
 it (filters, joins, aggregates, results).
+
+### Data described by an OliviaDB schema
+
+Served by `oliviadb-server` with an `sql` section (`oliviadb_server::sql`), on the same engine
+(`oliviadb_sql`: statements, plans, limits, catalogs, protocol, SCRAM; the source of rows is
+`oliviadb_sql::data::Data`).
+
+| SQL | schema |
+|---|---|
+| schema | aggregate (lower case) |
+| table | node type (its name; its type path with `_` when two types share a name) |
+| column | key part or field (lower case, other characters as `_`) |
+| primary key | the key parts of the type's ancestors (`<type>_<part>`) and its own, plus `seq` (`<type>_seq`) for types whose twins share a key |
+| foreign key | the ancestors' key columns, referencing the parent's table |
+
+* **Types**: `string(n)` `character varying(n)`; `decimal(p,s)` `numeric(p,s)`; `int8`, `int16`,
+  `uint8` `smallint`; `int32`, `uint16` `integer`; `int64`, `uint32` `bigint`; `uint64`
+  `numeric(20,0)`; `date` `date`; `timestamp` `timestamp with time zone` (shown in UTC,
+  `2026-03-01 10:00:00+00`); `bool` `boolean`; `float64` `double precision` (written as
+  PostgreSQL 16 writes it: `1.2e-05`, `1e+15`); `bytes(n)` `bytea`; `enum` (its member's name),
+  `text`, `ref` `text`. A masked field is `text`. Variant fields are columns of the type's
+  table, NULL in rows of another case.
+* **Rights**, as on the network API: the user reads as its tenant's principal under the
+  profile the schema declares for it. A type is a table when the profile grants listing it
+  (`list`, `range`, or `get` of a subtree `**`) or getting its nodes; with `get` only, a
+  statement must fix the whole key (`WHERE` equalities on every key column), else it is refused
+  with `42501`, as the network API refuses the listing. Columns are the fields the grant shows
+  (`fields`, `except`); `mask` and `pii masked` give the masked text; `rows` rules hide rows
+  of the type and of its ancestors; an erased data subject has no rows. Each statement is one
+  call of the profile's quota (`53400` past it), and its consistency rule decides whether an
+  older version may be read (`42501` without `as_of allowed`).
+* **Versions**: the network API's versions. `AS OF VERSION n` reads version `n` (refused with
+  `22023` when not reached or older than the history kept); `AS OF TIMESTAMP 'UTC'` the newest
+  version at or before that time (versions carry their commit time in milliseconds); `AS OF
+  SOURCE` is refused (`0A000`): it names a replicated source system's time.
+* **Where it runs**: on the network server, a single node. Statements read under the store's
+  read lock one table read at a time; `scan_rows` and `timeout_ms` bound them as below.
 
 ### Reading as of a version
 
@@ -335,8 +503,9 @@ what the session's profile lets it see. A few client queries that use constructs
 the subset are answered from the projection's own catalogs (psql's publications and
 triggers of a table, pgJDBC's primary and foreign key metadata; `oliviadb_sql::pgcat`).
 
-Tested clients: psql 16 (`\dt`, `\dn`, `\d table` with keys and referencing tables,
-queries, TLS) and pgJDBC 42.7.15 (statements, prepared statements with server-side
+Tested clients: psql 16 and 19 (`\dt`, `\dn`, `\d table` with keys and referencing tables,
+queries, TLS; psql 19 starts its describe queries with a comment, which the projection skips
+as PostgreSQL's lexer does) and pgJDBC 42.7.15 (statements, prepared statements with server-side
 preparation and binary transfer, `ResultSetMetaData`, `DatabaseMetaData.getTables`,
 `getColumns`, `getPrimaryKeys`, `getImportedKeys`).
 
@@ -382,6 +551,16 @@ relative to the file.
 
 ### Evidence
 
+Data described by an OliviaDB schema: `open/crates/oliviadb-server/tests/sql_native.rs` writes
+through the network API and reads with SQL per profile (rows rules, `partial(4)` masks showing
+the last four characters, `pii masked`, `except`, `get` without `list`, no profile), as of a
+version before and after a change, refused writes, DDL and `AS OF SOURCE`, the scan limit; the
+SQLSTATEs are PostgreSQL's (Appendix A of its documentation); `float8` and `timestamptz` text
+as a PostgreSQL 16 server writes them (`oliviadb_sql::value::float_text`). The guide's psql
+session above runs in CI.
+
+Data described by a DBD/PSB:
+
 Expected rows come from outside OliviaDB: segments built by the tests themselves (code page
 037, packed decimal) and the rows PostgreSQL returns for the same tables and statements;
 psql (`tests/psql.rs`: a local psql named by `OLIVIADB_PSQL`, psql in an existing container
@@ -402,3 +581,8 @@ ROWS absent, writes refused.
 * ODBC and BI tools beyond psql and pgJDBC are untested; Arrow Flight for extracts.
 * The change stream is applied at startup (`apply`); a node that applies a live stream
   embeds `oliviadb_sql::server::Server` next to its applier.
+* Schema-described data: a scan walks the aggregate's entries from the fixed key prefix and
+  counts every entry it reads (the other node types' too) against `scan_rows`; lookup indexes
+  (`index ... -> Aggregate`) are not used by plans; variants are columns, not views; the
+  projection runs on the network server of a single node, not on an HA standby; pgJDBC is
+  untested against it.

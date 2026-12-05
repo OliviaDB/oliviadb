@@ -31,6 +31,8 @@ pub mod op {
     pub const DLI_DONE: u8 = 0x36;
     pub const DLI_LIBRARY: u8 = 0x37;
     pub const DLI_MEMBERS: u8 = 0x38;
+    pub const DLI_LAYOUT: u8 = 0x39;
+    pub const DLI_LAYOUT_NUMBER: u8 = 0x3A;
 }
 
 /// Where the server is and how to reach it (`OLIVIADB_DLI_*` or `oliviadb_connect`'s options).
@@ -398,6 +400,17 @@ impl Remote {
         b.push(how);
         b.extend_from_slice(&seq.to_be_bytes());
         self.expect(op::DLI_END, &b, op::DLI_DONE).map(|_| ())
+    }
+
+    /// DLI_LAYOUT: a call site's layout for the next call of `prog` through `pcb`; its local
+    /// number in the server's registry.
+    pub fn layout(&mut self, prog: u32, pcb: u16, variant: i32, json: &str) -> Result<u32, Fail> {
+        let mut b = prog.to_be_bytes().to_vec();
+        b.extend_from_slice(&pcb.to_be_bytes());
+        b.extend_from_slice(&variant.to_be_bytes());
+        put_lp(&mut b, json.as_bytes());
+        let a = self.expect(op::DLI_LAYOUT, &b, op::DLI_LAYOUT_NUMBER)?;
+        a.get(..4).map(|x| u32::from_be_bytes(x.try_into().unwrap())).ok_or_else(|| Fail::Refused("DLI_LAYOUT_NUMBER without a number".into()))
     }
 
     pub fn next_seq(&mut self) -> u64 {

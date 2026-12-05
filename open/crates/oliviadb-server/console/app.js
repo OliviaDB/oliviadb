@@ -192,6 +192,37 @@ async function runCheck() {
   } catch (e) { out.replaceChildren(); showError(e.message); }
 }
 
+// The layout registries, read only (GET /v1/admin/layouts, docs/layouts.md): every layout
+// with its sources; a layout's row opens its canonical JSON and its source texts.
+async function loadLayouts() {
+  showError("");
+  const out = $("layoutsout");
+  try {
+    const r = await get("/v1/admin/layouts");
+    const t = el("table", {}, el("tr", {}, el("th", {}, "registry"), el("th", {}, "number"), el("th", {}, "node type"), el("th", {}, "database"), el("th", {}, "length"), el("th", {}, "sources"), el("th", {}, "id")));
+    for (const l of r.layouts) {
+      const reg = l.registry.kind + (l.registry.store === undefined ? "" : " " + l.registry.store);
+      const srcs = l.sources.map((s) => s.kind + " " + s.name + (s.digest ? " (text)" : "")).join("; ");
+      const a = el("a", { href: "#" }, l.id.slice(0, 19) + "...");
+      a.addEventListener("click", (e) => { e.preventDefault(); showLayout(l.id); });
+      t.append(el("tr", {}, cell(reg), cell(l.number), cell(l.node_type), cell(l.dbd ?? ""), cell(l.length), cell(srcs), el("td", {}, a)));
+    }
+    out.replaceChildren(r.layouts.length ? t : el("p", { class: "muted" }, "No layouts registered: a layout is registered by the first write that uses it."), el("div", { id: "layoutone" }));
+  } catch (e) { out.replaceChildren(); showError(e.message); }
+}
+
+async function showLayout(id) {
+  showError("");
+  try {
+    const l = await get("/v1/admin/layouts/" + encodeURIComponent(id));
+    const box = el("div", {}, el("h2", {}, l.node_type + " " + l.id), el("pre", {}, JSON.stringify(l.layout, null, 2)));
+    for (const s of l.sources) {
+      box.append(el("h2", {}, "Source: " + s.kind + " " + s.name), s.text === null || s.text === undefined ? el("p", { class: "muted" }, "registered without its text") : el("pre", {}, s.text));
+    }
+    $("layoutone").replaceChildren(box);
+  } catch (e) { showError(e.message); }
+}
+
 // ---- wiring ------------------------------------------------------------------------
 
 function setKey(k) {
@@ -218,6 +249,7 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => selectTab(b.dataset.tab));
   $("loadstats").addEventListener("click", loadStats);
   $("runcheck").addEventListener("click", runCheck);
+  $("loadlayouts").addEventListener("click", loadLayouts);
   setKey(key);
   const h = decodeURIComponent(location.hash.slice(1));
   if (h && key) read(h);
@@ -225,5 +257,5 @@ document.addEventListener("DOMContentLoaded", () => {
 
 function selectTab(t) {
   for (const b of document.querySelectorAll("#tabs button")) b.setAttribute("aria-selected", String(b.dataset.tab === t));
-  for (const id of ["browse", "stats", "check"]) $(id).hidden = id !== t;
+  for (const id of ["browse", "stats", "check", "layouts"]) $(id).hidden = id !== t;
 }

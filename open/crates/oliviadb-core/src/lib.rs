@@ -13,6 +13,7 @@
 
 pub mod clock;
 pub mod codec;
+pub mod copybook;
 pub mod cp037;
 pub mod crc32c;
 pub mod db;

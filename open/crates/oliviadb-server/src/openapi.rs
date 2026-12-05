@@ -264,4 +264,34 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
     paths.insert("/v1/admin/aggregates/erase".into(), json!({"post": {"operationId": "aggregate_erase", "summary": "Native aggregates: erase a data subject (the aggregate's subject = the root key): the record is deleted and its key destroyed, so every copy of its data becomes unreadable", "security": [{"oauth2": ["oliviadb.admin"]}, {"apiKey": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["aggregate", "subject"], "properties": {"aggregate": {"type": "string"}, "subject": {"type": "string"}}}}}},
         "responses": er}}));
+    let admin = json!([{"oauth2": ["oliviadb.admin"]}, {"apiKey": []}]);
+    let src = |text: bool| {
+        let mut p = json!({"kind": {"type": "string"}, "name": {"type": "string"}, "digest": {"type": "string", "description": "sha256:<hex> of the source text, when one was registered"}});
+        if text {
+            p["text"] = json!({"type": ["string", "null"], "description": "the source text (copybook, class, schema), when one was registered"});
+        }
+        json!({"type": "object", "required": ["kind", "name"], "properties": p})
+    };
+    let reg =
+        json!({"type": "object", "required": ["kind"], "properties": {"kind": {"type": "string", "enum": ["native", "dli"]}, "store": {"type": "integer"}}});
+    let mut ll = errors();
+    ll["200"] = ok(
+        "every registered layout",
+        json!({"type": "object", "required": ["layouts"], "properties": {"layouts": {"type": "array", "items": {"type": "object", "required": ["registry", "number", "id", "node_type", "length", "sources"], "properties": {
+            "registry": reg, "number": {"type": "integer"}, "id": {"type": "string"}, "node_type": {"type": "string"}, "dbd": {"type": ["string", "null"]},
+            "length": {"type": "integer"}, "sources": {"type": "array", "items": src(false)}}}}}}),
+    );
+    paths.insert("/v1/admin/layouts".into(), json!({"get": {"operationId": "layouts_list", "summary": "The layout registries, read only: every layout of the native aggregates and of the served DL/I databases, with its sources (layouts are registered by their writers, not here)", "security": admin, "responses": ll}}));
+    let mut lg = errors();
+    lg["200"] = ok(
+        "the layout, where it is registered, and its sources with their texts",
+        json!({"type": "object", "required": ["id", "node_type", "length", "layout", "registries", "sources"], "properties": {
+            "id": {"type": "string"}, "node_type": {"type": "string"}, "dbd": {"type": ["string", "null"]}, "length": {"type": "integer"},
+            "layout": {"type": "object", "description": "the layout's canonical JSON (spec/schema.md 4.1)"},
+            "registries": {"type": "array", "items": {"type": "object", "properties": {"registry": reg, "number": {"type": "integer"}}}},
+            "sources": {"type": "array", "items": src(true)}}}),
+    );
+    paths.insert("/v1/admin/layouts/{id}".into(), json!({"get": {"operationId": "layouts_get", "summary": "One registered layout by id, with the source texts it was registered with (read only)", "security": admin,
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "sha256:<64 hex digits>"}],
+        "responses": lg}}));
 }

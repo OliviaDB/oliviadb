@@ -340,8 +340,8 @@ int oliviadb_declare_compression_only(oliviadb_system *sys, const char *name);
  * for TLS; OLIVIADB_DLI_STORE the store when the server serves several. oliviadb_define and
  * oliviadb_load_library check the sources against the server's library (the same source
  * hash; -1 naming the member otherwise). Functions that act on the local engine (randomizers,
- * exits, resolvers, data sets, mapping, layouts, unload, replicas, HALDB) return -1 in client
- * mode. A call whose connection ended returns OLIVIADB_LOST: the unit of work since the last
+ * exits, resolvers, data sets, mapping, layout registration other than oliviadb_call_layout,
+ * unload, replicas, HALDB) return -1 in client mode. A call whose connection ended returns OLIVIADB_LOST: the unit of work since the last
  * commit point is backed out in the server; after a commit point that answered LOST,
  * oliviadb_outcome connects again and says whether it committed (1) or not (0). */
 #define OLIVIADB_LOST (-5)
@@ -362,6 +362,15 @@ int oliviadb_set_bmp(oliviadb_program *prog, int on);
 int oliviadb_register_olvhash1(oliviadb_system *sys, const char *name);
 typedef int (*oliviadb_partition_next_fn)(void *ctx, int partition_id, int *next_id);
 int oliviadb_register_partition_selector2(oliviadb_system *sys, const char *name, oliviadb_partition_selector_fn fn, oliviadb_partition_next_fn next, void *ctx);
+
+/* ABI version 16. A call site's layout: the layout (JSON, spec/schema.md 4.1) of the I/O area
+ * of the program's next call through database PCB `pcb` (1: the PSB's first database PCB), its
+ * "source" naming the copybook the host compiled the area from, with its "text". It is
+ * registered in the registry of that PCB's database (the same layout keeps its number; the text
+ * is kept once under its SHA-256) and the next call's writes of its node type record it with
+ * `variant` (-1: none), as oliviadb_set_write_layout does. Also in client mode: the server
+ * registers it (spec/dli-programs.md 3.5). The layout's local number, or -1. */
+int64_t oliviadb_call_layout(oliviadb_program *prog, int pcb, const char *json, size_t len, int32_t variant);
 
 /* Message of the last failure in this thread (valid until the next call). */
 const char *oliviadb_last_error(void);

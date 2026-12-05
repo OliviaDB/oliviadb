@@ -241,7 +241,7 @@ impl Native {
         match t.layout.load(Ordering::Relaxed) {
             0 => {
                 reg.push((agg.name.clone(), ty));
-                super::register(tx, &t.layout_def, &dsl_source(&agg.name, &t.tpath)).map_err(|e| internal(format!("layout registry: {e}")))
+                super::register(tx, &t.layout_def, &dsl_source(&agg.name, &t.tpath, &agg.source)).map_err(|e| internal(format!("layout registry: {e}")))
             }
             n => Ok(n),
         }

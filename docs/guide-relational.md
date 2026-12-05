@@ -228,10 +228,11 @@ OLIVIADB_CA_FILE=$PWD/server.pem python3 queries.py
 
 ## What stays SQL
 
-The [SQL projection](sql.md) serves hierarchical databases as read-only tables over the
-PostgreSQL wire protocol (psql, JDBC, BI tools), today for DL/I databases (an IMS replica,
-the image's demo bank). Aggregates of the schema language are not projected to SQL yet:
-read them over the network API, or feed reporting from the change stream.
+The [SQL projection](sql.md) serves the store's data as read-only tables over the
+PostgreSQL wire protocol (psql, JDBC, BI tools), whether a DBD/PSB describes it (an IMS
+replica, the image's demo bank) or your schema does: with an `sql` section in the server's
+configuration, each aggregate is a schema and each node type a table, typed from the schema
+and read under the profile of the SQL user's principal. Writes stay with the network API.
 
 !!! agent "Ask your agent"
     ```text

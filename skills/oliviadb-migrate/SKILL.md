@@ -90,7 +90,7 @@ for cid, name, email in src.execute("SELECT id, name, email FROM customer"):
 | Transaction over several records | one `POST /v1/txn` under a profile with `txn scope cross [max N records] [on (...)]`: all or none (413 over the bound, 403 for an aggregate not named) |
 | Work that leaves the database (a payment network, an email) | a saga: an operation record with a state, written in the same transaction as the local change; idempotent steps keyed by its id |
 | Full-text `LIKE` | `search <aggregate>` grant, `POST /v1/search/<agg>` |
-| Reporting across everything | the change stream into a warehouse; the SQL projection (`oliviadb-sql-server`) serves DL/I databases only, not native aggregates |
+| Reporting across everything | the change stream into a warehouse; the read-only SQL projection: data described by an OliviaDB schema (the server's `sql` section) and data described by a DBD/PSB (`oliviadb-sql-server`) alike, each user under its profile (oliviadb-develop skill, "SQL projection") |
 | Triggers | the change stream consumer, or code in the same transaction |
 
 Prove each rewritten query with a test that runs the SQL on the source and the OliviaDB call
@@ -117,8 +117,8 @@ oliviadb schema export --lib lib --name parts > parts.olv && oliviadb schema che
 
 The DBD becomes an aggregate (`aggregate PARTDB root PART`, `key PARTNO: bytes(6) format 1`),
 the PSB a `profile ... for program "PSBNAME"` with `txn scope cross`. Format-1 keys are the
-DL/I format: these databases are served by the DL/I layer (programs, the read-only HTTP view
-`GET /v1/dli/...`, SQL projection), not as native aggregates.
+DL/I format: data described by a DBD/PSB is read and written through the DL/I layer (programs,
+the read-only HTTP view `GET /v1/dli/...`, the SQL projection), not through the native API.
 
 ### 2. Data
 
@@ -223,9 +223,12 @@ expected statuses against it before migrating it.
 
 Read-only HTTP and native views under view PSBs with masks and row rules (`dli.views`; a view
 PSB needs `ROWS DBDNAME=..,ALL=YES` or row predicates), SQL for reports
-(`oliviadb-sql-server`; the oliviadb-develop skill, "Other ways in"), agents through agent PSBs and MCP. Field meanings for agents and SQL
+(the SQL projection, `oliviadb-sql-server` for data a DBD/PSB describes; the oliviadb-develop skill, "Other ways in"), agents through agent PSBs and MCP. Field meanings for agents and SQL
 come from the COBOL copybooks: `oliviadb-catalog --cobol DIR --copy DIR --dbd DIR` with
 `OLIVIADB_COBOL_PARSER` naming a COBOL parse service (OliviaDB Enterprise; docs page
-"Semantic catalog"). New write
+"Semantic catalog"). A host that compiles the programs passes each call site's copybook
+layout with its text (`oliviadb_call_layout`, C ABI 16): the writes record it and the registry
+keeps the copybook; `oliviadb layouts copybook` writes a copybook back from any registered
+layout (docs page "Layouts and copybooks"). New write
 applications on the same data go through DL/I programs or, after remodelling, native
 aggregates.

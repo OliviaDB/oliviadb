@@ -33,7 +33,7 @@ open core and the same in both editions.
 | Native aggregates, schema language, access profiles, typed clients | yes | yes |
 | Agent memory, agent state, MCP, framework adapters, models | yes | yes |
 | Network API, native protocol, Redis and Mem0-compatible interfaces | yes | yes |
-| SQL projection of DL/I databases | yes | yes, also on the standby of an HA pair |
+| SQL projection (data described by a DBD/PSB or by an OliviaDB schema) | yes | yes, DBD/PSB-described data also on the standby of an HA pair |
 | Full-function DL/I: HDAM, HIDAM, HISAM, SHISAM, HSAM, SHSAM, GSAM, secondary indexes, logical relationships, C ABI, Java, Rust and Python bindings, the DL/I server | yes | yes |
 | High availability: primary, standby and witness, automatic failover ([high availability](ha.md)) | no: one node | yes |
 | Fast Path: DEDB, MSDB, FLD, subset pointers ([Fast Path and HALDB](fastpath-haldb.md)) | refused, naming the extension | yes |
