@@ -4,6 +4,34 @@
 What OliviaDB 0.1 runs on and what it is used from. "Built" means the release builds it for
 that platform; "tested" that CI runs the test suites there.
 
+## At a glance
+
+What runs where in 0.1. **Tested**: CI runs the test suites there; **built**: the release
+builds it there and it is not tested by CI; **–**: not provided.
+
+| | Linux x86_64 (glibc) | Linux arm64 (glibc) | Linux, musl (x86_64, arm64) | macOS arm64 | macOS x86_64 | Windows |
+|---|---|---|---|---|---|---|
+| Server and command-line tools | tested | tested | built (static) | built | tested | – (planned for 0.2) |
+| Container image | `linux/amd64` | `linux/arm64` | – | through Docker's Linux VM | through Docker's Linux VM | through Docker's Linux VM |
+| DL/I library `liboliviadb_dli` | in the archive | in the archive | – | in the archive | in the archive | – |
+| Python wheels with the DL/I library | manylinux | manylinux | – | yes | yes | – |
+
+The client libraries (Rust, Java, JavaScript, Python) are language packages without native
+code, except the DL/I bindings, which load `liboliviadb_dli`: they run where their language
+does, against a server on any of the platforms above.
+
+The sections below give the details: archive names, minimum language versions, which
+COBOL compilers were used.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, check that our build and deployment targets are
+    covered by docs/platforms.md: list our servers' OS, architecture and C library, the
+    language versions of our services, and our COBOL compiler; tell me which ones are
+    tested, which only built, and which are not provided, with the archive or package to use
+    for each.
+    ```
+
 ## The server and the command-line tools
 
 `oliviadb-server`, `oliviadb` (command line), `oliviadb-sql-server`, `oliviadb-lsp`:
@@ -49,7 +77,7 @@ API. Typed models and queries are generated for all four languages
 
 | | |
 |---|---|
-| Library | `liboliviadb_dli` (shared and static) with `oliviadb_dli.h`, C ABI version 14, in the Linux glibc and macOS release archives ([embedding the DL/I layer](integration.md)) |
+| Library | `liboliviadb_dli` (shared and static) with `oliviadb_dli.h`, C ABI version 15, in the Linux glibc and macOS release archives ([embedding the DL/I layer](integration.md)) |
 | Entry points | `CBLTDLI`, `AIBTDLI`, `CEETDLI`, `ASMTDLI`, `PLITDLI`, and `oliviadb_call`; variadic, with fixed-argument twins for callers on Apple arm64 |
 | COBOL | GnuCOBOL: 3.1.2 (Ubuntu 24.04, in CI) and 3.2 (macOS arm64); the quick start's program is built with `cobc -x` and run in CI ([DL/I quick start](dli-quickstart.md)) |
 | C | any C99 compiler (the C examples are built with the system `cc`) |

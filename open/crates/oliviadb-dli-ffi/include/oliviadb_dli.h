@@ -349,6 +349,20 @@ oliviadb_system *oliviadb_connect(const char *address, const char *options_json)
 int oliviadb_is_remote(const oliviadb_system *sys);
 int oliviadb_outcome(oliviadb_system *sys);
 
+/* ABI version 15. oliviadb_set_bmp: the program runs as a BMP of an online system (it may
+ * use DEDBs and MSDBs, which a DB batch program cannot: their calls get AO; one that ends with
+ * Fast Path calls after its last sync point ends abnormally: oliviadb_terminate returns -1 and
+ * oliviadb_last_error names the abend code). Not in client mode.
+ * oliviadb_register_partition_selector2: a partition selection exit that also gives the
+ * order sequential processing visits the partitions in: next(ctx, id, &next_id) sets the
+ * partition after `id` (0: the first is asked for), 0 at the end; non-zero is a failure. */
+int oliviadb_set_bmp(oliviadb_program *prog, int on);
+/* OliviaDB's own randomizing module OLVHASH1 under `name` ("*": every module not registered
+ * by its own name); a DBD whose module is registered neither way is refused when first used. */
+int oliviadb_register_olvhash1(oliviadb_system *sys, const char *name);
+typedef int (*oliviadb_partition_next_fn)(void *ctx, int partition_id, int *next_id);
+int oliviadb_register_partition_selector2(oliviadb_system *sys, const char *name, oliviadb_partition_selector_fn fn, oliviadb_partition_next_fn next, void *ctx);
+
 /* Message of the last failure in this thread (valid until the next call). */
 const char *oliviadb_last_error(void);
 

@@ -42,12 +42,13 @@ pass each call with its PCB, I/O area and SSAs, then terminate (commit) or abort
 
 ## C ABI versions
 
-`oliviadb_abi_version()` returns 14. Versions only add: a host built against an older version
+`oliviadb_abi_version()` returns 15. Versions only add: a host built against an older version
 keeps working. Each version's section below says what it added: 2 host-owned masks, calls
 with lengths, randomizers with context, mapped databases, data sets, unload and reload; 3
 online use (several programs and threads); 4 the replica; 5 HALDB; 6 layouts; 7 BKO= and the
 batch log; 8 extensions; 9 OliviaDB names; 10 the local call path; 11 exit routines; 12 the
-AIB, INQY, STAT and SNAP; 13 callers without the variadic convention; 14 client mode.
+AIB, INQY, STAT and SNAP; 13 callers without the variadic convention; 14 client mode; 15 BMPs
+and the partition order of a selection exit.
 
 The sections below are the reference, interface by interface and version by version.
 
@@ -177,9 +178,12 @@ a DEDB) is the order the database's randomizing routine gives: by block, then ro
 point, then key within an anchor point. That routine is the installation's (the `RMNAME=`
 module of the DBD). OliviaDB does not include, reconstruct or imitate any vendor's module.
 
-**OliviaDB's order when the module is not registered.** A DBD that names a module that is not
-registered is opened with OliviaDB's own `OLVHASH1`, and the substitution is reported
-(`System::notes`). `OLVHASH1` takes the FNV-1a hash of the root key's bytes (64-bit offset
+**When the module is not registered.** A DBD that names a module that is not registered is
+refused when the database is first used: the call fails (AO) and the error names the module
+(`randomizing module X is not registered`). IMS does not run an HDAM database without its
+module, and another module would give another order. An installation that accepts
+OliviaDB's order registers `OLVHASH1` under the name `*` (`oliviadb_register_olvhash1(sys, "*")`, C ABI 15, or `System::randomizers.register("*", Arc::new(OlvHash1))`
+in Rust), which serves every module not registered itself. `OLVHASH1` takes the FNV-1a hash of the root key's bytes (64-bit offset
 basis X'CBF29CE484222325', prime X'00000100000001B3'), `h`; the relative block is
 `1 + h mod blocks` and the anchor point `1 + (h / blocks) mod anchors`, with blocks and anchor
 points from the DBD's `RMNAME=`. An unqualified GN then visits roots by relative block, then
@@ -214,6 +218,11 @@ name its DBDs use, before the database is first used:
   callback signature of `oliviadb_register_randomizer2` (its `ctx` is NULL); `NAME` is the
   module name of RMNAME= or `*`. A library that cannot be loaded, or exports no such
   function, stops the server from starting (`docs/operations.md`).
+* **The network server:** `"randomizers"` in its `dli` section, the same pairs as a JSON
+  object: `{"*": "OLVHASH1", "CUSTRAND": "lib/libcustrand.so"}` (paths relative to the
+  configuration file; spec `dli-programs.md`, section 4). A database the server serves is
+  refused when its store is first opened if its module is registered neither way; an entry
+  whose library cannot be loaded stops the server from starting.
 
 ## C ABI version 2
 
@@ -300,8 +309,12 @@ Nothing a program sees depends on the mapping:
   child is inserted, replaced and deleted with its pair in the other store, delete rules P,
   L, V and B look at the logical children in their store.
 * **Locks.** Lock names carry the store, so equal keys in two stores do not collide. A call
-  through a logical DBD locks the database record of the logical root's physical root, as it
-  does in one store.
+  through a logical DBD locks every physical database record on the path of the segment it
+  reaches (the logical root's, and each concatenated segment's logical child and destination
+  parent), in its own store, under the name a physical PCB of that database uses; an insert,
+  replace or delete of a physically paired logical child locks the record of its pair too.
+  Two programs reaching one record through different paths are kept apart, as IMS keeps them
+  (Database Administration, "Locking to provide program isolation").
 * **Commit.** A unit of work that changed several stores commits them as one (spec
   storage-format.md, "Units of work across trees"); after a crash at any step its writes
   stand in every store or are rolled back in every store when the stores are next opened.
@@ -484,6 +497,13 @@ The JNI libraries follow the same split: `liboliviadb_dli_jni` (crate `oliviadb-
 `liboliviadb_dli_jni_enterprise` (enterprise crate `oliviadb-dli-jni-ent`; Java loads it with
 `-Doliviadb.jni.lib=<file>`). In Rust, a library registers its functions with
 `oliviadb_dli_ffi::ext::register` (trait `oliviadb_dli_ffi::ext::Extensions`).
+
+The JNI binding gives Java opaque handle numbers, never the C ABI's pointers: a number that was
+not given out, one of the other kind, or one already closed is refused (-1, 0 for a new handle)
+with the reason in `lastError`; closing twice does nothing the second time, and a close waits
+for calls in progress on that handle. The C ABI checks every length a caller gives (and the
+product `reclen * count` of `oliviadb_dataset_write`) against `isize::MAX` before it reads
+through a pointer, and refuses a larger one with -1.
 
 ## C ABI version 9: OliviaDB names
 
@@ -712,6 +732,33 @@ calls to the server when told to.
 `oliviadb_abi_version()` returns 14; every function of version 13 keeps its behaviour when no
 server is named. Tests: `oliviadb-dli-lib/tests/c_abi_client.rs` (the C programs of
 `tests/c` against a server, and the client mode's own cases).
+
+## C ABI version 15: BMPs and the partition order of an exit
+
+* **A program run as a BMP.** `oliviadb_set_bmp(prog, 1)` after `oliviadb_schedule`: the
+  program may use DEDBs and MSDBs, and one that ends with Fast Path calls after its last
+  sync point ends abnormally (`oliviadb_terminate` returns -1 and `oliviadb_last_error()`
+  names U1008; its changes since then are backed out). A program that is neither a BMP nor
+  in an online system (`oliviadb_set_online`) is a DB batch program, and IMS gives a DB
+  batch program no access to DEDBs or MSDBs (Application Programming, "DB batch
+  processing"): its calls on them get AO and `oliviadb_last_error()` says why. Not in
+  client mode.
+* **The partition order of a selection exit.**
+  `oliviadb_register_partition_selector2(sys, name, select, next, ctx)` is
+  `oliviadb_register_partition_selector` with a second callback: `next(ctx, id, &next_id)`
+  sets the partition processed after partition `id` (asked with 0 for the first) and 0 at
+  the end. IMS asks the exit for the first and the next partition, and sequential
+  processing visits the partitions in that order (Database Administration, "Partition
+  selection using a partition selection exit routine"); with
+  `oliviadb_register_partition_selector` they are visited in partition ID order. An order
+  that leaves a partition out or names one twice is refused when the database is first
+  used.
+
+* **OliviaDB's own randomizing module.** `oliviadb_register_olvhash1(sys, name)` registers
+  `OLVHASH1` under `name` (`"*"`: every module not registered by its own name). A DBD whose
+  `RMNAME=` module is registered neither way is refused when its database is first used.
+
+`oliviadb_abi_version()` returns 15.
 
 ## A DL/I backend interface for an existing runtime
 

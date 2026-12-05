@@ -476,6 +476,7 @@ API](network-api.md#dli-programs)):
 | `runtime` | `ebcdic` | the data's representation: `ebcdic`, `ascii-be`, `ascii-le` |
 | `databases` | none | databases kept in stores of their own: `{"DBD": "directory"}` |
 | `views` | none | read access over HTTP and the native protocol: `{"principal": "view.psb"}` |
+| `randomizers` | none: an HDAM or PHDAM database is refused, naming its module | the installation's randomizing modules: `{"MODULE": "lib.so"}` (the module name of the DBD's `RMNAME=`, or `*` for every module not named, to a shared library that exports `oliviadb_randomizer`), or `"OLVHASH1"` for OliviaDB's own; see [HDAM and PHDAM root order](integration.md#hdam-and-phdam-root-order-your-own-randomizing-routine) |
 | `programs.grants` | required with `programs` | `{"principal": ["PSB", ...]}`: who may schedule which PSB |
 | `programs.unix` | none | a Unix socket for programs on the server's host |
 | `programs.lock_timeout_s` | off: wait until granted or a deadlock is found | a call that waited this long ends its program with U3310, backed out |
@@ -493,7 +494,7 @@ A deadlock ends one program with BC (when it issued INIT STATUS GROUPB) or U0777
 modes. A program whose connection ends is backed out to its last commit point; after a
 lost commit (`OLIVIADB_LOST`, -5) `oliviadb_outcome` says whether it committed.
 
-**The C ABI version.** `oliviadb_abi_version()` returns 14 in this release. Each version
+**The C ABI version.** `oliviadb_abi_version()` returns 15 in this release. Each version
 only added functions; a program built for an older version keeps working. What each version
 added: [embedding the DL/I layer](integration.md#c-abi-versions).
 
@@ -508,6 +509,7 @@ added: [embedding the DL/I layer](integration.md#c-abi-versions).
 | 12 | the AIB (`AIBTDLI`), INQY, STAT, SNAP |
 | 13 | callers that do not use C's variadic convention (COBOL on Apple silicon) |
 | 14 | client mode: `OLIVIADB_DLI_SERVER`, `oliviadb_connect`, `oliviadb_outcome` |
+| 15 | `oliviadb_set_bmp` (a program run as a BMP), `oliviadb_register_partition_selector2` (the exit's partition order), `oliviadb_register_olvhash1` |
 
 ## The same calls from C, Rust, Java and Python
 

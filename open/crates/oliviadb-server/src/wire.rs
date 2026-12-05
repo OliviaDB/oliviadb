@@ -16,7 +16,7 @@ use crate::{App, Problem};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -76,6 +76,9 @@ pub struct Limits {
     pub handshake_timeout: Duration,
     pub idle_timeout: Duration,
     pub max_connections: usize,
+    /// Connections from one client address (0: no limit of its own; a Unix socket counts in
+    /// `max_connections` only).
+    pub max_connections_per_address: usize,
     /// Type descriptors a connection holds (spec section 5).
     pub max_descriptors: usize,
 }
@@ -88,6 +91,7 @@ impl Default for Limits {
             handshake_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(300),
             max_connections: 1024,
+            max_connections_per_address: 256,
             max_descriptors: 4096,
         }
     }
@@ -411,7 +415,7 @@ impl Conn {
                 put_map(&mut b, &o);
                 let mut out = frame(op::READY, s, &b);
                 if self.over_capacity {
-                    let p = Problem::new(503, "unavailable", "the server has its maximum of connections");
+                    let p = Problem::new(503, "unavailable", "the server has its maximum of connections, in all or from this address");
                     out.extend(frame(op::ERROR, 0, &error_body(503, &p.json())));
                     return Ok(Act::Close(out));
                 }
@@ -858,13 +862,17 @@ pub async fn serve(
         c.alpn_protocols = vec![b"oliviadb/1".to_vec()];
         tokio_rustls::TlsAcceptor::from(Arc::new(c))
     });
-    let open = Arc::new(AtomicUsize::new(0));
+    let open = crate::limits::Connections::new();
     loop {
         let (sock, peer) = listener.accept().await?;
         let _ = sock.set_nodelay(true);
         let (app, acceptor, limits, open) = (app.clone(), acceptor.clone(), limits.clone(), open.clone());
         tokio::spawn(async move {
-            let over = open.fetch_add(1, Ordering::SeqCst) >= limits.max_connections;
+            // Over max_connections or max_connections_per_address: ERROR 503 after the
+            // handshake, then closed (spec section 3); the TLS handshake is bounded by
+            // handshake_timeout either way.
+            let slot = open.admit(Some(peer.ip()), limits.max_connections, limits.max_connections_per_address);
+            let over = slot.is_err();
             match acceptor {
                 Some(a) => {
                     if let Ok(Ok(s)) = tokio::time::timeout(limits.handshake_timeout, a.accept(sock)).await {
@@ -873,7 +881,7 @@ pub async fn serve(
                 }
                 None => session(app, sock, Some(peer.ip()), limits, over).await,
             }
-            open.fetch_sub(1, Ordering::SeqCst);
+            drop(slot);
         });
     }
 }
@@ -881,14 +889,15 @@ pub async fn serve(
 /// Serves the native protocol on a Unix socket.
 #[cfg(unix)]
 pub async fn serve_unix(app: Arc<App>, listener: tokio::net::UnixListener, limits: Limits) -> std::io::Result<()> {
-    let open = Arc::new(AtomicUsize::new(0));
+    let open = crate::limits::Connections::new();
     loop {
         let (sock, _) = listener.accept().await?;
         let (app, limits, open) = (app.clone(), limits.clone(), open.clone());
         tokio::spawn(async move {
-            let over = open.fetch_add(1, Ordering::SeqCst) >= limits.max_connections;
+            let slot = open.admit(None, limits.max_connections, 0);
+            let over = slot.is_err();
             session(app, sock, None, limits, over).await;
-            open.fetch_sub(1, Ordering::SeqCst);
+            drop(slot);
         });
     }
 }
@@ -904,6 +913,7 @@ pub fn fuzz_one(data: &[u8]) -> usize {
             return Err("unknown API key".into());
         }
         Ok(Caller {
+            key_id: None,
             identity: oliviadb_mcp::Identity { tenant: "t1".into(), principal: "p1".into(), teams: vec![], profiles: vec![] },
             user: None,
             attrs: HashMap::new(),
@@ -948,6 +958,7 @@ mod tests {
 
     fn caller() -> Caller {
         Caller {
+            key_id: None,
             identity: Identity { tenant: "t1".into(), principal: "p1".into(), teams: vec![], profiles: vec![Profile::Read] },
             user: None,
             attrs: HashMap::new(),

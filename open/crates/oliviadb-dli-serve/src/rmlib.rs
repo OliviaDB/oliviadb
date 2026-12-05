@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
-//! The installation's own randomizing routines for a standalone server (`oliviadb serve
-//! --randomizer NAME=LIB`, docs/operations.md): a shared library that exports
+//! The installation's own randomizing routines for a server: `oliviadb serve --randomizer
+//! NAME=LIB` (docs/operations.md) and the `randomizers` of the network server's `dli`
+//! section (docs/dli-quickstart.md). A shared library that exports
 //!
 //! ```c
 //! int oliviadb_randomizer(void *ctx, const char *module, const unsigned char *key, size_t len,
@@ -76,4 +77,14 @@ pub fn load(lib: &Path) -> Result<Arc<FnRandomizer>, String> {
         }
         Ok((b, a))
     }))))
+}
+
+/// Register the module `name` (as RMNAME= gives it, or `*` for every module not registered
+/// by its own name) on `sys`: `lib` is a shared library [`load`] reads, or `OLVHASH1` for
+/// OliviaDB's own module (the installation accepts OliviaDB's order of roots for it).
+pub fn register(sys: &mut oliviadb_dli::System, name: &str, lib: &Path) -> Result<(), String> {
+    let r: Arc<dyn oliviadb_dli::randomizer::Randomizer> =
+        if lib.as_os_str() == "OLVHASH1" { Arc::new(oliviadb_dli::randomizer::OlvHash1) } else { load(lib)? };
+    sys.randomizers.register(name, r);
+    Ok(())
 }

@@ -6,7 +6,48 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+### Security
+- Server limits (`server-limits.md` 2): open event streams are woken by one notifier per
+  server when something they report may have changed, not each on its own timer.
+- Server limits (`server-limits.md` 8): request rates per client address (1000 a second,
+  bursts of 2000) and per caller (500, bursts of 1000), past them 429 `rate-limited` with
+  `Retry-After`; at most 256 requests worked on at a time, a request waiting more than 5 s for
+  a place answered 503 `busy`.
+- Models behind a network service (`server-limits.md` 11): the key only from an environment
+  variable, never logged or returned, never sent over plain `http` to another host without
+  `insecure_http`; `send_masked` masks personal data before text leaves the server.
+- Network API (`oliviadb-api.openapi.json`): `memory_remember` is idempotent per step of the
+  calling principal and private to it unless `visibility` is `tenant`; `memory_retract` is
+  for the fact's author, or an admin that can see the fact (anyone else: as a missing fact);
+  agent state's tenant items are changed and deleted by the principal that created them, or,
+  created with `shared`, changed by others with `expected_version` (403 otherwise).
+- API keys (`server-limits.md` 10): `id` (named in the audit log) and `expires` (refused with
+  401 from then on) per entry of `api_keys`.
+- Server limits (`server-limits.md` 9): context packs (24 hours, the newest 256 per principal,
+  16,384 per server) and agent state pages (`limit` 1 to 1000, `offset` at most 10,000, search
+  vectors of at most 4096 components; 422 beyond).
+- Network API (`oliviadb-api.openapi.json`): `memory_assert` takes `visibility` and is private
+  to the caller unless it is `tenant`.
+- Server limits (`server-limits.md` 8): connections and deadlines of the listeners. The HTTP
+  listener's `http_limits` (1 024 connections, 256 per client address, TLS handshake 10 s,
+  request head 10 s, body 60 s with 408 `request-timeout`, 60 s without a request in flight),
+  and `max_connections_per_address` (256) of the native protocol (`native-protocol.md` 3).
+
 ### Added
+- DL/I programs through a server (`dli-programs.md` 4): `randomizers` in the `dli` section,
+  the installation's HDAM and PHDAM randomizing modules (module name or `*` to a shared
+  library, or `OLVHASH1`); a database whose module is registered neither way is refused.
+- Server limits (`server-limits.md` 9) and the network API (`oliviadb-api.openapi.json`):
+  `state_list`, `state_namespaces` and `state_search` answer with `next`, a cursor sealed
+  for the tenant, the principal and the request, passed back as `after` to read the next
+  page; it reads all of a namespace, a prefix or a search past the furthest `offset`
+  (10,000), each item that stays in place exactly once while others write. A cursor that
+  does not open for the caller and request is refused with 422.
+- Models behind a network service (`server-limits.md` 11, `memory-index.md` "Vector entry"):
+  an embedder of the OpenAI embeddings API and a reranker of the Cohere rerank API, with
+  timeouts, retries, batches and a cap on requests at a time; their model ids
+  (`<provider>:<model>[+masked]`) and dimensions in the recall index's marker, so that a
+  change of model needs `memory-index reindex`; a failing model answers 503, retryable.
 - Agent memory, valid time and transaction time (`memory-index.md`, "Valid time and
   transaction time"): a claim holds until the next claim's `valid_from` in its attribute's
   timeline; a fact told late about the past closes only the claim that held then and never

@@ -64,10 +64,12 @@ The same server is also a memory and a data source for AI agents, with nothing t
 
 ## Step 0: give your coding agent the OliviaDB skills
 
-Most code is written through a coding agent today. OliviaDB ships two skills for them:
+Most code is written through a coding agent today. OliviaDB ships three skills for them:
 **oliviadb-develop** (run the server, model aggregates, write schemas and profiles, use the
-clients and transactions, test) and **oliviadb-migrate** (move a relational schema or an
-IMS/DL/I application). Install them into Claude Code with one command:
+clients and transactions, SQL, facades, limits, test), **oliviadb-migrate** (move a relational
+schema or an IMS/DL/I application) and **oliviadb-operate** (run it in production: the image,
+backups, upgrades, rotation, monitoring, limits, high availability). Install all three into
+Claude Code with one command:
 
 ```sh
 mkdir -p ~/.claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 oliviadb-main/skills

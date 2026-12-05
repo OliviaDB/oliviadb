@@ -20,6 +20,8 @@ const AUD: &str = "https://oliviadb.test/api";
 
 fn key(k: &str, principal: &str, profiles: Vec<Profile>) -> ApiKey {
     ApiKey {
+        id: None,
+        expires_ms: None,
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: HashMap::new(),
@@ -561,4 +563,53 @@ fn a_key_removed_from_the_jwks_file_is_refused() {
     std::thread::sleep(oliviadb_server::auth::JWKS_REREAD);
     assert!(jwt.validate(&t_new).is_ok() && jwt.validate(&t_old).is_err());
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Security review SEC-06: every open event stream polled its watch every `watch_interval` on
+/// its own. Now one notifier looks at the memory's latest transaction time and wakes the
+/// streams when it moved: open streams with nothing happening cost no polls past their first,
+/// and a change still reaches each of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_streams_do_not_poll_and_a_change_reaches_each() {
+    let f = fixture("notifier");
+    let mut app = App::new(f.core.clone(), f.auth.clone(), Arc::new(MemoryOnly));
+    app.watch_interval = std::time::Duration::from_millis(20);
+    let app = Arc::new(app);
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(app.clone(), l, None));
+    let ka = Some("Token key-a");
+    let mut streams = vec![];
+    for _ in 0..3 {
+        let (st, _, w) = call(a, "POST", "/v1/watches", ka, Some(&json!({"entities": ["Eve"]}))).await;
+        assert_eq!(st, 201, "{w}");
+        let id = w["id"].as_str().unwrap().to_string();
+        let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+        s.write_all(format!("GET /v1/watches/{id}/events HTTP/1.1\r\nhost: t\r\nauthorization: Token key-a\r\n\r\n").as_bytes()).await.unwrap();
+        let mut buf = [0u8; 4096];
+        let n = tokio::time::timeout(std::time::Duration::from_secs(10), s.read(&mut buf)).await.unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&buf[..n]).contains("text/event-stream"));
+        streams.push(s);
+    }
+    // 40 intervals with nothing written: each stream looked once, when it opened.
+    let polls = app.stream_polls();
+    let quiet = tokio::time::Instant::now() + std::time::Duration::from_millis(800);
+    while tokio::time::Instant::now() < quiet {
+        tokio::task::yield_now().await;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(app.stream_polls() <= polls + 3, "{} polls of 3 idle streams in 40 intervals", app.stream_polls() - polls);
+    let rem = json!({"step_id": "n1", "thread": "t", "text": "Eve moved to Oslo.", "entities": ["Eve"], "facts": [{"entity": "Eve", "attr": "city", "value": "Oslo"}]});
+    assert_eq!(call(a, "POST", "/v1/memory/remember", ka, Some(&rem)).await.0, 200);
+    for s in &mut streams {
+        let mut got = String::new();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !got.contains("event: change") && tokio::time::Instant::now() < deadline {
+            let mut buf = [0u8; 4096];
+            if let Ok(Ok(n)) = tokio::time::timeout(std::time::Duration::from_millis(500), s.read(&mut buf)).await {
+                got.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        }
+        assert!(got.contains("event: change"), "{got}");
+    }
 }

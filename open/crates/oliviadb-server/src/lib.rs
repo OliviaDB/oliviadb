@@ -20,9 +20,11 @@ pub mod config;
 pub mod console;
 pub mod dli;
 pub mod dli_programs;
+pub mod limits;
 pub mod mcp;
 pub mod mem0;
 pub mod models;
+pub mod models_external;
 pub mod native;
 pub mod openapi;
 pub mod reports;
@@ -69,6 +71,13 @@ pub trait Provider: Send + Sync {
     /// lag when it knows it.
     fn freshness(&self) -> oliviadb_schema::guard::Freshness {
         oliviadb_schema::guard::Freshness::LEADER
+    }
+
+    /// A number that changes whenever the operational data this provider's sessions read
+    /// changes (a source's version), so that event streams wake only then; `None` (the
+    /// default for a provider with data): unknown, the streams look at every interval.
+    fn change_mark(&self) -> Option<u64> {
+        None
     }
 }
 
@@ -144,12 +153,19 @@ impl AccessProfiles {
 /// Memory only.
 pub struct MemoryOnly;
 
-impl Provider for MemoryOnly {}
+impl Provider for MemoryOnly {
+    /// No operational data: only the memory changes.
+    fn change_mark(&self) -> Option<u64> {
+        Some(0)
+    }
+}
 
 #[derive(Default)]
 struct Metrics {
     by_route: Mutex<BTreeMap<(String, u16), u64>>,
     in_flight: AtomicU64,
+    /// Looks of event streams at their watch or change position.
+    stream_polls: AtomicU64,
     txn: Mutex<TxnMetrics>,
 }
 
@@ -211,7 +227,16 @@ pub struct App {
     pub dli: Option<Arc<dli::Dli>>,
     /// Open event streams (`/v1/watches/{id}/events`, `/v1/changes` as SSE).
     pub streams: StreamLimits,
+    /// The HTTP listener's connection limits and deadlines (spec `server-limits.md` 8).
+    pub http: limits::HttpLimits,
     open_streams: Arc<Mutex<HashMap<String, usize>>>,
+    /// Request rates per client address and per caller (`http_limits`, spec server-limits.md 8).
+    rates_by_address: limits::Rates<std::net::IpAddr>,
+    rates_by_caller: limits::Rates<String>,
+    /// Places in the blocking pool (`http_limits.max_blocking`), made at the first request.
+    blocking: std::sync::OnceLock<Arc<tokio::sync::Semaphore>>,
+    /// The one notifier of the event streams ([`App::changes`]), started with the first stream.
+    ticker: std::sync::OnceLock<tokio::sync::watch::Receiver<u64>>,
 }
 
 /// Event streams a server keeps open (spec `server-limits.md`, "Event streams"): one more is
@@ -282,7 +307,12 @@ impl App {
             backoff: wire::Backoff::default(),
             dli: None,
             streams: StreamLimits::default(),
+            http: limits::HttpLimits::default(),
             open_streams: Arc::new(Mutex::new(HashMap::new())),
+            rates_by_address: limits::Rates::default(),
+            rates_by_caller: limits::Rates::default(),
+            blocking: std::sync::OnceLock::new(),
+            ticker: std::sync::OnceLock::new(),
         }
     }
 
@@ -323,6 +353,58 @@ impl App {
     /// The session of a caller: the provider's, under the caller's access profile when
     /// profiles are enforced. Calls let through by observe mode go to the audit log (or
     /// standard error without one).
+    /// Looks of event streams at their watch or change position so far (diagnostics, tests;
+    /// `oliviadb_stream_polls_total` of `/metrics`).
+    pub fn stream_polls(&self) -> u64 {
+        self.metrics.stream_polls.load(Ordering::Relaxed)
+    }
+
+    /// What the streams could report may have changed when this changes: the memory's latest
+    /// transaction time and the provider's mark; `None` when unknown (operational data of a
+    /// provider without a mark, native aggregates, DL/I databases).
+    fn change_mark(&self) -> Option<(u64, u64)> {
+        if self.native.is_some() || self.dli.is_some() {
+            return None;
+        }
+        Some((self.core.memory().last_ts(), self.provider.change_mark()?))
+    }
+
+    /// The event streams' one notifier (security review SEC-06: no stream polls on its own
+    /// timer): a task looks at [`App::change_mark`] every `watch_interval`, while any stream
+    /// is open, and bumps the value when the mark changed (every time, when it is unknown).
+    /// A stream looks at its position when the value changes, and at its keep-alive.
+    fn changes(self: &Arc<Self>) -> tokio::sync::watch::Receiver<u64> {
+        self.ticker
+            .get_or_init(|| {
+                let (tx, rx) = tokio::sync::watch::channel(0u64);
+                let weak = Arc::downgrade(self);
+                let every = self.watch_interval;
+                tokio::spawn(async move {
+                    let mut last: Option<(u64, u64)> = None;
+                    let mut n = 0u64;
+                    loop {
+                        tokio::time::sleep(every).await;
+                        // Only the receiver kept here: no stream is open.
+                        if tx.receiver_count() <= 1 {
+                            if weak.strong_count() == 0 {
+                                return;
+                            }
+                            continue;
+                        }
+                        let Some(app) = weak.upgrade() else { return };
+                        let mark = tokio::task::spawn_blocking(move || app.change_mark()).await.ok().flatten();
+                        if mark.is_none() || mark != last {
+                            last = mark;
+                            n += 1;
+                            tx.send_replace(n);
+                        }
+                    }
+                });
+                rx
+            })
+            .clone()
+    }
+
     pub fn session(&self, caller: &Caller) -> Result<Server, String> {
         let srv = self.provider.session(&self.core, caller)?;
         let Some(ap) = &self.access else { return Ok(srv) };
@@ -379,7 +461,7 @@ impl Problem {
             let version = m[i..].split("in version ").nth(1).and_then(|r| r.split(')').next()).and_then(|n| n.trim().parse().ok());
             return Problem::outcome_unknown(version, msg);
         }
-        let (status, kind) = if m.starts_with(oliviadb_mcp::REFUSED_BY_PROFILE) {
+        let (status, kind) = if m.starts_with(oliviadb_mcp::REFUSED_BY_PROFILE) || m.starts_with("forbidden: ") {
             (403, "forbidden")
         } else if m.starts_with("quota exceeded") {
             (429, "too-many-requests")
@@ -651,6 +733,7 @@ pub(crate) fn audit(app: &App, caller: Option<&Caller>, method: &str, path: &str
             "principal": caller.map(|c| c.identity.principal.clone()),
             "user": caller.and_then(|c| c.user.clone()),
             "auth": caller.map(|c| c.method),
+            "key": caller.and_then(|c| c.key_id.clone()),
             "method": method, "path": path, "status": status, "traceparent": trace,
         });
         let mut w = a.lock().unwrap();
@@ -667,6 +750,7 @@ fn metrics_text(app: &App) -> String {
         t.push_str(&format!("oliviadb_http_requests_total{{route=\"{route}\",status=\"{st}\"}} {n}\n"));
     }
     t.push_str(&format!("# TYPE oliviadb_http_in_flight gauge\noliviadb_http_in_flight {}\n", app.metrics.in_flight.load(Ordering::Relaxed)));
+    t.push_str(&format!("# TYPE oliviadb_stream_polls_total counter\noliviadb_stream_polls_total {}\n", app.metrics.stream_polls.load(Ordering::Relaxed)));
     let m = app.metrics.txn.lock().unwrap();
     for (name, v) in [("commits", m.commits), ("attempts", m.attempts), ("pessimistic", m.pessimistic)] {
         t.push_str(&format!("# TYPE oliviadb_txn_{name}_total counter\n"));
@@ -733,6 +817,29 @@ fn route_label(path: &str) -> String {
 }
 
 /// Serve one HTTP request.
+/// 429 `rate-limited` with `Retry-After` (whole seconds, at least 1): `who` names the limit.
+fn rate_limited(who: &str, wait: std::time::Duration) -> Response<Body> {
+    let secs = wait.as_secs_f64().ceil().max(1.0) as u64;
+    let mut p = Problem::new(429, "rate-limited", format!("too many requests {who} (http_limits); retry after {secs} s"));
+    p.retryable = true;
+    json_response(429, &p.json(), &[("retry-after", secs.to_string())])
+}
+
+/// A place in the blocking pool, waited for up to `blocking_wait`; else 503 `busy`, retryable
+/// (spec server-limits.md 8): the pool's threads are bounded, a burst of slow requests waits
+/// in line instead of starting a thread each.
+async fn blocking_place(app: &App) -> Result<tokio::sync::OwnedSemaphorePermit, Box<Response<Body>>> {
+    let sem = app.blocking.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(app.http.max_blocking.max(1)))).clone();
+    match tokio::time::timeout(app.http.blocking_wait, sem.acquire_owned()).await {
+        Ok(Ok(p)) => Ok(p),
+        _ => {
+            let mut p = Problem::new(503, "busy", format!("{} requests are being worked on (http_limits.max_blocking); retry", app.http.max_blocking));
+            p.retryable = true;
+            Err(Box::new(json_response(503, &p.json(), &[("retry-after", "1".to_string())])))
+        }
+    }
+}
+
 pub async fn handle(app: Arc<App>, req: Request<Incoming>) -> Result<Response<Body>, Infallible> {
     app.metrics.in_flight.fetch_add(1, Ordering::Relaxed);
     let method = req.method().as_str().to_string();
@@ -754,6 +861,12 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
         }
         ("GET", "/console") | ("GET", "/console/") | ("GET", "/console/app.js") | ("GET", "/console/app.css") => return console::asset(&path),
         _ => {}
+    }
+    // Requests per client address, before anything is read or checked (spec server-limits.md 8).
+    if let Some(PeerIp(ip)) = req.extensions().get::<PeerIp>()
+        && let Err(wait) = app.rates_by_address.take(&limits::address_key(*ip), app.http.rate_per_address)
+    {
+        return rate_limited("from this address", wait);
     }
     if path == "/mcp" {
         if method != "POST" {
@@ -779,6 +892,15 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
             return problem(&Problem::new(401, "unauthorized", e.0));
         }
     };
+    // Requests per caller: an API key's id when it has one, else the identity.
+    let who = match &caller.key_id {
+        Some(k) => format!("key\0{k}"),
+        None => format!("id\0{}\0{}", caller.identity.tenant, caller.identity.principal),
+    };
+    if let Err(wait) = app.rates_by_caller.take(&who, app.http.rate_per_caller) {
+        audit(app, Some(&caller), &method, &path, 429, trace.as_deref());
+        return rate_limited("of this caller", wait);
+    }
     // The request counters show which APIs are used and how much: an operator's
     // (the admin profile), as the other operator reports (spec server-limits.md, "Metrics").
     if method == "GET" && path == "/metrics" {
@@ -809,15 +931,38 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
         return r;
     }
     let headers = req.headers().clone();
-    let body = match http_body_util::Limited::new(req.into_body(), MAX_BODY).collect().await {
-        Ok(b) => b.to_bytes(),
-        Err(_) => return problem(&Problem::new(413, "body-too-large", format!("request bodies are limited to {MAX_BODY} bytes"))),
+    // The whole body within body_timeout (spec server-limits.md 8): a client that sends it
+    // slowly does not hold the connection and its request open longer.
+    let body = match tokio::time::timeout(app.http.body_timeout, http_body_util::Limited::new(req.into_body(), MAX_BODY).collect()).await {
+        Ok(Ok(b)) => b.to_bytes(),
+        Ok(Err(_)) => return problem(&Problem::new(413, "body-too-large", format!("request bodies are limited to {MAX_BODY} bytes"))),
+        Err(_) => {
+            let mut p = Problem::new(
+                408,
+                "request-timeout",
+                format!("the request body did not arrive within {} ms (body_timeout_ms)", app.http.body_timeout.as_millis()),
+            );
+            p.retryable = true;
+            let r = problem(&p);
+            audit(app, Some(&caller), &method, &path, 408, trace.as_deref());
+            return r;
+        }
     };
     if path == "/mcp" {
+        let place = match blocking_place(app).await {
+            Ok(p) => p,
+            Err(r) => {
+                audit(app, Some(&caller), &method, &path, 503, trace.as_deref());
+                return *r;
+            }
+        };
         let (a, c) = (app.clone(), caller.clone());
-        let r = tokio::task::spawn_blocking(move || mcp::post(&a, &c, &headers, &body))
-            .await
-            .unwrap_or_else(|e| problem(&Problem::new(500, "internal", e.to_string())));
+        let r = tokio::task::spawn_blocking(move || {
+            let _place = place;
+            mcp::post(&a, &c, &headers, &body)
+        })
+        .await
+        .unwrap_or_else(|e| problem(&Problem::new(500, "internal", e.to_string())));
         audit(app, Some(&caller), &method, &path, r.status().as_u16(), trace.as_deref());
         return r;
     }
@@ -827,7 +972,20 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
     let first = if native::small_read(&a, &m2, &p2, &q) { native::inline(|| handle_sync(&a, &c, &m2, &p2, &q, &headers, &body)).ok() } else { None };
     let out = match first {
         Some(r) => Ok(r),
-        None => tokio::task::spawn_blocking(move || handle_sync(&a, &c, &m2, &p2, &q, &headers, &body)).await,
+        None => {
+            let place = match blocking_place(app).await {
+                Ok(p) => p,
+                Err(r) => {
+                    audit(app, Some(&caller), &method, &path, 503, trace.as_deref());
+                    return *r;
+                }
+            };
+            tokio::task::spawn_blocking(move || {
+                let _place = place;
+                handle_sync(&a, &c, &m2, &p2, &q, &headers, &body)
+            })
+            .await
+        }
     };
     let mut extra = vec![];
     if let Some(t) = &trace {
@@ -863,11 +1021,14 @@ async fn watch_stream(app: Arc<App>, caller: Caller, id: String, last: Option<us
         Err(e) => return problem(&Problem::new(500, "internal", e.to_string())),
     }
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(64);
+    let mut changes = app.changes();
+    changes.borrow_and_update();
     tokio::spawn(async move {
         let _slot = slot;
         let mut sent = last.map_or(0, |l| l + 1);
         let mut beat = tokio::time::Instant::now();
         loop {
+            app.metrics.stream_polls.fetch_add(1, Ordering::Relaxed);
             let (a, c, i) = (app.clone(), caller.clone(), id.clone());
             let evs = tokio::task::spawn_blocking(move || -> Option<(usize, Vec<Value>)> {
                 let srv = a.session(&c).ok()?;
@@ -889,20 +1050,36 @@ async fn watch_stream(app: Arc<App>, caller: Caller, id: String, last: Option<us
                 }
                 sent = n + 1;
             }
-            if beat.elapsed() > std::time::Duration::from_secs(15) {
+            if beat.elapsed() >= KEEP_ALIVE {
                 if tx.send(Ok(Frame::data(Bytes::from_static(b": keep-alive\n\n")))).await.is_err() {
                     return;
                 }
                 beat = tokio::time::Instant::now();
             }
-            if tx.is_closed() {
+            if !wait_for_change(&mut changes, &tx, beat).await {
                 return;
             }
-            tokio::time::sleep(app.watch_interval).await;
         }
     });
     let body = StreamBody::new(tokio_stream::wrappers::ReceiverStream::new(rx)).boxed();
     Response::builder().status(200).header("content-type", "text/event-stream").header("cache-control", "no-store").body(body).unwrap()
+}
+
+/// A stream's comment line every 15 s keeps proxies from closing it.
+const KEEP_ALIVE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Until the notifier says something may have changed, or the keep-alive after `beat` is due;
+/// false when the client is gone (or the notifier ended).
+async fn wait_for_change(
+    changes: &mut tokio::sync::watch::Receiver<u64>,
+    tx: &tokio::sync::mpsc::Sender<Result<Frame<Bytes>, Infallible>>,
+    beat: tokio::time::Instant,
+) -> bool {
+    tokio::select! {
+        r = changes.changed() => r.is_ok(),
+        _ = tokio::time::sleep_until(beat + KEEP_ALIVE) => true,
+        _ = tx.closed() => false,
+    }
 }
 
 /// `GET /v1/changes` ([`cdc`]): a JSON batch, or server-sent events that go on.
@@ -926,6 +1103,8 @@ async fn changes(app: Arc<App>, caller: Caller, paths: Vec<String>, from: String
         return json_response(200, &json!({"changes": recs, "position": pos}), &[]);
     }
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(64);
+    let mut changes = app.changes();
+    changes.borrow_and_update();
     tokio::spawn(async move {
         let _slot = slot;
         let mut recs = recs;
@@ -938,16 +1117,16 @@ async fn changes(app: Arc<App>, caller: Caller, paths: Vec<String>, from: String
                 }
                 beat = tokio::time::Instant::now();
             }
-            if beat.elapsed() > std::time::Duration::from_secs(15) {
+            if beat.elapsed() >= KEEP_ALIVE {
                 if tx.send(Ok(Frame::data(Bytes::from_static(b": keep-alive\n\n")))).await.is_err() {
                     return;
                 }
                 beat = tokio::time::Instant::now();
             }
-            if tx.is_closed() {
+            if !wait_for_change(&mut changes, &tx, beat).await {
                 return;
             }
-            tokio::time::sleep(app.watch_interval).await;
+            app.metrics.stream_polls.fetch_add(1, Ordering::Relaxed);
             let (a, c, p, f) = (app.clone(), caller.clone(), paths.clone(), pos.clone());
             match tokio::task::spawn_blocking(move || cdc::batch(&a, &c, &p, &f, limit)).await {
                 Ok(Ok((r, next))) => {
@@ -984,7 +1163,8 @@ pub fn tls_config(cert_pem: &[u8], key_pem: &[u8]) -> Result<Arc<rustls::ServerC
 /// Accept connections until the listener fails. Without TLS the listener must be on a
 /// loopback address.
 pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, tls: Option<Arc<rustls::ServerConfig>>) -> std::io::Result<()> {
-    serve_with(listener, tls, move |req| {
+    let limits = app.http.clone();
+    serve_with(listener, tls, limits, move |req| {
         let app = app.clone();
         Box::pin(async move { handle(app, req).await })
     })
@@ -997,7 +1177,7 @@ pub struct PeerIp(pub std::net::IpAddr);
 
 type Handler = Arc<dyn Fn(Request<Incoming>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response<Body>, Infallible>> + Send>> + Send + Sync>;
 
-async fn serve_with<F>(listener: tokio::net::TcpListener, tls: Option<Arc<rustls::ServerConfig>>, f: F) -> std::io::Result<()>
+async fn serve_with<F>(listener: tokio::net::TcpListener, tls: Option<Arc<rustls::ServerConfig>>, limits: limits::HttpLimits, f: F) -> std::io::Result<()>
 where
     F: Fn(Request<Incoming>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response<Body>, Infallible>> + Send>> + Send + Sync + 'static,
 {
@@ -1007,24 +1187,49 @@ where
     }
     let acceptor = tls.map(tokio_rustls::TlsAcceptor::from);
     let f: Handler = Arc::new(f);
+    let conns = limits::Connections::new();
+    let limits = Arc::new(limits);
     loop {
         let (sock, peer) = listener.accept().await?;
-        let f = f.clone();
-        let acceptor = acceptor.clone();
+        // Over a connection limit: closed at once, before TLS, nothing read (spec
+        // server-limits.md 8).
+        let Ok(slot) = conns.admit(Some(peer.ip()), limits.max_connections, limits.max_connections_per_address) else {
+            drop(sock);
+            continue;
+        };
+        let (f, acceptor, limits) = (f.clone(), acceptor.clone(), limits.clone());
         tokio::spawn(async move {
+            let _slot = slot;
+            let activity = limits::Activity::new();
+            let a2 = activity.clone();
             let svc = hyper::service::service_fn(move |mut req: Request<Incoming>| {
                 req.extensions_mut().insert(PeerIp(peer.ip()));
-                f(req)
+                let inflight = a2.begin();
+                let answer = f(req);
+                async move {
+                    let r = answer.await?;
+                    Ok::<_, Infallible>(r.map(|body| limits::Tracked { body, _req: inflight }))
+                }
             });
-            let builder = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
+            let mut builder = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
+            builder.http1().timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(limits.header_timeout);
+            builder.http2().timer(hyper_util::rt::TokioTimer::new());
+            // A connection with no request in flight for idle_timeout is closed, whatever
+            // bytes trickle in meanwhile.
+            let idle = activity.idle(limits.idle_timeout);
             match acceptor {
                 Some(acc) => {
-                    if let Ok(s) = acc.accept(sock).await {
-                        let _ = builder.serve_connection(hyper_util::rt::TokioIo::new(s), svc).await;
+                    let Ok(Ok(s)) = tokio::time::timeout(limits.handshake_timeout, acc.accept(sock)).await else { return };
+                    tokio::select! {
+                        _ = builder.serve_connection(hyper_util::rt::TokioIo::new(s), svc) => {}
+                        _ = idle => {}
                     }
                 }
                 None => {
-                    let _ = builder.serve_connection(hyper_util::rt::TokioIo::new(sock), svc).await;
+                    tokio::select! {
+                        _ = builder.serve_connection(hyper_util::rt::TokioIo::new(sock), svc) => {}
+                        _ = idle => {}
+                    }
                 }
             }
         });
@@ -1041,6 +1246,9 @@ where
 #[derive(Default)]
 pub struct HaListener {
     app: std::sync::RwLock<Option<Arc<App>>>,
+    /// The listener's connection limits and deadlines (spec `server-limits.md` 8); set
+    /// before [`serve_ha`].
+    pub limits: std::sync::RwLock<limits::HttpLimits>,
     /// The primary's URL as clients reach it, when this node knows it.
     pub primary: std::sync::RwLock<Option<String>>,
     /// Why this node is not ready although it serves (`/readyz` 503).
@@ -1086,7 +1294,8 @@ impl HaListener {
 
 /// Serve an [`HaListener`].
 pub async fn serve_ha(ha: Arc<HaListener>, listener: tokio::net::TcpListener, tls: Option<Arc<rustls::ServerConfig>>) -> std::io::Result<()> {
-    serve_with(listener, tls, move |req| {
+    let limits = ha.limits.read().unwrap().clone();
+    serve_with(listener, tls, limits, move |req| {
         let ha = ha.clone();
         Box::pin(async move {
             let app = ha.app.read().unwrap().clone();

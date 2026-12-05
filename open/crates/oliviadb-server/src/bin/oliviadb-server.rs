@@ -70,7 +70,8 @@ fn memory_index(args: &[String]) {
 /// The agent memory's configuration of a server configuration: its directory, master key,
 /// caches and the `models` block's models.
 fn memory_config(cfg: &Config) -> Result<MemConfig, String> {
-    std::fs::create_dir_all(&cfg.dir).map_err(|e| format!("{}: {e}", cfg.dir.display()))?;
+    // The data directory holds the master key: created 0700 whatever the umask.
+    oliviadb_memory::crypto::private_dir(&cfg.dir).map_err(|e| e.to_string())?;
     let master = KeyStore::master_from_file(&cfg.dir.join("master.key")).map_err(|e| format!("master key: {e}"))?;
     let mut mc = MemConfig::new(cfg.dir.join("memory"), master);
     mc.cache_bytes = cfg.cache_bytes;
@@ -115,6 +116,7 @@ fn main() {
     core.set_confirm_base(&format!("{}/v1/admin/confirmations/", cfg.public_url));
     let mut app = App::new(core, cfg.auth, Arc::new(MemoryOnly));
     app.streams = cfg.stream_limits.clone();
+    app.http = cfg.http_limits.clone();
     if let Some(p) = &cfg.audit_log {
         let f = std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap_or_else(|e| die(format!("{}: {e}", p.display())));
         app = app.with_audit(Box::new(f));

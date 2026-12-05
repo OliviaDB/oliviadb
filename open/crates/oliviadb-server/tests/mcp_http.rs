@@ -20,6 +20,8 @@ const V: &str = "2026-07-28";
 
 fn key(k: &str, principal: &str, profiles: Vec<Profile>) -> ApiKey {
     ApiKey {
+        id: None,
+        expires_ms: None,
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: HashMap::new(),

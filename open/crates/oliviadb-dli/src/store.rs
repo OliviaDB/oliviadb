@@ -37,8 +37,6 @@ pub struct Store {
     pub ns: u16,
     pub schema: Schema,
     pub randomizer: Option<(Arc<dyn Randomizer>, Rmname)>,
-    /// The DBD's randomizing module was not registered; OliviaDB's own is used instead.
-    pub substituted: bool,
     /// Secondary indexes whose target is in this database.
     pub indexes: Vec<std::sync::Arc<crate::index::SecIndex>>,
     /// Which of the system's stores holds the database (0: the default one).
@@ -201,15 +199,14 @@ impl Store {
             }
             _ => engine_schema(&dbd, rb)?,
         };
-        let (randomizer, substituted) = if hashed {
+        let randomizer = if hashed {
             let rm = dbd.rmname.clone().unwrap_or(Rmname { module: "OLVHASH1".into(), anchors: 1, blocks: 1, bytes: 0 });
-            let (r, sub) = reg.get(&rm.module);
-            (Some((r, rm)), sub)
+            let r = reg.get(&rm.module).map_err(|e| format!("DBD {}: {e}", dbd.name))?;
+            Some((r, rm))
         } else {
-            (None, false)
+            None
         };
         let mut part_randomizers = vec![];
-        let mut substituted = substituted;
         if let (Some(p), Some((r, rm))) = (&part, &randomizer) {
             for o in 0..p.len() {
                 let pt = p.placement(o);
@@ -220,13 +217,8 @@ impl Store {
                 prm.anchors = pt.anchors.unwrap_or(prm.anchors);
                 prm.blocks = pt.blocks.unwrap_or(prm.blocks);
                 prm.bytes = pt.bytes.unwrap_or(prm.bytes);
-                let pr = if pt.module.is_some() {
-                    let (x, sub) = reg.get(&prm.module);
-                    substituted |= sub;
-                    x
-                } else {
-                    r.clone()
-                };
+                let pr =
+                    if pt.module.is_some() { reg.get(&prm.module).map_err(|e| format!("DBD {} (RANDOMZR of a partition): {e}", dbd.name))? } else { r.clone() };
                 part_randomizers.push((pr, prm));
             }
         }
@@ -236,7 +228,6 @@ impl Store {
             ns,
             schema,
             randomizer,
-            substituted,
             indexes: vec![],
             db_ix: 0,
             lc_links: vec![None; n],

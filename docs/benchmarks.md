@@ -1,6 +1,20 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
 # Public long-term memory benchmarks: retrieval against labelled evidence
 
+**In short.** These are the lab notes behind the published numbers: every run, including
+the ones that went against OliviaDB, and what was changed after each.
+
+* **Agent memory recall** (LoCoMo, LongMemEval-S): with short turns (LoCoMo) OliviaDB's
+  recall equals hybrid retrieval at every budget (0.70 of the evidence at 1,000 tokens, 0.87
+  at 4,000). With long rounds (LongMemEval) its full-text context is far below the baselines
+  at small budgets; its wide "any form" coverage is pointers an agent must expand, not
+  evidence. Recall takes 0.7 ms at the median.
+* **Against PostgreSQL**: the summary with its chart is [OliviaDB against
+  PostgreSQL](performance.md): a customer's whole dossier twice as fast, payments 1.4 times,
+  pages, ranges and lookups level. The runs that led there are in the second part below.
+* **To rerun**: `cargo run --release -p oliviadb-models --example memory_bench -- locomo`
+  (the memory benchmarks) and `bench/run.sh` (both databases in containers, about an hour).
+
 This page has two parts: recall quality on public memory benchmarks (first), and
 [OliviaDB and PostgreSQL: the same workloads in two containers](#oliviadb-and-postgresql-the-same-workloads-in-two-containers)
 (second; it opens with how to read its tables).

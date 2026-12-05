@@ -36,7 +36,7 @@ better recall, a detector that masks personal data and one that flags prompt inj
 | Let an agent look up a customer safely (grants, masks, row rules) | [Agent data access](agent-data.md), and profiles `for agent` in the [schema language](schema-language.md) |
 | Connect Claude, ChatGPT or an IDE agent | [MCP server](mcp.md) |
 | Use LangGraph, LlamaIndex, CrewAI, the AI SDK, Spring AI | [Agent memory: the ways in](agent-memory.md#the-ways-in) |
-| Better recall, or personal data masked | [Built-in models](models.md) |
+| Better recall, or personal data masked | [Models](models.md): built-in, or your own behind a service |
 
 !!! agent "Ask your agent"
     ```text

@@ -680,13 +680,6 @@ impl System {
             st.ghost_ns = Some(self.namespace(ix, &format!("ghost:{dbd}"), d.source_hash)?);
         }
         let s = Arc::new(st);
-        if s.substituted {
-            self.notes.push(format!(
-                "DBD {}: randomizing module {} is not registered; OliviaDB's OLVHASH1 is used, so unqualified GN visits roots in a different order",
-                s.dbd.name,
-                s.randomizer.as_ref().map(|r| r.1.module.as_str()).unwrap_or("")
-            ));
-        }
         self.stores.insert(cache, s.clone());
         if s.meta {
             self.meta_stores.write().unwrap().insert((s.db_ix, s.prefix()), s.clone());

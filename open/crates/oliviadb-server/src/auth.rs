@@ -12,7 +12,9 @@
 //!   list).
 //! * API keys (development, and clients such as Mem0's that send `Authorization: Token
 //!   <key>`): configured by SHA-256 digest with a fixed identity; compared in constant
-//!   time.
+//!   time. A key may have an `id` (named in the audit log instead of the key) and an expiry
+//!   (`expires`, RFC 3339): from then on it is refused (spec server-limits.md 10). Two keys
+//!   of one identity, the old one with an expiry, are a rotation with an overlap.
 
 use oliviadb_mcp::{Identity, Profile};
 use oliviadb_memory::crypto::unb64url;
@@ -29,6 +31,8 @@ pub struct Caller {
     pub attrs: HashMap<String, String>,
     /// How the caller authenticated: "jwt" or "api-key".
     pub method: &'static str,
+    /// The API key's `id`, when it has one (the audit log names it).
+    pub key_id: Option<String>,
 }
 
 /// Token validation settings.
@@ -65,6 +69,10 @@ pub const JWKS_REREAD: std::time::Duration = std::time::Duration::from_secs(1);
 /// One API key: the hex SHA-256 of the key and the identity it stands for.
 #[derive(Debug, Clone)]
 pub struct ApiKey {
+    /// A name for the key (unique among the keys), for the audit log and rotation.
+    pub id: Option<String>,
+    /// Milliseconds since the epoch from which the key is refused.
+    pub expires_ms: Option<i64>,
     pub sha256: [u8; 32],
     pub identity: Identity,
     pub attrs: HashMap<String, String>,
@@ -123,7 +131,10 @@ impl AuthConfig {
             let d = sha256(cred.as_bytes());
             for k in &self.api_keys {
                 if k.sha256.iter().zip(d.iter()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0 {
-                    return Ok(Caller { identity: k.identity.clone(), user: None, attrs: k.attrs.clone(), method: "api-key" });
+                    if k.expires_ms.is_some_and(|e| now_s() * 1000 >= e) {
+                        return Err(Unauthorized(format!("API key {}expired", k.id.as_ref().map(|i| format!("{i} ")).unwrap_or_default())));
+                    }
+                    return Ok(Caller { identity: k.identity.clone(), user: None, attrs: k.attrs.clone(), method: "api-key", key_id: k.id.clone() });
                 }
             }
             return Err(Unauthorized("unknown API key".into()));
@@ -261,6 +272,6 @@ impl JwtConfig {
                 attrs.insert(attr.to_ascii_lowercase(), v.to_string());
             }
         }
-        Ok(Caller { identity: Identity { tenant, principal, teams, profiles }, user, attrs, method: "jwt" })
+        Ok(Caller { identity: Identity { tenant, principal, teams, profiles }, user, attrs, method: "jwt", key_id: None })
     }
 }

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
-# Built-in models
+# Models
 
 [Agent memory](agent-memory.md) works without any machine-learning model: it finds facts by the
 entities and words a question names. The **built-in models** are four small open models that
@@ -7,6 +7,11 @@ OliviaDB can load into the server to do more: find episodes by meaning, order th
 candidates better, flag prompt injection in stored text, and detect personal data. They run on
 the CPU, inside the server process, and never send anything anywhere. They are off until you
 switch them on.
+
+Instead of the built-in embedder and reranker you can use **your own models behind a
+service**: any embedding API shaped like OpenAI's and any rerank API shaped like Cohere's,
+directly or through a LiteLLM proxy in front of Amazon Bedrock, Azure or Vertex, or Ollama on
+the same machine ([below](#your-own-models-openai-compatible-litellm-bedrock)).
 
 ## What each model is for
 
@@ -109,9 +114,257 @@ server takes `oliviadb-mcp --models` (and `--no-rerank`) instead of a block.
   it. The same for going back to `lexical`.
 * **All off**: remove the block (unset `OLIVIADB_MODELS`), stop the server and re-index, since
   the embedder and the masker change.
-* **Another model than these**: not configurable. Library users of `oliviadb-memory` can plug
-  in their own `Embedder`, `TextGuard` and masker; [evaluation](models-evaluation.md) lists the
-  candidates tried.
+* **Another embedder or reranker than these**: a model behind a service (next section).
+  Another guard or masker is not configurable; library users of `oliviadb-memory` can plug in
+  their own `Embedder`, `Reranker`, `TextGuard` and masker; [evaluation](models-evaluation.md)
+  lists the candidates tried.
+
+## Your own models (OpenAI-compatible, LiteLLM, Bedrock)
+
+Use this when you already run embedding models elsewhere, need a larger or multilingual
+model than the built-in one, or must use a provider your company has approved (Amazon
+Bedrock, Azure OpenAI, Vertex AI). The server then sends texts to that service and stores the
+vectors it gets back. Typical set-ups:
+
+* **A LiteLLM proxy** in your network in front of Bedrock (or another provider it knows): one
+  URL and one key for OliviaDB; the provider's credentials, budgets and request logs stay in
+  the proxy.
+* **OpenAI or Cohere directly**, when sending the text to them is acceptable.
+* **Ollama on the same machine**: free, offline, nothing leaves the host.
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/models-external.svg"
+
+<figcaption>The server asks the service for vectors and scores over HTTPS; with
+<code>send_masked</code> the personal data is masked before the text leaves it. A LiteLLM proxy
+forwards to Bedrock or another provider; Ollama answers on the same machine.</figcaption>
+</figure>
+
+### What is sent, and when
+
+| When | Sent to the embedder | Sent to the reranker |
+|---|---|---|
+| `remember`, `memory_assert` | the episode's text and each new fact as one line ("Ann Lee city: Lyon"); with a masker, also their masked text | nothing |
+| `recall` | the question (and, for a question in parts, each part) | the question and the text of the best candidates (80 by default) |
+| agent state `put`; `search` with a query | the item's indexed text; the query | nothing |
+| `memory-index reindex` and `build` | every episode and fact once, in batches | nothing |
+
+Keys, ids, tenants, principals and other records are never sent. With `"send_masked": true`
+(it needs `"masker": true`, the built-in personal-data detector) each text goes through the
+masker first, so the service sees text such as `[PER] moved to [LOC]`; the vectors are then
+those of the masked text.
+
+### Step 1: the service
+
+=== "LiteLLM in front of Bedrock"
+
+    LiteLLM reads its models from a file. This one offers Amazon Titan Text Embeddings V2 (1024
+    dimensions) and Cohere Rerank 3.5, both on Bedrock, under short names. The proxy's own key
+    (`master_key`) is what OliviaDB uses; the AWS credentials stay with the proxy:
+
+    ```yaml
+    # litellm.yaml
+    model_list:
+      - model_name: titan-embed-v2
+        litellm_params:
+          model: bedrock/amazon.titan-embed-text-v2:0
+          aws_region_name: eu-central-1
+      - model_name: cohere-rerank
+        litellm_params:
+          model: bedrock/arn:aws:bedrock:eu-central-1::foundation-model/cohere.rerank-v3-5:0
+          aws_region_name: eu-central-1
+    general_settings:
+      master_key: os.environ/LITELLM_MASTER_KEY
+    ```
+
+    ```sh
+    export LITELLM_MASTER_KEY=sk-$(openssl rand -hex 16)
+    docker run -d --name litellm -p 4000:4000 -v "$PWD/litellm.yaml:/app/config.yaml:ro" \
+      -e LITELLM_MASTER_KEY -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
+      ghcr.io/berriai/litellm:main-stable --config /app/config.yaml
+    ```
+
+    The proxy then answers `POST http://127.0.0.1:4000/v1/embeddings` and
+    `POST http://127.0.0.1:4000/v1/rerank`. Which models and regions your AWS account may use is
+    in the Bedrock console; LiteLLM's documentation lists the other providers and their
+    `model:` strings.
+
+=== "Ollama on the same machine"
+
+    ```sh
+    ollama pull nomic-embed-text      # 768 dimensions
+    ```
+
+    Ollama answers the OpenAI embeddings API at `http://localhost:11434/v1/embeddings`, with
+    no key. It has no rerank API: keep the built-in reranker, or none.
+
+### Step 2: the `models` block
+
+The embedder and the reranker each become an object with a `provider` instead of a name. The
+example starts a server against the LiteLLM proxy of step 1 (in CI a stand-in with the same
+API, `tools/models-mock.py`, listens there):
+
+<!-- test: guide-models/01-start.sh -->
+```sh
+export LITELLM_KEY=change-me-proxy-key   # the proxy's key; in production from your secret store
+(umask 077; openssl rand -hex 24 > api-key)
+cat > config.json <<EOF
+{"listen": "127.0.0.1:8080", "dir": "data",
+ "models": {"guard": false, "masker": false,
+   "embedder": {"provider": "openai", "url": "http://127.0.0.1:4000/v1/embeddings",
+                "model": "titan-embed-v2", "dims": 1024, "api_key_env": "LITELLM_KEY"},
+   "reranker": {"provider": "cohere", "url": "http://127.0.0.1:4000/v1/rerank",
+                "model": "cohere-rerank", "api_key_env": "LITELLM_KEY"}},
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
+               "tenant": "acme", "principal": "agent-a", "profiles": ["read", "memory"]}]}
+EOF
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+for i in $(seq 150); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+grep -c 'embedder openai:titan-embed-v2 at http://127.0.0.1:4000/v1/embeddings (key from $LITELLM_KEY' server.log
+grep -c "$LITELLM_KEY" server.log || true
+```
+
+The start-up line names the models and where the key comes from (1 line), never the key (0
+lines):
+
+<!-- test: guide-models/01-start.out -->
+```text
+1
+0
+```
+
+Remember and recall as usual; the vectors and the reranker's scores now come from the
+service:
+
+<!-- test: guide-models/02-use.sh -->
+```sh
+api() { curl -fsS -H "Authorization: Bearer $(cat api-key)" -H 'Content-Type: application/json' \
+  "http://127.0.0.1:8080$1" -d "$2"; }
+api /v1/memory/remember '{"thread": "t1", "step_id": "s1", "entities": ["Caroline"],
+  "text": "Caroline works at the Lisbon office of Acme."}' >/dev/null
+api /v1/memory/recall '{"query": "Which office does Caroline work at?", "budget": 300}' \
+  | grep -o 'Lisbon office'
+kill "$(cat oliviadb.pid)"
+```
+
+<!-- test: guide-models/02-use.out -->
+```text
+Lisbon office
+```
+
+For Ollama the block is shorter: no `api_key_env` (no key is sent), 768 dimensions, and the
+reranker off:
+
+<!-- test: guide-models/03-ollama.sh -->
+```sh
+cat > config-ollama.json <<EOF
+{"listen": "127.0.0.1:8081", "dir": "data-ollama",
+ "models": {"guard": false, "masker": false, "reranker": false,
+   "embedder": {"provider": "openai", "url": "http://localhost:11434/v1/embeddings",
+                "model": "nomic-embed-text", "dims": 768}},
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
+               "tenant": "acme", "principal": "agent-a", "profiles": ["read", "memory"]}]}
+EOF
+oliviadb-server --config config-ollama.json >> server.log 2>&1 &
+pid=$!
+for i in $(seq 150); do curl -fsS http://127.0.0.1:8081/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+curl -fsS -H "Authorization: Bearer $(cat api-key)" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8081/v1/memory/remember \
+  -d '{"thread": "t1", "step_id": "s1", "text": "Ann Lee moved to Lyon.", "entities": ["Ann Lee"]}' >/dev/null
+kill "$pid"
+```
+
+Every key of an `embedder` or `reranker` object:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `provider` | required | `openai` for an embedder (the OpenAI embeddings API: OpenAI, Azure OpenAI, LiteLLM, Ollama, vLLM, text-embeddings-inference); `cohere` for a reranker (the Cohere rerank API: Cohere, LiteLLM, Jina, text-embeddings-inference) |
+| `url` | required | the full URL of the API, `http://` or `https://` |
+| `model` | required | the model's name at the service |
+| `dims` | required (embedder only) | the number of components of the model's vectors; an answer with another number is refused |
+| `api_key_env` | none: no `Authorization` | the environment variable that holds the key, sent as `Authorization: Bearer` |
+| `batch` | 64 texts; 100 passages | texts (or passages) in one request, 1 to 2048 |
+| `timeout_ms` | 10000 | for one request: connecting, sending and reading |
+| `retries` | 2 | tries again after no connection, a timeout, 429, 500, 502, 503 or 504, waiting 250 ms, 500 ms, 1 s ... or the answer's `Retry-After` |
+| `concurrency` | 4 | requests to the service at a time; more wait up to `timeout_ms` |
+| `send_masked` | `false` | mask personal data before sending (needs `"masker": true`) |
+| `insecure_http` | `false` | allow a key over plain `http` to a host other than this machine |
+| `ca_file` | none | certificates (PEM) to trust besides the system's, for a service with a private CA (`SSL_CERT_FILE` works too) |
+
+The exact limits are in the specification (server limits, section 11).
+
+* **The key** is read once at start from the variable and never written to the log, an
+  error or an answer; an answer of the service that repeats it has it replaced by
+  `[redacted]`. A missing variable stops the start, naming the variable.
+* **Plain HTTP** is fine to `localhost` and `127.0.0.1` (a proxy or Ollama on the same
+  machine). With a key to any other host the server refuses to start unless
+  `"insecure_http": true`. Use `https` across a network.
+* **In the container image**, give the whole block as JSON in `OLIVIADB_MODELS_BLOCK` and the
+  key with `-e` ([the container image](docker.md)). Each built-in model the block leaves on
+  (`reranker`, `guard`, `masker` are on unless `false`) needs its weights in the block's `dir`;
+  without them the server stops naming the model, so turn off what you do not mount:
+
+    ```sh
+    docker run -p 8443:8443 -v oliviadb-data:/data -e LITELLM_KEY \
+      -e OLIVIADB_MODELS_BLOCK='{"guard": false, "masker": false, "reranker": false, "embedder": {"provider": "openai",
+        "url": "https://litellm.internal/v1/embeddings", "model": "titan-embed-v2", "dims": 1024,
+        "api_key_env": "LITELLM_KEY"}}' \
+      ghcr.io/oliviadb/oliviadb:main
+    ```
+
+### When the service fails
+
+A remember, recall or agent-state request that needs the model while the service is down,
+slow or refusing is answered **503** with `"retryable": true` after the retries, and nothing
+of it is written: the agent sends it again later. Recall never falls back to another model,
+because vectors of different models cannot be compared. At start the server asks for one
+vector: a wrong `dims`, a refused key or an unknown model stop the start with the service's
+answer; a service that does not answer yet is only logged.
+
+### Switching models needs a re-index
+
+The recall index records the model it was built with: `<provider>:<model>` (plus `+masked`
+with `send_masked`) and `dims`. After a change of the provider, the model, `dims` or
+`send_masked` the server refuses to start until you run
+`oliviadb-server memory-index reindex --config FILE` with the server stopped, which sends every
+stored episode and fact to the new model once. A change of the URL alone (the same model
+through a proxy) needs nothing. Agent state keeps each item's vector and asks the new model
+for the others at the next start.
+
+### Cost and latency
+
+* **Latency**: every remember waits for one embedding request (the episode and its facts in
+  one batch), every recall for one or two (the question), plus one rerank request with a
+  reranker. A provider in another region adds its round trip, typically 50 to 300 ms per
+  request; a proxy on the same network or Ollama on the same machine adds a few milliseconds
+  plus the model's own time. Writes to one memory wait for each other while a request is out,
+  so a slow service slows writers.
+* **Cost**: providers charge per token sent; about four characters make a token. Remembering
+  10,000 episodes of 400 characters sends about a million tokens, and a re-index sends the
+  whole store again. A rerank request is billed per search at Cohere's prices. Look up your
+  provider's current prices; LiteLLM records the spend per key.
+* **Throughput**: `concurrency` and `batch` bound what the server asks at once. Raise them
+  only as far as the provider's rate limits allow (429 answers are tried again, then 503).
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, switch my OliviaDB server's embedder to Amazon Titan Text
+    Embeddings V2 on Bedrock through a LiteLLM proxy: write litellm.yaml and the models block
+    (provider openai, dims 1024, api_key_env LITELLM_KEY), stop the server, run
+    oliviadb-server memory-index reindex --config, start it, and check that a recall by meaning
+    finds an episode remembered before the switch. Show me the start-up line and confirm that
+    the key is not in the log.
+    ```
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, estimate what my agent memory would cost on a hosted
+    embedding model: count the episodes and facts in my store and the characters of a typical
+    day's remembers and recalls, apply the provider's price per million tokens, and compare
+    with Ollama's nomic-embed-text on this machine (latency of 100 remembers and recalls).
+    ```
 
 ## Resources
 

@@ -8,8 +8,11 @@
 //! Randomizers are pluggable: an installation registers its own module under the name
 //! its DBDs use (from Rust, or through the C ABI of `oliviadb-dli-ffi`). OliviaDB ships one of its
 //! own, `OLVHASH1`; no vendor module is included. A DBD that names a module that is not
-//! registered is opened with `OLVHASH1` and the substitution is reported, because root
-//! order then differs from the source system's.
+//! registered is refused when the database is first used, with an error naming the module:
+//! IMS cannot run an HDAM database without its randomizing module, and another module would
+//! place the roots, and so order unqualified GN, differently from the source system. An
+//! installation that accepts that order registers `OLVHASH1` (or any module) under `*`,
+//! which serves every module name not registered on its own.
 
 use crate::dbd::Rmname;
 use std::collections::HashMap;
@@ -75,12 +78,15 @@ impl Registry {
         self.map.insert(name.to_ascii_uppercase(), r);
     }
 
-    /// The module for `name` (or the one registered under `*`, which serves every
-    /// module name not registered on its own), or OliviaDB's own with `true` (substituted).
-    pub fn get(&self, name: &str) -> (Arc<dyn Randomizer>, bool) {
+    /// The module for `name`, or the one registered under `*` (which serves every module
+    /// name not registered on its own); an error naming the module when neither is there.
+    pub fn get(&self, name: &str) -> Result<Arc<dyn Randomizer>, String> {
         match self.map.get(&name.to_ascii_uppercase()).or_else(|| self.map.get("*")) {
-            Some(r) => (r.clone(), false),
-            None => (self.map["OLVHASH1"].clone(), true),
+            Some(r) => Ok(r.clone()),
+            None => Err(format!(
+                "randomizing module {name} is not registered: register the installation's module under that name \
+                 (or OLVHASH1 under \"*\" to accept a different order of roots)"
+            )),
         }
     }
 }

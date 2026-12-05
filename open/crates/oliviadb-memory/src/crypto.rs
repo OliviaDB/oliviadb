@@ -117,9 +117,10 @@ fn file_name(id: &str) -> String {
 }
 
 impl KeyStore {
-    /// Open (or create) the key directory with this master key.
+    /// Open (or create) the key directory with this master key. A directory it creates
+    /// has mode 0700 (Unix), whatever the umask.
     pub fn at(dir: &Path, master: [u8; 32]) -> Result<KeyStore, CryptoError> {
-        std::fs::create_dir_all(dir).map_err(|e| CryptoError::Io(e.to_string()))?;
+        private_dir(dir)?;
         Ok(KeyStore { dir: dir.to_path_buf(), master, cache: Mutex::new(HashMap::new()), mirror: None })
     }
 
@@ -128,17 +129,43 @@ impl KeyStore {
         self.mirror = Some(m);
     }
 
-    /// Read the master key from `path`, creating a random one on first use.
+    /// Read the master key from `path`, creating a random one on first use. The file is
+    /// created with mode 0600 (Unix) whatever the umask, never through a symbolic link and
+    /// never over an existing file; an existing key file that others than its owner can
+    /// read or write, or that is not a regular file, is refused (fail closed: the key may
+    /// have been read; rotate it).
     pub fn master_from_file(path: &Path) -> Result<[u8; 32], CryptoError> {
-        if let Ok(b) = std::fs::read(path)
-            && b.len() == 32
-        {
-            return Ok(b.try_into().unwrap());
+        match std::fs::symlink_metadata(path) {
+            Ok(md) => {
+                if !md.is_file() {
+                    return Err(CryptoError::Io(format!("{}: the master key is not a regular file", path.display())));
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = md.permissions().mode() & 0o777;
+                    if mode & 0o077 != 0 {
+                        return Err(CryptoError::Io(format!(
+                            "{}: the master key has mode {mode:04o}, readable or writable by others than its owner; make it 0600 (chmod 600) and rotate it if others could read it",
+                            path.display()
+                        )));
+                    }
+                }
+                let b = std::fs::read(path).map_err(|e| CryptoError::Io(e.to_string()))?;
+                <[u8; 32]>::try_from(b.as_slice())
+                    .map_err(|_| CryptoError::Io(format!("{}: a master key is 32 bytes, this file has {}", path.display(), b.len())))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    private_dir(d)?;
+                }
+                let k: [u8; 32] = random();
+                let mut f = create_private(path)?;
+                f.write_all(&k).and_then(|_| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()))?;
+                Ok(k)
+            }
+            Err(e) => Err(CryptoError::Io(format!("{}: {e}", path.display()))),
         }
-        let k: [u8; 32] = random();
-        let mut f = std::fs::File::create(path).map_err(|e| CryptoError::Io(e.to_string()))?;
-        f.write_all(&k).and_then(|_| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()))?;
-        Ok(k)
     }
 
     /// The KEK `id`, created if `create` and absent. `Shredded` once destroyed.
@@ -163,7 +190,9 @@ impl KeyStore {
             Err(_) if create => {
                 let k: [u8; 32] = random();
                 let tmp = self.dir.join(format!("{}.tmp", file_name(id)));
-                let mut f = std::fs::File::create(&tmp).map_err(|e| CryptoError::Io(e.to_string()))?;
+                // A temporary file left by a crash is not reused (nor followed if a link).
+                let _ = std::fs::remove_file(&tmp);
+                let mut f = create_private(&tmp)?;
                 let wrapped = seal_raw(&self.master, &k, id.as_bytes());
                 f.write_all(&wrapped).and_then(|_| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()))?;
                 std::fs::rename(&tmp, &path).map_err(|e| CryptoError::Io(e.to_string()))?;
@@ -242,6 +271,36 @@ impl KeyStore {
         let dek = dek.ok_or_else(|| CryptoError::Integrity("sealed record has no key wrap".into()))?;
         open_raw(&dek, &s.body, ad)
     }
+}
+
+/// A new file of mode 0600 (Unix) whatever the umask; refused when the path exists (a
+/// symbolic link included).
+fn create_private(path: &Path) -> Result<std::fs::File, CryptoError> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(path).map_err(|e| CryptoError::Io(format!("{}: {e}", path.display())))
+}
+
+/// The directory, created with mode 0700 (Unix) when it does not exist, whatever the umask
+/// (an existing directory is left as it is).
+pub fn private_dir(dir: &Path) -> Result<(), CryptoError> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir).map_err(|e| CryptoError::Io(format!("{}: {e}", dir.display())))?;
+    #[cfg(unix)]
+    {
+        // DirBuilder's mode is filtered by the umask; set it exactly.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| CryptoError::Io(format!("{}: {e}", dir.display())))?;
+    }
+    Ok(())
 }
 
 fn sync_dir(dir: &Path) -> Result<(), CryptoError> {

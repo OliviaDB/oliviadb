@@ -92,15 +92,17 @@ nav:
       - Agent memory: agent-memory.md
       - Agent data access: agent-data.md
       - MCP server: mcp.md
-      - Built-in models: models.md
+      - Models: models.md
   - Legacy & DL/I:
       - Overview: legacy.md
       - "Start: a COBOL DL/I program": dli-quickstart.md
       - Status code coverage: dli-coverage.md
       - Semantic catalog from COBOL: semantic-catalog.md
       - Embedding the DL/I layer: integration.md
+      - "Fast Path and HALDB (Enterprise)": fastpath-haldb.md
   - Operate:
       - Overview: operate.md
+      - OliviaDB Enterprise: enterprise.md
       - The container image: docker.md
       - Operations: operations.md
       - "High availability (Enterprise)": ha.md

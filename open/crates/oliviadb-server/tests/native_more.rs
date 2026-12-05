@@ -65,6 +65,7 @@ impl T {
             .with_native_data()
             .unwrap();
         let caller = Caller {
+            key_id: None,
             identity: Identity { tenant: "t".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
             user: None,
             attrs: HashMap::new(),

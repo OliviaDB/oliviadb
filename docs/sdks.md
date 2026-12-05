@@ -1,17 +1,41 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
-# Client libraries and protocols
+# Client libraries
 
-OliviaDB speaks two protocols:
+OliviaDB has client libraries for Rust, Java, JavaScript/TypeScript and Python. A program uses
+one to read and write its records, to remember and recall as an agent, and to follow changes,
+without writing HTTP requests or wire frames itself. Each library has two clients, one per
+protocol the server speaks, and the same calls on both where both serve them:
 
-* **HTTP** (the [network API](network-api.md)): everything, JSON in and out.
-* **The native protocol** ([specification](spec/native-protocol.md), server side in
-  [the network API](network-api.md#native-protocol)): one long-lived connection (TCP, TLS or a
-  Unix socket) carrying many requests at once. **Reads come back in rows** (each node's
-  stored key and value bytes, described once per connection and decoded only when a field is
-  read), **writes are acknowledged in JSON** (the HTTP route's status and answer), and
-  **agent memory and agent state stay on HTTP**.
+* **The HTTP client** speaks the [network API](network-api.md): everything, JSON in and out.
+* **The native client** speaks the [native protocol](spec/native-protocol.md): one long-lived
+  connection (TCP with TLS, or a Unix socket) carrying many requests at once. Reads come back as
+  rows, decoded only when a field is read; writes are acknowledged in JSON. It serves records
+  only: agent memory and agent state stay on HTTP.
 
-| Language | Package | Repository | HTTP client | Native protocol |
+## Which client { #which-client }
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/sdks-choose.svg"
+
+<figcaption>Which client to use: the HTTP client for agent memory, state and operator calls; the native client for many reads and writes of records; typed code over either for models from your schema; the DL/I binding for programs that make DL/I calls</figcaption>
+</figure>
+
+| You are building | Use | Why |
+|---|---|---|
+| An agent, or anything that uses agent memory or agent state | the HTTP client | memory and state are served over HTTP only |
+| A service that reads and writes records at a high rate, or needs low tail latency | the native client | one connection shared by every thread, small binary answers: reading a customer with all its accounts and entries, 3 times the throughput of HTTP and a p99 of 3.7 ms against 44 ms; small reads are close on both ([lab notes](benchmarks.md#oliviadb-over-its-native-protocol-postgresql-over-its-own-2026-12-02)) |
+| A service with a schema, that wants `Customer` and `Account` types instead of paths and JSON | [typed code](typed-clients.md) (`oliviadb codegen`), on either client | operations the profile does not grant do not compile |
+| A script, a tool, a serverless function, a browser backend | the HTTP client | no connection to keep, works through any HTTPS proxy |
+| A program that makes DL/I calls (GU, GN, ISRT, ...) | the DL/I binding of the language (`oliviadb-dli` packages) | calls on a store in the process, or through a DL/I server ([Start: a COBOL DL/I program](dli-quickstart.md#the-same-calls-from-c-rust-java-and-python)) |
+| A Spring Boot application with DL/I programs | `com.olivia-db:oliviadb-spring-boot-starter` (repository `oliviadb-java`) | the DL/I system, a template, repositories and a transaction manager as beans, from `oliviadb.*` properties |
+| A language without a library | the network API itself, or the Redis protocol ([facades](facades.md)) | any HTTP or Redis client works |
+
+A service can hold both clients: the native one for its records, the HTTP one for memory.
+
+## Install
+
+| Language | Package | Repository | HTTP client | Native client |
 |---|---|---|---|---|
 | Rust | `oliviadb` on crates.io | [OliviaDB/oliviadb-rust](https://github.com/OliviaDB/oliviadb-rust) | `oliviadb::Client` | `oliviadb::native::Native` |
 | Java (17+) | `com.olivia-db:oliviadb-client` on Maven Central | [OliviaDB/oliviadb-java](https://github.com/OliviaDB/oliviadb-java) | `OliviaDbClient` | `NativeClient` |
@@ -35,8 +59,16 @@ pip install oliviadb
 Each library's contract tests run against a server built from the core; the native clients'
 tests check that a read's rows, given as JSON, are the HTTP answer to the same read. The
 DL/I layer is embedded through its C ABI, the Rust API or the Java binding:
-[embedding the DL/I layer](integration.md). DL/I calls from Rust, Java and Python programs: the
-packages `oliviadb-dli` of each, in [Start: a COBOL DL/I program](dli-quickstart.md#the-same-calls-from-c-rust-java-and-python). Editors: [editors](editors.md).
+[embedding the DL/I layer](integration.md). Editors: [editors](editors.md).
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, pick the OliviaDB client for this service from the
+    "Which client" table of the client libraries page: native for its record reads and writes,
+    HTTP for agent memory. Add the package, create each client once at start-up from
+    OLIVIADB_URL, OLIVIADB_KEY, OLIVIADB_NATIVE_HOST, OLIVIADB_NATIVE_PORT and OLIVIADB_CA_FILE,
+    close it at shutdown, and test one write and one read against a local server.
+    ```
 
 ## Concurrency and lifecycle
 
@@ -145,8 +177,7 @@ server from `OLIVIADB_URL`, `OLIVIADB_KEY`, `OLIVIADB_NATIVE_HOST`, `OLIVIADB_NA
 `oliviadb/1` (the image's native port, `OLIVIADB_NATIVE=1`); each client verifies the chain
 (the platform's roots, or the CA file) and the server name. Over HTTP, the Rust client takes the
 CA file itself; Java, Node.js and Python take it from their trust settings (a trust store,
-`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`).
-use the schema of [the HTTP examples](http-examples.md), and are run by
+`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`). They use the schema of [the HTTP examples](http-examples.md), and are run by
 `tools/docs-snippets.py` against a checkout of each library.
 
 ### Rust

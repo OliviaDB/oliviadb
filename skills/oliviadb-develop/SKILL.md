@@ -1,6 +1,6 @@
 ---
 name: oliviadb-develop
-description: Build applications on OliviaDB, the hierarchical database. Use when running an OliviaDB server (Docker or binaries), connecting to it, creating a database or tenant, writing or changing a .olv schema (aggregates, indexes, access profiles), writing application code in Rust, Java, TypeScript/JavaScript or Python against it (reads of whole trees, writes, transactions, lookups), generating typed clients, giving AI agents memory (remember, recall, corrections, as-of recall, erasure, MCP, framework adapters), or testing such code against a live server.
+description: Build applications on OliviaDB, the hierarchical database. Use when running an OliviaDB server (Docker or binaries), connecting to it, creating a database or tenant, writing or changing a .olv schema (aggregates, indexes, access profiles), writing application code in Rust, Java, TypeScript/JavaScript or Python against it (reads of whole trees, writes, transactions, lookups), generating typed clients, giving AI agents memory (remember, recall, corrections, as-of recall, erasure, MCP, framework adapters, external embedding models), reading DL/I data with SQL (psql, JDBC, BI tools), using the Redis or Mem0-compatible interfaces, handling limits (429, 503, 413, cursors) and the security defaults, editor support for .olv files, or testing such code against a live server.
 ---
 
 # Developing with OliviaDB
@@ -27,8 +27,9 @@ docker exec oliviadb cat /data/api-key > api-key
 docker cp oliviadb:/data/tls/server.pem server.pem
 ```
 
-The image has one identity (`OLIVIADB_PRINCIPAL`, `OLIVIADB_TENANT`, scopes read, memory,
-admin). For several keys, run the binary with your own configuration.
+The image's key is one identity (`OLIVIADB_PRINCIPAL`, `OLIVIADB_TENANT`, profiles read and
+memory; images up to 0.1.3 added admin). `OLIVIADB_ADMIN_KEY=1` adds an operator key in
+`/data/admin-key` (read, admin). For several keys, run the binary with your own configuration.
 
 Binary (`oliviadb-server`, `oliviadb` from a release archive
 `oliviadb-v<version>-<target>.tar.gz`, or `cargo build --release -p oliviadb-server -p
@@ -381,9 +382,83 @@ Every server has agent memory; no setting switches it on. Page: Agent memory.
   (assert `Supersede` and the new value), recall with `known_at` = the first `wts` (assert the
   old value), and for erasure that the requester cannot confirm its own request.
 
+## 8. Rules your code meets
+
+**Security defaults** (an agent's code must expect them):
+
+* Agent memory is **private by default**: episodes and facts are read only by the principal
+  that wrote them. Write with `"visibility": "tenant"` to let every principal of the tenant read
+  them. A fact is retracted by its author, or by a principal with the `admin` profile that can
+  see it; anyone else gets the answer a missing fact gets.
+* Agent state items (`/v1/state/put`) with `"visibility": "tenant"` are read by the whole
+  tenant but changed and deleted only by the principal that created them; created with
+  `"shared": true`, any principal changes them by passing `expected_version` (403 `forbidden`
+  otherwise).
+* The application's key has `read` and `memory`, never `admin`. Operator calls
+  (`/v1/admin/...`, `/metrics`, export, erase) need a separate key with `admin` (in the image
+  `OLIVIADB_ADMIN_KEY=1` writes it to `/data/admin-key`). Give keys an `id` (the audit log
+  names it) and an `expires` (RFC 3339); an expired key gets 401 `API key <id> expired`.
+
+**Limits and the answers to handle** (docs page "Limits"):
+
+| Answer | Meaning | What the code does |
+|---|---|---|
+| 429 `rate-limited`, `Retry-After` | over 1,000 requests/s from one address or 500/s of one caller (`http_limits`) | wait `Retry-After` seconds, send the same request again |
+| 503 `busy` (`retryable: true`) | more than 256 requests in work; or 503 `unavailable` on an HA standby (names the primary) | back off and retry; to the named primary for `unavailable` |
+| 504 `outcome-unknown` | committed on the primary, not confirmed in time | read before writing again (REMEMBER is idempotent per `step_id`) |
+| 413 | body over 1 MiB, or `txn-too-large` (over the profile's `max N records`, or 256 records / 4 MiB per transaction: `txn_limits`) | split the request or the transaction |
+| 422 | `limit` outside 1-1,000, `offset` over 10,000, a bad cursor | page with cursors |
+
+**Paging with cursors.** Lists of agent state (`/v1/state/list`, `/namespaces`, `/search`) and
+aggregate listings return `next`; pass it back as `after` with the rest of the request
+unchanged until `next` is `null`. `offset` stops at 10,000; a state cursor works only for the
+caller and the request that got it (422 `invalid cursor` otherwise).
+
+## 9. Other ways in
+
+* **SQL projection** (docs page "SQL projection"): read-only SQL over the PostgreSQL protocol
+  for psql, JDBC, ODBC and BI tools, for reports. **It serves DL/I (hierarchical) databases
+  only today, not native aggregates**: segment types are tables, fields columns, parents' keys
+  foreign keys. Server `oliviadb-sql-server --config sql.json` (`listen`, `replica`,
+  `library`, `users` with `name`, `psb` (an agent PSB: SENSEG, SENFLD, ROWS, MASK), `password`
+  as a SCRAM-SHA-256 verifier from `printf '%s\n' "$PW" | oliviadb-sql-server --scram`), or
+  the image's port 5432 (user `OLIVIADB_SQL_USER`, default `oliviadb`; password in
+  `/data/sql-password`; off with `OLIVIADB_SQL=0`). Connect: `psql "host=localhost
+  user=oliviadb dbname=oliviadb sslmode=require"`. Writes and DDL: SQLSTATE 25006. Per user:
+  `scan_rows` (100,000 rows without a key: 54000), `timeout_ms` (30 s: 57014); 100 sessions
+  (53300). On an HA pair it runs on the standby (the primary answers 57P03).
+* **Redis facade** (docs page "Protocol facades"): `"resp_listen": "0.0.0.0:6380"` in the
+  server's configuration (off when absent; not set by the image). For services that already
+  use a Redis client: a key is a record's path (`Customer/C1`), a record a hash of its fields
+  (`HSET`, `HGETALL`, `GET` as JSON, `DEL`, `SCAN 0 MATCH Customer/C1/Account/*`,
+  `MULTI`/`EXEC` one transaction, `WATCH` a precondition). `AUTH <api key>` first; TLS with the
+  server's certificate (`redis-cli --tls --cacert server.pem -p 6380 -a "$KEY"`). No strings,
+  lists, sets, expiry or pub/sub; the caller's profile applies.
+* **Mem0-compatible API** (docs page "Network API", heading "Mem0-compatible API"): Mem0's platform
+  routes (`/v3/memories/add/`, `/v3/memories/search/`, `/v1/memories/{id}/`, ...) on the same
+  listener, for applications written against the `mem0ai` client: change only `host=` and use
+  an OliviaDB key. No LLM extraction (`infer`): each message is one memory.
+* **MCP**: `POST /mcp` (Streamable HTTP) or the `oliviadb-mcp` binary, for agents (docs page
+  "MCP server").
+* **External models for agent memory** (docs page "Models", "Your own models"): the `models`
+  block's `embedder` (`{"provider": "openai", "url", "model", "dims", "api_key_env"}`: OpenAI,
+  Azure OpenAI, LiteLLM in front of Bedrock, Ollama, vLLM) and `reranker` (`{"provider":
+  "cohere", ...}`); `send_masked` masks personal data before text leaves; `timeout_ms`,
+  `retries`. The key stays in the environment variable `api_key_env` names. In the image:
+  `OLIVIADB_MODELS_BLOCK` (the block as JSON). After a change of provider, model, `dims` or
+  `send_masked` the server refuses to start until `oliviadb-server memory-index reindex
+  --config FILE` ran with the server stopped.
+* **Editors** (docs page "Editor support"): `oliviadb-lsp` (in every release archive) is the
+  `.olv` language server: diagnostics as `oliviadb schema check`, completion, hover with the
+  IMS equivalent, go to definition, formatting. VS Code: the `oliviadb-vscode` extension
+  (`.vsix`; setting `oliviadb.lsp.path`). IntelliJ: the `oliviadb-intellij` plugin with LSP4IJ
+  (`OLIVIADB_LSP` or `PATH`). In CI run `oliviadb schema check` and `oliviadb profile check`.
+* **Operating it** (backups, upgrades, rotation, monitoring, HA): the oliviadb-operate skill.
+
 ## Where things are documented
 
 Get started (run, connect, databases, schemas, applications), the banking guide (a full
 application with tests), network API (every route and rule), native protocol specification,
-schema language specification, protocols (what to use when), platforms (versions), agent
-memory, MCP server, built-in models.
+schema language specification, protocols (what to use when), platforms (versions), limits,
+agent memory, MCP server, models, SQL projection, protocol facades, editor support. The
+docs page "Skills for coding agents" lists which skill covers which page.

@@ -74,7 +74,6 @@ oliviadb-dli/src/view.rs  e11c3bbc8d43  no-source  D-025  # A field defined with
 oliviadb-dli/src/view.rs  b3a611b01592  no-source  -  # Bytes this type adds to the key feedback.
 oliviadb-dli-ffi/src/lib.rs  7576b9c341bd  no-source  D-096  # Register a randomizing module (version 2): called with the host's `ctx`, the mod
 oliviadb-dli-ffi/src/lib.rs  ba6939d37375  no-source  -  # Abend code of a program that a call ended abnormally ("U0778"), or NULL. The str
-oliviadb-dli-ffi/src/lib.rs  8b5ed411fe29  no-source  D-176  # Register a partition selection exit under the name RECON (PARTSEL) or the DBD (P
 oliviadb-dli/src/program.rs  fb40c91ce5fc  no-source  P-119  # A segment the get hold did not return: AJ (OliviaDB's choice; the manu
 oliviadb-dli/src/program.rs  f7214b286687  no-source  P-009  # The primary index of a HIDAM database read as a database: a GU ignores its quali
 oliviadb-dli/src/program.rs  3b9f1ce8f6cc  no-source  P-041,P-042  # OliviaDB's behaviour (no manual states it): level 00, the segment name and key f

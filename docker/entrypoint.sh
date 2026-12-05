@@ -5,7 +5,10 @@
 #   /data/tls         server.pem and server.key (self-signed at the first start unless
 #                     mounted: mount your own certificate and key there)
 #   /data/state       agent memory and its master key
-#   /data/api-key     the generated API key (when OLIVIADB_API_KEY is not given)
+#   /data/api-key     the generated API key (when OLIVIADB_API_KEY is not given): profiles
+#                     read and memory, no admin
+#   /data/admin-key   the operator key (profiles read and admin), only with
+#                     OLIVIADB_ADMIN_KEY=1 or a key given in OLIVIADB_ADMIN_KEY
 #   /data/sql-password the generated SQL password (when OLIVIADB_SQL_PASSWORD is not given)
 #   /data/server.json the network API's configuration, /data/sql.json the SQL projection's,
 #                     written at every start from the environment
@@ -31,6 +34,20 @@ secret() { # file: a value kept there, made once
 KEY="${OLIVIADB_API_KEY:-$(secret "$D/api-key")}"
 SQLPW="${OLIVIADB_SQL_PASSWORD:-$(secret "$D/sql-password")}"
 DIGEST=$(printf %s "$KEY" | sha256sum | cut -d' ' -f1)
+# The application's key has no admin profile: an operator key is a second key, opt in.
+# OLIVIADB_ADMIN_KEY=1 makes one in /data/admin-key; any other value is the key itself. Its
+# principal is OLIVIADB_ADMIN_PRINCIPAL (default admin), in the same tenant.
+ADMIN=""
+case "${OLIVIADB_ADMIN_KEY:-}" in
+  "") ;;
+  1) ADMIN_KEY=$(secret "$D/admin-key") ;;
+  *) ADMIN_KEY=$OLIVIADB_ADMIN_KEY ;;
+esac
+if [ -n "${ADMIN_KEY:-}" ]; then
+  [ "$ADMIN_KEY" != "$KEY" ] || { echo "OLIVIADB_ADMIN_KEY must differ from the API key" >&2; exit 2; }
+  ADMIN_DIGEST=$(printf %s "$ADMIN_KEY" | sha256sum | cut -d' ' -f1)
+  ADMIN=", {\"sha256\": \"$ADMIN_DIGEST\", \"tenant\": \"${OLIVIADB_TENANT:-demo}\", \"principal\": \"${OLIVIADB_ADMIN_PRINCIPAL:-admin}\", \"profiles\": [\"read\", \"admin\"]}"
+fi
 VERIFIER=$(printf '%s\n' "$SQLPW" | oliviadb-sql-server --scram)
 
 mkdir -p "$D/tls"
@@ -75,6 +92,12 @@ fi
 # (separated by spaces or commas), over the native protocol (OLIVIADB_NATIVE=1); with
 # OLIVIADB_DLI_SOCKET also on that Unix socket; OLIVIADB_DLI_LOCK_TIMEOUT the lock wait limit in
 # seconds (U3310). Either a view PSB or programs, or both.
+# OLIVIADB_DLI_RANDOMIZERS: the installation's HDAM and PHDAM randomizing modules (the dli
+# section's "randomizers", docs/dli-quickstart.md), MODULE=VALUE separated by commas: MODULE the
+# DBD's RMNAME= module name or * for every module not named, VALUE OLVHASH1 (OliviaDB's own
+# order of roots) or the path in the container of a shared library that exports
+# oliviadb_randomizer. Without it a database whose module is not registered stops the server,
+# naming the module.
 if [ -n "${OLIVIADB_DLI_STORE:-}" ]; then
   : "${OLIVIADB_DLI_LIBRARY:?OLIVIADB_DLI_STORE needs OLIVIADB_DLI_LIBRARY}"
   if [ -z "${OLIVIADB_DLI_PSB:-}" ] && [ -z "${OLIVIADB_DLI_PROGRAMS:-}" ]; then
@@ -101,14 +124,32 @@ if [ -n "${OLIVIADB_DLI_STORE:-}" ]; then
     fi
     PROGRAMS="$PROGRAMS}"
   fi
-  SCHEMA="$SCHEMA, \"dli\": {\"store\": \"$OLIVIADB_DLI_STORE\", \"library\": \"$OLIVIADB_DLI_LIBRARY\", \"runtime\": \"${OLIVIADB_DLI_RUNTIME:-ebcdic}\", \"databases\": {$DBS}, \"views\": {$VIEWS}$PROGRAMS}"
+  RANDOMIZERS=""
+  if [ -n "${OLIVIADB_DLI_RANDOMIZERS:-}" ]; then
+    set -f # "*" is a module name here, not a file pattern
+    for entry in $(printf %s "$OLIVIADB_DLI_RANDOMIZERS" | tr ',' ' '); do
+      case "$entry" in
+        ?*=?*) ;;
+        *) echo "OLIVIADB_DLI_RANDOMIZERS: '$entry' is not MODULE=OLVHASH1 or MODULE=/path/lib.so" >&2; exit 2 ;;
+      esac
+    done
+    set +f
+    RANDOMIZERS=", \"randomizers\": {$(printf %s "$OLIVIADB_DLI_RANDOMIZERS" | tr ',' '\n' | sed 's/^\([^=]*\)=\(.*\)$/"\1": "\2"/' | paste -sd, -)}"
+  fi
+  SCHEMA="$SCHEMA, \"dli\": {\"store\": \"$OLIVIADB_DLI_STORE\", \"library\": \"$OLIVIADB_DLI_LIBRARY\", \"runtime\": \"${OLIVIADB_DLI_RUNTIME:-ebcdic}\", \"databases\": {$DBS}, \"views\": {$VIEWS}$RANDOMIZERS$PROGRAMS}"
 fi
 # The built-in CPU models of the agent memory (docs/models.md): OLIVIADB_MODELS, the directory
 # in the container that holds the weights (a volume filled by tools/fetch-models.sh --server);
 # OLIVIADB_MODELS_EMBEDDER (bge-small-en-v1.5, all-MiniLM-L6-v2 or lexical) and
 # OLIVIADB_MODELS_RERANKER, _GUARD, _MASKER (1 on, the default; 0 off). Without OLIVIADB_MODELS
 # the lexical embedder and no model.
-if [ -n "${OLIVIADB_MODELS:-}" ]; then
+# OLIVIADB_MODELS_BLOCK: the whole `models` block as JSON instead (models behind a service:
+# an OpenAI-compatible embedder, a Cohere-compatible reranker; their keys in the variables the
+# block's api_key_env names, given to the container with -e).
+if [ -n "${OLIVIADB_MODELS_BLOCK:-}" ]; then
+  [ -z "${OLIVIADB_MODELS:-}" ] || { echo "OLIVIADB_MODELS_BLOCK and OLIVIADB_MODELS: give one" >&2; exit 2; }
+  SCHEMA="$SCHEMA, \"models\": $OLIVIADB_MODELS_BLOCK"
+elif [ -n "${OLIVIADB_MODELS:-}" ]; then
   for _v in OLIVIADB_MODELS_RERANKER OLIVIADB_MODELS_GUARD OLIVIADB_MODELS_MASKER; do
     eval "_x=\${$_v:-1}"
     case "$_x" in 0|1) ;; *) echo "$_v: 1 or 0, not $_x" >&2; exit 2 ;; esac
@@ -119,7 +160,7 @@ fi
 cat > "$D/server.json" <<JSON
 {"listen": "0.0.0.0:8443", "dir": "state"$SCHEMA,
  "tls": {"cert": "tls/server.pem", "key": "tls/server.key"},
- "api_keys": [{"sha256": "$DIGEST", "tenant": "${OLIVIADB_TENANT:-demo}", "principal": "${OLIVIADB_PRINCIPAL:-operator}", "profiles": ["read", "memory", "admin"]}]}
+ "api_keys": [{"sha256": "$DIGEST", "tenant": "${OLIVIADB_TENANT:-demo}", "principal": "${OLIVIADB_PRINCIPAL:-operator}", "profiles": ["read", "memory"]}$ADMIN]}
 JSON
 cat > "$D/sql.json" <<JSON
 {"listen": "0.0.0.0:5432", "replica": "$REPLICA", "library": "$LIBRARY",

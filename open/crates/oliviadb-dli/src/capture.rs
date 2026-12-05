@@ -275,9 +275,26 @@ impl System {
         let ok = match c.kind {
             ChangeKind::Insert => {
                 let full = if st.schema.types[seg].ordinal {
-                    let last = twins.last().map(|(k, _)| k[kp.len()..k.len() - 1].to_vec());
+                    // Among twins with this key the segment's insert rule places it: FIRST
+                    // before them, LAST after them. HERE places it at the program's position,
+                    // which a data capture record does not carry: refused while there are
+                    // twins to place it among (the replica stops naming it, rather than guess).
+                    // (Application Programming APIs, "ISRT command": FIRST, LAST or HERE.)
+                    let ord = |k: &Vec<u8>| k[kp.len()..k.len() - 1].to_vec();
+                    let between = match st.dbd.segments[seg].insert_rule {
+                        crate::dbd::InsertRule::First => (None, twins.first().map(|(k, _)| ord(k))),
+                        crate::dbd::InsertRule::Here if !twins.is_empty() => {
+                            return Err(Error::Invalid(format!(
+                                "captured change: insert of {} in {} with RULES=(,HERE) among {} twins: the log does not say where the program put it",
+                                c.segment,
+                                c.dbd,
+                                twins.len()
+                            )));
+                        }
+                        _ => (twins.last().map(|(k, _)| ord(k)), None),
+                    };
                     let mut f = kp.clone();
-                    f.extend_from_slice(&oliviadb_core::pathkey::ordinal_between(last.as_deref(), None));
+                    f.extend_from_slice(&oliviadb_core::pathkey::ordinal_between(between.0.as_deref(), between.1.as_deref()));
                     f.push(0);
                     f
                 } else {

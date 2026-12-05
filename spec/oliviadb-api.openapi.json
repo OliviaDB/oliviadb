@@ -151,6 +151,12 @@
           },
           "value": {
             "type": "string"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "tenant"
+            ]
           }
         },
         "required": [
@@ -393,6 +399,9 @@
             },
             "type": "array"
           },
+          "shared": {
+            "type": "boolean"
+          },
           "ttl_ms": {
             "minimum": 1,
             "type": "integer"
@@ -452,9 +461,11 @@
       "state_list_request": {
         "properties": {
           "after": {
+            "description": "the next of the previous page (a cursor), or a key to list after (before, reversed)",
             "type": "string"
           },
           "limit": {
+            "maximum": 1000,
             "minimum": 1,
             "type": "integer"
           },
@@ -475,7 +486,12 @@
       },
       "state_namespaces_request": {
         "properties": {
+          "after": {
+            "description": "the next of the previous page (a cursor; offset must then be 0)",
+            "type": "string"
+          },
           "limit": {
+            "maximum": 1000,
             "minimum": 1,
             "type": "integer"
           },
@@ -484,6 +500,7 @@
             "type": "integer"
           },
           "offset": {
+            "maximum": 10000,
             "minimum": 0,
             "type": "integer"
           },
@@ -533,6 +550,9 @@
             },
             "type": "array"
           },
+          "shared": {
+            "type": "boolean"
+          },
           "ttl_ms": {
             "minimum": 1,
             "type": "integer"
@@ -560,10 +580,15 @@
       },
       "state_search_request": {
         "properties": {
+          "after": {
+            "description": "the next of the previous page (a cursor; offset must then be 0)",
+            "type": "string"
+          },
           "filter": {
             "type": "object"
           },
           "limit": {
+            "maximum": 1000,
             "minimum": 1,
             "type": "integer"
           },
@@ -574,6 +599,7 @@
             "type": "array"
           },
           "offset": {
+            "maximum": 10000,
             "minimum": 0,
             "type": "integer"
           },
@@ -635,6 +661,9 @@
             },
             "minItems": 1,
             "type": "array"
+          },
+          "shared": {
+            "type": "boolean"
           },
           "visibility": {
             "enum": [
@@ -3631,7 +3660,7 @@
     },
     "/v1/memory/facts": {
       "post": {
-        "description": "Write a fact directly with evidence; optional expected_version for compare-and-set.",
+        "description": "Write a fact directly with evidence; optional expected_version for compare-and-set. Private to the caller unless visibility is tenant.",
         "operationId": "memory_assert",
         "requestBody": {
           "content": {
@@ -3780,7 +3809,7 @@
     },
     "/v1/memory/facts/retract": {
       "post": {
-        "description": "Mark a fact as wrong (kept for audit, never recalled).",
+        "description": "Mark a fact as wrong (kept for audit, never recalled). The fact's author may retract it; an admin may retract a fact it can see; anything else answers as a missing fact.",
         "operationId": "memory_retract",
         "requestBody": {
           "content": {
@@ -4246,7 +4275,7 @@
     },
     "/v1/memory/remember": {
       "post": {
-        "description": "Write an episode and the facts extracted from it. Idempotent per step_id; facts are verified against the text and deduplicated.",
+        "description": "Write an episode and the facts extracted from it. Idempotent per step_id of the calling principal; facts are verified against the text and deduplicated. Private to the caller unless visibility is tenant.",
         "operationId": "memory_remember",
         "parameters": [
           {
@@ -5082,7 +5111,7 @@
     },
     "/v1/state/list": {
       "post": {
-        "description": "Documents of one namespace in key order (reverse=true: newest keys first), after a key, at most limit.",
+        "description": "Documents of one namespace in key order (reverse=true: newest keys first), at most limit (1 to 1000). The answer's next is the cursor of the following page (null: the last page): pass it as after to read on; it reads every document exactly once while others write. after may also be a key (the older form).",
         "operationId": "state_list",
         "requestBody": {
           "content": {
@@ -5099,6 +5128,22 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "next": {
+                      "description": "the cursor of the next page, for after; null on the last page",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next"
+                  ],
                   "type": "object"
                 }
               }
@@ -5231,7 +5276,7 @@
     },
     "/v1/state/namespaces": {
       "post": {
-        "description": "Namespace paths that hold documents, under a prefix, ending with a suffix, cut at max_depth.",
+        "description": "Namespace paths that hold documents, under a prefix, ending with a suffix, cut at max_depth, sorted, at most limit (1 to 1000). The answer's next is the cursor of the following page (null: the last page): pass it as after to read on; offset (at most 10000) is kept for small listings.",
         "operationId": "state_namespaces",
         "requestBody": {
           "content": {
@@ -5248,6 +5293,28 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "namespaces": {
+                      "items": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "type": "array"
+                    },
+                    "next": {
+                      "description": "the cursor of the next page, for after; null on the last page",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "namespaces",
+                    "next"
+                  ],
                   "type": "object"
                 }
               }
@@ -5380,7 +5447,7 @@
     },
     "/v1/state/put": {
       "post": {
-        "description": "Write a JSON document under a namespace path and key (conversation items, checkpoints, key-value state). Optional TTL, compare-and-set on the version (0: only if absent), fields to index for search (or false), a vector, tenant visibility.",
+        "description": "Write a JSON document under a namespace path and key (conversation items, checkpoints, key-value state). Optional TTL, compare-and-set on the version (0: only if absent), fields to index for search (or false), a vector, tenant visibility (an item of the tenant is changed and deleted by the principal that created it; with shared, others change it with expected_version).",
         "operationId": "state_put",
         "requestBody": {
           "content": {
@@ -5529,7 +5596,7 @@
     },
     "/v1/state/search": {
       "post": {
-        "description": "Documents under a namespace prefix matching a filter (field: value, or {$eq,$ne,$gt,$gte,$lt,$lte,$in,$nin,$exists,$contains,$icontains,$has: value}; $and, $or, $not over sub-filters), ranked by a text query (semantic=true: by embedder cosine only) or a vector when given.",
+        "description": "Documents under a namespace prefix matching a filter (field: value, or {$eq,$ne,$gt,$gte,$lt,$lte,$in,$nin,$exists,$contains,$icontains,$has: value}; $and, $or, $not over sub-filters), ranked by a text query (semantic=true: by embedder cosine only) or a vector when given, else in namespace and key order; at most limit (1 to 1000). The answer's next is the cursor of the following page (null: the last page): pass it as after to read on; offset (at most 10000) is kept for small searches.",
         "operationId": "state_search",
         "requestBody": {
           "content": {
@@ -5546,6 +5613,22 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "next": {
+                      "description": "the cursor of the next page, for after; null on the last page",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next"
+                  ],
                   "type": "object"
                 }
               }

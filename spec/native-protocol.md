@@ -144,8 +144,9 @@ key for this (section 54.2.8). Here the stream id names the request.
   ERROR (protocol error P11) and the connection closes.
 * `idle_timeout` (default 300 s): a connection with no frame in either direction for that
   long is closed. Clients send PING to keep a quiet connection open.
-* `max_connections` (default 1024 per listener): a connection beyond it gets ERROR 503 right
-  after READY and is closed.
+* `max_connections` (default 1024 per listener) and `max_connections_per_address` (default
+  256 from one client address, 0 for no limit of its own; `server-limits.md` 8): a connection
+  beyond either gets ERROR 503 right after READY and is closed.
 * Authentication failures: after a failed AUTH the server waits before it answers, 100 ms
   doubling per further failure from the same address up to 5 s (the count drops after 10
   minutes without a failure), and closes the connection after the third failure on it.

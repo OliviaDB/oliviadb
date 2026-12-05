@@ -62,7 +62,8 @@ pub struct Config {
     pub local_group: Option<u32>,
     /// The installation's randomizing routines: (module name as RMNAME= gives it, or `*`
     /// for every module not named; shared library exporting `oliviadb_randomizer`,
-    /// [`crate::rmlib`]).
+    /// [`crate::rmlib`], or `OLVHASH1` for OliviaDB's own). A DBD whose module is in neither
+    /// is refused when its database is first used.
     pub randomizers: Vec<(String, PathBuf)>,
 }
 
@@ -125,8 +126,9 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
         System::open(cfg.vfs.clone().unwrap_or_else(OsVfs::arc), cfg.store.to_str().ok_or("store path not UTF-8")?, oliviadb_core::Options::default())
             .map_err(|e| e.to_string())?;
     for (name, lib) in &cfg.randomizers {
-        let r = crate::rmlib::load(lib).map_err(|e| format!("--randomizer {name}: {e}"))?;
-        sys.randomizers.register(name, r);
+        // OLVHASH1 names OliviaDB's own module (`--randomizer '*=OLVHASH1'`: the installation
+        // accepts OliviaDB's order for every module it has not registered).
+        crate::rmlib::register(&mut sys, name, lib).map_err(|e| format!("--randomizer {name}: {e}"))?;
     }
     let opts = oliviadb_dli_serve::Options {
         libraries: cfg.libs.clone(),

@@ -362,6 +362,39 @@ fn hdam_with_a_registered_randomizer() {
     r.prog.terminate(&mut sys).unwrap();
 }
 
+/// A DBD naming a randomizing module nobody registered is refused when the database is
+/// first used, with an error naming the module: IMS does not run an HDAM database without
+/// its module, and another module would order unqualified GN differently. OLVHASH1
+/// registered under `*` is the installation's explicit choice of OliviaDB's order.
+#[test]
+fn hdam_with_an_unregistered_randomizer_is_refused() {
+    let dbd = "         DBD   NAME=HDB2,ACCESS=(HDAM,VSAM),RMNAME=(NOSUCH,2,5,100)\n         SEGM  NAME=R,PARENT=0,BYTES=8\n         FIELD NAME=(K,SEQ,U),BYTES=4,START=1\n";
+    let psb = "         PCB   TYPE=DB,DBDNAME=HDB2,PROCOPT=A,KEYLEN=4\n         SENSEG NAME=R,PARENT=0\n         PSBGEN LANG=COBOL,PSBNAME=HP2,CMPAT=YES\n";
+    let vfs = SimVfs::new(8);
+    let v: Arc<dyn Vfs> = vfs.clone();
+    let mut sys = System::open(v, "h", Options::tiny()).unwrap();
+    sys.define_dbd(dbd).unwrap();
+    sys.define_psb(psb).unwrap();
+    let e = sys.store("HDB2").err().expect("an unregistered module is refused").to_string();
+    assert!(e.contains("randomizing module NOSUCH is not registered"), "{e}");
+    match sys.schedule("HP2", Runtime::ASCII_BE) {
+        Err(e) => assert!(e.to_string().contains("NOSUCH"), "{e}"),
+        Ok(mut prog) => {
+            let mut m = vec![0u8; prog.mask_len(PcbRef::Db(0))];
+            prog.init_mask(PcbRef::Db(0), &mut m);
+            let mut io = vec![b' '; 16];
+            let st = prog.call(&mut sys, b"ISRT", PcbRef::Db(0), &mut m, &mut io, &[b"R        "]);
+            assert_ne!(st, Status::OK, "the call is not run with another module");
+            prog.abort();
+        }
+    }
+    // The installation's explicit choice: OLVHASH1 for every module not registered.
+    sys.randomizers.register("*", Arc::new(oliviadb_dli::randomizer::OlvHash1));
+    let mut r = Run::new(&mut sys, "HP2", Runtime::ASCII_BE);
+    assert_eq!(r.call(&mut sys, 0, "ISRT", &[b"R        "], b"K001DATA").0, Status::OK);
+    r.prog.terminate(&mut sys).unwrap();
+}
+
 const SEQ_DBDS: [&str; 3] = [
     "         DBD   NAME=SEQDB,ACCESS=HSAM
          DATASET DD1=SQIN,DD2=SQOUT

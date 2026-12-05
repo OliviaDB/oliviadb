@@ -44,7 +44,9 @@ checks each fact against the text (its value and entity must appear in it), then
 new fact, the same value again (it gains support), or a new value (it **supersedes** the old
 one, which is kept with an end date). The episode, the facts and their entries in the recall
 index are written in one commit. A call names a `step_id`: sending the same step again (a retry
-after a timeout) writes nothing twice and returns the first answer.
+after a timeout) writes nothing twice and returns the first answer. Steps are the caller's own:
+another principal sending the same `step_id` writes its own step and learns nothing of the
+first.
 
 **Recall.** A question and a budget in tokens. Memory searches five ways at once: by the
 entities the question names, by its words, by meaning (vectors), by the recent episodes of the
@@ -54,8 +56,10 @@ such as `[m151488]`, the list of items, and a handle for the pack. An agent that
 which references its answer used (`feedback`) makes the next recall rank better.
 
 **Who sees what.** Every record belongs to a tenant and is written by a principal (the
-identity of the key or token). Episodes and facts are visible to the whole tenant unless
-written with `"visibility": "private"`. Profiles decide the calls: `read` recalls, expands
+identity of the key or token). Episodes and facts are private to the principal that wrote
+them unless written with `"visibility": "tenant"` (every principal of the tenant then reads
+them). A fact is retracted by its author, or by a principal with the `admin` profile when it
+can see the fact; anyone else gets the answer a missing fact gets. Profiles decide the calls: `read` recalls, expands
 and navigates; `memory` also writes (remember, correct, retract, feedback, watches, agent state);
 `admin` exports and erases data subjects and maintains the index.
 
@@ -170,7 +174,7 @@ cat lyon.json
 | `entities` | who or what the episode is about: memory links the episode to them (and erases it with them) |
 | `facts` | what the agent took from the text: `entity`, `attr`, `value`, optional `valid_from` (ms since 1970). The value must appear in the text |
 | `durability` | `durable` (default; synced to disk before the answer) or `session` (no sync per write: a machine crash may lose the last moments) |
-| `visibility` | `tenant` (default: every principal of the tenant) or `private` (the writer only) |
+| `visibility` | `private` (default: the writer only) or `tenant` (every principal of the tenant) |
 
 The answer names the decision for each fact (`New`, `Reinforce`, `Supersede`, `Dispute`), the
 episode's id and `wts`, the transaction time of the write:
@@ -224,7 +228,8 @@ grep -q 'Ann Lee location: Paris' now.txt
 
 The decision is `Supersede` with the old and the new fact's ids; recall now answers Paris. A
 fact that was simply wrong (not a change in the world) is retracted instead:
-`POST /v1/memory/facts/retract` with `fact_id` and `reason` keeps it for audit and never
+`POST /v1/memory/facts/retract` with `fact_id` and `reason` (by the fact's author, or an
+`admin` that can see it) keeps it for audit and never
 recalls it again.
 
 ### 5. Ask the past
@@ -423,6 +428,36 @@ example. Adapters that keep histories, sessions and checkpoints use the **agent 
 (`/v1/state/...`: JSON documents under a namespace and key, with versions, TTL and search; the
 internals page has the details).
 
+**Reading everything: cursors.** A page of `/v1/state/list`, `/namespaces` or `/search` holds
+at most 1000 items (`limit`). Each answer has `next`: pass it back as `after`, with the rest of
+the request unchanged, until `next` is `null`. That reads a namespace of any size, and every
+item that is there for the whole reading is returned exactly once, even while other agents
+write. `offset` works too, but only up to 10 000; a cursor works only for the caller and the
+request that got it (anything else is 422 `invalid cursor`).
+
+<!-- test: http/06-state-cursor.sh -->
+```sh
+# 25 conversation items of one thread...
+for i in $(seq -w 1 25); do
+  curl -fsS -o /dev/null -X POST "$OLIVIADB_URL/v1/state/put" \
+    -H "Authorization: Token $OLIVIADB_KEY" -H 'content-type: application/json' \
+    -d "{\"namespace\": [\"chat\", \"t-42\"], \"key\": \"m$i\", \"value\": {\"text\": \"message $i\"}}"
+done
+# ...read back 10 at a time (use up to 1000), following next until it is null.
+body='{"namespace": ["chat", "t-42"], "limit": 10}'
+n=0
+while :; do
+  page=$(curl -fsS -X POST "$OLIVIADB_URL/v1/state/list" \
+    -H "Authorization: Token $OLIVIADB_KEY" -H 'content-type: application/json' -d "$body")
+  n=$((n + $(echo "$page" | jq '.items | length')))
+  next=$(echo "$page" | jq -r '.next')
+  [ "$next" = null ] && break
+  body=$(echo "$body" | jq -c --arg c "$next" '.after = $c')
+done
+echo "read $n items"   # read 25 items
+test "$n" = 25
+```
+
 The memory routes of the HTTP API (all `POST`, JSON in and out; the tool of the same name in
 MCP takes the same members):
 
@@ -432,7 +467,7 @@ MCP takes the same members):
 | `/v1/memory/recall` | `memory_recall` | read | a pack for a question within a budget; `valid_at`, `known_at`, `thread`, `already` (refs the agent has), `min_ts` (a `wts` the recall must include) |
 | `/v1/memory/expand` | `memory_expand` | read | the full text of one ref of a pack |
 | `/v1/memory/feedback` | `memory_feedback` | memory | the refs an answer used and its outcome |
-| `/v1/memory/facts` | `memory_assert` | memory | a fact without an episode, with evidence; `expected_version` for compare-and-set |
+| `/v1/memory/facts` | `memory_assert` | memory | a fact without an episode, with evidence; `expected_version` for compare-and-set; private to the caller unless `"visibility": "tenant"` |
 | `/v1/memory/facts/retract` | `memory_retract` | memory | mark a fact as wrong (kept, never recalled) |
 | `/v1/memory/consolidate` | `memory_consolidate` | admin | maintenance: decay, cooling of old episodes |
 | `/v1/admin/subjects/export` | `memory_export_subject` | admin | everything about a person |
@@ -449,7 +484,7 @@ The full list with every member: [Network API](network-api.md).
 |---|---|---|---|
 | profiles `read`, `memory`, `admin` | `api_keys[].profiles` or the token's scopes | | which calls a caller may make (above); a key without `memory` cannot write |
 | `recall_index_mb` | server configuration | 256 | memory for the recall index's caches, in MiB; answers do not depend on it, only speed |
-| `models` | server configuration | none: lexical search | the built-in models (search by meaning, reranking, injection guard, personal-data detector): [Built-in models](models.md) |
+| `models` | server configuration | none: lexical search | the built-in models (search by meaning, reranking, injection guard, personal-data detector), or an embedder and reranker behind a service: [Models](models.md) |
 | `public_url` | server configuration | the `listen` address | the address in confirmation links |
 | `cache_mb` | server configuration | 64 MiB per tree | one block cache for all trees |
 

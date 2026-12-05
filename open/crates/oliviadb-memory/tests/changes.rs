@@ -46,7 +46,7 @@ fn claims_through_their_life() {
     };
     assert_eq!(old, id1);
     assert!(id2 > id1);
-    m.retract("acme", id2, "wrong").unwrap();
+    m.retract(&Viewer { tenant: "acme".into(), principal: "crm".into(), teams: vec![] }, id2, "wrong", false).unwrap();
     // Each record shows the claim as it is now.
     let (c, end) = m.changes_as(&v, &all, &none, "start", 100).unwrap();
     assert_eq!(

@@ -605,6 +605,12 @@ pub fn to_psb(p: &Profile) -> Result<Psb, String> {
                     .collect(),
             })
             .collect();
+        // POS: S or M, as Psb::parse takes it.
+        let pos_multiple = match gs(c, "pos").map(|v| v.to_ascii_uppercase()).as_deref() {
+            None | Some("S") | Some("SINGLE") => false,
+            Some("M") | Some("MULTIPLE") => true,
+            Some(o) => return Err(format!("{}: PCB POS={o}: give S or M", p.name)),
+        };
         pcbs.push(PcbDef {
             kind: match gs(c, "kind").as_deref() {
                 Some("TP") => PcbKind::Tp,
@@ -614,7 +620,7 @@ pub fn to_psb(p: &Profile) -> Result<Psb, String> {
             dbd: gs(c, "dbd").unwrap_or_default(),
             procopt: gs(c, "procopt").unwrap_or_default(),
             keylen: gi(c, "keylen").unwrap_or(0),
-            pos_multiple: gs(c, "pos").is_some(),
+            pos_multiple,
             view_msdb: gs(c, "view").is_some(),
             procseq: gs(c, "procseq"),
             name: gs(c, "name"),

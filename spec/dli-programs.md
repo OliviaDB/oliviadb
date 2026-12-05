@@ -193,6 +193,24 @@ The `dli` section of the server (`docs/network-api.md`, "DL/I databases") gains:
 `grants` names, per principal, the PSBs it may schedule (a principal not named schedules
 none). The read-only view (`views`) is served beside the programs, at committed versions.
 
+`randomizers` (optional) names the installation's randomizing modules for HDAM and PHDAM
+databases, as the standalone server's `--randomizer NAME=LIB` does:
+
+```json
+"randomizers": {"*": "OLVHASH1", "CUSTRAND": "/opt/site/lib/libcustrand.so"}
+```
+
+Each key is a module name as a DBD's `RMNAME=` gives it, or `*` for every module not named;
+each value is the path of a shared library that exports the C ABI's randomizer routine
+(`oliviadb_randomizer`, the signature of `oliviadb_register_randomizer2`'s callback with a
+NULL context), relative to the configuration file, or `OLVHASH1`, OliviaDB's own module. A
+database whose module is registered neither by its name nor under `*` is refused, naming the
+module, when the server first opens its store: at start for a database `views` serve (the
+server does not start), else when a program schedules or calls on it. A library that cannot be loaded or does not
+export the routine stops the server at start too, naming the entry. `"*": "OLVHASH1"` is the
+installation's explicit choice of OliviaDB's order of roots over its own module's: roots are
+then visited in another order than IMS visits them, the data are the same.
+
 ## 5. Tests the implementation carries
 
 * The existing scenarios, unchanged, in client mode: the C ABI tests, the GnuCOBOL programs

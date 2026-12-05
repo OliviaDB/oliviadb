@@ -18,6 +18,10 @@ pub const EXT_IMS_UNLOAD: u32 = 8;
 /// INIT.PART order) of a root key, `None` when no partition takes it.
 pub type SelectById = Box<dyn Fn(&[u8]) -> Result<Option<u16>, String> + Send + Sync>;
 
+/// The processing order of the partitions as an exit gives it (IMS asks the exit for the
+/// first partition and for the partition after each one): partition IDs, first to last.
+pub type OrderByIds = Box<dyn Fn() -> Result<Vec<u16>, String> + Send + Sync>;
+
 /// What a library with the extensions provides.
 pub trait Extensions: Send + Sync {
     /// The `EXT_*` bits.
@@ -36,6 +40,12 @@ pub trait Extensions: Send + Sync {
     fn set_haldb_control(&self, sys: &mut System, text: &str) -> Result<(), Error>;
     /// A partition selection exit under a module name.
     fn register_partition_selector(&self, sys: &mut System, name: &str, select: SelectById) -> Result<(), Error>;
+    /// A partition selection exit that also gives the order sequential processing visits
+    /// the partitions in.
+    fn register_partition_selector_ordered(&self, sys: &mut System, name: &str, select: SelectById, order: OrderByIds) -> Result<(), Error> {
+        let _ = (sys, name, select, order);
+        Err(Error::Invalid("this library's HALDB extension does not take a partition order from the exit".into()))
+    }
 }
 
 static EXT: OnceLock<&'static dyn Extensions> = OnceLock::new();

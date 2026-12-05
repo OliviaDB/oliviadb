@@ -5,6 +5,28 @@ The same bank data and the same five operations, run against OliviaDB over its n
 protocol and against PostgreSQL over its own, on the same machine. Where the two are level,
 the table says so.
 
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/performance.svg"
+
+<figcaption>Operations per second with 16 clients, round 1 of the table below; the right
+column is OliviaDB's throughput divided by PostgreSQL's</figcaption>
+</figure>
+
+**In short:** reading a whole customer is twice as fast in OliviaDB, a payment 1.4 times as
+fast, and pages, ranges and lookups are level with PostgreSQL.
+
+## The method in plain words
+
+Both databases got the same data (10,000 customers with their accounts, transactions and
+cards), the same machine and the same limits: each ran in its own container with 4 CPUs and
+2 GiB of memory, with TLS on. Sixteen clients each sent one kind of request as fast as the
+answers came back, for 20 seconds, and we counted the answers. Each client turned every
+answer into text, so neither database got credit for an answer nobody read. We ran
+everything twice, the second time in the opposite order, and checked that both databases
+returned the same accounts, transactions and cards. The details, and the raw records, are
+under [how it was measured](#how-it-was-measured).
+
 ## Results
 
 Throughput in operations per second, 16 clients, two rounds. The ratio is OliviaDB's
@@ -46,6 +68,15 @@ What the numbers say:
 * **Raw records.** `bench/published/2026-12-03/equal/` in the repository: one JSON line per
   run with the client and server CPU per operation and the bytes on the wire, and the host
   load during each round.
+
+!!! agent "Ask your agent"
+    ```text
+    Rerun the OliviaDB against PostgreSQL comparison on this machine with bench/run.sh
+    (TARGETS="pg olivia-native", then ORDER=alt for a second round), build the table of
+    docs/performance.md from bench/results with bench/table.py, and tell me which ratios
+    moved by more than 5 % and whether the host was busy during those runs (the .load.jsonl
+    file).
+    ```
 
 How the numbers got here, run by run, including the runs where PostgreSQL was ahead and
 what was changed in response, is in the [lab notes](benchmarks.md).

@@ -20,7 +20,7 @@
 use oliviadb_memory::crypto::{open_raw, random, seal_raw};
 use oliviadb_memory::*;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 pub const PROTOCOL: &str = "2026-07-28";
@@ -87,6 +87,73 @@ struct Listen {
     uris: HashSet<String>,
 }
 
+/// How long a context pack can be expanded (its handle's lifetime).
+pub const PACK_TTL_MS: u64 = 24 * 3600 * 1000;
+/// Packs kept for `memory_expand` per principal (tenant and principal); the oldest is
+/// dropped for a new one (spec server-limits.md 9).
+pub const MAX_PACKS_PER_PRINCIPAL: usize = 256;
+/// Packs kept by one server.
+pub const MAX_PACKS: usize = 16_384;
+
+/// The packs given out and still expandable: their refs, owner and expiry, bounded per
+/// principal and in all, dropped when expired.
+/// A kept pack: its owner (tenant/principal), expiry (ms) and refs (short ref, node id).
+type PackEntry = (String, u64, Vec<(String, u64)>);
+
+#[derive(Default)]
+struct Packs {
+    by_id: HashMap<u64, PackEntry>,
+    /// Ids in the order given out (and so of expiry: every pack lives PACK_TTL_MS).
+    order: VecDeque<u64>,
+    of: HashMap<String, VecDeque<u64>>,
+}
+
+impl Packs {
+    fn remove(&mut self, id: u64) {
+        if let Some((who, _, _)) = self.by_id.remove(&id)
+            && let Some(q) = self.of.get_mut(&who)
+        {
+            q.retain(|x| *x != id);
+            if q.is_empty() {
+                self.of.remove(&who);
+            }
+        }
+    }
+
+    fn insert(&mut self, id: u64, who: String, items: Vec<(String, u64)>, now: u64) {
+        while let Some(&first) = self.order.front() {
+            let gone = self.by_id.get(&first).is_none_or(|e| e.1 <= now);
+            if !gone && self.by_id.len() < MAX_PACKS {
+                break;
+            }
+            self.order.pop_front();
+            self.remove(first);
+        }
+        if self.of.get(&who).is_some_and(|q| q.len() >= MAX_PACKS_PER_PRINCIPAL)
+            && let Some(old) = self.of.get(&who).and_then(|q| q.front().copied())
+        {
+            self.remove(old);
+        }
+        // Ids dropped for their principal stay in `order` until they reach its front: compact
+        // it when they would outnumber the packs kept.
+        if self.order.len() > 2 * MAX_PACKS {
+            let kept = &self.by_id;
+            self.order.retain(|x| kept.contains_key(x));
+        }
+        self.by_id.insert(id, (who.clone(), now + PACK_TTL_MS, items));
+        self.of.entry(who).or_default().push_back(id);
+        self.order.push_back(id);
+    }
+
+    fn node(&self, id: u64, r: &str, now: u64) -> Option<u64> {
+        let (_, exp, items) = self.by_id.get(&id)?;
+        if *exp <= now {
+            return None;
+        }
+        items.iter().find(|x| x.0 == r).map(|x| x.1)
+    }
+}
+
 /// What every session of one server process shares: memory, the sealing key of handles,
 /// watches, packs and confirmation nonces. The MCP stdio server has one session; a
 /// network server makes a [`Server`] per request from the caller's [`Identity`].
@@ -103,8 +170,8 @@ pub struct Core {
     /// Where a confirmation is completed: the nonce is appended (see
     /// [`Core::set_confirm_base`]).
     confirm_base: Mutex<String>,
-    /// Pack handles given out: short refs → node ids, per pack.
-    packs: Mutex<HashMap<u64, Vec<(String, u64)>>>,
+    /// Pack handles given out: short refs → node ids, per pack (bounded, [`Packs`]).
+    packs: Mutex<Packs>,
 }
 
 impl Core {
@@ -118,12 +185,17 @@ impl Core {
             used_nonces: Mutex::new(HashSet::new()),
             pending: Mutex::new(HashMap::new()),
             confirm_base: Mutex::new(NO_CONFIRM_BASE.to_string()),
-            packs: Mutex::new(HashMap::new()),
+            packs: Mutex::new(Packs::default()),
         })
     }
 
     pub fn memory(&self) -> &Arc<Memory> {
         &self.mem
+    }
+
+    /// Context packs kept for `memory_expand` now (all principals).
+    pub fn packs_held(&self) -> usize {
+        self.packs.lock().unwrap().by_id.len()
     }
 
     pub fn set_watch_limits(&self, l: WatchLimits) {
@@ -404,9 +476,12 @@ impl Server {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
     }
 
-    /// A sealed handle: `prefix_` + base64url(AEAD(payload)), bound to the principal and
-    /// an expiry inside the payload, the kind as associated data.
+    /// A sealed handle: `prefix_` + base64url(AEAD(payload)), bound to the tenant, the
+    /// principal and an expiry inside the payload, the kind as associated data.
     fn seal_handle(&self, kind: &str, mut payload: Value, ttl_ms: u64) -> String {
+        // Bound to the tenant as well as the principal: one server's sealing key serves every
+        // tenant, and principals of two tenants may have one name (security review SEC-14).
+        payload["ten"] = json!(self.tenant);
         payload["sub"] = json!(self.principal);
         payload["exp"] = json!(Self::now_ms() + ttl_ms);
         format!("{kind}_{}", b64(&seal_raw(&self.core.key, payload.to_string().as_bytes(), kind.as_bytes())))
@@ -416,7 +491,7 @@ impl Server {
         let body = h.strip_prefix(&format!("{kind}_"))?;
         let plain = open_raw(&self.core.key, &unb64(body)?, kind.as_bytes()).ok()?;
         let v: Value = serde_json::from_slice(&plain).ok()?;
-        (s(&v, "sub") == Some(&self.principal) && v["exp"].as_u64().is_some_and(|e| e > Self::now_ms())).then_some(v)
+        (s(&v, "ten") == Some(&self.tenant) && s(&v, "sub") == Some(&self.principal) && v["exp"].as_u64().is_some_and(|e| e > Self::now_ms())).then_some(v)
     }
 
     /// Approve a pending confirmation (the operator completed step-up authentication
@@ -459,7 +534,7 @@ impl Server {
             ),
             (
                 Profile::Memory,
-                json!({"name": "memory_remember", "title": "Remember an episode", "description": "Write an episode and the facts extracted from it. Idempotent per step_id; facts are verified against the text and deduplicated.",
+                json!({"name": "memory_remember", "title": "Remember an episode", "description": "Write an episode and the facts extracted from it. Idempotent per step_id of the calling principal; facts are verified against the text and deduplicated. Private to the caller unless visibility is tenant.",
                 "inputSchema": obj(json!({"step_id": {"type": "string"}, "thread": {"type": "string"}, "text": {"type": "string"}, "entities": {"type": "array", "items": {"type": "string"}},
                     "facts": {"type": "array", "items": obj(json!({"entity": {"type": "string"}, "attr": {"type": "string"}, "value": {"type": "string"}, "valid_from": {"type": "integer"}}), &["entity", "attr", "value"])},
                     "durability": {"enum": ["durable", "session"]}, "visibility": {"enum": ["private", "tenant"]}}), &["step_id", "thread", "text"]),
@@ -467,8 +542,8 @@ impl Server {
             ),
             (
                 Profile::Memory,
-                json!({"name": "memory_assert", "title": "Assert a fact", "description": "Write a fact directly with evidence; optional expected_version for compare-and-set.",
-                "inputSchema": obj(json!({"entity": {"type": "string"}, "attr": {"type": "string"}, "value": {"type": "string"}, "evidence": {"type": "string"}, "expected_version": {"type": ["integer", "string"]}}), &["entity", "attr", "value", "evidence"]),
+                json!({"name": "memory_assert", "title": "Assert a fact", "description": "Write a fact directly with evidence; optional expected_version for compare-and-set. Private to the caller unless visibility is tenant.",
+                "inputSchema": obj(json!({"entity": {"type": "string"}, "attr": {"type": "string"}, "value": {"type": "string"}, "evidence": {"type": "string"}, "expected_version": {"type": ["integer", "string"]}, "visibility": {"enum": ["private", "tenant"]}}), &["entity", "attr", "value", "evidence"]),
                 "annotations": ann(false, false, false)}),
             ),
             (
@@ -479,7 +554,7 @@ impl Server {
             ),
             (
                 Profile::Memory,
-                json!({"name": "memory_retract", "title": "Retract a fact", "description": "Mark a fact as wrong (kept for audit, never recalled).",
+                json!({"name": "memory_retract", "title": "Retract a fact", "description": "Mark a fact as wrong (kept for audit, never recalled). The fact's author may retract it; an admin may retract a fact it can see; anything else answers as a missing fact.",
                 "inputSchema": obj(json!({"fact_id": {"type": ["integer", "string"]}, "reason": {"type": "string"}}), &["fact_id", "reason"]), "annotations": ann(false, true, true)}),
             ),
             (
@@ -509,15 +584,15 @@ impl Server {
             ),
             (
                 Profile::Memory,
-                json!({"name": "state_put", "title": "Write agent state", "description": "Write a JSON document under a namespace path and key (conversation items, checkpoints, key-value state). Optional TTL, compare-and-set on the version (0: only if absent), fields to index for search (or false), a vector, tenant visibility.",
+                json!({"name": "state_put", "title": "Write agent state", "description": "Write a JSON document under a namespace path and key (conversation items, checkpoints, key-value state). Optional TTL, compare-and-set on the version (0: only if absent), fields to index for search (or false), a vector, tenant visibility (an item of the tenant is changed and deleted by the principal that created it; with shared, others change it with expected_version).",
                 "inputSchema": obj(json!({"namespace": ns.clone(), "key": {"type": "string"}, "value": {}, "ttl_ms": {"type": "integer", "minimum": 1}, "expected_version": {"type": ["integer", "string"]},
-                    "index": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"const": false}]}, "vector": {"type": "array", "items": {"type": "number"}}, "visibility": {"enum": ["private", "tenant"]}}), &["namespace", "key", "value"]),
+                    "index": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"const": false}]}, "vector": {"type": "array", "items": {"type": "number"}}, "visibility": {"enum": ["private", "tenant"]}, "shared": {"type": "boolean"}}), &["namespace", "key", "value"]),
                 "annotations": ann(false, false, true)}),
             ),
             (
                 Profile::Memory,
                 json!({"name": "state_append", "title": "Append agent state", "description": "Add a document under a fresh key greater than every key of the namespace (ordered lists such as conversation items).",
-                "inputSchema": obj(json!({"namespace": ns.clone(), "value": {}, "ttl_ms": {"type": "integer", "minimum": 1}, "visibility": {"enum": ["private", "tenant"]}, "index": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"const": false}]}}), &["namespace", "value"]),
+                "inputSchema": obj(json!({"namespace": ns.clone(), "value": {}, "ttl_ms": {"type": "integer", "minimum": 1}, "visibility": {"enum": ["private", "tenant"]}, "shared": {"type": "boolean"}, "index": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"const": false}]}}), &["namespace", "value"]),
                 "annotations": ann(false, false, false)}),
             ),
             (
@@ -525,7 +600,7 @@ impl Server {
                 json!({"name": "state_update", "title": "Update agent state atomically", "description": "Change one document with operations applied atomically (an optimistic transaction, retried on conflict, locking after 3 restarts): inc (add a number at a JSON pointer, exact for integers), set, remove, merge (top-level fields). For hot counters and shared tallies; creates the document unless create is false.",
                 "inputSchema": obj(json!({"namespace": ns.clone(), "key": {"type": "string"},
                     "ops": {"type": "array", "minItems": 1, "items": obj(json!({"op": {"enum": ["inc", "set", "remove", "merge"]}, "path": {"type": "string"}, "by": {"type": "number"}, "value": {}}), &["op"])},
-                    "create": {"type": "boolean"}, "visibility": {"enum": ["private", "tenant"]}}), &["namespace", "key", "ops"]),
+                    "create": {"type": "boolean"}, "visibility": {"enum": ["private", "tenant"]}, "shared": {"type": "boolean"}}), &["namespace", "key", "ops"]),
                 "annotations": ann(false, false, false)}),
             ),
             (
@@ -541,18 +616,23 @@ impl Server {
             ),
             (
                 Profile::Read,
-                json!({"name": "state_list", "title": "List agent state", "description": "Documents of one namespace in key order (reverse=true: newest keys first), after a key, at most limit.",
-                "inputSchema": obj(json!({"namespace": ns.clone(), "after": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}, "reverse": {"type": "boolean"}}), &["namespace"]), "annotations": ann(true, false, true)}),
+                json!({"name": "state_list", "title": "List agent state", "description": "Documents of one namespace in key order (reverse=true: newest keys first), at most limit (1 to 1000). The answer's next is the cursor of the following page (null: the last page): pass it as after to read on; it reads every document exactly once while others write. after may also be a key (the older form).",
+                "inputSchema": obj(json!({"namespace": ns.clone(), "after": {"type": "string", "description": "the next of the previous page (a cursor), or a key to list after (before, reversed)"}, "limit": {"type": "integer", "minimum": 1, "maximum": 1000}, "reverse": {"type": "boolean"}}), &["namespace"]),
+                "outputSchema": obj(json!({"items": {"type": "array"}, "next": {"type": ["string", "null"], "description": "the cursor of the next page, for after; null on the last page"}}), &["items", "next"]),
+                "annotations": ann(true, false, true)}),
             ),
             (
                 Profile::Read,
-                json!({"name": "state_namespaces", "title": "List namespaces", "description": "Namespace paths that hold documents, under a prefix, ending with a suffix, cut at max_depth.",
-                "inputSchema": obj(json!({"prefix": ns.clone(), "suffix": ns.clone(), "max_depth": {"type": "integer", "minimum": 1}, "limit": {"type": "integer", "minimum": 1}, "offset": {"type": "integer", "minimum": 0}}), &[]), "annotations": ann(true, false, true)}),
+                json!({"name": "state_namespaces", "title": "List namespaces", "description": "Namespace paths that hold documents, under a prefix, ending with a suffix, cut at max_depth, sorted, at most limit (1 to 1000). The answer's next is the cursor of the following page (null: the last page): pass it as after to read on; offset (at most 10000) is kept for small listings.",
+                "inputSchema": obj(json!({"prefix": ns.clone(), "suffix": ns.clone(), "max_depth": {"type": "integer", "minimum": 1}, "limit": {"type": "integer", "minimum": 1, "maximum": 1000}, "offset": {"type": "integer", "minimum": 0, "maximum": 10000}, "after": {"type": "string", "description": "the next of the previous page (a cursor; offset must then be 0)"}}), &[]),
+                "outputSchema": obj(json!({"namespaces": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}, "next": {"type": ["string", "null"], "description": "the cursor of the next page, for after; null on the last page"}}), &["namespaces", "next"]),
+                "annotations": ann(true, false, true)}),
             ),
             (
                 Profile::Read,
-                json!({"name": "state_search", "title": "Search agent state", "description": "Documents under a namespace prefix matching a filter (field: value, or {$eq,$ne,$gt,$gte,$lt,$lte,$in,$nin,$exists,$contains,$icontains,$has: value}; $and, $or, $not over sub-filters), ranked by a text query (semantic=true: by embedder cosine only) or a vector when given.",
-                "inputSchema": obj(json!({"namespace_prefix": ns.clone(), "query": {"type": "string"}, "semantic": {"type": "boolean"}, "vector": {"type": "array", "items": {"type": "number"}}, "filter": {"type": "object"}, "limit": {"type": "integer", "minimum": 1}, "offset": {"type": "integer", "minimum": 0}}), &["namespace_prefix"]),
+                json!({"name": "state_search", "title": "Search agent state", "description": "Documents under a namespace prefix matching a filter (field: value, or {$eq,$ne,$gt,$gte,$lt,$lte,$in,$nin,$exists,$contains,$icontains,$has: value}; $and, $or, $not over sub-filters), ranked by a text query (semantic=true: by embedder cosine only) or a vector when given, else in namespace and key order; at most limit (1 to 1000). The answer's next is the cursor of the following page (null: the last page): pass it as after to read on; offset (at most 10000) is kept for small searches.",
+                "inputSchema": obj(json!({"namespace_prefix": ns.clone(), "query": {"type": "string"}, "semantic": {"type": "boolean"}, "vector": {"type": "array", "items": {"type": "number"}}, "filter": {"type": "object"}, "limit": {"type": "integer", "minimum": 1, "maximum": 1000}, "offset": {"type": "integer", "minimum": 0, "maximum": 10000}, "after": {"type": "string", "description": "the next of the previous page (a cursor; offset must then be 0)"}}), &["namespace_prefix"]),
+                "outputSchema": obj(json!({"items": {"type": "array"}, "next": {"type": ["string", "null"], "description": "the cursor of the next page, for after; null on the last page"}}), &["items", "next"]),
                 "annotations": ann(true, false, true)}),
             ),
         ]
@@ -858,8 +938,16 @@ impl Server {
             },
             vector: a["vector"].as_array().map(|x| x.iter().filter_map(|y| y.as_f64().map(|f| f as f32)).collect()),
             tenant_visible: s(a, "visibility") == Some("tenant"),
+            shared: a["shared"] == json!(true),
         };
         let items = |v: Vec<oliviadb_memory::state::Item>| json!({"items": v.iter().map(|i| i.to_json()).collect::<Vec<_>>()});
+        let paged = |mut v: Value, next: Option<String>| {
+            v["next"] = json!(next);
+            v
+        };
+        // A count argument: a number too large for usize is refused by the bound check as
+        // it stands (saturated), not wrapped.
+        let count = |a: &Value, k: &str, default: usize| a[k].as_u64().map_or(default, |n| usize::try_from(n).unwrap_or(usize::MAX));
         let r = match name {
             "state_put" => {
                 let ver = st.put(t, p, &ns, &key()?, a.get("value").cloned().ok_or("missing argument value")?, &put()).map_err(|e| e.to_string())?;
@@ -869,7 +957,7 @@ impl Server {
                 let ops = a["ops"].as_array().cloned().ok_or("missing argument ops")?;
                 let k = key()?;
                 let create = a["create"] != json!(false);
-                let opt = Put { tenant_visible: s(a, "visibility") == Some("tenant"), ..Put::default() };
+                let opt = Put { tenant_visible: s(a, "visibility") == Some("tenant"), shared: a["shared"] == json!(true), ..Put::default() };
                 let ((value, ver), rep) = st
                     .transact(t, p, oliviadb_memory::state::TxPolicy::default(), |tx| {
                         let cur = tx.get(&ns, &k)?;
@@ -878,6 +966,9 @@ impl Server {
                         }
                         let next = oliviadb_memory::state::apply_update(cur.as_ref().map(|i| i.value.clone()), &ops)
                             .map_err(oliviadb_memory::state::StateError::Invalid)?;
+                        // The transaction is a compare-and-set on the version it read (a
+                        // shared item of another principal is changed only so).
+                        let opt = Put { expected_version: Some(cur.as_ref().map_or(0, |i| i.version)), ..opt.clone() };
                         let ver = tx.put(&ns, &k, next.clone(), &opt)?;
                         Ok((next, ver))
                     })
@@ -900,21 +991,23 @@ impl Server {
                 None => return Err("not found".into()),
             },
             "state_list" => {
-                items(st.list(t, p, &ns, s(a, "after"), a["limit"].as_u64().unwrap_or(100) as usize, a["reverse"] == json!(true)).map_err(|e| e.to_string())?)
+                let pg = st.list_page(t, p, &ns, s(a, "after"), count(a, "limit", 100), a["reverse"] == json!(true)).map_err(|e| e.to_string())?;
+                paged(items(pg.items), pg.next)
             }
             "state_namespaces" => {
-                let v = st
-                    .namespaces(
+                let pg = st
+                    .namespaces_page(
                         t,
                         p,
                         &strs("prefix"),
                         &strs("suffix"),
                         a["max_depth"].as_u64().map(|d| d as usize),
-                        a["limit"].as_u64().unwrap_or(100) as usize,
-                        a["offset"].as_u64().unwrap_or(0) as usize,
+                        count(a, "limit", 100),
+                        count(a, "offset", 0),
+                        s(a, "after"),
                     )
                     .map_err(|e| e.to_string())?;
-                json!({"namespaces": v})
+                json!({"namespaces": pg.items, "next": pg.next})
             }
             _ => {
                 let q = Search {
@@ -922,11 +1015,12 @@ impl Server {
                     query: s(a, "query").map(String::from),
                     vector: a["vector"].as_array().map(|x| x.iter().filter_map(|y| y.as_f64().map(|f| f as f32)).collect()),
                     filter: a["filter"].as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default(),
-                    limit: a["limit"].as_u64().unwrap_or(10) as usize,
-                    offset: a["offset"].as_u64().unwrap_or(0) as usize,
+                    limit: count(a, "limit", 10),
+                    offset: count(a, "offset", 0),
                     semantic: a["semantic"] == json!(true),
                 };
-                items(st.search(t, p, &q).map_err(|e| e.to_string())?)
+                let pg = st.search_page(t, p, &q, s(a, "after")).map_err(|e| e.to_string())?;
+                paged(items(pg.items), pg.next)
             }
         };
         Ok(text_result(r.to_string(), r))
@@ -1084,8 +1178,9 @@ impl Server {
                     already: a["already"].as_array().map(|x| x.iter().filter_map(|y| y.as_str().map(String::from)).collect()).unwrap_or_default(),
                 };
                 let p = self.core.mem.recall_as(&q, &self.policy, &self.user).map_err(|e| e.to_string())?;
-                self.core.packs.lock().unwrap().insert(p.id, p.items.iter().map(|i| (i.r#ref.clone(), i.node)).collect());
-                let handle = self.seal_handle("pk", json!({"pack": p.id}), 24 * 3600 * 1000);
+                let who = format!("{}/{}", self.tenant, self.principal);
+                self.core.packs.lock().unwrap().insert(p.id, who, p.items.iter().map(|i| (i.r#ref.clone(), i.node)).collect(), Self::now_ms());
+                let handle = self.seal_handle("pk", json!({"pack": p.id}), PACK_TTL_MS);
                 let items: Vec<Value> = p.items.iter().map(|i| json!({"ref": i.r#ref, "kind": i.kind, "tokens": i.tokens})).collect();
                 Ok(text_result(p.text.clone(), json!({"pack": handle, "tokens": p.tokens, "prefix_hash": p.prefix_hash, "items": items})))
             }
@@ -1094,8 +1189,13 @@ impl Server {
                 let h = self.open_handle("pk", &req("pack")?).ok_or("invalid or expired pack handle")?;
                 let pack = h["pack"].as_u64().unwrap_or(0);
                 let r = req("ref")?;
-                let node =
-                    self.core.packs.lock().unwrap().get(&pack).and_then(|items| items.iter().find(|x| x.0 == r).map(|x| x.1)).ok_or("ref not in this pack")?;
+                let node = self
+                    .core
+                    .packs
+                    .lock()
+                    .unwrap()
+                    .node(pack, &r, Self::now_ms())
+                    .ok_or("ref not in this pack, or the pack is no longer kept (the principal's newest packs are)")?;
                 let t = self.core.mem.expand_as(&v, node, &self.policy, &self.user).ok_or("not visible")?;
                 Ok(text_result(t.clone(), json!({"ref": r, "text": t})))
             }
@@ -1125,7 +1225,9 @@ impl Server {
                         })
                         .collect(),
                     durability: if s(a, "durability") == Some("session") { Durability::Session } else { Durability::Durable },
-                    visibility: if s(a, "visibility") == Some("private") { Visibility::Private } else { Visibility::Tenant },
+                    // Private unless the caller asks for the tenant: other principals of the
+                    // tenant see only what was shared with them on purpose.
+                    visibility: if s(a, "visibility") == Some("tenant") { Visibility::Tenant } else { Visibility::Private },
                 };
                 let res = self.core.mem.remember(&r).map_err(|e| e.to_string())?;
                 let d = serde_json::to_value(&res.decisions).unwrap();
@@ -1138,7 +1240,7 @@ impl Server {
                 let (d, ts) = self
                     .core
                     .mem
-                    .assert_fact(
+                    .assert_fact_as(
                         &self.tenant,
                         &self.principal,
                         &req("entity")?,
@@ -1147,6 +1249,9 @@ impl Server {
                         &req("evidence")?,
                         SourceKind::Agent,
                         u64_arg(&a["expected_version"]),
+                        // As memory_remember: private to the caller unless asked for the tenant
+                        // (security review SEC-09).
+                        if s(a, "visibility") == Some("tenant") { Visibility::Tenant } else { Visibility::Private },
                     )
                     .map_err(|e| e.to_string())?;
                 let dv = serde_json::to_value(&d).unwrap();
@@ -1167,7 +1272,12 @@ impl Server {
                 let ts = self
                     .core
                     .mem
-                    .retract(&self.tenant, u64_arg(&a["fact_id"]).ok_or("missing argument fact_id")?, &req("reason")?)
+                    .retract(
+                        &Viewer { tenant: self.tenant.clone(), principal: self.principal.clone(), teams: self.teams.clone() },
+                        u64_arg(&a["fact_id"]).ok_or("missing argument fact_id")?,
+                        &req("reason")?,
+                        self.profiles.contains(&Profile::Admin),
+                    )
                     .map_err(|e| e.to_string())?;
                 Ok(text_result(format!("retracted at {ts}"), json!({"wts": ts})))
             }

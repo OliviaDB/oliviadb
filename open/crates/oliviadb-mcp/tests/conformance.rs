@@ -281,8 +281,8 @@ fn policy_applies_to_recall_and_closes_navigation() {
     let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-2"))).unwrap());
     let admin = Server::new(mem.clone(), "acme", "agent-a", vec![], vec![Profile::Read, Profile::Memory]);
     let call = |id: i64, name: &str, args: Value| req(id, "tools/call", json!({"name": name, "arguments": args}));
-    admin.handle(&call(1, "memory_remember", json!({"step_id": "a", "thread": "t", "text": "Ann works at Acme.", "entities": ["Ann"], "facts": [{"entity": "Ann", "attr": "employer", "value": "Acme"}]})));
-    admin.handle(&call(2, "memory_remember", json!({"step_id": "b", "thread": "t", "text": "Ben works at Globex.", "entities": ["Ben"], "facts": [{"entity": "Ben", "attr": "employer", "value": "Globex"}]})));
+    admin.handle(&call(1, "memory_remember", json!({"step_id": "a", "thread": "t", "text": "Ann works at Acme.", "entities": ["Ann"], "facts": [{"entity": "Ann", "attr": "employer", "value": "Acme"}], "visibility": "tenant"})));
+    admin.handle(&call(2, "memory_remember", json!({"step_id": "b", "thread": "t", "text": "Ben works at Globex.", "entities": ["Ben"], "facts": [{"entity": "Ben", "attr": "employer", "value": "Globex"}], "visibility": "tenant"})));
     mem.set_entity_attrs("acme", "Ann", &[("branch", "A")]).unwrap();
     mem.set_entity_attrs("acme", "Ben", &[("branch", "B")]).unwrap();
     let pol = oliviadb_memory::Policy {

@@ -2,7 +2,13 @@
 //! JNI binding of the DL/I C ABI for the Java DL/I API (`com.oliviadb.dli.jni.Native`). Thin on
 //! purpose: each native method is one C ABI call; no DL/I logic lives here. Java byte
 //! arrays are copied in and out around a call (the program's storage stays on the Java
-//! side, as a COBOL runtime keeps its own). Handles are the C ABI pointers as `long`.
+//! side, as a COBOL runtime keeps its own).
+//!
+//! Handles are opaque numbers, not the C ABI's pointers ([`handles`]; security review
+//! 2026-12-04, SEC-10): a number that was never given out, one of the other kind (a program
+//! for a system), or one already closed is refused with -1 (0 for a new handle, null for a
+//! string) and `lastError` says why; closing twice does nothing the second time; a close waits
+//! for the calls in progress on that handle, so none of them runs on freed memory.
 
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JByteArray, JClass, JObjectArray, JString};
@@ -10,6 +16,114 @@ use jni::sys::{jboolean, jint, jlong};
 use jni::{Env, EnvUnowned};
 use oliviadb_dli_ffi::*;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+
+pub mod handles {
+    //! The registry of the handles given to Java: a number for each system or program, the
+    //! C ABI pointer behind it, and how many calls use it now.
+
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::{Arc, Condvar, Mutex, OnceLock};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Kind {
+        System,
+        Program,
+    }
+
+    struct Entry {
+        kind: Kind,
+        ptr: usize,
+        /// Calls in progress, and whether the handle is closed.
+        state: Mutex<(usize, bool)>,
+        idle: Condvar,
+    }
+
+    fn table() -> &'static Mutex<HashMap<i64, Arc<Entry>>> {
+        static T: OnceLock<Mutex<HashMap<i64, Arc<Entry>>>> = OnceLock::new();
+        T.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    /// Numbers are never reused, so a stale one cannot name a newer object.
+    static NEXT: AtomicI64 = AtomicI64::new(1);
+
+    /// A handle for `ptr` (0 for a null pointer: the C ABI's failure).
+    pub fn add(kind: Kind, ptr: usize) -> i64 {
+        if ptr == 0 {
+            return 0;
+        }
+        let h = NEXT.fetch_add(1, Ordering::Relaxed);
+        table().lock().unwrap().insert(h, Arc::new(Entry { kind, ptr, state: Mutex::new((0, false)), idle: Condvar::new() }));
+        h
+    }
+
+    /// The use of one handle by one call: the pointer stays valid while it lives.
+    pub struct Use(Arc<Entry>);
+
+    impl Use {
+        pub fn ptr(&self) -> usize {
+            self.0.ptr
+        }
+    }
+
+    impl Drop for Use {
+        fn drop(&mut self) {
+            let mut s = self.0.state.lock().unwrap();
+            s.0 -= 1;
+            if s.0 == 0 {
+                self.0.idle.notify_all();
+            }
+        }
+    }
+
+    fn refuse(h: i64, kind: Kind, why: &str) {
+        oliviadb_dli_ffi::set_last_error(&format!("invalid {} handle {h}: {why}", if kind == Kind::System { "system" } else { "program" }));
+    }
+
+    /// The pointer behind `h`, for one call, or `None` (and `lastError` set) for a handle
+    /// that was never given out, is of the other kind, or is closed.
+    pub fn get(h: i64, kind: Kind) -> Option<Use> {
+        let e = table().lock().unwrap().get(&h).cloned();
+        let Some(e) = e else {
+            refuse(h, kind, "unknown or closed");
+            return None;
+        };
+        if e.kind != kind {
+            refuse(h, kind, "a handle of another kind");
+            return None;
+        }
+        let mut s = e.state.lock().unwrap();
+        if s.1 {
+            drop(s);
+            refuse(h, kind, "closed");
+            return None;
+        }
+        s.0 += 1;
+        drop(s);
+        Some(Use(e))
+    }
+
+    /// Closes `h` with `free` once no call uses it; `None` when it was not open (closing twice
+    /// is harmless).
+    pub fn close<T>(h: i64, kind: Kind, free: impl FnOnce(usize) -> T) -> Option<T> {
+        let e = {
+            let mut t = table().lock().unwrap();
+            match t.get(&h) {
+                Some(e) if e.kind == kind => t.remove(&h),
+                _ => None,
+            }
+        }?;
+        let mut s = e.state.lock().unwrap();
+        s.1 = true;
+        while s.0 > 0 {
+            s = e.idle.wait(s).unwrap();
+        }
+        drop(s);
+        Some(free(e.ptr))
+    }
+}
+
+use handles::Kind;
 
 /// Runs `f` with the caller's JNI environment (jni's `with_env`). A JNI operation that fails
 /// inside `f` gives the method's error value (-1, 0 or null, as before), decided by `f`; a
@@ -56,7 +170,7 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_lastError<'l>(mut e: Env
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_open<'l>(mut e: EnvUnowned<'l>, _c: JClass<'l>, dir: JString<'l>, sync: jint) -> jlong {
     with(&mut e, |env| {
         let Some(d) = cstr(env, &dir) else { return 0 };
-        unsafe { oliviadb_open(d.as_ptr(), sync) as jlong }
+        handles::add(Kind::System, unsafe { oliviadb_open(d.as_ptr(), sync) } as usize)
     })
 }
 
@@ -71,27 +185,33 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_connect<'l>(
     with(&mut e, |env| {
         let Some(a) = cstr(env, &address) else { return 0 };
         let Some(o) = cstr(env, &options) else { return 0 };
-        unsafe { oliviadb_connect(a.as_ptr(), o.as_ptr()) as jlong }
+        handles::add(Kind::System, unsafe { oliviadb_connect(a.as_ptr(), o.as_ptr()) } as usize)
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_isRemote(_e: EnvUnowned, _c: JClass, sys: jlong) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     unsafe { oliviadb_is_remote(sys as *const OliviaDbSystem) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_outcome(_e: EnvUnowned, _c: JClass, sys: jlong) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     unsafe { oliviadb_outcome(sys as *mut OliviaDbSystem) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_close(_e: EnvUnowned, _c: JClass, sys: jlong) {
-    unsafe { oliviadb_close(sys as *mut OliviaDbSystem) }
+    handles::close(sys, Kind::System, |p| unsafe { oliviadb_close(p as *mut OliviaDbSystem) });
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_define<'l>(mut e: EnvUnowned<'l>, _c: JClass<'l>, sys: jlong, src: JString<'l>) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     with(&mut e, |env| {
         let Some(s) = cstr(env, &src) else { return -1 };
         unsafe { oliviadb_define(sys as *mut OliviaDbSystem, s.as_ptr(), s.as_bytes().len()) }
@@ -100,6 +220,8 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_define<'l>(mut e: EnvUno
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_loadLibrary<'l>(mut e: EnvUnowned<'l>, _c: JClass<'l>, sys: jlong, dir: JString<'l>) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     with(&mut e, |env| {
         let Some(d) = cstr(env, &dir) else { return -1 };
         unsafe { oliviadb_load_library(sys as *mut OliviaDbSystem, d.as_ptr()) }
@@ -114,6 +236,8 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_mapDatabase<'l>(
     dbd: JString<'l>,
     path: JString<'l>,
 ) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     with(&mut e, |env| {
         let (Some(d), Some(p)) = (cstr(env, &dbd), cstr(env, &path)) else { return -1 };
         unsafe { oliviadb_map_database(sys as *mut OliviaDbSystem, d.as_ptr(), p.as_ptr()) }
@@ -128,6 +252,8 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_definePartitions<'l>(
     text: JString<'l>,
     rt: jint,
 ) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     with(&mut e, |env| {
         let Some(t) = cstr(env, &text) else { return -1 };
         unsafe { oliviadb_define_partitions(sys as *mut OliviaDbSystem, t.as_ptr(), rt) }
@@ -136,9 +262,11 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_definePartitions<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_schedule<'l>(mut e: EnvUnowned<'l>, _c: JClass<'l>, sys: jlong, psb: JString<'l>, rt: jint) -> jlong {
+    let Some(_use) = handles::get(sys, Kind::System) else { return 0 };
+    let sys = _use.ptr() as jlong;
     with(&mut e, |env| {
         let Some(p) = cstr(env, &psb) else { return 0 };
-        unsafe { oliviadb_schedule(sys as *mut OliviaDbSystem, p.as_ptr(), rt) as jlong }
+        handles::add(Kind::Program, unsafe { oliviadb_schedule(sys as *mut OliviaDbSystem, p.as_ptr(), rt) } as usize)
     })
 }
 
@@ -152,9 +280,11 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_scheduleBatch<'l>(
     bko: jboolean,
     disk_log: jboolean,
 ) -> jlong {
+    let Some(_use) = handles::get(sys, Kind::System) else { return 0 };
+    let sys = _use.ptr() as jlong;
     with(&mut e, |env| {
         let Some(p) = cstr(env, &psb) else { return 0 };
-        unsafe { oliviadb_schedule_batch(sys as *mut OliviaDbSystem, p.as_ptr(), rt, bko as c_int, disk_log as c_int) as jlong }
+        handles::add(Kind::Program, unsafe { oliviadb_schedule_batch(sys as *mut OliviaDbSystem, p.as_ptr(), rt, bko as c_int, disk_log as c_int) } as usize)
     })
 }
 
@@ -167,24 +297,32 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_scheduleAt<'l>(
     rt: jint,
     version: jlong,
 ) -> jlong {
+    let Some(_use) = handles::get(sys, Kind::System) else { return 0 };
+    let sys = _use.ptr() as jlong;
     with(&mut e, |env| {
         let Some(p) = cstr(env, &psb) else { return 0 };
-        unsafe { oliviadb_schedule_at(sys as *mut OliviaDbSystem, p.as_ptr(), rt, version as u64) as jlong }
+        handles::add(Kind::Program, unsafe { oliviadb_schedule_at(sys as *mut OliviaDbSystem, p.as_ptr(), rt, version as u64) } as usize)
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_pcbCount(_e: EnvUnowned, _c: JClass, prog: jlong) -> jint {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return -1 };
+    let prog = _use.ptr() as jlong;
     unsafe { oliviadb_pcb_count(prog as *const OliviaDbProgram) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_maskLen(_e: EnvUnowned, _c: JClass, prog: jlong, i: jint) -> jint {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return -1 };
+    let prog = _use.ptr() as jlong;
     unsafe { oliviadb_mask_len(prog as *const OliviaDbProgram, i) as jint }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_ioSize(_e: EnvUnowned, _c: JClass, prog: jlong, i: jint) -> jint {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return -1 };
+    let prog = _use.ptr() as jlong;
     unsafe { oliviadb_io_size(prog as *const OliviaDbProgram, i) as jint }
 }
 
@@ -196,6 +334,8 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_maskInit<'l>(
     i: jint,
     mask: JByteArray<'l>,
 ) -> jint {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return -1 };
+    let prog = _use.ptr() as jlong;
     with(&mut e, |env| {
         let Some(mut m) = bytes(env, &mask) else { return -1 };
         let rc = unsafe { oliviadb_mask_init(prog as *const OliviaDbProgram, i, m.as_mut_ptr() as *mut c_void, m.len()) };
@@ -218,6 +358,8 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_call<'l>(
     mask: JByteArray<'l>,
     args: JObjectArray<'l, JByteArray<'l>>,
 ) -> jint {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return -1 };
+    let prog = _use.ptr() as jlong;
     with(&mut e, |env| {
         let Some(f) = bytes(env, &func) else { return -1 };
         let Some(mut m) = bytes(env, &mask) else { return -1 };
@@ -256,32 +398,40 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_call<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_sync(_e: EnvUnowned, _c: JClass, prog: jlong) -> jint {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return -1 };
+    let prog = _use.ptr() as jlong;
     unsafe { oliviadb_sync(prog as *mut OliviaDbProgram) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_backout(_e: EnvUnowned, _c: JClass, prog: jlong) -> jint {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return -1 };
+    let prog = _use.ptr() as jlong;
     unsafe { oliviadb_backout(prog as *mut OliviaDbProgram) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_terminate(_e: EnvUnowned, _c: JClass, prog: jlong) -> jint {
-    unsafe { oliviadb_terminate(prog as *mut OliviaDbProgram) }
+    handles::close(prog, Kind::Program, |p| unsafe { oliviadb_terminate(p as *mut OliviaDbProgram) }).unwrap_or(-1)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_abort(_e: EnvUnowned, _c: JClass, prog: jlong) {
-    unsafe { oliviadb_abort(prog as *mut OliviaDbProgram) }
+    handles::close(prog, Kind::Program, |p| unsafe { oliviadb_abort(p as *mut OliviaDbProgram) });
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_abendCode<'l>(mut e: EnvUnowned<'l>, _c: JClass<'l>, prog: jlong) -> JString<'l> {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return JString::default() };
+    let prog = _use.ptr() as jlong;
     let p = unsafe { oliviadb_abend_code(prog as *const OliviaDbProgram) };
     with(&mut e, |env| jstr(env, p))
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_setOnline(_e: EnvUnowned, _c: JClass, sys: jlong, on: jint) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     unsafe { oliviadb_set_online(sys as *mut OliviaDbSystem, on) }
 }
 
@@ -293,6 +443,8 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_versionAt<'l>(
     dbd: JString<'l>,
     time: jlong,
 ) -> jlong {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     with(&mut e, |env| {
         let Some(d) = cstr(env, &dbd) else { return -1 };
         let mut v: u64 = 0;
@@ -306,9 +458,22 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_versionAt<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_setHaldbControl<'l>(mut e: EnvUnowned<'l>, _c: JClass<'l>, sys: jlong, text: JString<'l>) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     with(&mut e, |env| {
         let Some(t) = cstr(env, &text) else { return -1 };
         unsafe { oliviadb_set_haldb_control(sys as *mut OliviaDbSystem, t.as_ptr()) }
+    })
+}
+
+/// C ABI 15: `oliviadb_register_olvhash1` (OliviaDB's own randomizing module under `name`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_registerOlvhash1<'l>(mut e: EnvUnowned<'l>, _c: JClass<'l>, sys: jlong, name: JString<'l>) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
+    with(&mut e, |env| {
+        let Some(n) = cstr(env, &name) else { return -1 };
+        unsafe { oliviadb_register_olvhash1(sys as *mut OliviaDbSystem, n.as_ptr()) }
     })
 }
 
@@ -320,6 +485,8 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_registerLayout<'l>(
     dbd: JString<'l>,
     json: JString<'l>,
 ) -> jlong {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     with(&mut e, |env| {
         let (Some(d), Some(j)) = (cstr(env, &dbd), cstr(env, &json)) else { return -1 };
         unsafe { oliviadb_register_layout(sys as *mut OliviaDbSystem, d.as_ptr(), j.as_ptr(), j.as_bytes().len()) }
@@ -336,6 +503,8 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_setSegmentLayout<'l>(
     seg: JString<'l>,
     number: jint,
 ) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     with(&mut e, |env| {
         let p = if program.is_null() { None } else { cstr(env, &program) };
         let (Some(d), Some(g)) = (cstr(env, &dbd), cstr(env, &seg)) else { return -1 };
@@ -347,11 +516,15 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_setSegmentLayout<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_setLayoutRegistration(_e: EnvUnowned, _c: JClass, sys: jlong, allowed: jint) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     unsafe { oliviadb_set_layout_registration(sys as *mut OliviaDbSystem, allowed) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_setProgramName<'l>(mut e: EnvUnowned<'l>, _c: JClass<'l>, prog: jlong, name: JString<'l>) -> jint {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return -1 };
+    let prog = _use.ptr() as jlong;
     with(&mut e, |env| {
         let Some(n) = cstr(env, &name) else { return -1 };
         unsafe { oliviadb_set_program_name(prog as *mut OliviaDbProgram, n.as_ptr()) }
@@ -367,6 +540,8 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_setWriteLayout<'l>(
     layout: jint,
     variant: jint,
 ) -> jint {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return -1 };
+    let prog = _use.ptr() as jlong;
     with(&mut e, |env| {
         let Some(g) = cstr(env, &seg) else { return -1 };
         unsafe { oliviadb_set_write_layout(prog as *mut OliviaDbProgram, g.as_ptr(), layout as u32, variant) }
@@ -382,6 +557,8 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_exportJson<'l>(
     version: jlong,
     path: JString<'l>,
 ) -> jlong {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
     with(&mut e, |env| {
         let (Some(d), Some(p)) = (cstr(env, &dbd), cstr(env, &path)) else { return -1 };
         unsafe { oliviadb_export_json(sys as *mut OliviaDbSystem, d.as_ptr(), version as u64, p.as_ptr()) }

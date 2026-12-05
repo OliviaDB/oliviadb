@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! The Mem0-compatible routes over HTTP, for what the security review of 2026-12-04 asked
+//! (SEC-17) and what the page bounds of spec server-limits.md 9 touch:
+//! * Memory History (`GET /v1/memories/{id}/history/`) answers as Get Memory does for an id the
+//!   caller has nothing of: 404 `Memory not found`, the same for an id that never existed and for
+//!   another principal's (no existence is revealed either way); a memory's history stays after
+//!   the memory is deleted.
+//! * Get Memories counts and pages more memories than one state page holds (1000).
+
+use oliviadb_mcp::{Core, Identity, Profile};
+use oliviadb_memory::{Config, Memory};
+use oliviadb_server::auth::{ApiKey, AuthConfig, sha256};
+use oliviadb_server::{App, MemoryOnly};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+fn key(k: &str, principal: &str) -> ApiKey {
+    ApiKey {
+        id: None,
+        expires_ms: None,
+        sha256: sha256(k.as_bytes()),
+        identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
+        attrs: HashMap::new(),
+    }
+}
+
+async fn start(name: &str) -> std::net::SocketAddr {
+    let d = std::env::temp_dir().join(format!("oliviadb-mem0-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-mem0"))).unwrap());
+    let auth = AuthConfig { jwt: None, api_keys: vec![key("key-alice", "alice"), key("key-bob", "bob")] };
+    let app = App::new(Core::new(mem), auth, Arc::new(MemoryOnly));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
+    a
+}
+
+/// One request as Mem0's client sends it (`Authorization: Token <key>`): status and JSON body.
+async fn mem0(a: std::net::SocketAddr, key: &str, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    let b = body.map(|v| v.to_string()).unwrap_or_default();
+    let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+    let r = format!(
+        "{method} {path} HTTP/1.1\r\nhost: t\r\nconnection: close\r\nauthorization: Token {key}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{b}",
+        b.len()
+    );
+    s.write_all(r.as_bytes()).await.unwrap();
+    let mut out = vec![];
+    s.read_to_end(&mut out).await.unwrap();
+    let t = String::from_utf8_lossy(&out).into_owned();
+    let (head, rest) = t.split_once("\r\n\r\n").unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    let body = if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        let (mut o, mut r) = (String::new(), rest);
+        while let Some((n, tail)) = r.split_once("\r\n") {
+            let n = usize::from_str_radix(n.trim(), 16).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            o.push_str(&tail[..n]);
+            r = &tail[n + 2..];
+        }
+        o
+    } else {
+        rest.to_string()
+    };
+    (status, serde_json::from_str(&body).unwrap_or(Value::String(body)))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_of_a_memory_the_caller_has_nothing_of_is_404() {
+    let a = start("history").await;
+    let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/add/", Some(json!({"messages": "Ann's code is ALPHA-7419", "user_id": "ann"}))).await;
+    assert_eq!(st, 200, "{r}");
+    let id = r["results"][0]["id"].as_str().unwrap().to_string();
+    let (st, h) = mem0(a, "key-alice", "GET", &format!("/v1/memories/{id}/history/"), None).await;
+    assert_eq!(st, 200, "{h}");
+    assert_eq!(h[0]["event"], json!("ADD"));
+    // Bob, and an id nobody has: the same 404 as Get Memory.
+    for (k, i) in [("key-bob", id.as_str()), ("key-alice", "0190f0f0-0000-7000-8000-000000000000")] {
+        let (st, h) = mem0(a, k, "GET", &format!("/v1/memories/{i}/history/"), None).await;
+        assert_eq!((st, h["error"].clone()), (404, json!("Memory not found")), "{k} {i}: {h}");
+        let (st, g) = mem0(a, k, "GET", &format!("/v1/memories/{i}/"), None).await;
+        assert_eq!((st, g["error"].clone()), (404, json!("Memory not found")), "{k} {i}: {g}");
+    }
+    // Deleted: the history stays, with the deletion.
+    let (st, _) = mem0(a, "key-alice", "DELETE", &format!("/v1/memories/{id}/"), None).await;
+    assert_eq!(st, 200);
+    let (st, h) = mem0(a, "key-alice", "GET", &format!("/v1/memories/{id}/history/"), None).await;
+    assert_eq!(st, 200, "{h}");
+    assert_eq!(h.as_array().unwrap().iter().map(|e| e["event"].as_str().unwrap()).collect::<Vec<_>>(), ["ADD", "DELETE"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn get_memories_reads_past_one_state_page() {
+    let a = start("pages").await;
+    for batch in 0..11 {
+        let messages: Vec<Value> = (0..100).map(|i| json!({"role": "user", "content": format!("fact {batch}-{i}")})).collect();
+        let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/add/", Some(json!({"messages": messages, "user_id": "ann"}))).await;
+        assert_eq!(st, 200, "{r}");
+    }
+    let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/?page=6&page_size=200", Some(json!({"filters": {"user_id": "ann"}}))).await;
+    assert_eq!(st, 200, "{r}");
+    assert_eq!(r["count"], json!(1100));
+    assert_eq!(r["results"].as_array().unwrap().len(), 100, "the last page");
+    assert_eq!(r["results"][99]["memory"], json!("fact 0-0"), "newest first: the oldest is last");
+}

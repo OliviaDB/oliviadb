@@ -19,6 +19,7 @@ serde_json = "1.0.128"
 
 [dev-dependencies]
 oliviadb-testkit = { path = "../oliviadb-testkit" }
+libc = "0.2.191"
 oliviadb-memory-model = { path = "model" }
 
 [[bench]]

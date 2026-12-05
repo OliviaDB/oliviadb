@@ -1,13 +1,111 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
 # Protocol facades
 
-A facade lets an application keep its client library and talk to OliviaDB: the protocol of the
-system being replaced, over OliviaDB's own data and rules. OliviaDB already speaks DL/I (IMS
-programs), the Mem0 API, MCP and the PostgreSQL wire protocol (the read-only SQL
-projection, `docs/sql.md`). This page is about facades for the native mode: aggregates of
-the schema language (`spec/schema.md`) served by `oliviadb-server` (`docs/network-api.md`,
-"Native aggregates").
+A facade lets a program talk to OliviaDB in a protocol it already speaks. Today that is the
+**Redis protocol**: `redis-cli` and the Redis client library of any language read and write your
+records, with no OliviaDB library in the program.
 
-## Principles
+Use it when:
+
+* a service already uses a Redis client and you want its records in OliviaDB without rewriting
+  its data access;
+* you want to look at or change a record from a shell with `redis-cli`;
+* a language has a mature Redis client but no OliviaDB library.
+
+It is not a Redis server. Keys are the paths of your schema's records, a record is a hash of its
+typed fields, and every command runs under the caller's access profile, as over HTTP. Strings,
+lists, sets, expiry and pub/sub are not there ([Differences from Redis](#differences-from-redis)).
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/facades.svg"
+
+<figcaption>A Redis client speaks RESP to the facade, which turns each command into a call of the same data plane the HTTP and native clients use, under the same access profile, audit and transactions</figcaption>
+</figure>
+
+## Turn it on and off
+
+The facade is a listener of `oliviadb-server`, off unless its configuration names an address:
+
+```json
+{"listen": "0.0.0.0:8443", "resp_listen": "0.0.0.0:6380",
+ "tls": {"cert": "server.pem", "key": "server.key"}, "schema": "shelf.olv", "api_keys": [...]}
+```
+
+* `resp_listen`: the address of the Redis protocol. Leave it out (the default) and there is no
+  facade. 6380 keeps it apart from a real Redis on 6379.
+* It uses the server's certificate (`tls`), keys (`api_keys`, `jwt`) and access profiles
+  (`schema`); plain connections are accepted only on a loopback address.
+* Connections count against the same limits as HTTP (`http_limits`: `max_connections`,
+  `max_connections_per_address`, the TLS handshake deadline).
+
+The container image does not configure it (`docs/docker.md`); give the server a configuration
+of your own to use it there.
+
+## A first session
+
+With the server of [the HTTP examples](http-examples.md) (its `Shelf` schema), `resp_listen`
+set, and the server's CA certificate in `OLIVIADB_CA_FILE`: authenticate with the API key, write
+a shelf as a hash, read it back, and write two records in one transaction:
+
+<!-- test: http/07-redis.sh -->
+```sh
+R="redis-cli --tls --cacert $OLIVIADB_CA_FILE -h localhost -p $OLIVIADB_RESP_PORT --no-auth-warning -a $OLIVIADB_KEY -e"
+$R HSET Shelf/r1 label Garage count 1
+$R HGETALL Shelf/r1
+$R HSET Shelf/r1/Book/9780000000079 title Nails price 3.50
+$R GET Shelf/r1/Book/9780000000079
+printf '%s\n' MULTI 'HSET Shelf/r1 count 2' 'HSET Shelf/r1/Book/9780000000086 title Screws price 2.75' EXEC | $R
+$R SCAN 0 MATCH 'Shelf/r1/Book/*'
+```
+
+It prints, command by command (`HSET` answers how many fields it set on a new record, 0 on an
+existing one; the transaction's answers come after `EXEC`):
+
+```text
+2
+count
+1
+label
+Garage
+2
+{"fields":{"price":"3.50","title":"Nails"},"key":{"isbn":"9780000000079"},"layout":"sha256:7c3e40f0...","path":"Shelf/r1/Book/9780000000079","type":"Book","version":"117731298183872512"}
+OK
+QUEUED
+QUEUED
+0
+2
+0
+Shelf/r1/Book/9780000000079
+Shelf/r1/Book/9780000000086
+```
+
+The last three lines are the `SCAN`: the next cursor (0: the listing is complete), then the keys.
+
+* `-a $OLIVIADB_KEY` sends `AUTH` with the API key; until then every command answers `NOAUTH`.
+* `Shelf/r1` is the path of the record, as in `/v1/aggregates/Shelf/r1`. `HSET` with every field
+  creates it; on an existing record it changes the fields given.
+* `HGETALL` gives the fields the profile lets the caller see, as text; `GET` gives the whole
+  record as JSON, with its `version`.
+* `MULTI` ... `EXEC` is one transaction: both writes or neither.
+* `SCAN ... MATCH` names one listing (the books of `Shelf/r1`), in key order.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, point this service's Redis client at OliviaDB's Redis
+    facade (resp_listen, TLS, AUTH with the API key): store each record as a hash at its path
+    of our schema, group related writes in MULTI/EXEC, and replace the commands the facade
+    refuses. Then run its tests against a local oliviadb-server with resp_listen set.
+    ```
+
+## Reference
+
+OliviaDB already speaks DL/I (IMS programs), the Mem0 API, MCP and the PostgreSQL wire protocol
+(the read-only [SQL projection](sql.md)). This reference is about facades for the native mode:
+aggregates of the schema language (`spec/schema.md`) served by `oliviadb-server`
+([network API](network-api.md#native-aggregates)).
+
+### Principles
 
 * **A facade is a front end, not a second data plane.** Every request becomes a call of
   the native data plane (`oliviadb_server::native::handle`) as the caller: the same access
@@ -24,7 +122,7 @@ the schema language (`spec/schema.md`) served by `oliviadb-server` (`docs/networ
   (`Customer/C1/Account/A1`; key parts percent-encoded and joined by `,`, twins by
   `~ordinal`): ordered keys, as the engine stores them.
 
-## Candidates
+### Candidates
 
 | Facade | Clients | Fit with native aggregates | Cost |
 |---|---|---|---|

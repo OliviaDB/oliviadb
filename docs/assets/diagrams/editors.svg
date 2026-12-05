@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 300" role="img" aria-label="VS Code and IntelliJ start oliviadb-lsp as a separate process and speak the Language Server Protocol over its standard input and output; the server checks the .olv text with the same code as oliviadb schema check"><title>VS Code and IntelliJ start oliviadb-lsp as a separate process and speak the Language Server Protocol over its standard input and output; the server checks the .olv text with the same code as oliviadb schema check</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="220" height="64" rx="6"/>
+<text x="130.0" y="67.5" font-size="14" text-anchor="middle" font-weight="650">VS Code</text>
+<text x="130.0" y="85.5" font-size="13" text-anchor="middle">extension oliviadb-vscode</text>
+</g>
+<g class="d-g"><rect x="20" y="170" width="220" height="64" rx="6"/>
+<text x="130.0" y="197.6" font-size="14" text-anchor="middle" font-weight="650">IntelliJ IDEA</text>
+<text x="130.0" y="215.6" font-size="13" text-anchor="middle">plugin + LSP4IJ</text>
+</g>
+<g class="d-o"><rect x="340" y="100" width="220" height="74" rx="6"/>
+<text x="450.0" y="132.6" font-size="14" text-anchor="middle" font-weight="650">oliviadb-lsp</text>
+<text x="450.0" y="150.6" font-size="13" text-anchor="middle">one process per editor</text>
+</g>
+<path class="d-l" d="M240,72 L290,72 L290,125 L340,125" marker-end="url(#a)" marker-start="url(#a)"/>
+<path class="d-l" d="M240,202 L290,202 L290,150 L340,150" marker-end="url(#a)" marker-start="url(#a)"/>
+<text class="d-n" x="290" y="258" font-size="12" text-anchor="middle">LSP 3.17 on stdin/stdout</text>
+<g class="d-s"><rect x="640" y="100" width="240" height="74" rx="6"/>
+<text x="760.0" y="132.6" font-size="14" text-anchor="middle" font-weight="650">schema checks</text>
+<text x="760.0" y="150.6" font-size="13" text-anchor="middle">as oliviadb schema check</text>
+</g>
+<path class="d-l" d="M560,137 L640,137" marker-end="url(#a)"/>
+<text class="d-n" x="450" y="214" font-size="12" text-anchor="middle">diagnostics, completion, hover,</text>
+<text class="d-n" x="450" y="230" font-size="12" text-anchor="middle">definition, formatting</text>
+</svg>

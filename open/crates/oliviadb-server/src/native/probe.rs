@@ -92,6 +92,7 @@ fn probe_dossier_stages() {
         .with_native_data()
         .unwrap();
     let caller = Caller {
+        key_id: None,
         identity: Identity { tenant: "bench".into(), principal: "bench".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         user: None,
         attrs: HashMap::new(),

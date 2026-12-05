@@ -34,6 +34,7 @@ use crate::system::{Error, Result, System};
 use crate::view::{Cursor, IdxKind, IdxSpace, Rd, SecSpace, Space, UField, UserView, VType};
 
 mod inquire;
+mod multipos;
 mod stat;
 pub use inquire::MaskUpdate;
 use oliviadb_core::pathkey::{Comp, key_successor, ordinal_between, prefix_successor};
@@ -212,6 +213,11 @@ pub struct PcbState {
     msdb_view: bool,
     /// HALDB: the PCB is restricted to one partition (HALDB control statement).
     restrict: Option<crate::ext::Restriction>,
+    /// POS=M: the positions per hierarchic path ([`multipos`]).
+    multi: Option<multipos::Multi>,
+    /// A DEDB PCB the manuals position in two ways (single and multiple): each call runs
+    /// under both and is refused when the results differ ([`multipos`], "DEDBs").
+    two_readings: bool,
 }
 
 /// A savepoint of the unit of work (SETS/SETU).
@@ -318,6 +324,11 @@ enum Outcome {
         deepest: Option<Vec<u8>>,
         eod: bool,
         stop: Option<Vec<u8>>,
+        /// The last segment of a type on the call's path the search looked at: position
+        /// follows it after a not-found GNP (Application Programming, IMS 15.5, "Position
+        /// after an unsuccessful retrieval or ISRT call", p.247: "current position
+        /// immediately follows the last segment occurrence that IMS examined").
+        examined: Option<Vec<u8>>,
     },
 }
 
@@ -416,6 +427,7 @@ impl Program {
         for def in &psb.pcbs {
             let opts = Self::segment_options(&psb, def)?;
             let mut st = Self::pcb_state(sys, &psb, def, rt)?;
+            Self::check_multiple(&mut st)?;
             if let Some(get) = opts.get {
                 st.popt.get = get;
             }
@@ -615,6 +627,8 @@ impl Program {
             msdb: None,
             msdb_view: false,
             restrict: None,
+            multi: None,
+            two_readings: false,
         };
         if def.kind == PcbKind::Gsam {
             let dbd = sys.need_dbd(&def.dbd)?;
@@ -1081,6 +1095,21 @@ impl Program {
             mask.status(Status::BA);
             return Status::BA;
         }
+        // A DB batch program (not online, not a BMP) cannot access DEDBs or MSDBs
+        // (Application Programming, "DB batch processing", "Data that a DB batch program can
+        // access"): the call fails naming that, instead of running as if in an online region.
+        // The host says what the program is: System::online, Program::set_bmp (C ABI
+        // oliviadb_set_online, oliviadb_set_bmp).
+        let fast_path = self.pcbs[i].msdb.is_some()
+            || self.pcbs[i].space.as_ref().and_then(|s| s.store()).is_some_and(|st| matches!(st.dbd.access, Access::Dedb | Access::Msdb));
+        if fast_path && !sys.online && !self.bmp {
+            self.last_error = Some(format!(
+                "{}: a DB batch program cannot access DEDBs or MSDBs (IMS Application Programming, \"DB batch processing\"); run it as a BMP or online",
+                self.pcbs[i].def.dbd
+            ));
+            mask.status(Status::AO);
+            return Status::AO;
+        }
         if self.pcbs[i].space.as_ref().and_then(|s| s.store()).is_some_and(|st| st.dbd.access == Access::Dedb) {
             self.fp_since_sync = true;
         }
@@ -1124,6 +1153,16 @@ impl Program {
     }
 
     fn dispatch(&mut self, sys: &mut System, f: Func, i: usize, mask: &mut DbMask, io: &mut [u8], ssas: &[&[u8]]) -> Result<Status> {
+        if self.pcbs[i].two_readings {
+            return self.dispatch_two_readings(sys, f, i, mask, io, ssas);
+        }
+        if self.pcbs[i].multi.is_some() {
+            return self.dispatch_multi(sys, f, i, mask, io, ssas);
+        }
+        self.dispatch_single(sys, f, i, mask, io, ssas)
+    }
+
+    fn dispatch_single(&mut self, sys: &mut System, f: Func, i: usize, mask: &mut DbMask, io: &mut [u8], ssas: &[&[u8]]) -> Result<Status> {
         match f {
             Func::Isrt => self.isrt(sys, i, mask, io, ssas),
             Func::Repl => self.repl(sys, i, mask, io, ssas),
@@ -1296,6 +1335,17 @@ impl Program {
                                 self.overflow = true;
                                 return Ok(());
                             }
+                            // A verify no longer true at the sync point: IMS backs out and
+                            // reprocesses the unit of work (Database Administration,
+                            // "Overhead resulting from reprocessing"). Backed out here, and
+                            // the sync point fails naming the segment: the host reprocesses.
+                            crate::ext::SyncOutcome::Reprocess => {
+                                self.rollback_all();
+                                sys.locks.release_all(self.id);
+                                return Err(Error::Invalid(
+                                    "a FLD VERIFY no longer holds at the sync point: the changes since the last sync point are backed out; reprocess the unit of work (IMS reprocesses it)".into(),
+                                ));
+                            }
                             _ => {}
                         }
                     }
@@ -1344,6 +1394,9 @@ impl Program {
             p.resume = Resume::Start;
             p.parent = None;
             p.hold = None;
+            if let Some(m) = p.multi.as_mut() {
+                m.clear();
+            }
         }
     }
 
@@ -1369,6 +1422,9 @@ impl Program {
             return Ok(());
         }
         let Some(space) = p.space.clone() else { return Ok(()) };
+        if let Space::Log(l) = &*space {
+            return self.lock_logical(sys, i, l, key, mode);
+        }
         let phys_owned;
         let phys: &[u8] = if space.is_phys() {
             key
@@ -1402,6 +1458,65 @@ impl Program {
                 comps.iter().enumerate().map(|(j, c)| (name(&phys[..c.end]), if j + 1 == n { mode } else { LockMode::Share })).collect()
             }
         };
+        match sys.locks.acquire_set(self.id, &set, i) {
+            LockOutcome::Granted => Ok(()),
+            LockOutcome::Wait => Err(Status::WAIT),
+            LockOutcome::Deadlock => Err(Status::DEADLOCK),
+        }
+    }
+
+    /// Program isolation through a logical database: every physical database record the
+    /// node at `key` puts the program in (the logical root's, and the logical child's and
+    /// destination parent's of each concatenated segment on its path, which may be in other
+    /// databases and stores) is locked as a physical PCB of that database would lock it, so
+    /// programs reaching the same record through different paths are kept apart.
+    fn lock_logical(&mut self, sys: &mut System, i: usize, l: &crate::logical::LogSpace, key: &[u8], mode: LockMode) -> std::result::Result<(), Status> {
+        let Ok(segs) = l.path_segments(Rd::new(&self.txns, sys, self.dx(i)), key) else { return Ok(()) };
+        let segs: Vec<(Arc<Store>, Vec<u8>)> = segs.into_iter().map(|(si, k)| (l.stores[si].clone(), k)).collect();
+        self.lock_segments(sys, i, &segs, mode)
+    }
+
+    /// Lock the database records of segments of any database (each at its physical key in
+    /// its store) for PCB `i`, all or none: the record (its root) at record level; at
+    /// segment level the segment, its ancestors shared. Lock names carry the store, as
+    /// [`Self::lock`] names them, so a physical PCB of that database meets the same lock.
+    fn lock_segments(&mut self, sys: &mut System, i: usize, segs: &[(Arc<Store>, Vec<u8>)], mode: LockMode) -> std::result::Result<(), Status> {
+        let mut set: Vec<(Vec<u8>, LockMode)> = vec![];
+        let mut add = |name: Vec<u8>, m: LockMode| match set.iter_mut().find(|(n, _)| *n == name) {
+            Some(e) => {
+                if m == LockMode::Exclusive {
+                    e.1 = m;
+                }
+            }
+            None => set.push((name, m)),
+        };
+        for (store, phys) in segs {
+            let name = |k: &[u8]| -> Vec<u8> {
+                let mut v = vec![store.db_ix as u8];
+                v.extend_from_slice(k);
+                v
+            };
+            match sys.lock_level {
+                crate::system::LockLevel::Record => {
+                    if let Some(e) = store.root_end(phys) {
+                        add(name(&phys[..e]), mode);
+                    }
+                }
+                crate::system::LockLevel::Segment => {
+                    let mut comps = vec![];
+                    if !store.split(phys, &mut comps) || comps.is_empty() {
+                        continue;
+                    }
+                    let n = comps.len();
+                    for (j, c) in comps.iter().enumerate() {
+                        add(name(&phys[..c.end]), if j + 1 == n { mode } else { LockMode::Share });
+                    }
+                }
+            }
+        }
+        if set.is_empty() {
+            return Ok(());
+        }
         match sys.locks.acquire_set(self.id, &set, i) {
             LockOutcome::Granted => Ok(()),
             LockOutcome::Wait => Err(Status::WAIT),
@@ -1727,18 +1842,19 @@ impl Program {
         let mut it = self.pcb_cursor(i, &space, Rd::new(&self.txns, sys, dx));
         it.seek(start)?;
         let mut stop: Option<Vec<u8>> = None;
+        let mut examined: Option<Vec<u8>> = None;
         // Command code L: parents whose last qualifying twin was already found.
         let mut l_done: Vec<Option<Vec<u8>>> = vec![None; k];
         loop {
             if !it.valid() {
-                return Ok(Outcome::NotFound { deepest, eod: scope.len() <= NS_LEN, stop });
+                return Ok(Outcome::NotFound { deepest, eod: scope.len() <= NS_LEN, stop, examined });
             }
             if !it.key().starts_with(scope) {
                 // Out of scope: a GN continues where a root above the bound was seen,
                 // else here.
                 // Past the end of the database (into another one's keys) is its end.
                 let s = stop.or_else(|| Some(it.key().to_vec()));
-                return Ok(Outcome::NotFound { deepest, eod: scope.len() <= NS_LEN, stop: s });
+                return Ok(Outcome::NotFound { deepest, eod: scope.len() <= NS_LEN, stop: s, examined });
             }
             let key = it.key().to_vec();
             let value = it.value().to_vec();
@@ -1759,6 +1875,7 @@ impl Program {
                     jump = Some(prefix_successor(pre));
                     break;
                 }
+                examined = Some(pre.to_vec());
                 if verified.len() > j && verified[j] == pre {
                     continue;
                 }
@@ -1863,7 +1980,7 @@ impl Program {
             match jump {
                 Some(to) => {
                     if !seek_or_end(it.as_mut(), to)? {
-                        return Ok(Outcome::NotFound { deepest, eod: scope.len() <= NS_LEN, stop });
+                        return Ok(Outcome::NotFound { deepest, eod: scope.len() <= NS_LEN, stop, examined });
                     }
                 }
                 None => it.next()?,
@@ -2183,8 +2300,12 @@ impl Program {
         // p.35).
         if base == Func::Gu && fixed.is_empty() && uv.is_none() && parsed[0].ckey.is_none() {
             let first = path.iter().position(|&x| x == parsed[0].seg).unwrap_or(0);
-            if first > 0 && cur_comps.len() >= first && cur_comps[..first].iter().enumerate().all(|(j, c)| c.ty == path[j]) {
-                uv = Some(first - 1);
+            // Multiple positioning: the levels down to the first one without a position;
+            // the rest are unqualified (Application Programming, IMS 15.5, "How multiple
+            // positioning affects your program", GU and ISRT, p.253; see `multipos`).
+            let reach = if self.pcbs[i].multi.is_some() { first.min(cur_comps.len()) } else { first };
+            if reach > 0 && cur_comps.len() >= reach && cur_comps[..reach].iter().enumerate().all(|(j, c)| c.ty == path[j]) {
+                uv = Some(reach - 1);
             }
         }
         if let (Some(u), Some(c)) = (uv, cur.as_ref()) {
@@ -2261,7 +2382,7 @@ impl Program {
         let from = if base == Func::Gu { None } else { cur.clone() };
         let outcome = match start.clone() {
             Some(s) => self.search(i, sys, &levels, &fixed, &s, &scope, from.as_deref())?,
-            None => Outcome::NotFound { deepest: None, eod: true, stop: None },
+            None => Outcome::NotFound { deepest: None, eod: true, stop: None, examined: None },
         };
         // Program isolation: a segment another program inserted and has not committed,
         // lying where this call would look (from its start up to what it found, or to the
@@ -2296,7 +2417,7 @@ impl Program {
                 self.ssp_after(i, sys, &parsed, &key)?;
                 Status::OK
             }
-            Outcome::NotFound { deepest, eod, stop } => {
+            Outcome::NotFound { deepest, eod, stop, examined } => {
                 let gb = base == Func::Gn && eod && !root_bound;
                 if !gb {
                     match &deepest {
@@ -2327,10 +2448,21 @@ impl Program {
                     p.parent = None;
                     Status::GB
                 } else {
-                    p.resume = match stop {
-                        Some(s) => Resume::From(s),
-                        None => Resume::End,
-                    };
+                    // A GNP goes on after the last segment it examined; when it examined
+                    // none of the path's types, position is where it was. Table 41
+                    // (Application Programming, IMS 15.5, p.252), example 1, single
+                    // positioning: after GNP B finds no B to the right of C11, GNP C
+                    // returns C12.
+                    if base == Func::Gnp {
+                        if let Some(e) = examined {
+                            p.resume = Resume::From(key_successor(&e));
+                        }
+                    } else {
+                        p.resume = match stop {
+                            Some(s) => Resume::From(s),
+                            None => Resume::End,
+                        };
+                    }
                     if base != Func::Gnp {
                         p.cur = deepest;
                         p.parent = None;
@@ -2660,7 +2792,11 @@ impl Program {
                 Self::report_none(mask);
                 return Ok(Err(Status(*b"GD")));
             }
-            if upper.is_empty() {
+            // Multiple positioning: a parent level without a position is unqualified
+            // (Application Programming, IMS 15.5, "How multiple positioning affects your
+            // program", GU and ISRT, p.253; see `multipos`).
+            let multi = self.pcbs[i].multi.is_some();
+            if upper.is_empty() && !(multi && fixed.len() < parent_levels) {
                 // No position for a parent level: GE, LD in load mode (Messages and Codes,
                 // Volume 4, GC19-4243-03, "GE", PDF p.147, "LD", PDF p.149).
                 if fixed.len() < parent_levels {
@@ -2669,7 +2805,7 @@ impl Program {
                 }
                 fixed[parent_levels - 1].clone()
             } else {
-                if fixed.len() < first_ssa_level {
+                if fixed.len() < first_ssa_level && !multi {
                     fixed.clear();
                 }
                 let levels = match self.levels(i, &path[..parent_levels], &upper) {
@@ -2905,6 +3041,15 @@ impl Program {
             if let Err(st) = self.lock(sys, i, &full, LockMode::Exclusive) {
                 return Ok(Err(st));
             }
+            // The pair is stored in the logical parent's database record, which the insert
+            // alters: it is locked too ("On an INSERT or DELETE call, at least one other
+            // segment is altered and locked", Database Administration, "Locking to provide
+            // program isolation").
+            if let Some((lst, pk, _)) = &pair_write
+                && let Err(st) = self.lock_segments(sys, i, &[(lst.clone(), pk.clone())], LockMode::Exclusive)
+            {
+                return Ok(Err(st));
+            }
             sys.locks.pending.insert((dx, full.clone()), self.id);
         }
         self.txns[dx].put(&full, &data);
@@ -3111,6 +3256,16 @@ impl Program {
         }
         // A replace that changes nothing takes no update lock.
         writes.retain(|(_, old, new)| old != new);
+        // A physically paired logical child's pair, in another database record, changes
+        // with it: that record is locked before anything is written.
+        let pairs: Vec<(Arc<Store>, Vec<u8>)> =
+            writes.iter().filter_map(|(phys, _, new)| Self::pair_of(sys, &store, phys, new).map(|(s, k, _)| (s, k))).collect();
+        if !pairs.is_empty()
+            && let Err(st) = self.lock_segments(sys, i, &pairs, LockMode::Exclusive)
+        {
+            self.pcbs[i].hold = Some(held);
+            return Ok(st);
+        }
         for (phys, old, new) in writes {
             if let Err(st) = self.lock(sys, i, &held[0].key, LockMode::Exclusive) {
                 self.pcbs[i].hold = Some(held);
@@ -3239,7 +3394,7 @@ impl Program {
             self.pcbs[i].hold = Some(held);
             return Ok(st);
         }
-        let st = self.lr_delete(sys, &store, &target)?;
+        let st = self.lr_delete(sys, i, &store, &target)?;
         if st != Status::OK {
             self.pcbs[i].hold = Some(held);
             return Ok(st);
@@ -3264,7 +3419,10 @@ impl Program {
         }
         let st = match self.system_call(sys, &f, args) {
             Ok(s) => s,
-            Err(_) => Status::AO,
+            Err(e) => {
+                self.last_error = Some(e.to_string());
+                Status::AO
+            }
         };
         if st != Status::DEADLOCK {
             io.status(st);
@@ -3869,6 +4027,18 @@ impl Program {
             self.pcbs[i].hold = Some(held);
             return Ok(st);
         }
+        // The pairs of physically paired logical children that change, in other records.
+        let pairs: Vec<(Arc<Store>, Vec<u8>)> = writes
+            .iter()
+            .filter(|(_, _, o, n)| o != n)
+            .filter_map(|(stx, k, _, new)| Self::pair_of(sys, &ls.stores[*stx], k, new).map(|(s, k, _)| (s, k)))
+            .collect();
+        if !pairs.is_empty()
+            && let Err(st) = self.lock_segments(sys, i, &pairs, LockMode::Exclusive)
+        {
+            self.pcbs[i].hold = Some(held);
+            return Ok(st);
+        }
         for (stx, k, old, new) in writes {
             if old == new {
                 continue;
@@ -3894,21 +4064,7 @@ impl Program {
     /// Administration, SC19-3652-04, "Bidirectional physically paired logical relationship",
     /// PDF p.254-255).
     fn sync_pair(&mut self, sys: &mut System, store: &Arc<Store>, key: &[u8], data: &[u8]) -> Result<()> {
-        let mut comps = vec![];
-        if !store.split(key, &mut comps) || comps.len() < 2 {
-            return Ok(());
-        }
-        let seg = comps.last().unwrap().ty;
-        let Some(l) = store.lc_links[seg].clone() else { return Ok(()) };
-        let Some(crate::store::Pair::Physical { seg: pseg }) = l.pair else { return Ok(()) };
-        let Some(lst) = sys.opened(&l.lp_dbd) else { return Ok(()) };
-        let Some(lp) = data.get(..l.lpck_len).and_then(|ck| sys.lp_key(&l.lp_dbd, &l.lp_seg, ck)) else { return Ok(()) };
-        let parent = &key[..comps[comps.len() - 2].end];
-        let mut pd = store.ckey_of(parent);
-        pd.extend_from_slice(data.get(l.lpck_len..).unwrap_or(&[]));
-        pd.resize(lst.dbd.segments[pseg].bytes.max(pd.len()), b' ');
-        pd.truncate(lst.dbd.segments[pseg].bytes);
-        let Ok(pk) = lst.key_prefix(&lp, pseg, lst.key_of(pseg, &pd)) else { return Ok(()) };
+        let Some((lst, pk, pd)) = Self::pair_of(sys, store, key, data) else { return Ok(()) };
         // The pair is in the logical parent's database, possibly another store.
         let px = lst.db_ix;
         if let Some(old) = self.txns[px].get(sys.db_at(px), &pk)?
@@ -3918,6 +4074,28 @@ impl Program {
             self.maintain(sys, &lst, &pk, Some(&old), Some(&pd))?;
         }
         Ok(())
+    }
+
+    /// The physically paired logical child of the logical child at `key` with data `data`:
+    /// its store, key and data (the concatenated key of this child's physical parent, then
+    /// the intersection data). None for any other segment.
+    fn pair_of(sys: &System, store: &Arc<Store>, key: &[u8], data: &[u8]) -> Option<(Arc<Store>, Vec<u8>, Vec<u8>)> {
+        let mut comps = vec![];
+        if !store.split(key, &mut comps) || comps.len() < 2 {
+            return None;
+        }
+        let seg = comps.last().unwrap().ty;
+        let l = store.lc_links[seg].clone()?;
+        let Some(crate::store::Pair::Physical { seg: pseg }) = l.pair else { return None };
+        let lst = sys.opened(&l.lp_dbd)?;
+        let lp = data.get(..l.lpck_len).and_then(|ck| sys.lp_key(&l.lp_dbd, &l.lp_seg, ck))?;
+        let parent = &key[..comps[comps.len() - 2].end];
+        let mut pd = store.ckey_of(parent);
+        pd.extend_from_slice(data.get(l.lpck_len..).unwrap_or(&[]));
+        pd.resize(lst.dbd.segments[pseg].bytes.max(pd.len()), b' ');
+        pd.truncate(lst.dbd.segments[pseg].bytes);
+        let pk = lst.key_prefix(&lp, pseg, lst.key_of(pseg, &pd)).ok()?;
+        Some((lst, pk, pd))
     }
 
     /// ISRT through a logical database (or a physical one seen with its virtual logical
@@ -4139,7 +4317,50 @@ impl Program {
     /// logical path, refuses with DX; a physically paired logical child with delete rule
     /// V on both sides takes its pair along; a logical parent with delete rule V that is
     /// no longer in any logical relationship afterwards is deleted too.
-    fn lr_delete(&mut self, sys: &mut System, store: &Arc<Store>, target: &[u8]) -> Result<Status> {
+    ///
+    /// The deletion may reach other database records (the pairs of physically paired
+    /// children, logical parents with delete rule V, physical parents with rule B): each
+    /// record it changes is locked ("On an INSERT or DELETE call, at least one other segment
+    /// is altered and locked", Database Administration, "Locking to provide program
+    /// isolation"). When one is held by another program, nothing is deleted and the call
+    /// waits (or the program is a deadlock's victim), as any call that needs a lock.
+    fn lr_delete(&mut self, sys: &mut System, i: usize, store: &Arc<Store>, target: &[u8]) -> Result<Status> {
+        // A database without logical relationships changes nothing outside the target's
+        // record, which the caller has locked.
+        if store.lc_links.iter().all(Option::is_none) && store.lp_links.iter().all(Vec::is_empty) {
+            return self.lr_delete_records(sys, store, target);
+        }
+        // The unit of work's writes before the deletion (copied: the deletion's changes are
+        // found by comparing, and dropped again when a record cannot be locked). The cost is
+        // that of the unit of work's buffered writes, for databases in logical relationships.
+        let before: Vec<BTreeMap<Vec<u8>, Option<Vec<u8>>>> = self.txns.iter().map(|t| t.writes().clone()).collect();
+        let st = self.lr_delete_records(sys, store, target)?;
+        if st != Status::OK {
+            return Ok(st);
+        }
+        // The segments the deletion changed, in whichever store and database.
+        let mut changed: Vec<(Arc<Store>, Vec<u8>)> = vec![];
+        let mut comps = vec![];
+        for (x, t) in self.txns.iter().enumerate() {
+            for (k, v) in t.writes() {
+                if before[x].get(k) == Some(v) {
+                    continue;
+                }
+                if let Some(s) = sys.stores.values().find(|s| s.db_ix == x && s.split(k, &mut comps) && !comps.is_empty()) {
+                    changed.push((s.clone(), k.clone()));
+                }
+            }
+        }
+        if let Err(st) = self.lock_segments(sys, i, &changed, LockMode::Exclusive) {
+            for (t, w) in self.txns.iter_mut().zip(before) {
+                t.restore(w);
+            }
+            return Ok(st);
+        }
+        Ok(Status::OK)
+    }
+
+    fn lr_delete_records(&mut self, sys: &mut System, store: &Arc<Store>, target: &[u8]) -> Result<Status> {
         use crate::store::{LCX_LOGICALLY_DELETED, Pair, lcx_key, lcx_prefix};
         // Every key is read and written in the store of its database: the logical parent,
         // the logical child (with its parent-to-child entries) and their pairs may be in
@@ -4421,7 +4642,7 @@ impl Program {
             // Administration, SC19-3652-04, "Delete rules summary", PDF p.325-326).
             let rule = store.dbd.segments[*lc].lrules[1];
             if rule == b'V' {
-                self.lr_delete(sys, &store, &target)?
+                self.lr_delete(sys, i, &store, &target)?
             } else {
                 // The child, its physical parent and its parent-to-child entry are in the
                 // child's store.
@@ -4454,7 +4675,7 @@ impl Program {
                                     && self.txns[dx].get(sys.db_at(dx), &parent)?.is_some()
                                     && !self.involved(sys, &store, pseg, &parent)?
                                 {
-                                    let st = self.lr_delete(sys, &store, &parent)?;
+                                    let st = self.lr_delete(sys, i, &store, &parent)?;
                                     if st != Status::OK {
                                         self.pcbs[i].hold = Some(held);
                                         return Ok(st);
@@ -4468,7 +4689,7 @@ impl Program {
                 Status::OK
             }
         } else {
-            self.lr_delete(sys, &store, &target)?
+            self.lr_delete(sys, i, &store, &target)?
         };
         if st != Status::OK {
             self.pcbs[i].hold = Some(held);

@@ -82,6 +82,19 @@ fn set_error(msg: impl Into<String>) {
     LAST_ERROR.with(|e| *e.borrow_mut() = CString::new(s).unwrap_or_default());
 }
 
+/// Sets the message `oliviadb_last_error` gives on this thread (for bindings that refuse a call
+/// before it reaches this ABI, such as the JNI binding's handle checks).
+#[doc(hidden)]
+pub fn set_last_error(msg: &str) {
+    set_error(msg);
+}
+
+/// A caller's length, or a product of lengths, as a slice may have it: at most `isize::MAX`
+/// bytes (`std::slice::from_raw_parts`, "Safety"), without overflow.
+fn slice_len(a: usize, b: usize) -> Option<usize> {
+    a.checked_mul(b).filter(|&n| n <= isize::MAX as usize)
+}
+
 fn status_code(s: Status) -> c_int {
     if s.is_ok() { 0 } else { ((s.0[0] as c_int) << 8) | s.0[1] as c_int }
 }
@@ -130,6 +143,10 @@ pub unsafe extern "C" fn oliviadb_define(sys: *mut OliviaDbSystem, src: *const c
         return -1;
     };
     if src.is_null() {
+        return -1;
+    }
+    if slice_len(len, 1).is_none() {
+        set_error("length over isize::MAX");
         return -1;
     }
     let bytes = unsafe { std::slice::from_raw_parts(src as *const u8, len) };
@@ -319,13 +336,35 @@ pub unsafe extern "C" fn oliviadb_terminate(prog: *mut OliviaDbProgram) -> c_int
             }
         };
     }
-    match p.prog.terminate(&mut p.sys.sys.lock().unwrap()) {
-        Ok(()) => 0,
+    // A BMP (oliviadb_set_bmp) that made Fast Path calls since its last sync point ends as
+    // the Fast Path extension says (U1008, backed out): -1 with the abend code in the error
+    // (Application Programming, "Checkpoints in batch-oriented BMPs").
+    match p.prog.end(&mut p.sys.sys.lock().unwrap()) {
+        Ok(None) => 0,
+        Ok(Some(code)) => {
+            set_error(format!("oliviadb_terminate: the BMP ends abnormally ({code}): Fast Path calls after its last sync point; backed out"));
+            -1
+        }
         Err(e) => {
             set_error(e.to_string());
             -1
         }
     }
+}
+
+/// ABI version 15. The program runs as a BMP of an online system (`on` non-zero): it may use
+/// DEDBs and MSDBs, which a DB batch program cannot (their calls then get AO, IMS
+/// Application Programming, "DB batch processing"), and one that ends with Fast Path calls
+/// after its last sync point ends abnormally (`oliviadb_terminate`). Not in client mode.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_bmp(prog: *mut OliviaDbProgram, on: c_int) -> c_int {
+    let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
+    if remote_of(p).is_some() {
+        set_error("oliviadb_set_bmp: not available in client mode (the server's program runs as the server schedules it)");
+        return -1;
+    }
+    p.prog.set_bmp(on != 0);
+    0
 }
 
 #[unsafe(no_mangle)]
@@ -921,6 +960,10 @@ fn connect_remote(set: remote::Settings) -> *mut OliviaDbSystem {
             return std::ptr::null_mut();
         }
     };
+    // The copy gives the PCB shapes only; it places no roots (the server's registered modules
+    // do). An HDAM or PHDAM database whose module only the server registers would otherwise
+    // be refused here when the program is scheduled.
+    shadow.randomizers.register("*", Arc::new(oliviadb_dli::randomizer::OlvHash1));
     for m in r.members.iter().filter(|m| !m.psb).chain(r.members.iter().filter(|m| m.psb)) {
         let d = if m.psb { shadow.define_psb(&m.source).map(|_| ()) } else { shadow.define_dbd(&m.source).map(|_| ()) };
         if let Err(e) = d {
@@ -1093,7 +1136,7 @@ pub unsafe extern "C" fn oliviadb_register_randomizer(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_to_ebcdic(buf: *mut u8, len: usize) {
-    if buf.is_null() {
+    if buf.is_null() || slice_len(len, 1).is_none() {
         return;
     }
     let b = unsafe { std::slice::from_raw_parts_mut(buf, len) };
@@ -1103,7 +1146,7 @@ pub unsafe extern "C" fn oliviadb_to_ebcdic(buf: *mut u8, len: usize) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_from_ebcdic(buf: *mut u8, len: usize) {
-    if buf.is_null() {
+    if buf.is_null() || slice_len(len, 1).is_none() {
         return;
     }
     let b = unsafe { std::slice::from_raw_parts_mut(buf, len) };
@@ -1143,7 +1186,9 @@ pub struct OliviaDbRmname {
 #[unsafe(no_mangle)]
 pub extern "C" fn oliviadb_abi_version() -> c_int {
     // 14: client mode (oliviadb_connect, oliviadb_is_remote, oliviadb_outcome, OLIVIADB_LOST).
-    14
+    // 15: oliviadb_set_bmp, oliviadb_register_partition_selector2 (the exit's partition order),
+    // oliviadb_register_olvhash1.
+    15
 }
 
 /// ABI 8. The extensions this library has, as bits: 1 Fast Path (DEDB, MSDB), 2 HALDB,
@@ -1165,7 +1210,7 @@ pub unsafe extern "C" fn oliviadb_mask_len(prog: *const OliviaDbProgram, i: c_in
 pub unsafe extern "C" fn oliviadb_mask_init(prog: *const OliviaDbProgram, i: c_int, mask: *mut c_void, len: usize) -> c_int {
     let Some(p) = (unsafe { prog.as_ref() }) else { return -1 };
     let pcb = pcb_ref(i.max(0) as usize);
-    if mask.is_null() || len < p.prog.mask_len(pcb) || (i as usize) >= p.pcbs.len() {
+    if mask.is_null() || len < p.prog.mask_len(pcb) || slice_len(len, 1).is_none() || (i as usize) >= p.pcbs.len() {
         set_error("oliviadb_mask_init: mask missing or shorter than oliviadb_mask_len");
         return -1;
     }
@@ -1307,6 +1352,22 @@ unsafe impl Send for CtxPtr {}
 unsafe impl Sync for CtxPtr {}
 
 pub type Randomizer2 = unsafe extern "C" fn(*mut c_void, *const c_char, *const u8, usize, *const OliviaDbRmname, *mut u32, *mut u32) -> c_int;
+
+/// ABI version 15. OliviaDB's own randomizing module, OLVHASH1, under `name` (`*`: every
+/// module not registered by its own name). A DBD whose module is registered neither by name
+/// nor as `*` is refused when its database is first used; registering OLVHASH1 is the
+/// installation's choice of OliviaDB's root order over its own module's (docs/integration.md,
+/// "HDAM and PHDAM root order"). Not in client mode.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_register_olvhash1(sys: *mut OliviaDbSystem, name: *const c_char) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if refused_in_client_mode(s, "oliviadb_register_olvhash1") || name.is_null() {
+        return -1;
+    }
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    s.sys.lock().unwrap().randomizers.register(&name, Arc::new(oliviadb_dli::randomizer::OlvHash1));
+    0
+}
 
 /// Register a randomizing module (version 2): called with the host's `ctx`, the module
 /// name the DBD uses, the key, all RMNAME parameters; returns 0 and sets block and anchor
@@ -1533,7 +1594,13 @@ pub unsafe extern "C" fn oliviadb_dataset_write(sys: *mut OliviaDbSystem, name: 
         return -1;
     }
     let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
-    let all = if count == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(data as *const u8, reclen * count) } };
+    // reclen * count bytes, checked: an overflowing or oversized product is refused, never
+    // wrapped into a short slice.
+    let Some(total) = slice_len(reclen, count) else {
+        set_error(format!("oliviadb_dataset_write: {count} records of {reclen} bytes is more than a buffer can hold"));
+        return -1;
+    };
+    let all = if count == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(data as *const u8, total) } };
     let recs: Vec<Vec<u8>> = all.chunks(reclen).map(|c| c.to_vec()).collect();
     match s.sys.lock().unwrap().put_dataset_fixed(&name, &recs, reclen) {
         Ok(()) => 0,
@@ -1553,6 +1620,10 @@ pub unsafe extern "C" fn oliviadb_dataset_read(sys: *mut OliviaDbSystem, name: *
         return -1;
     }
     if name.is_null() || reclen == 0 {
+        return -1;
+    }
+    if slice_len(buflen, 1).is_none() {
+        set_error("oliviadb_dataset_read: buflen over isize::MAX");
         return -1;
     }
     let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
@@ -1600,6 +1671,10 @@ pub unsafe extern "C" fn oliviadb_dataset_write_v(sys: *mut OliviaDbSystem, name
         return -1;
     }
     if name.is_null() || (data.is_null() && len > 0) {
+        return -1;
+    }
+    if slice_len(len, 1).is_none() {
+        set_error("oliviadb_dataset_write_v: len over isize::MAX");
         return -1;
     }
     let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
@@ -2093,7 +2168,9 @@ pub type PartSelectFn = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut
 /// (PSNAME) gives: called with `ctx` and the root key, it returns 0 and sets the
 /// partition ID (1, 2, ... in INIT.PART order), or 0 with ID 0 when no partition takes
 /// the key (the call gets FM); non-zero is a failure (status AO). Partitions are
-/// processed in ID order.
+/// processed in ID order; `oliviadb_register_partition_selector2` lets the exit give the
+/// order (Database Administration, "Partition selection using a partition selection exit
+/// routine").
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_register_partition_selector(
     sys: *mut OliviaDbSystem,
@@ -2125,6 +2202,78 @@ pub unsafe extern "C" fn oliviadb_register_partition_selector(
         u16::try_from(id).map(Some).map_err(|_| format!("partition selection exit returned unknown partition ID {id}"))
     });
     match x.register_partition_selector(&mut s.sys.lock().unwrap(), &name, sel) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    }
+}
+
+/// The order of the partitions from a partition selection exit: called with `ctx` and a
+/// partition ID (0: before the first), it returns 0 and sets the ID of the partition
+/// processed next (0: none, the end); non-zero is a failure.
+pub type PartNextFn = unsafe extern "C" fn(*mut c_void, c_int, *mut c_int) -> c_int;
+
+/// ABI version 15. `oliviadb_register_partition_selector` with the exit's processing order:
+/// IMS asks a partition selection exit for the first partition and for the partition after
+/// each one, and sequential processing (unqualified GN) visits them in that order (Database
+/// Administration, "Partition selection using a partition selection exit routine": "The exit
+/// routine also determines the order in which sequential processing accesses the
+/// partitions"). `next` is asked when the database is first used; an order that leaves a
+/// partition out or names one twice is refused then.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_register_partition_selector2(
+    sys: *mut OliviaDbSystem,
+    name: *const c_char,
+    f: Option<PartSelectFn>,
+    next: Option<PartNextFn>,
+    ctx: *mut c_void,
+) -> c_int {
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if refused_in_client_mode(s, "oliviadb_register_partition_selector2") {
+        return -1;
+    }
+    let (Some(f), Some(next), false) = (f, next, name.is_null()) else { return -1 };
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    let Some(x) = ext::get() else {
+        set_error(ext::missing("oliviadb_register_partition_selector2", "HALDB"));
+        return -1;
+    };
+    let (c1, c2) = (CtxPtr(ctx), CtxPtr(ctx));
+    let sel: ext::SelectById = Box::new(move |key: &[u8]| {
+        let c = &c1;
+        let mut id: c_int = 0;
+        let rc = unsafe { f(c.0, key.as_ptr(), key.len(), &mut id) };
+        if rc != 0 {
+            return Err(format!("partition selection exit failed (return code {rc})"));
+        }
+        if id == 0 {
+            return Ok(None);
+        }
+        u16::try_from(id).map(Some).map_err(|_| format!("partition selection exit returned unknown partition ID {id}"))
+    });
+    let order: ext::OrderByIds = Box::new(move || {
+        let c = &c2;
+        let (mut out, mut at): (Vec<u16>, c_int) = (vec![], 0);
+        loop {
+            let mut id: c_int = 0;
+            let rc = unsafe { next(c.0, at, &mut id) };
+            if rc != 0 {
+                return Err(format!("partition selection exit failed to give the next partition (return code {rc})"));
+            }
+            if id == 0 {
+                return Ok(out);
+            }
+            let id = u16::try_from(id).map_err(|_| format!("partition selection exit gave unknown partition ID {id} as the next"))?;
+            if out.contains(&id) || out.len() > 1001 {
+                return Err(format!("partition selection exit gave partition ID {id} twice in its order"));
+            }
+            out.push(id);
+            at = c_int::from(id);
+        }
+    });
+    match x.register_partition_selector_ordered(&mut s.sys.lock().unwrap(), &name, sel, order) {
         Ok(()) => 0,
         Err(e) => {
             set_error(e.to_string());

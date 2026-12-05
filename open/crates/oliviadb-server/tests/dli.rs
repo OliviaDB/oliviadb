@@ -169,6 +169,7 @@ fn config(dir: &Path) -> DliConfig {
         databases: vec![("PARTDB".into(), dir.join("PARTDB"))],
         runtime: Runtime::EBCDIC,
         views: vec![("full".into(), dir.join("full.psb")), ("teller".into(), dir.join("teller.psb"))],
+        randomizers: vec![],
         programs: None,
     }
 }
@@ -176,6 +177,8 @@ fn config(dir: &Path) -> DliConfig {
 fn app(dir: &Path, dli: Dli) -> Arc<App> {
     let mem = Arc::new(Memory::open(Config::new(dir.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
     let key = |k: &[u8], p: &str, attrs: &[(&str, &str)]| ApiKey {
+        id: None,
+        expires_ms: None,
         sha256: sha256(k),
         identity: Identity { tenant: "t".into(), principal: p.into(), teams: vec![], profiles: vec![Profile::Read] },
         attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
@@ -188,6 +191,7 @@ fn app(dir: &Path, dli: Dli) -> Arc<App> {
 
 fn caller(p: &str, attrs: &[(&str, &str)]) -> Caller {
     Caller {
+        key_id: None,
         identity: Identity { tenant: "t".into(), principal: p.into(), teams: vec![], profiles: vec![Profile::Read] },
         user: None,
         attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),

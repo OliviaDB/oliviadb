@@ -6,6 +6,19 @@ follows the public manuals, cited at the code that implements it; where the manu
 silent the code says what OliviaDB does. Agreement between OliviaDB's own components is never
 counted as evidence of DL/I correctness.
 
+**In short.** What is built, what is open and what comes next, with the test that backs
+each claim.
+
+| Area | Built | Open (see [What is open](#what-is-open)) |
+|---|---|---|
+| Storage engine | one node: log-structured storage, versions, units of work; a deterministic simulator with crashes and corruption | growth beyond one node (phase 2, multi-Raft) |
+| DL/I | levels 1 to 5 from the IBM manuals; GSAM, HSAM/SHSAM; Fast Path and HALDB in Enterprise | a few level 5 corners, the cases listed below |
+| IMS replica, agent access, SQL projection | an IMS database kept current from its log, read by agents through agent PSBs and by SQL clients | listed below |
+| High availability | one node with a warm standby and a witness (Enterprise) | |
+| Agent memory, network API, operations | the memory API and MCP, the network API with its SDKs, backups and reports | listed below |
+
+[Plan](#plan-2026-12-01) says what is built next and in which order.
+
 ## What works
 
 ### Engine (open core)
@@ -89,7 +102,8 @@ counted as evidence of DL/I correctness.
     or replaced); the key check of a new destination parent.
   * Replace rules: P (RX), L (blank status, nothing replaced), V; for the logical child
     through its logical path its own rule; a changed logical parent key in the child is
-    ignored.
+    ignored, as IMS ignores it (Database Administration, "Logical relationship pointer
+    types": the REPL does not fail and the LPCK is not changed).
   * Delete rules: logical parent P (DX while logical children point to it, logically
     deleted ones excepted); logical child P with virtual pairing (DX until deleted
     through the logical path; DLET of the virtual logical child is a logical delete);
@@ -114,8 +128,8 @@ counted as evidence of DL/I correctness.
     front of the twin the PCB is positioned on (among equal keys for a non-unique
     sequence field), else in front of all (equal) twins; a load keeps the sequence
     presented.
-* Level 6, Fast Path, DEDB part (OliviaDB Enterprise): DEDB databases (roots placed by a randomizing module; OliviaDB
-  substitutes OLVHASH1 for an unregistered one, so a scan over roots differs in order),
+* Level 6, Fast Path, DEDB part (OliviaDB Enterprise): DEDB databases (roots placed by a randomizing module; an unregistered one
+  is refused naming it, OLVHASH1 only when the installation registers it under `*`),
   variable-length segments, sequential dependents (read newest first under their root;
   REPL and DLET get AJ), subset pointers (command codes R, S, M, Z, W with pointer
   numbers; SSPTR= on SEGM and SENSEG; AJ for a pointer the segment does not have or the
@@ -378,29 +392,42 @@ test suite.
 
 ## What is open
 
+* Multiple positioning (PCB POS=M): built on physical databases (`oliviadb-dli`
+  program/multipos.rs, tests multiple_positioning.rs from Application Programming Table 41).
+  DEDBs: POS= disregarded, multiple positioning with more than two dependent segment types
+  (both Application Programming p.250 and APIs p.678); with two under the root the pages
+  differ, and a call the two readings answer differently is refused naming both (a reference
+  run on such a DEDB would settle it). Open: logical databases, secondary processing
+  sequences and index databases (refused at schedule); no reference runs use POS=M.
 * HDAM order of installation randomizers: needs the installation's module registered
   (`docs/integration.md`, "HDAM and PHDAM root order"; a standalone server loads it with
-  `oliviadb serve --randomizer`).
+  `oliviadb serve --randomizer`, the network server with `randomizers` in its `dli` section,
+  test `oliviadb-server/tests/dli_randomizers.rs`); a module that is not registered is refused
+  naming it (`OLVHASH1` under `*` is the installation's explicit choice).
 * Level 5, not built: LCHILD RULES= for virtual children without a unique sequence
   field; logically deleted physically paired children are not marked; no pairing during a load (IMS resolves it with its prefix
   resolution utilities); no
   variable-length segments in logical databases; the path to a logical parent needs
-  unique keys; logical views are materialized one database record at a time; program
-  isolation locks the logical root's database record only.
-* HALDB: partition selection exits (OliviaDB: partition ID
-  order; IMS asks the exit for first and next partitions), PHDAM root order within a
-  partition without the installation's randomizing module. Not built:
+  unique keys; logical views are materialized one database record at a time (also to
+  find the records a call through a logical database locks: every physical record on the
+  segment's path, `oliviadb-dli/tests/logical_isolation.rs`).
+* HALDB: a partition selection exit gives the partition order (Rust `order`, C ABI 15
+  `oliviadb_register_partition_selector2`; the older C function keeps partition ID order);
+  a partition's randomizing module that is not registered is refused naming it. Not built:
   unavailable partitions (BA and the GN that skips to the next available partition),
   PSINDEX selected by an exit, `/SX` subsequence fields (an 8-byte ILK in HALDB), HALDB
   online reorganization (nothing for programs to see).
 * The rest of level 6: DEDB areas as units (one store per database), POS,
   high-speed sequential processing (PROCOPT=H), DEDB secondary indexes; terminal-related
   MSDBs and MSDBs with terminal keys hold no data for OliviaDB's programs (no logical
-  terminals); the reprocessing of FLD verifies at the sync point is not emulated (a
-  verify no longer true there drops the change instead of reprocessing the transaction);
-  a BMP that ends with DEDB calls after its last sync point ends abnormally (U1008,
-  backed out) only when the host says it is a BMP (`Program::set_bmp`).
-* GSAM: record search arguments are OliviaDB record numbers, no
+  terminals); a FLD verify no longer true at the sync point backs out the unit of work
+  and fails the sync point naming it (IMS reprocesses; the host must, docs/dli-coverage.md);
+  a DB batch program's DEDB or MSDB call gets AO (IMS gives batch programs no access); a
+  BMP (`Program::set_bmp`, C ABI 15 `oliviadb_set_bmp`) that ends with DEDB calls after
+  its last sync point ends abnormally (U1008, backed out).
+* GSAM: record search arguments are OliviaDB record numbers (saved RSAs and the reset RSA
+  behave as IMS; an RSA a program computes from a disk address or RBA is not supported and
+  not detected: open), no
   symbolic checkpoint repositioning of GSAM data sets, no GSAM on VSAM ESDS.
 * A unit of work spanning stores commits atomically on one node (before-images per
   store, decision in the system store, rollback of interrupted commits when a store
@@ -408,8 +435,11 @@ test suite.
 * GSAM records: fixed (F, FB), variable (V, VB: the 2-byte length first, AF for a record
   longer than RECORD=) and undefined length (U: the length in the PCB's undefined-length
   records area); the data set calls handle variable-length records (RDW).
-* Implemented from the manuals without further evidence: POS=M (multiple
-  positioning is treated as single), DLET after a path call
+* POS=M (multiple positioning): built for physical databases from Application Programming
+  pp.250-255; until 2026-12 it was refused at load, and before that run with single
+  positioning, which answered such programs differently without an error. The unpredictable
+  cases of the manual are refused at the call (AO, naming the rule).
+* Implemented from the manuals without further evidence: DLET after a path call
   (deletes the lowest held segment), ISRT of dependents through a secondary processing
   sequence (AM), virtual fields (/SX, /CK in SENFLD), SYNC/INIT/LOG/DEQ details, AIB
   return codes; XRST with an unknown checkpoint id ends the program U0102, SYNC in a batch program gets XD; V1 for a variable-length
@@ -428,7 +458,8 @@ test suite.
   replication it must become a logged command (ForceFlush in the design).
 * Replica: one IMS log source (data capture records); databases without data capture
   logging would need the physical change records (X'50'), not read; insert positions of
-  unkeyed twins follow the insert rule (HERE taken as LAST); logical relationships are
+  unkeyed twins follow the insert rule (FIRST, LAST; HERE among twins stops the applier
+  naming it, the log not saying where); logical relationships are
   not followed by the applier (each database's changes are applied as logged); a unit of
   work must stay within one OliviaDB store; fields of the unload and log records OliviaDB does not
   need are not interpreted. Not read (refused when met): the HISAM Reorganization Unload

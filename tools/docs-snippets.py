@@ -14,6 +14,8 @@ FILE in GROUP's directory; each group is then run:
 * dli-http: after dli, a second server serving the database `capi.c` wrote (a `dli` section
   with the page's `view.psb`); each `*.sh` run, its JSON lines compared with the page's `.out`
   without the members `version` and `layout`.
+  The server also serves the Redis-protocol facade (`resp_listen`, OLIVIADB_RESP_PORT), for the
+  facades page's `redis-cli` example (package redis-tools).
 * rust, java, js, python: the SDK examples, run against the same server when
   OLIVIADB_SDK_RUST / _JAVA / _JS / _PYTHON name a checkout of that SDK; otherwise SKIPPED,
   said loudly (they run against the registries' packages in the release smoke test).
@@ -27,6 +29,8 @@ FILE in GROUP's directory; each group is then run:
   SKIPPED, said loudly. guide-dli (the DL/I start page) also gets OLIVIADB_HOME: a directory laid
   out as a release archive (the binaries, liboliviadb_dli and oliviadb_dli.h side by side), and
   needs GnuCOBOL (`cobc`).
+  guide-sql (the SQL projection page) starts `oliviadb-sql-server` and needs `psql` (package
+  postgresql-client).
 * app-rust, app-java, app-js, app-python: the Get started application in each language, on the
   typed code the `start` group's 08-typed.sh generated, built and run as the typed-* groups
   (below) against the server the `start` group left running.
@@ -36,6 +40,8 @@ FILE in GROUP's directory; each group is then run:
   OLIVIADB_SDK_* (else SKIPPED, said loudly) and run against that server: Rust with the crate as a
   path dependency, TypeScript type-checked with the SDK workspace's `tsc --strict` and run by
   Node, Python on PYTHONPATH, Java compiled with javac.
+* guide-models: as the guides, with tools/models-mock.py listening on 127.0.0.1:4000 and :11434
+  in place of the LiteLLM proxy and Ollama the page configures (the APIs' shape only).
 * schema-*: the schema language's examples (concepts.md, schema-language.md). Every `*.olv` is
   checked with `oliviadb schema check`, and with `oliviadb profile check` when it declares a
   profile; both must pass. A `NAME.bad.olv` is an example the page shows as invalid: one of the
@@ -128,7 +134,7 @@ def certs(d):
 
 
 class Server:
-    def __init__(self, target, schema_text, work, name="server", extra=""):
+    def __init__(self, target, schema_text, work, name="server", extra="", resp=False):
         import hashlib
 
         self.dir = work / name
@@ -137,6 +143,10 @@ class Server:
         if schema_text:
             (self.dir / "shelf.olv").write_text(schema_text)
         self.port, self.nport = free_port(), free_port()
+        # The Redis-protocol facade (docs/facades.md), for the http group's redis-cli example.
+        self.rport = free_port() if resp else None
+        if resp:
+            extra += ', "resp_listen": "127.0.0.1:%d"' % self.rport
         self.key = "docs-key"
         sha = hashlib.sha256(self.key.encode()).hexdigest()
         (self.dir / "config.json").write_text(
@@ -168,7 +178,10 @@ class Server:
         sys.exit("docs-snippets: the server did not start:\n" + (self.dir / "server.log").read_text())
 
     def env(self):
-        return client_env(f"https://localhost:{self.port}", self.key, self.dir / "ca.pem", self.nport, self.dir / "trust.jks")
+        e = client_env(f"https://localhost:{self.port}", self.key, self.dir / "ca.pem", self.nport, self.dir / "trust.jks")
+        if self.rport:
+            e["OLIVIADB_RESP_PORT"] = str(self.rport)
+        return e
 
     def stop(self):
         self.proc.terminate()
@@ -246,6 +259,8 @@ def group_script(name, files, d, target):
                 (home / f.name).symlink_to(f)
         (home / "oliviadb_dli.h").symlink_to(ROOT / "open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h")
         env["OLIVIADB_HOME"] = str(home)
+    if name == "guide-sql" and not shutil.which("psql"):
+        sys.exit("docs-snippets: guide-sql needs psql (package postgresql-client), which is not installed")
     if name != "start" and any(f.endswith(".py") for f in files) and not py:
         print(f"docs-snippets: *** {name} SKIPPED: its scripts run Python on the client, OLIVIADB_SDK_PYTHON is not set ***")
         return False
@@ -283,7 +298,37 @@ def group_script(name, files, d, target):
     return True
 
 
+# Where the models page's services listen: a LiteLLM proxy (its default port, Titan Text
+# Embeddings V2's 1024 dimensions) and Ollama (nomic-embed-text's 768).
+MOCK_PORTS = {4000: 1024, 11434: 768}
+
+
+def models_mock(d):
+    """tools/models-mock.py on the ports of the services the models page uses, standing in for
+    them (it has their APIs' shape, not a language model); ready when both accept."""
+    for p in MOCK_PORTS:
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", p)) == 0:
+                sys.exit(f"docs-snippets: port {p} is in use; guide-models runs a stand-in for its service there")
+    log = open(d / "models-mock.log", "w")
+    proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "tools/models-mock.py"), *(f"{p}={d}" for p, d in MOCK_PORTS.items())], stderr=log)
+    deadline = time.time() + 30
+    while True:
+        up = 0
+        for p in MOCK_PORTS:
+            with socket.socket() as s:
+                up += s.connect_ex(("127.0.0.1", p)) == 0
+        if up == len(MOCK_PORTS):
+            return proc
+        if proc.poll() is not None or time.time() > deadline:
+            proc.kill()
+            sys.exit(f"docs-snippets: the models mock did not start: {(d / 'models-mock.log').read_text()}")
+        time.sleep(0.1)
+
+
 def group_http(files, d, server):
+    if any("redis-cli" in files[f] for f in files if f.endswith(".sh")) and not shutil.which("redis-cli"):
+        sys.exit("docs-snippets: the http group's facade example needs redis-cli (package redis-tools), which is not installed")
     for name in sorted(f for f in files if f.endswith(".sh")):
         run(["sh", "-eu", str(d / name)], env=server.env(), stdout=subprocess.DEVNULL)
         print(f"docs-snippets: http/{name} passed")
@@ -546,7 +591,7 @@ def main():
     skipped = []
     try:
         if only in (None, "http", "rust", "java", "js", "python"):
-            server = Server(target, groups["http"]["shelf.olv"], work)
+            server = Server(target, groups["http"]["shelf.olv"], work, resp=True)
         for g in ["http", "dli", "dli-http", "rust", "java", "js", "python", "dli-rust", "dli-java", "dli-python"]:
             if only and g != only and not (only == "dli-http" and g == "dli"):
                 continue
@@ -575,6 +620,7 @@ def main():
         if g not in groups:
             sys.exit(f"docs-snippets: no examples of group {g} in docs/")
         ss = ScriptServer(dirs[g])
+        mock = models_mock(dirs[g]) if g == "guide-models" else None
         try:
             if not group_script(g, groups[g], dirs[g], target):
                 skipped.append(g)
@@ -596,6 +642,9 @@ def main():
                         skipped.append(a)
         finally:
             ss.stop()
+            if mock:
+                mock.terminate()
+                mock.wait(timeout=30)
     # The schema language's examples: the command-line checks only, no server.
     for g in sorted(x for x in groups if x.startswith("schema-")):
         if only and only != g:

@@ -1,0 +1,88 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# OliviaDB Enterprise
+
+OliviaDB Enterprise is the commercial edition of OliviaDB. It is the open core, unchanged, with
+a layer on top for what production systems with mainframe data and strict availability need:
+a high-availability pair, the Fast Path and HALDB database types of IMS, readers for IMS
+unloads and logs, and AI agents reading the mainframe's data under the same rules as its
+programs.
+
+Use it when:
+
+* the database must keep serving when a machine fails, without losing an acknowledged write;
+* your IMS applications use DEDBs, MSDBs or HALDB (PHDAM, PHIDAM) databases;
+* you move IMS data by its unloads, or keep a replica current from IMS logs;
+* agents should read the live IMS data through agent PSBs with row filters and masks.
+
+Everything else (the engine, agent memory, the network API and native protocol, MCP, the SQL
+projection, full-function DL/I with its C ABI and DL/I server, the client libraries) is in the
+open core and the same in both editions.
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/enterprise.svg"
+
+<figcaption>OliviaDB Enterprise is a layer on the open core: high availability, Fast Path, HALDB, IMS migration and capture, and agent data access on top of the same engine, APIs and DL/I layer</figcaption>
+</figure>
+
+## What each edition has
+
+| | Open core | Enterprise |
+|---|---|---|
+| Storage engine, transactions, as-of reads, backups | yes | yes |
+| Native aggregates, schema language, access profiles, typed clients | yes | yes |
+| Agent memory, agent state, MCP, framework adapters, models | yes | yes |
+| Network API, native protocol, Redis and Mem0-compatible interfaces | yes | yes |
+| SQL projection of DL/I databases | yes | yes, also on the standby of an HA pair |
+| Full-function DL/I: HDAM, HIDAM, HISAM, SHISAM, HSAM, SHSAM, GSAM, secondary indexes, logical relationships, C ABI, Java, Rust and Python bindings, the DL/I server | yes | yes |
+| High availability: primary, standby and witness, automatic failover ([high availability](ha.md)) | no: one node | yes |
+| Fast Path: DEDB, MSDB, FLD, subset pointers ([Fast Path and HALDB](fastpath-haldb.md)) | refused, naming the extension | yes |
+| HALDB: PHDAM, PHIDAM, PSINDEX, partition selection exits ([Fast Path and HALDB](fastpath-haldb.md)) | refused, naming the extension | yes |
+| IMS unload readers (HD, HISAM, SHISAM, DEDB, MSDBINIT): `oliviadb-migrate load` ([operations](operations.md#ims-unloads-and-data-sets-oliviadb-migrate-load-format)) | OliviaDB's own text extract only | yes |
+| A replica kept current from IMS logs with data capture records | no | yes |
+| Agent data access: IMS databases under agent PSBs over MCP and HTTP ([agent data access](agent-data.md)), the semantic catalog from COBOL ([semantic catalog](semantic-catalog.md)) | no | yes |
+| Distributed engine: data spread over many nodes by key ranges ([multi-Raft plan](multi-raft.md)) | no | in development |
+
+What the open core refuses it refuses loudly: a DEDB or HALDB database, or an IMS unload
+format, gets an error naming the extension it needs, never a silent fallback.
+
+## How it is delivered
+
+Enterprise is delivered to licensees, not through the public registries:
+
+* **A container image**: one container with `oliviadb-agent-server` (the network API with
+  agent memory and the replica's databases under agent PSBs), the console, MCP, the SQL
+  projection and a demo database; one `/data` volume, non-root, hardened as the
+  [open image](docker.md#run-it-hardened).
+* **Binaries**, per platform as the open release archives: `oliviadb-ha-node` (a node or the
+  witness of an HA pair), `oliviadb-migrate` (`oliviadb` with the IMS unload readers),
+  `oliviadb-agent-server` (the network API with agent data access), `oliviadb-agent-mcp` and
+  `oliviadb-catalog`.
+* **The DL/I library with the extensions**: `liboliviadb_dli_enterprise`, the same C ABI as
+  `liboliviadb_dli` (`oliviadb_dli.h`) with Fast Path, HALDB and the IMS readers registered at
+  load time (`oliviadb_extensions()` reports them), and its JNI binding for the Java DL/I
+  package.
+
+An application written against the open core runs on Enterprise unchanged: the APIs, the C ABI
+and the client libraries are the same.
+
+## Licensing
+
+* The **open core** is licensed under the GNU AGPL-3.0, or under a commercial licence for
+  those who cannot accept the AGPL's terms.
+* The **client libraries and the specifications** are Apache-2.0: your application's code that
+  uses them is yours, under any licence.
+* **Enterprise** is proprietary and licensed by agreement only.
+
+For a licence, an evaluation, or a question about terms, write to **legal@olivia-db.com**.
+The licence files of the repository (`LICENSE.md`) are what applies; this page explains them
+in plain words.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-migrate skill, list what our IMS application needs from OliviaDB:
+    read the DBDs in ims/lib and mark each database open core (full-function) or Enterprise
+    (DEDB, MSDB, PHDAM, PHIDAM, PSINDEX), list the unload formats we would load, and say
+    whether we need the HA pair. Check each DBD with the open build to show which are
+    refused and with what message.
+    ```

@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 pub const USAGE: &str = "usage:
   oliviadb check   --store DIR [--map DBD=DIR]... --lib DIR... [--at VERSION] [--online] [--json] [--ascii]
   oliviadb backup  --store DIR [--map DBD=DIR]... --out DIR [--json]
+  oliviadb backup  --server-dir DIR --out DIR [--json]
   oliviadb restore --backup DIR --store DIR [--map DBD=DIR]... [--at VERSION] [--lib DIR... [--ascii]]
+  oliviadb restore --backup DIR --server-dir NEWDIR [--at VERSION]
   oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE]
   oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii]
               [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
@@ -66,6 +68,7 @@ struct Args {
     lrecl: Option<usize>,
     overflow: Option<PathBuf>,
     overflow_lrecl: Option<usize>,
+    server_dir: Option<PathBuf>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -79,6 +82,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         };
         match flag {
             "--store" => a.store = Some(val()?.into()),
+            "--server-dir" => a.server_dir = Some(val()?.into()),
             "--map" => {
                 let v = val()?;
                 let (d, p) = v.split_once('=').ok_or("--map takes DBD=DIR")?;
@@ -237,7 +241,38 @@ fn check(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     Ok(rep.exit_code())
 }
 
+/// `--server-dir` names a whole server's data directory: no `--store`, `--map` or `--lib` with it.
+fn server_dir(a: &Args) -> Result<Option<PathBuf>, String> {
+    match &a.server_dir {
+        Some(_) if a.store.is_some() || !a.maps.is_empty() || !a.libs.is_empty() => {
+            Err("--server-dir names a server's whole data directory: give it without --store, --map or --lib".into())
+        }
+        d => Ok(d.clone()),
+    }
+}
+
 fn backup_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
+    if let Some(dir) = server_dir(a)? {
+        let o = need(&a.out, "--out")?;
+        let t0 = std::time::Instant::now();
+        let b = backup::backup_server(&dir, &o)?;
+        if a.json {
+            let t = std::fs::read_to_string(o.join("BACKUP.json")).map_err(|e| e.to_string())?;
+            out.write_all(t.as_bytes()).map_err(|e| e.to_string())?;
+        } else {
+            for s in &b.info.stores {
+                writeln!(out, "tree {} -> {}/{}: {} tables, {} entries, last version {}", s.source, o.display(), s.name, s.tables, s.entries, s.last_version)
+                    .map_err(|e| e.to_string())?;
+            }
+            writeln!(out, "keys -> {}/keys: {} files ({} destroyed); master key -> {}/{}", o.display(), b.keys, b.destroyed, o.display(), backup::MASTER_KEY)
+                .map_err(|e| e.to_string())?;
+            writeln!(out, "backup of {} at version {} in {} ms", dir.display(), b.info.version, t0.elapsed().as_millis()).map_err(|e| e.to_string())?;
+        }
+        if !b.info.problems.is_empty() {
+            return Err(format!("the copy failed its check: {}", b.info.problems.join("; ")));
+        }
+        return Ok(0);
+    }
     let dirs = store_dirs(a)?;
     let o = need(&a.out, "--out")?;
     let t0 = std::time::Instant::now();
@@ -259,6 +294,15 @@ fn backup_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
 }
 
 fn restore_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
+    if let Some(dir) = server_dir(a)? {
+        let b = need(&a.backup, "--backup")?;
+        let (r, keys) = backup::restore_server(&b, &dir, a.at)?;
+        for (d, dropped) in &r.stores {
+            writeln!(out, "restored {} at version {} ({dropped} newer versions left out)", d.display(), r.version).map_err(|e| e.to_string())?;
+        }
+        writeln!(out, "restored {} key files and the master key into {}", keys, dir.display()).map_err(|e| e.to_string())?;
+        return Ok(0);
+    }
     let dirs = store_dirs(a)?;
     let b = need(&a.backup, "--backup")?;
     let r = backup::restore(&b, &dirs, a.at)?;

@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
     oliviadb_system *s = oliviadb_connect(argv[1], opts);
     CHECK(s != NULL && oliviadb_is_remote(s) == 1, "connect");
     if (!s) return 1;
-    CHECK(oliviadb_abi_version() == 14, "ABI version 14");
+    CHECK(oliviadb_abi_version() == 15, "ABI version 15");
     /* The definitions: the server's are accepted, another source of the same DBD is not. */
     CHECK(oliviadb_define(s, DBD, strlen(DBD)) == 0 && oliviadb_define(s, PSB, strlen(PSB)) == 0, "the server's definitions");
     CHECK(oliviadb_define(s, OTHER, strlen(OTHER)) == -1 && strstr(oliviadb_last_error(), "CLIDB") != NULL, "another source of CLIDB refused");

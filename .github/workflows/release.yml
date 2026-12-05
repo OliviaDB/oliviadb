@@ -210,6 +210,11 @@ jobs:
           outputs: type=image,"name=${{ steps.names.outputs.names }}",push-by-digest=true,name-canonical=true,push=true
           provenance: mode=max
           sbom: true
+          # The OCI labels name the commit and the tag built (docker/Dockerfile).
+          build-args: |
+            OLIVIADB_REVISION=${{ github.sha }}
+            OLIVIADB_VERSION=${{ github.ref_name }}
+            OLIVIADB_SOURCE=${{ github.server_url }}/${{ github.repository }}
       - name: Digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}

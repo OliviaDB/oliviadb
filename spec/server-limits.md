@@ -58,6 +58,12 @@ Server-sent event streams (`GET /v1/watches/{id}/events`, and `GET /v1/changes` 
   `detail` says which limit. A stream's place is given back when it ends (the client closes
   it, or the watch it follows is gone).
 * A `GET /v1/changes` answered as JSON (one batch) is not a stream and is not counted.
+* **Work of open streams.** A stream does not look for changes on a timer of its own: one
+  notifier per server compares what could change (the agent memory's latest transaction time,
+  and the version of the operational data where the server knows it) every
+  `watch_interval` (250 ms) while any stream is open, and wakes the streams when it moved; a
+  stream also looks at its keep-alive comment (`: keep-alive`, every 15 s). Where the version
+  of the operational data is not known, the notifier wakes the streams every interval.
 * **Watch stream ids.** Each `change` event of `GET /v1/watches/{id}/events` has as `id:` its
   position (section 1). A client resumes with `Last-Event-ID: p` and gets the events after
   position `p`; when some of them were dropped (`p + 1 < first`), the stream goes on from the
@@ -165,3 +171,167 @@ does not start and names the profile.
   that ran with locks after optimistic attempts conflicted); `oliviadb_txn_records_total`
   (records the several-record transactions wrote); `oliviadb_txn_refused_total{status}`
   (transactions refused by a scope, a bound or a limit: 403 or 413).
+
+## 8. Connections and deadlines of the listeners
+
+The HTTP listener (`listen`: the network API, MCP, the console) and the native protocol's
+listener (`native_listen`, `native-protocol.md` 3) bound how many connections they hold and
+how long a connection may take before it does useful work, so that clients that connect and
+then send nothing, or send slowly, cannot hold the server's connections and tasks.
+
+| Limit | HTTP default (`http_limits`) | Native default (`native_limits`) |
+|---|---|---|
+| Open connections of the listener | 1024 (`max_connections`) | 1024 (`max_connections`) |
+| Open connections from one client address | 256 (`max_connections_per_address`, 0: none) | 256 (`max_connections_per_address`, 0: none) |
+| From the accepted connection to the end of the TLS handshake | 10 s (`handshake_timeout_ms`) | within `handshake_timeout_ms` (10 s), which also covers HELLO through AUTH_OK |
+| A request's head (HTTP/1.1 request line and headers), from its first byte | 10 s (`header_timeout_ms`) | not applicable |
+| A request's whole body, from the end of its head | 60 s (`body_timeout_ms`) | not applicable (frames) |
+| No request in flight | 60 s (`idle_timeout_ms`) | 300 s with no frame either way (`idle_timeout_ms`) |
+
+Each setting is optional; when present a positive integer (milliseconds for `*_ms`), except
+`max_connections_per_address`, which may be 0 for no limit of its own. Anything else is a
+configuration error and the server does not start, naming the key.
+
+* **Over a connection limit, HTTP.** The connection is closed as soon as it is accepted:
+  nothing is read from it and nothing is sent (no TLS handshake, so no HTTP status can be
+  given). A place is given back when one of the counted connections ends.
+* **Over a connection limit, native.** As `native-protocol.md` 3: ERROR 503 right after READY,
+  then the connection is closed. Its handshake is bounded by `handshake_timeout_ms`.
+* **Handshake.** A connection that has not finished the TLS handshake within
+  `handshake_timeout_ms` of being accepted is closed without an answer.
+* **Request head.** An HTTP/1.1 request whose head has not been received whole within
+  `header_timeout_ms` of its first byte is not served and the connection is closed.
+* **Body.** A body not received whole within `body_timeout_ms` is answered **408** (problem
+  type `request-timeout`, `retryable` true); the `detail` names the setting. Nothing of the
+  request is carried out.
+* **Idle.** An HTTP connection is idle while no request is in flight on it: before its first
+  request, between requests of a kept-alive connection, and while a request head is still
+  arriving. A request is in flight from the end of its head until its answer has been sent
+  whole, so an open event stream (section 2) is never idle. An idle connection is closed
+  after `idle_timeout_ms`, whatever bytes trickle in meanwhile.
+* **One client address** is the peer's IP address as the listener sees it. Behind a reverse
+  proxy or a load balancer every client has the proxy's address: raise
+  `max_connections_per_address` there, or set it to 0 and let the proxy limit clients.
+### Request rates and the blocking pool (HTTP)
+
+Past the connection limits, the HTTP listener bounds how many requests a client may send
+and how many it works on at once:
+
+| Limit | Default (`http_limits`) |
+|---|---|
+| Requests a second from one client address, and the burst after a quiet time | 1000 (`requests_per_second_per_address`), 2000 (`burst_per_address`) |
+| Requests a second of one caller, and its burst | 500 (`requests_per_second_per_caller`), 1000 (`burst_per_caller`) |
+| Requests worked on at a time (memory, agent state, aggregates, MCP) | 256 (`max_blocking`) |
+| How long a request waits for one of those places | 5 s (`blocking_wait_ms`) |
+
+* Each rate is a token bucket: it holds up to the burst and refills at the rate. A request
+  that finds it empty is answered **429** (problem type `rate-limited`, `retryable` true) with
+  `Retry-After` in whole seconds (at least 1, RFC 9110 10.2.3), and is not carried out. A rate
+  of 0 switches that limit off.
+* The address's rate is counted before the request's credentials are read (so wrong keys
+  count too); `/healthz`, `/readyz`, `/v1/openapi.json` and the console's files are not
+  counted. An IPv6 client counts by its /64 prefix, an IPv4-mapped address as its IPv4
+  address. The caller's rate is counted after authentication: by the API key's `id` when it
+  has one (section 10), else by tenant and principal.
+* At most 65 536 buckets are kept for each kind; past that, buckets that are full again (a
+  client quiet long enough) are forgotten first.
+* A request that finds no place within `blocking_wait_ms` is answered **503** (problem type
+  `busy`, `retryable` true, `Retry-After: 1`) and is not carried out.
+* Behind a reverse proxy every client has the proxy's address: raise or switch off the
+  address's rate there and let the proxy limit clients.
+
+* The Redis-protocol facade (`resp_listen`) takes `max_connections`,
+  `max_connections_per_address` and `handshake_timeout_ms` of `http_limits`, counted for its
+  own listener, and closes a connection over a limit at once, as HTTP does. Its connections
+  have no idle deadline (as Redis's own `timeout 0`). The SQL projection has the limits of
+  section 3.
+
+## 9. Context packs and pages
+
+What a caller's reads leave behind, and how much one read may ask for. The bounds are
+fixed (not settings) and hold for the network API, MCP and embedded use alike.
+
+| Limit | Bound |
+|---|---|
+| Time a context pack (`memory_recall`'s `pack`) can be expanded | 24 hours (its handle's lifetime) |
+| Packs kept for `memory_expand`, per principal (tenant and principal) | the newest 256 |
+| Packs kept by one server | 16,384 |
+| Items or namespaces of one agent state page (`limit` of `state_list`, `state_namespaces`, `state_search`) | 1 to 1000 |
+| Where a page starts (`offset` of `state_namespaces`, `state_search`) | at most 10,000 (deeper pages are read with the cursor `next`) |
+| Components of a search vector (`vector` of `state_search`) | at most 4096 |
+
+* **Packs.** A recall keeps its pack's references so that `memory_expand` can open them. When
+  a principal holds 256 packs, its oldest is dropped for a new one; when the server holds
+  16,384, the oldest of all is. Expanding a pack that is no longer kept, or has expired, is
+  refused as an unknown reference (the error says the pack is no longer kept); recall again.
+* **Pages and vectors.** A `limit`, `offset` or vector beyond its bound is refused with
+  **422**, the error naming the bound; nothing is clamped silently.
+* **Cursors: the way to read everything.** Each answer of `state_list`, `state_namespaces`
+  and `state_search` carries `next`: an opaque cursor for the following page, or `null` on
+  the last one. The next request is the same request with `after` set to it (and `offset`
+  0 or absent: a cursor with a non-zero `offset` is refused with **422**). Reading page after
+  page so has no depth bound, and the pages hold together while others write: an item (a
+  namespace) that is there for the whole reading and keeps its place is returned exactly
+  once; one written or deleted meanwhile may be returned or not. The place of an item is its
+  key (lists, and searches without a query or vector: the caller's own items, then the
+  tenant's, each in namespace and key order), its namespace (namespaces), or its score and
+  key (ranked searches: a vector search's scores are the item's own, while a text query's
+  depend on the other items, so a ranked page after writes may miss or repeat an item whose
+  score moved across the cursor).
+* **What a cursor is bound to.** A cursor is sealed (authenticated encryption under the
+  tenant's key) with the operation, the tenant, the principal and the request's other
+  arguments (namespace and `reverse`; prefix, suffix and `max_depth`; namespace prefix,
+  query, vector, filter and `semantic`). It opens only for that caller and that request: a
+  changed, made-up, another tenant's or another principal's cursor, or one passed to another
+  request, is refused with **422** `invalid cursor`. A cursor does not expire and holds only a
+  position, never an item's value. Cursors start with `~c1.`; `after` of `state_list` that
+  does not start so is a key (the older form: the page starts after that key, before it when
+  `reverse`).
+* **Offsets.** `offset` stays for small listings within its bound; a reader that needs
+  everything uses cursors.
+
+## 10. API keys: ids and expiry
+
+An entry of `api_keys` in the server's configuration may have, besides `sha256` and its
+identity:
+
+| Key | Value | Effect |
+|---|---|---|
+| `id` | a string, unique among the keys | names the key in the audit log (`"key"` of each request's line) instead of the key itself |
+| `expires` | an RFC 3339 timestamp (`2026-12-31T00:00:00Z`) | from that instant the key is refused with **401** (`API key <id> expired`) over every listener, without a restart |
+
+* Two entries with one `id`, or an `expires` that is not a timestamp, are a configuration error:
+  the server does not start and names the key.
+* A rotation with an overlap is two entries of one identity, the old one with `expires`.
+* The configuration holds the SHA-256 of each key, which is a lookup, not a password hash: keys
+  are meant to be random (at least 128 bits, for example `openssl rand -hex 24`).
+
+## 11. Models behind a network service
+
+An embedder or a reranker of the `models` block may be a model behind a network service (an
+object with `provider`: `openai` for the OpenAI embeddings API, `cohere` for the Cohere
+rerank API). The server's client of each:
+
+| Key | Default | Range | Effect |
+|---|---|---|---|
+| `timeout_ms` | 10 000 | 100 to 600 000 | connecting, sending and reading one request together; also the longest wait for a free connection |
+| `retries` | 2 | 0 to 10 | further tries after a refused connection, a timeout, `429`, `500`, `502`, `503` or `504`; none after any other answer |
+| `batch` | 64 texts (embedder), 100 passages (reranker) | 1 to 2048 | texts or passages of one request |
+| `concurrency` | 4 | 1 to 256 | requests to the service at a time, per model |
+| `dims` | required (embedder) | 1 to 16 384 | components of every vector; an answer with another number is a failure |
+
+* The tries wait 250 ms, 500 ms, 1 s, 2 s, 4 s (at most 4 s, plus up to a quarter at random),
+  or the answer's `Retry-After` in seconds, at most 10 s.
+* An answer's head is at most 64 KiB and its body at most 256 MiB; more is a failure.
+* The key comes from the environment variable `api_key_env` names, read at start, and is sent
+  as `Authorization: Bearer`. It is never written to the log or to an error, and an answer
+  that repeats it has it replaced by `[redacted]`. The server refuses to start when the key
+  would go over plain `http` to a host other than a loopback address, unless the block says
+  `insecure_http: true`.
+* `send_masked: true` sends the text through the memory's personal-data masker first (the
+  start is refused without one).
+* At start the embedder is asked for one vector: an answer with another number of dimensions,
+  or a refusal (`4xx` other than `429`), stops the start; a service that does not answer is
+  logged and the server starts.
+* A memory or agent-state request whose model fails is answered **503** `unavailable`
+  (`retryable`), with nothing written.

@@ -221,6 +221,7 @@ fn dli_app() -> &'static Arc<oliviadb_server::App> {
             databases: vec![],
             runtime: oliviadb_dli::Runtime::ASCII_BE,
             views: vec![],
+            randomizers: vec![],
             programs: Some(ProgramsConfig { unix: None, lock_timeout: Some(std::time::Duration::from_millis(10)), grants }),
         };
         let dli = Dli::open(&cfg).expect("DL/I system");
@@ -246,6 +247,7 @@ pub fn dli_frames(data: &[u8]) {
         [op::DLI_SCHEDULE, op::DLI_CALL, op::DLI_END, op::DLI_OUTCOME, op::DLI_LIBRARY, op::DLI_SCHEDULED, op::DLI_RESULT, op::DLI_DONE, op::DLI_MEMBERS];
     let app = dli_app();
     let caller = oliviadb_server::auth::Caller {
+        key_id: None,
         identity: oliviadb_mcp::Identity { tenant: "t".into(), principal: "batch".into(), teams: vec![], profiles: vec![oliviadb_mcp::Profile::Read] },
         user: None,
         attrs: HashMap::new(),

@@ -234,7 +234,16 @@ namespaces under a prefix with suffix and depth; search under a namespace prefix
 filters (`$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in` on fields) and ranking by a
 query (BM25 and the embedder, fused) or by a vector given with the items. Values are
 sealed under a key per tenant; the search structures are rebuilt in memory at open.
-Tests: `oliviadb-memory/tests/state.rs`. Not built: TTL refresh on read, "as of" reads of
+Pages (`StateStore::list_page`, `namespaces_page`, `search_page`) end with a cursor: the
+position reached (a key; a namespace; a scope and stored key; a score and stored key),
+sealed under the tenant's key with the operation, principal and request as associated data,
+so it opens only for the same caller and request and reveals nothing. Each scope is read
+from the position on and only as far as the page needs (namespaces skip whole subtrees cut
+at `max_depth`); a ranked search still scores every candidate and drops those up to the
+position (spec `server-limits.md` 9).
+Tests: `oliviadb-memory/tests/state.rs`, `oliviadb-server/tests/state_cursors.rs` (25 000
+items, namespaces and search hits read through cursors while others write, each once;
+refused cursors). Not built: TTL refresh on read, "as of" reads of
 state, subject erasure reaching into state (items are not linked to entities).
 
 ### Transactions over agent state

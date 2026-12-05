@@ -24,6 +24,8 @@
 //! [`Engine::try_call`] is the call without waiting, for front ends that keep their own
 //! wait (the line protocol and the local call path of `oliviadb serve`).
 
+pub mod rmlib;
+
 use oliviadb_core::json::Json;
 use oliviadb_dli::enforce::{self, Narrowed};
 use oliviadb_dli::{PcbRef, Program, Runtime, Status, System};

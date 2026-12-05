@@ -243,7 +243,7 @@ fn forget_retract_erase_export_and_hold() {
     assert_eq!(ex["episodes"].as_array().unwrap().len(), 2, "{ex:#}");
     // Retraction hides a claim, keeps it for audit.
     let Decision::New(cid) = r.decisions[0].clone() else { panic!() };
-    m.retract("acme", cid, "wrong city").unwrap();
+    m.retract(&Viewer { tenant: "acme".into(), principal: "agent-a".into(), teams: vec![] }, cid, "wrong city", false).unwrap();
     assert!(!m.recall(&q("Heidi location Oslo", 200)).unwrap().text.contains("location: Oslo"));
     // Erasure: key destroyed, episodes about her (also the shared one) unreadable, her
     // claims and aliases deleted; Ivan's own facts stay; the claim whose only evidence

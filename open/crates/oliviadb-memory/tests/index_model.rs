@@ -228,9 +228,14 @@ fn run(seed: u64, steps: usize, budget: usize, stored: bool) {
             }
             9 if !claims.is_empty() => {
                 let c = claims[r.below(claims.len())];
-                let a = mn.retract("acme", c, "wrong").map(|_| ());
-                let b = mo.retract("acme", c, "wrong").map(|_| ());
-                assert_eq!(a.is_ok(), b.is_ok(), "step {step}: retract {c}: {a:?} / {b:?}");
+                // The model retracts any claim of the tenant; the store only its author's or,
+                // for a curator, one the curator can see: the model follows where the store did.
+                let v = new::Viewer { tenant: "acme".into(), principal: "agent-a".into(), teams: vec!["ops".into()] };
+                let a = mn.retract(&v, c, "wrong", true).map(|_| ());
+                if a.is_ok() {
+                    let b = mo.retract("acme", c, "wrong").map(|_| ());
+                    assert!(b.is_ok(), "step {step}: retract {c}: {a:?} / {b:?}");
+                }
             }
             10 if !packs.is_empty() => {
                 let (pack, refs) = packs[r.below(packs.len())].clone();

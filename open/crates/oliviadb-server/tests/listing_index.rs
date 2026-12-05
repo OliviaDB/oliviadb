@@ -68,6 +68,7 @@ fn app(dir: &Path, schema: &str) -> App {
 
 fn caller(principal: &str) -> Caller {
     Caller {
+        key_id: None,
         identity: Identity { tenant: "t".into(), principal: principal.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         user: None,
         attrs: [("b".to_string(), "B1".to_string())].into_iter().collect::<HashMap<_, _>>(),

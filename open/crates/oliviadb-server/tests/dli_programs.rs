@@ -83,11 +83,12 @@ fn app(d: &Path, lock_timeout: Option<Duration>) -> Arc<App> {
         databases: vec![],
         runtime: oliviadb_dli::Runtime::ASCII_BE,
         views: vec![("viewer".into(), d.join("view.psb"))],
+        randomizers: vec![],
         programs: Some(ProgramsConfig { unix: None, lock_timeout, grants }),
     };
     let dli = Dli::open(&cfg).unwrap();
     let mem = Arc::new(Memory::open(Config::new(d.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
-    let key = |k: &[u8], p: &str| ApiKey { sha256: sha256(k), identity: identity(p), attrs: HashMap::new() };
+    let key = |k: &[u8], p: &str| ApiKey { id: None, expires_ms: None, sha256: sha256(k), identity: identity(p), attrs: HashMap::new() };
     let keys = vec![key(b"k-batch", "batch"), key(b"k-viewer", "viewer")];
     let mut a = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: keys }, Arc::new(MemoryOnly));
     a.dli = Some(Arc::new(dli));
@@ -482,7 +483,7 @@ fn the_view_sees_committed_units_of_work_only() {
     let a = serve(app.clone(), None);
     let mut c = Client::tcp(a, "k-batch", "S1");
     load(&mut c, &[("A00001", "100")]);
-    let viewer = Caller { identity: identity("viewer"), user: None, attrs: HashMap::new(), method: "api-key" };
+    let viewer = Caller { identity: identity("viewer"), user: None, attrs: HashMap::new(), method: "api-key", key_id: None };
     let bal = || -> String {
         let r = oliviadb_server::dli::handle(&app, &viewer, "GET", "/v1/dli/ACCTDB/ACCT/A00001", &BTreeMap::new()).unwrap();
         let (status, v) = r.unwrap();

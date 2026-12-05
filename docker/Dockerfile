@@ -4,8 +4,15 @@
 # (oliviadb-sql-server) and the oliviadb command, non-root. The enterprise image (repository
 # oliviadb-enterprise) adds the replica's databases under agent PSBs and high availability.
 #
-#   docker build -f docker/Dockerfile -t oliviadb:dev .
-#   docker run -p 8443:8443 -p 5432:5432 -v oliviadb-data:/data oliviadb:dev
+#   docker build -f docker/Dockerfile -t oliviadb:dev \
+#     --build-arg OLIVIADB_REVISION="$(git rev-parse HEAD)$(git diff --quiet HEAD || echo -dirty)" .
+#   docker run -p 8443:8443 -p 5432:5432 -v oliviadb-data:/data --read-only --tmpfs /tmp \
+#     --cap-drop ALL --security-opt no-new-privileges oliviadb:dev
+#
+# Provenance (docs/docker.md, "Verify an image"): the OCI labels name the source repository
+# and the commit built (OLIVIADB_REVISION; "unknown" when the build was not told, and a
+# "-dirty" suffix for a working tree with changes); CI builds also attach a SLSA provenance
+# and an SBOM attestation (release.yml).
 
 # rust:1.100-trixie, pinned by digest (Dependabot keeps tag and digest current).
 FROM rust:1.100-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5 AS build
@@ -19,6 +26,16 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # debian:trixie-slim, pinned by digest (Dependabot keeps tag and digest current).
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+ARG OLIVIADB_REVISION=unknown
+ARG OLIVIADB_VERSION=dev
+ARG OLIVIADB_SOURCE=https://github.com/OliviaDB/oliviadb
+LABEL org.opencontainers.image.title="OliviaDB" \
+      org.opencontainers.image.description="OliviaDB server: network API, agent memory, SQL projection" \
+      org.opencontainers.image.source="${OLIVIADB_SOURCE}" \
+      org.opencontainers.image.revision="${OLIVIADB_REVISION}" \
+      org.opencontainers.image.version="${OLIVIADB_VERSION}" \
+      org.opencontainers.image.licenses="AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial" \
+      org.opencontainers.image.base.name="docker.io/library/debian:trixie-slim"
 # Only Debian main packages: certificates, openssl (the self-signed certificate at first
 # start), curl (the health check), tini (signals and zombies). docker/packages.txt lists
 # what the image may hold; tools/docker-test.sh checks it.
@@ -26,7 +43,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates openssl curl tini \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin oliviadb \
- && mkdir -p /data && chown oliviadb:oliviadb /data
+ && mkdir -p /data && chown oliviadb:oliviadb /data \
+ && find / -xdev -type f -perm /6000 -exec chmod ug-s {} + \
+ && printf '%s\n' "${OLIVIADB_REVISION}" > /etc/oliviadb-revision
 COPY --from=build /out/ /usr/local/bin/
 COPY docker/entrypoint.sh /usr/local/bin/oliviadb-entrypoint
 COPY LICENSE.md THIRD_PARTY.md /usr/share/doc/oliviadb/

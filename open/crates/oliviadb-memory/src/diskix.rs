@@ -328,6 +328,19 @@ pub(super) struct IndexWrite {
     pub ops: Vec<(Vec<u8>, Option<Vec<u8>>)>,
     pub deltas: HashMap<String, Stats>,
     pub update: CacheUpdate,
+    /// Documents whose vectors are still to be computed (`Memory::embed_pending`).
+    pub pending: Vec<PendingVec>,
+}
+
+/// A document of an [`IndexWrite`] whose vector entry waits for the embedder.
+pub(super) struct PendingVec {
+    tenant: String,
+    id: u64,
+    plain: String,
+    masked: Option<String>,
+    keks: Vec<String>,
+    /// Its entry in the write's cache update.
+    slot: usize,
 }
 
 impl IndexWrite {
@@ -380,7 +393,7 @@ impl Memory {
         st.max_id = st.max_id.max(id);
         st.max_time = st.max_time.max(node.at_ms.max(node.valid_from));
         let text_changed = text.is_some() || old.is_none();
-        let mut vec_entry = None;
+        let mut pending: Option<(String, Option<String>)> = None;
         let mut tfs: [Vec<u32>; 2] = [vec![], vec![]];
         if let Some(text) = text {
             if let Some(o) = &old {
@@ -415,17 +428,14 @@ impl Memory {
                 let st = w.deltas.entry(tenant.clone()).or_default();
                 st.mdocs += 1;
                 st.mlen += mx.dl as i64;
-                masked = Some(Coded::of(self.cfg.embedder.embed(&mt)));
+                masked = Some(mt);
             } else {
                 node.mdl = 0;
                 node.mtokens = vec![];
             }
-            let ve = VecEntry { model: self.cfg.embedder.model_id().to_string(), plain: Coded::of(self.cfg.embedder.embed(text)), masked };
-            if self.cfg.embedder.stored() {
-                let sealed = self.keys.seal(keks, &ve.encode(), &id.to_be_bytes())?;
-                w.ops.push((rindex::vec_key(&tenant, id), Some(rindex::sealed_bytes(&sealed))));
-            }
-            vec_entry = Some(ve);
+            // The vectors are computed for the whole write at once, before its commit
+            // (`Memory::embed_pending`): one request to an embedder that is a service.
+            pending = Some((text.to_string(), masked));
             if node.kind == Kind::Episode {
                 let base = crate::temporal::day_of_ms(node.at_ms);
                 let mut days = vec![base];
@@ -472,7 +482,48 @@ impl Memory {
             w.ops.push((rindex::thread_key(&tenant, &node.thread, node.at_ms, id), Some(vec![])));
         }
         w.ops.push((rindex::doc_key(&tenant, id), Some(node.to_doc().encode())));
-        w.update.put.push((id, Arc::new(node), vec_entry, tfs));
+        w.update.put.push((id, Arc::new(node), None, tfs));
+        if let Some((plain, masked)) = pending {
+            w.pending.push(PendingVec { tenant, id, plain, masked, keks: keks.to_vec(), slot: w.update.put.len() - 1 });
+        }
+        Ok(())
+    }
+
+    /// The vectors of the documents `index_doc` put into `w`, computed in one batch of the
+    /// embedder (texts and their masked forms): their entries (sealed, for an embedder whose
+    /// vectors are stored) into the write, the vectors into its cache update. An embedder
+    /// that fails refuses the write as unavailable: nothing of it is committed.
+    pub(super) fn embed_pending(&self, w: &mut IndexWrite) -> Result<()> {
+        if w.pending.is_empty() {
+            return Ok(());
+        }
+        let pending = std::mem::take(&mut w.pending);
+        let mut texts: Vec<&str> = vec![];
+        for p in &pending {
+            texts.push(&p.plain);
+            if let Some(m) = &p.masked {
+                texts.push(m);
+            }
+        }
+        let e = &self.cfg.embedder;
+        let vs = e.try_embed_batch(&texts).map_err(|x| MemError::Unavailable(format!("the embedder {}: {x}", e.model_id())))?;
+        if vs.len() != texts.len() {
+            return Err(MemError::Unavailable(format!("the embedder {} returned {} vectors for {} texts", e.model_id(), vs.len(), texts.len())));
+        }
+        if let Some(v) = vs.iter().find(|v| v.len() != e.dims()) {
+            return Err(MemError::Unavailable(format!("the embedder {} returned a vector of {} dimensions, not {}", e.model_id(), v.len(), e.dims())));
+        }
+        let mut vs = vs.into_iter();
+        for p in pending {
+            let plain = Coded::of(vs.next().unwrap());
+            let masked = p.masked.as_ref().map(|_| Coded::of(vs.next().unwrap()));
+            let ve = VecEntry { model: e.model_id().to_string(), plain, masked };
+            if e.stored() {
+                let sealed = self.keys.seal(&p.keks, &ve.encode(), &p.id.to_be_bytes())?;
+                w.ops.push((rindex::vec_key(&p.tenant, p.id), Some(rindex::sealed_bytes(&sealed))));
+            }
+            w.update.put[p.slot].2 = Some(ve);
+        }
         Ok(())
     }
 
@@ -1168,6 +1219,8 @@ impl Memory {
                     }
                 }
                 drop(idx);
+                // The batch's vectors before the index's write lock is taken.
+                m.embed_pending(&mut w)?;
                 marker.cursor = last.clone();
                 marker.complete = done;
                 if done {

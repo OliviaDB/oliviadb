@@ -275,6 +275,7 @@ profile some for service "some" {
 
     fn caller(p: &str) -> Caller {
         Caller {
+            key_id: None,
             identity: Identity { tenant: "t1".into(), principal: p.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
             user: None,
             attrs: HashMap::new(),

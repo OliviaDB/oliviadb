@@ -43,11 +43,15 @@ fn app(name: &str) -> Arc<App> {
     let _ = std::fs::remove_dir_all(&d);
     let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-4"))).unwrap());
     let key = ApiKey {
+        id: None,
+        expires_ms: None,
         sha256: sha256(b"k-good"),
         identity: Identity { tenant: "t".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: HashMap::new(),
     };
     let few = ApiKey {
+        id: None,
+        expires_ms: None,
         sha256: sha256(b"k-few"),
         identity: Identity { tenant: "t".into(), principal: "svc-few".into(), teams: vec![], profiles: vec![Profile::Read] },
         attrs: [("keep".to_string(), "keep".to_string())].into_iter().collect(),
@@ -62,6 +66,7 @@ fn app(name: &str) -> Arc<App> {
 
 fn caller() -> Caller {
     Caller {
+        key_id: None,
         identity: Identity { tenant: "t".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         user: None,
         attrs: HashMap::new(),
@@ -329,6 +334,19 @@ async fn limits_of_slow_and_hostile_clients() {
     assert_eq!((f.op, answer(&f).0), (op::ERROR, 503));
     assert!(c3.recv().await.is_none());
     drop((c1, c2));
+    // Connections from one address (spec/server-limits.md 8; every client here is 127.0.0.1):
+    // the third from the same address gets READY and then 503 although the listener has
+    // room in all.
+    let limits = Limits { max_connections: 100, max_connections_per_address: 2, ..Limits::default() };
+    let a = start(self::app("limits3"), limits).await;
+    let c1 = Client::ready(a).await;
+    let c2 = Client::ready(a).await;
+    let mut c3 = Client::connect(a).await;
+    assert_eq!(c3.hello().await.op, op::READY);
+    let f = c3.recv().await.unwrap();
+    assert_eq!((f.op, answer(&f).0), (op::ERROR, 503));
+    assert!(c3.recv().await.is_none());
+    drop((c1, c2));
 }
 
 /// A small listing runs on the connection's task under a budget of nodes read; one whose
@@ -350,6 +368,7 @@ async fn a_listing_over_its_inline_budget_answers_from_the_pool() {
     assert_eq!(c.hello().await.op, op::READY);
     assert_eq!(c.auth("k-few").await.op, op::AUTH_OK);
     let few = Caller {
+        key_id: None,
         identity: Identity { tenant: "t".into(), principal: "svc-few".into(), teams: vec![], profiles: vec![Profile::Read] },
         user: None,
         attrs: [("keep".to_string(), "keep".to_string())].into_iter().collect(),

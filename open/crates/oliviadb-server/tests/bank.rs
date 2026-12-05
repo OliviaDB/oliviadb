@@ -42,6 +42,8 @@ const T2: &str = "2026-12-01T09:30:00.000000Z";
 
 fn key(k: &str, principal: &str, attrs: &[(&str, &str)], profiles: Vec<Profile>) -> ApiKey {
     ApiKey {
+        id: None,
+        expires_ms: None,
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "bank".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<HashMap<_, _>>(),

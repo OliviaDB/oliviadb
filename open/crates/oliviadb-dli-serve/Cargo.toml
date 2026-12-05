@@ -12,3 +12,4 @@ publish = false
 oliviadb-core = { path = "../oliviadb-core" }
 oliviadb-dli = { path = "../oliviadb-dli" }
 oliviadb-schema = { path = "../oliviadb-schema" }
+libc = "0.2.191"

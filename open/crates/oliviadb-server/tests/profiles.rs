@@ -213,6 +213,8 @@ impl Log {
 
 fn key(k: &str, principal: &str) -> ApiKey {
     ApiKey {
+        id: None,
+        expires_ms: None,
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: HashMap::new(),

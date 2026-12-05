@@ -1,6 +1,6 @@
 ---
 name: oliviadb-migrate
-description: Migrate applications and data to OliviaDB, the hierarchical database. Use when moving a relational database (PostgreSQL, Oracle, MySQL, SQL Server, Db2, SQLite) to OliviaDB aggregates - modelling tables as aggregates, writing the .olv schema, loading the data, rewriting queries - or when moving an IMS DL/I application from the mainframe - DBDs and PSBs, unloads, COBOL/PL/I/C programs calling CBLTDLI, running them in process or through an OliviaDB server.
+description: Migrate applications and data to OliviaDB, the hierarchical database. Use when moving a relational database (PostgreSQL, Oracle, MySQL, SQL Server, Db2, SQLite) to OliviaDB aggregates - modelling tables as aggregates, writing the .olv schema, loading the data, rewriting queries - or when moving an IMS DL/I application from the mainframe - DBDs and PSBs, unloads, COBOL/PL/I/C programs calling CBLTDLI, running them in process or through an OliviaDB server, HDAM randomizer registration, multiple positioning (POS=M), program isolation, and the DL/I coverage check before a move.
 ---
 
 # Migrating to OliviaDB
@@ -136,7 +136,7 @@ DL/I format: these databases are served by the DL/I layer (programs, the read-on
 ### 3. Programs
 
 In process (batch): the program links `liboliviadb_dli` (release archives for Linux glibc and
-macOS, header `oliviadb_dli.h`, C ABI 14). A host opens the store, loads the library, schedules
+macOS, header `oliviadb_dli.h`, C ABI 15). A host opens the store, loads the library, schedules
 the PSB, and the program calls `CBLTDLI` as on IMS. With GnuCOBOL:
 
 ```sh
@@ -170,7 +170,44 @@ Prove the move: run each program in process on a copy of the data, and compare e
 it prints and every record it writes with the same program's run on IMS (never with an
 earlier OliviaDB run).
 
+**HDAM and PHDAM: register the randomizing module.** A DBD's `RMNAME=` module must be
+registered before the database is used, or the call fails (AO) naming it (`randomizing
+module X is not registered`); OliviaDB never guesses one. Either OliviaDB's own order of
+roots, `OLVHASH1` (deterministic, but not the mainframe's order of an unqualified GN over
+roots), or your installation's routine (docs page "Embedding the DL/I layer", "HDAM and
+PHDAM root order"):
+
+* in process: C `oliviadb_register_olvhash1(sys, "*")` (C ABI 15) or
+  `oliviadb_register_randomizer2(sys, "MODULE", fn, ctx)`; Rust
+  `sys.randomizers.register("MODULE", Arc::new(..))`; Java `OliviaDbSystem.registerOlvhash1`,
+  Python `System.register_olvhash1`; `*` serves every module not named;
+* the DL/I server `oliviadb serve --randomizer '*=OLVHASH1'` (or `MODULE=lib.so`);
+* the network server: `"dli": {..., "randomizers": {"DFSHDC40": "OLVHASH1"}}` (or a shared
+  library exporting `oliviadb_randomizer`);
+* the image: `OLIVIADB_DLI_RANDOMIZERS=DFSHDC40=OLVHASH1` (or `*=OLVHASH1`, or a mounted
+  library's path); without it the container stops at start naming the module.
+
+**Multiple positioning (`POS=M`)** is supported on physical databases (HDAM, HIDAM, HISAM,
+SHISAM, PHDAM, PHIDAM): one position per hierarchic path, as Application Programming
+chapter 15 describes. Refused at schedule: `POS=M` on HSAM/SHSAM (IMS has none), through a
+logical database, with a secondary processing sequence (`PROCSEQ=`), on an index database
+read as a database. Calls the manual calls unpredictable (rules 2 and 3 of "Mixing qualified
+and unqualified GN and GNP calls") are refused with AO naming the rule. On a DEDB `POS=` is
+disregarded, as on IMS.
+
+**Program isolation** holds across logical databases too: a call through a logical database
+locks every physical record on the reached segment's path, and an ISRT or REPL of a
+physically paired child locks its pair's record (deadlocks: BC or U0777, as for physical
+calls).
+
 ### 4. Coverage
+
+**Before migrating a program, check it against the docs page "Status code coverage"**
+(dli-coverage): every DL/I status code with its test or the reason it cannot occur, what is
+refused and why, and where OliviaDB's behaviour was settled from the manuals. A program that
+expects a status OliviaDB never produces, or uses something listed as refused, needs a
+decision before it moves.
+
 
 Supported: full-function databases (HDAM, HIDAM, HISAM, SHISAM, HSAM, SHSAM, GSAM, secondary
 indexes, logical relationships), GU/GN/GNP and hold forms, ISRT, REPL, DLET, FLD, SSAs with
@@ -186,7 +223,7 @@ expected statuses against it before migrating it.
 
 Read-only HTTP and native views under view PSBs with masks and row rules (`dli.views`; a view
 PSB needs `ROWS DBDNAME=..,ALL=YES` or row predicates), SQL for reports
-(`oliviadb-sql-server`), agents through agent PSBs and MCP. Field meanings for agents and SQL
+(`oliviadb-sql-server`; the oliviadb-develop skill, "Other ways in"), agents through agent PSBs and MCP. Field meanings for agents and SQL
 come from the COBOL copybooks: `oliviadb-catalog --cobol DIR --copy DIR --dbd DIR` with
 `OLIVIADB_COBOL_PARSER` naming a COBOL parse service (OliviaDB Enterprise; docs page
 "Semantic catalog"). New write

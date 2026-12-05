@@ -186,6 +186,13 @@ fn open_tree(dir: &Path) -> Result<Db, String> {
 /// Back up the stores (the system's directory first, then the directories of mapped
 /// databases) into `out`, which must not exist: `out/0`, `out/1`, ... and `out/BACKUP.json`.
 pub fn backup(stores: &[PathBuf], out: &Path) -> Result<BackupInfo, String> {
+    let info = copy_stores(stores, out)?;
+    write_manifest(&info, None)?;
+    Ok(info)
+}
+
+/// The stores copied into `out` and checked; `BACKUP.json` not written yet.
+fn copy_stores(stores: &[PathBuf], out: &Path) -> Result<BackupInfo, String> {
     if stores.is_empty() {
         return Err("no store to back up".into());
     }
@@ -214,10 +221,15 @@ pub fn backup(stores: &[PathBuf], out: &Path) -> Result<BackupInfo, String> {
     // One store: its copy's last version. Several: the start (HLC: milliseconds in the
     // high 48 bits), so a cut there is in every copy.
     info.version = if info.stores.len() == 1 { info.stores[0].last_version } else { (started_millis << 16).saturating_sub(1) };
+    Ok(info)
+}
+
+/// Write `BACKUP.json` of a backup; `server`: what a server backup holds besides its trees.
+fn write_manifest(info: &BackupInfo, server: Option<Json>) -> Result<(), String> {
     let mut j = BTreeMap::new();
     j.insert("oliviadb_backup".to_string(), Json::Int(1));
     j.insert("version".to_string(), Json::Str(info.version.to_string()));
-    j.insert("started_millis".to_string(), Json::Str(started_millis.to_string()));
+    j.insert("started_millis".to_string(), Json::Str(info.started_millis.to_string()));
     let st: Vec<Json> = info
         .stores
         .iter()
@@ -234,8 +246,203 @@ pub fn backup(stores: &[PathBuf], out: &Path) -> Result<BackupInfo, String> {
         .collect();
     j.insert("stores".to_string(), Json::Arr(st));
     j.insert("problems".to_string(), Json::Arr(info.problems.iter().cloned().map(Json::Str).collect()));
-    fs::write(out.join("BACKUP.json"), Json::Obj(j).canonical() + "\n").map_err(|e| err("BACKUP.json", e))?;
-    Ok(info)
+    if let Some(s) = server {
+        j.insert("server".to_string(), s);
+    }
+    fs::write(info.dir.join("BACKUP.json"), Json::Obj(j).canonical() + "\n").map_err(|e| err("BACKUP.json", e))
+}
+
+/// The trees of a server's data directory (`oliviadb-server`'s `dir`), in the order a
+/// server backup holds them: agent memory's durable and session trees, then agent state
+/// with the native aggregates.
+pub const SERVER_TREES: [&str; 3] = ["memory/durable", "memory/session", "memory/state"];
+/// The per-tenant and per-subject keys (each wrapped by the master key), in the data
+/// directory and in a server backup.
+pub const SERVER_KEYS: &str = "memory/keys";
+/// The master key, in the data directory and in a server backup.
+pub const MASTER_KEY: &str = "master.key";
+
+/// What a server backup holds besides its trees.
+#[derive(Debug, Clone)]
+pub struct ServerBackup {
+    pub info: BackupInfo,
+    /// Key files copied (wrapped keys and the tombstones of destroyed ones).
+    pub keys: u64,
+    /// Of them, tombstones: keys destroyed by an erasure, which stay destroyed.
+    pub destroyed: u64,
+}
+
+/// A file created with mode 0600 on Unix (keys stay readable by their owner only, whatever
+/// the umask).
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(path)?;
+    io::Write::write_all(&mut f, bytes)?;
+    f.sync_all()
+}
+
+/// A directory created with mode 0700 on Unix, whatever the umask.
+fn create_private_dir(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(())
+}
+
+/// The regular files of a key directory, by name; a temporary file of a key being created
+/// (`.tmp`) is not a key. Anything other than a regular file is refused.
+fn key_files(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let md = fs::symlink_metadata(dir).map_err(|e| err(&dir.display().to_string(), e))?;
+    if !md.is_dir() {
+        return Err(format!("{}: not a directory (a symbolic link or a file)", dir.display()));
+    }
+    let mut v = vec![];
+    for e in fs::read_dir(dir).map_err(|e| err(&dir.display().to_string(), e))? {
+        let e = e.map_err(|e| err(&dir.display().to_string(), e))?;
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.ends_with(".tmp") {
+            continue;
+        }
+        let t = e.file_type().map_err(|x| err(&e.path().display().to_string(), x))?;
+        if !t.is_file() {
+            return Err(format!("{}: not a regular file (a symbolic link, a directory or a device)", e.path().display()));
+        }
+        v.push((name, e.path()));
+    }
+    v.sort();
+    Ok(v)
+}
+
+/// The master key file: 32 bytes, a regular file.
+fn read_master(path: &Path) -> Result<[u8; 32], String> {
+    let md = fs::symlink_metadata(path).map_err(|e| err(&path.display().to_string(), e))?;
+    if !md.is_file() {
+        return Err(format!("{}: not a regular file", path.display()));
+    }
+    let b = fs::read(path).map_err(|e| err(&path.display().to_string(), e))?;
+    <[u8; 32]>::try_from(b.as_slice()).map_err(|_| format!("{}: a master key is 32 bytes, this file has {}", path.display(), b.len()))
+}
+
+/// The key id a key file is named after (hex of the id's bytes, `oliviadb_memory::crypto`).
+fn key_id(file: &str) -> Option<String> {
+    if !file.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = (0..file.len()).step_by(2).map(|i| u8::from_str_radix(file.get(i..i + 2)?, 16).ok()).collect();
+    String::from_utf8(bytes?).ok()
+}
+
+/// Back up a server's data directory `dir` into `out` (which must not exist): the three
+/// trees at one version, as [`backup`] copies stores while their owner writes, then the
+/// key directory and the master key. The keys are copied after the trees, so every key the
+/// copied data was sealed with is in the backup (a key created after the trees were copied
+/// is there too, unused; a key an erasure destroyed in between stays destroyed, as the
+/// erasure meant). Each copied key must open with the copied master key, or the backup's
+/// check records the problem (a master key that does not belong to the keys would make a
+/// restored server unable to read personal data).
+pub fn backup_server(dir: &Path, out: &Path) -> Result<ServerBackup, String> {
+    for t in SERVER_TREES {
+        if !dir.join(t).join("CURRENT").is_file() {
+            return Err(format!("{}: not a server's data directory ({t} holds no tree)", dir.display()));
+        }
+    }
+    let master = read_master(&dir.join(MASTER_KEY))?;
+    let keys = key_files(&dir.join(SERVER_KEYS))?;
+    let trees: Vec<PathBuf> = SERVER_TREES.iter().map(|t| dir.join(t)).collect();
+    let mut info = copy_stores(&trees, out)?;
+    let kdir = out.join("keys");
+    create_private_dir(&kdir).map_err(|e| err(&kdir.display().to_string(), e))?;
+    // The key directory again, after the trees (a key created meanwhile is copied too).
+    let keys = key_files(&dir.join(SERVER_KEYS)).unwrap_or(keys);
+    let (mut n, mut destroyed) = (0, 0);
+    for (name, path) in &keys {
+        let bytes = match fs::read(path) {
+            Ok(b) => b,
+            // A key being destroyed while it is copied: its tombstone is copied instead.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(err(&path.display().to_string(), e)),
+        };
+        write_private(&kdir.join(name), &bytes).map_err(|e| err(name, e))?;
+        n += 1;
+        if name.ends_with(".destroyed") {
+            destroyed += 1;
+        }
+    }
+    // A key whose file went between the listing and the copy left its tombstone behind.
+    for (name, path) in key_files(&dir.join(SERVER_KEYS)).unwrap_or_default() {
+        if name.ends_with(".destroyed") && !kdir.join(&name).exists() {
+            let b = fs::read(&path).map_err(|e| err(&path.display().to_string(), e))?;
+            write_private(&kdir.join(&name), &b).map_err(|e| err(&name, e))?;
+            n += 1;
+            destroyed += 1;
+        }
+    }
+    write_private(&out.join(MASTER_KEY), &master).map_err(|e| err(MASTER_KEY, e))?;
+    // Every key in the backup opens with the backup's master key.
+    let store = oliviadb_memory::crypto::KeyStore::at(&kdir, master).map_err(|e| err("keys", e))?;
+    for (name, _) in key_files(&kdir)? {
+        if name.ends_with(".destroyed") {
+            continue;
+        }
+        match key_id(&name) {
+            Some(id) => {
+                if let Err(e) = store.kek(&id, false) {
+                    // A key destroyed after it was copied opens as destroyed: not a problem.
+                    if !kdir.join(format!("{name}.destroyed")).exists() {
+                        info.problems.push(format!("key {name}: does not open with the master key ({e})"));
+                    }
+                }
+            }
+            None => info.problems.push(format!("key {name}: not the name of a key file")),
+        }
+    }
+    let mut s = BTreeMap::new();
+    s.insert("trees".to_string(), Json::Arr(SERVER_TREES.iter().map(|t| Json::Str(t.to_string())).collect()));
+    s.insert("keys".to_string(), Json::Int(n as i64));
+    s.insert("destroyed".to_string(), Json::Int(destroyed as i64));
+    write_manifest(&info, Some(Json::Obj(s)))?;
+    Ok(ServerBackup { info, keys: n, destroyed })
+}
+
+/// Restore a server backup into `dir`, a new data directory (it must not exist): the trees
+/// at the backup's version (or `at`), the keys and the master key (mode 0600 in a
+/// directory of mode 0700). Everything the backup holds is checked before anything is
+/// written; when a step fails, the new directory is removed.
+pub fn restore_server(backup: &Path, dir: &Path, at: Option<u64>) -> Result<(RestoreInfo, u64), String> {
+    let m = read_manifest(backup)?;
+    if !m.server {
+        return Err(format!(
+            "{}: not a backup of a server's data directory (oliviadb backup --server-dir makes one); restore it with --store",
+            backup.display()
+        ));
+    }
+    if m.stores.len() != SERVER_TREES.len() {
+        return Err(format!("BACKUP.json: a server backup holds {} trees, this one {}", SERVER_TREES.len(), m.stores.len()));
+    }
+    if dir.exists() {
+        return Err(format!("{} exists", dir.display()));
+    }
+    let master = read_master(&backup.join(MASTER_KEY))?;
+    let keys = key_files(&backup.join("keys"))?;
+    let run = || -> Result<(RestoreInfo, u64), String> {
+        create_private_dir(dir).map_err(|e| err(&dir.display().to_string(), e))?;
+        let dest: Vec<PathBuf> = SERVER_TREES.iter().map(|t| dir.join(t)).collect();
+        let r = restore(backup, &dest, at)?;
+        let kdir = dir.join(SERVER_KEYS);
+        create_private_dir(&kdir).map_err(|e| err(&kdir.display().to_string(), e))?;
+        for (name, path) in &keys {
+            let b = fs::read(path).map_err(|e| err(&path.display().to_string(), e))?;
+            write_private(&kdir.join(name), &b).map_err(|e| err(name, e))?;
+        }
+        write_private(&dir.join(MASTER_KEY), &master).map_err(|e| err(MASTER_KEY, e))?;
+        Ok((r, keys.len() as u64))
+    };
+    run().inspect_err(|_| {
+        let _ = fs::remove_dir_all(dir);
+    })
 }
 
 /// What a backup directory holds (its `BACKUP.json`).
@@ -245,6 +452,8 @@ pub struct BackupManifest {
     /// (directory in the backup, source store, last version, GC watermark).
     pub stores: Vec<(String, String, u64, u64)>,
     pub problems: Vec<String>,
+    /// A backup of a server's data directory ([`backup_server`]): trees, keys, master key.
+    pub server: bool,
 }
 
 pub fn read_manifest(backup: &Path) -> Result<BackupManifest, String> {
@@ -271,7 +480,7 @@ pub fn read_manifest(backup: &Path) -> Result<BackupManifest, String> {
         ));
     }
     let problems = j.get("problems").and_then(|v| v.as_arr()).unwrap_or(&[]).iter().filter_map(|p| p.as_str().map(String::from)).collect();
-    Ok(BackupManifest { version: num(j.get("version"))?, stores, problems })
+    Ok(BackupManifest { version: num(j.get("version"))?, stores, problems, server: j.get("server").is_some() })
 }
 
 #[derive(Debug, Clone)]

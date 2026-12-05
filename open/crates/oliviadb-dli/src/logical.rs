@@ -494,6 +494,40 @@ impl LogSpace {
         Ok(r)
     }
 
+    /// The physical database records a view node puts the program in, for program
+    /// isolation: the logical root's record first, then for each node on the node's path
+    /// the record of its segment (the logical child of a concatenated segment) and of its
+    /// destination parent, each as (index in `stores`, physical key of the segment). IMS
+    /// locks the database record "when position is first obtained in it" (Database
+    /// Administration, "Locking to provide program isolation"); a concatenated segment
+    /// gives position in the logical child's record and in the destination parent's.
+    pub fn path_segments(&self, rd: Rd<'_>, key: &[u8]) -> Result<Vec<(usize, Vec<u8>)>> {
+        let mut c = vec![];
+        if key.len() < NS_LEN || pathkey::split(&self.schema, &key[NS_LEN..], &mut c).is_err() || c.is_empty() {
+            return Ok(vec![]);
+        }
+        let Some(root) = self.root_at(rd, &key[..NS_LEN + c[0].end])? else { return Ok(vec![]) };
+        let root_st = match &self.segs[0].kind {
+            LKind::Phys { st, .. } => *st,
+            _ => unreachable!("checked in build"),
+        };
+        let mut out = vec![(root_st, root.clone())];
+        let nodes = self.materialize(rd, &root)?;
+        for comp in c.iter().skip(1) {
+            let k = &key[..NS_LEN + comp.end];
+            let Ok(n) = nodes.binary_search_by(|x| x.key.as_slice().cmp(k)) else { break };
+            let node = &nodes[n];
+            for (phys, dp) in [(Some(&node.phys), false), (node.dp.as_ref(), true)] {
+                let Some(phys) = phys else { continue };
+                let e = (self.node_store(comp.ty, dp), phys.clone());
+                if !out.contains(&e) {
+                    out.push(e);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn cursor<'a>(&'a self, rd: Rd<'a>) -> LogCursor<'a> {
         LogCursor { sp: self, rd, nodes: vec![], pos: 0, root: None }
     }

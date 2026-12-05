@@ -53,8 +53,8 @@ docker cp oliviadb:/data/tls/server.pem server.pem       # its certificate, to t
 Then follow [Get started](https://docs.olivia-db.com/latest/get-started/): connect, create a
 database, write a schema, and connect an application in your language.
 
-**With a coding agent.** Install the OliviaDB skills into Claude Code and ask it to build or
-migrate; other agents read the same files through `AGENTS.md`
+**With a coding agent.** Install the OliviaDB skills (oliviadb-develop, oliviadb-migrate,
+oliviadb-operate) into Claude Code and ask it to build, migrate or operate; other agents read the same files through `AGENTS.md`
 ([skills](https://docs.olivia-db.com/latest/skills/)):
 
 ```sh

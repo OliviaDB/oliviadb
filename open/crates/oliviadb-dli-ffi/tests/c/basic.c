@@ -112,7 +112,7 @@ int main(int argc, char **argv) {
        (the first DB PCB: 2). */
     CHECK(aib[48] == 0 && aib[49] == 0 && aib[50] == 0 && aib[51] == 20, "AIBOAUSE: the CUST segment, BYTES=20");
     CHECK(aib[76] == 0 && aib[77] == 0 && aib[78] == 0 && aib[79] == 2, "AIBRSA1 token");
-    CHECK(oliviadb_abi_version() == 14, "ABI version 14");
+    CHECK(oliviadb_abi_version() == 15, "ABI version 15");
     /* AIBLEN below 128: X'104'/X'228' (Messages and Codes, Volume 4, IMS 15.5, chapter 19). */
     aib[11] = 64;
     CHECK(AIBTDLI(gu, aib, io, q, NULL) == -1 && aib[66] == 0x01 && aib[67] == 0x04 && aib[70] == 0x02 && aib[71] == 0x28, "AIBLEN too small");

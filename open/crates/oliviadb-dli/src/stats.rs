@@ -55,7 +55,9 @@ fn upper(b: usize) -> u64 {
     let p = b as u32 / SUB + 1;
     let sub = b as u64 % SUB as u64;
     let lo = (1u64 << p) | (sub << (p - 2));
-    lo + (1u64 << (p - 2)) - 1
+    // The width less one first: the last bucket ends at u64::MAX, and lo plus its width
+    // would not fit.
+    lo + ((1u64 << (p - 2)) - 1)
 }
 
 impl Histogram {

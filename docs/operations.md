@@ -126,44 +126,38 @@ restore the last good backup into a new directory (next section) and check that.
 
 --8<-- "docs/assets/diagrams/backup.svg"
 
-<figcaption>The trees are copied while the server runs; then the keys; a restore goes to a new directory, which the server is started on</figcaption>
+<figcaption>One command copies the trees while the server runs, then the keys and the master key; a restore goes to a new directory, which the server is started on</figcaption>
 </figure>
 
 The server's data directory holds three trees (`memory/durable`, `memory/session`,
 `memory/state`: agent memory, agent state and native aggregates), the per-tenant keys
-(`memory/keys`) and the master key (`master.key`) that wraps them. `oliviadb backup` copies
-the trees while the server writes, consistent at one version; `--map NAME=DIR` adds each
-further tree to the same backup (the name is a label). Copy the keys after the trees, so
-every key the copied data needs is in the backup:
+(`memory/keys`) and the master key (`master.key`) that wraps them. `oliviadb backup
+--server-dir` takes all of it in one command while the server writes: the trees consistent
+at one version, then the keys (so every key the copied data needs is in the backup), then
+the master key; it checks that every key opens with that master key:
 
 <!-- test: guide-ops/04-backup.sh -->
 ```sh
-# The trees first, while the server runs; then the keys they need.
-oliviadb backup --store data/memory/durable \
-  --map session=data/memory/session --map state=data/memory/state --out backup
-cp -Rp data/memory/keys backup/keys
-cp -p data/master.key backup/master.key
+oliviadb backup --server-dir data --out backup
 ```
 
 ```text
-store data/memory/durable -> backup/0: 0 tables, 25 entries, last version 117729148226568192
-store data/memory/session -> backup/1: 0 tables, 1 entries, last version 117729148213460992
-store data/memory/state -> backup/2: 0 tables, 0 entries, last version 0
-backup at version 117729148231155711 in 1 ms
+tree data/memory/durable -> backup/0: 0 tables, 25 entries, last version 117729148226568192
+tree data/memory/session -> backup/1: 0 tables, 1 entries, last version 117729148213460992
+tree data/memory/state -> backup/2: 0 tables, 0 entries, last version 0
+keys -> backup/keys: 3 files (0 destroyed); master key -> backup/master.key
+backup of data at version 117729148231155711 in 2 ms
 ```
 
 The backup is checked as it is taken (`BACKUP.json` records its version and any problem; a
 backup with problems is refused by `restore`). Keep it on another disk or site.
 
-**Restore** into a new directory, then stop the server, put the copy in place and start:
+**Restore** into a new directory (`oliviadb restore --server-dir` refuses one that exists),
+then stop the server, put the copy in place and start:
 
 <!-- test: guide-ops/05-restore.sh -->
 ```sh
-mkdir -p restored/memory
-oliviadb restore --backup backup --store restored/memory/durable \
-  --map session=restored/memory/session --map state=restored/memory/state
-cp -Rp backup/keys restored/memory/keys
-cp -p backup/master.key restored/master.key
+oliviadb restore --backup backup --server-dir restored
 # Put the restored copy in place of the server's directory and start on it.
 sh stop.sh
 mv data data.old && mv restored data
@@ -177,8 +171,13 @@ curl -fsS -H "Authorization: Bearer $(cat ops-key)" -H 'Content-Type: applicatio
 restored restored/memory/durable at version 117729148231155711 (0 newer versions left out)
 restored restored/memory/session at version 117729148231155711 (0 newer versions left out)
 restored restored/memory/state at version 117729148231155711 (0 newer versions left out)
+restored 3 key files and the master key into restored
 Ann Lee location: Lyon
 ```
+
+The backup and the restored directory keep the keys readable by their owner only (files 0600
+in directories 0700, whatever the umask). Run the backup as the server's user, so the copies
+belong to it.
 
 `--at VERSION` restores an older version than the backup's, as far as the trees kept
 history.
@@ -187,14 +186,17 @@ history.
   of its data unreadable, in backups too, as long as no backup of the keys still holds that
   key. Keep the keys' backups no longer than your erasure promise allows (for example 30
   days), and the master key apart from the data, readable only by the operators.
-* **If it fails**: `the copy failed its check` names the store and the problem: the source
-  has damage; check it (previous section) and use an older backup. `store DIR is open in
-  process PID` on restore: the target directory is in use; restore into a new one. A server
-  that starts on a restore but cannot read records lacks the keys: copy `keys` and
-  `master.key` from the same backup.
-* **Not built yet**: one command for the whole data directory (today: the trees with
-  `--map`, then the keys, as above), point-in-time recovery beyond the history the trees
-  keep, incremental backups.
+* **If it fails**: `the copy failed its check` names the tree or the key and the problem. A
+  tree's problem: the source has damage; check it (previous section) and use an older backup.
+  `key ...: does not open with the master key`: `master.key` in the data directory is not the
+  one the keys were wrapped with (it was replaced); find the right one before anything else,
+  as a server started with the wrong one cannot read personal data. `... exists` on restore:
+  restore into a new directory. `not a server's data directory`: `--server-dir` names the
+  server's `dir` (in the container image `/data/state`).
+* **Trees only**: `oliviadb backup --store DIR [--map NAME=DIR]...` copies stores without
+  keys (DL/I stores, below); `oliviadb restore --store` restores them.
+* **Not built yet**: point-in-time recovery beyond the history the trees keep, incremental
+  backups.
 
 ## Rotate keys and certificates
 
@@ -239,6 +241,16 @@ The configuration is read at start, so each change needs a restart (a few millis
 refused connections; clients retry). A key sent wrongly is answered 401 after a growing
 pause per address.
 
+**A rotation that ends by itself.** Give each key an `id` and the old one an `expires`
+(RFC 3339): `{"id": "2026-q3", "sha256": "…", "expires": "2026-12-31T00:00:00Z", …}` beside
+`{"id": "2026-q4", "sha256": "…", …}`. Both work until the expiry, then the old one is
+refused with 401 (`API key 2026-q3 expired`) without a restart; remove it at the next
+restart. The audit log names the key by its `id` (`"key": "2026-q4"`), never by the key, so
+you see which callers still use the old one. Ids are unique; an `expires` that is not a
+timestamp stops the server from starting (spec `server-limits.md` 10). Generate keys with
+`openssl rand -hex 24` or longer: the configuration holds only their SHA-256, which is safe
+for random keys and not for words a person chose.
+
 **JWT signing keys** (`jwt.jwks_file`): the file is read again when a second has passed since
 it was last read, so writing a new key set into it rotates or revokes keys without a
 restart.
@@ -256,7 +268,7 @@ yet; protect it as you protect the backups, and keep it out of the backups of th
 
 With `"audit_log": "FILE"` in the configuration the server appends one JSON line per
 request: the time (`ts_ms`), `tenant`, `principal`, `user` (from a JWT), `auth` (how the
-caller authenticated), `method`, `path`, `status` and the caller's `traceparent`. Refused
+caller authenticated), `key` (the API key's `id`, when it has one), `method`, `path`, `status` and the caller's `traceparent`. Refused
 requests are logged too, with `null` identity when the credential did not authenticate:
 
 <!-- test: guide-ops/07-audit.sh -->
@@ -265,7 +277,7 @@ tail -n 1 audit.log
 ```
 
 ```text
-{"auth":null,"method":"GET","path":"/v1/admin/stats","principal":null,"status":401,"tenant":null,"traceparent":null,"ts_ms":1796404239674,"user":null}
+{"auth":null,"key":null,"method":"GET","path":"/v1/admin/stats","principal":null,"status":401,"tenant":null,"traceparent":null,"ts_ms":1796404239674,"user":null}
 ```
 
 Transactions that write several records add a line of their own, and profiles in observe
@@ -311,7 +323,7 @@ program, `oliviadb-server` (its `dli` section) or the DL/I server `oliviadb serv
 | Task | Command | Details |
 |---|---|---|
 | check a store | `oliviadb check --store DIR --lib DIR [--online] [--ascii]` | "Reference: integrity check" below; a run is on [the DL/I start page](dli-quickstart.md#5-read-the-results-and-check-the-store) |
-| back up and restore | `oliviadb backup --store DIR [--map DBD=DIR]... --out DIR`, `oliviadb restore` | "Reference: backup and restore" below |
+| back up and restore | `oliviadb backup --server-dir DIR --out DIR` (a server), `--store DIR [--map DBD=DIR]...` (stores); `oliviadb restore` | "Reference: backup and restore" below |
 | extract and load | `oliviadb extract ... --out FILE`, `oliviadb load ... --in FILE` | [the DL/I start page](dli-quickstart.md#6-extract-and-load) |
 | load an IMS unload | `oliviadb-migrate load --format hd ...` (Enterprise) | "Reference: IMS unloads" below |
 | DL/I call statistics | `oliviadb stats --server ADDR [--json] [--reset]` | "Reference: statistics" below |
@@ -322,9 +334,9 @@ failed.
 
 !!! agent "Ask your agent"
     ```text
-    Using the oliviadb-develop skill, write scripts/backup.sh for our OliviaDB server in
-    /srv/oliviadb: oliviadb backup of the three trees, then the keys and master.key, into a
-    dated directory on /backup, keeping 30 days. Then test it: restore last night's backup
+    Using the oliviadb-operate skill, write scripts/backup.sh for our OliviaDB server in
+    /srv/oliviadb: oliviadb backup --server-dir into a dated directory on /backup, keeping
+    30 days. Then test it: restore last night's backup
     into a scratch directory, start a server on it on another port, and run GET
     /v1/admin/check against it.
     ```
@@ -339,7 +351,9 @@ engine parts (table scrub, write freeze) are in the open `oliviadb-core`.
 ```text
 oliviadb check   --store DIR [--map DBD=DIR]... --lib DIR... [--at VERSION] [--online] [--json] [--ascii]
 oliviadb backup  --store DIR [--map DBD=DIR]... --out DIR [--json]
+oliviadb backup  --server-dir DIR --out DIR [--json]
 oliviadb restore --backup DIR --store DIR [--map DBD=DIR]... [--at VERSION] [--lib DIR... [--ascii]]
+oliviadb restore --backup DIR --server-dir NEWDIR [--at VERSION]
 oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE]
 oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii]
             [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
@@ -433,6 +447,25 @@ flight may be (as after a crash). With several stores (mapped databases) the cop
 taken one after the other, so the backup's version is the time the backup started (the
 hybrid logical clock's milliseconds) and `restore` cuts every store there; units of work
 across stores are made whole by the stores' recovery of interrupted multi-store commits.
+
+With `--server-dir DIR` the stores are the server's three trees (`DIR/memory/durable`,
+`session`, `state`, in that order); after them the key directory (`DIR/memory/keys`: each
+key wrapped by the master key, and the tombstones of keys an erasure destroyed) and
+`DIR/master.key` are copied into `keys/` and `master.key` of the backup, files 0600 in a
+directory 0700. The keys are copied after the trees, so the backup holds every key the
+copied records were sealed with; a key created meanwhile is there unused, and a key an
+erasure destroyed meanwhile stays destroyed (its tombstone is copied). Every copied key is
+opened with the copied master key, and one that does not open is a problem of the backup.
+`BACKUP.json` names the backup a server's (`server`: the trees and the number of key
+files). `oliviadb restore --server-dir NEWDIR` refuses any other backup, checks the key
+files and the master key (regular files, 32 bytes) before it writes, restores the trees
+into `NEWDIR/memory/...` and the keys and master key beside them (0600 in 0700
+directories), and removes `NEWDIR` again when a step fails. Evidence
+(`oliviadb-ops/tests/server_backup.rs`): a backup taken while agent memory keeps writing
+restores into a directory memory opens with the restored master key, reading every fact
+acknowledged before the backup started (personal data included, sealed with the subjects'
+keys); a key that does not open with the master key, a symbolic link among the keys, a
+missing master key, an existing target and a backup of stores are refused.
 
 `oliviadb restore` puts the copies in new directories (tables hard-linked, logs and manifest
 copied) at the backup's version or, with `--at`, at an older one: a store with versions
@@ -595,8 +628,11 @@ int oliviadb_randomizer(void *ctx, const char *module, const unsigned char *key,
 (`ctx` is NULL; `rm` holds the RMNAME= anchor points per block, blocks and bytes; return 0
 with the relative block number and the anchor point, both from 1, or non-zero for a failure,
 which gives the call AO). `NAME` is the module name DBDs give in RMNAME=, or `*` for every
-module not named. The server does not start when a library cannot be loaded or does not
-export the function. Evidence: `oliviadb-ops/tests/randomizer_lib.rs` (the order of an
+module not named; `LIB` may be `OLVHASH1`, OliviaDB's own module (`--randomizer '*=OLVHASH1'`
+accepts OliviaDB's root order for every module not registered). A database whose DBD names a
+module that is registered neither by name nor as `*` is refused when first used: the call
+gets AO and the error names the module. The server does not start when a library cannot be
+loaded or does not export the function. Evidence: `oliviadb-ops/tests/randomizer_lib.rs` (the order of an
 unqualified GN follows the routine: block, anchor point, then key).
 
 ### The local call path

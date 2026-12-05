@@ -1,6 +1,43 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Limits
 
+An application meets a few limits on every request: how many connections it may open, how
+fast it may send, how much work the server takes at a time, and how large a request, a page
+or a transaction may be. Each one answers with a definite error when it is reached, and most
+can be changed in the server's configuration.
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/limits.svg"
+
+<figcaption>The limits a request meets, in order, and what a client gets past each</figcaption>
+</figure>
+
+## The limits your application meets
+
+| Limit | Default | Past it, the client gets | Change it |
+|---|---|---|---|
+| Connections to the network API (the listener) | 1,024 in all, 256 from one client address | the connection is closed at once | `http_limits`: `max_connections`, `max_connections_per_address` (0: no limit) |
+| Connections over the native protocol | 1,024 in all, 256 from one client address | `ERROR 503` | `native_limits` |
+| Time to connect and send a request | TLS handshake 10 s, request head 10 s, body 60 s; a connection idle 60 s is closed (native protocol: handshake 10 s, idle 300 s) | HTTP 408 `request-timeout`, or the connection closed | `http_limits`: `handshake_timeout_ms`, `header_timeout_ms`, `body_timeout_ms`, `idle_timeout_ms`; `native_limits` |
+| Request rate | 1,000 requests a second from one client address (bursts of 2,000), 500 a second from one caller (bursts of 1,000) | HTTP 429 `rate-limited` with `Retry-After`: wait that long and send again | `http_limits`: `requests_per_second_per_address`, `burst_per_address`, `requests_per_second_per_caller`, `burst_per_caller` (0: no limit) |
+| Requests worked on at a time | 256; a request waits at most 5 s for a place | HTTP 503 `busy`: send again later | `http_limits`: `max_blocking`, `blocking_wait_ms` |
+| Request body | 1 MiB | HTTP 413 | fixed |
+| A page of a list | `limit` 1 to 1,000 entries; `offset` at most 10,000 | HTTP 422 | past 10,000 entries, page on with the cursor: pass the page's `next` as `after` (no depth limit) |
+| A transaction (unit of work) | one commit up to 4 GiB of changes, held in memory until it commits | `invalid: commit too large ...`; nothing is written | fixed; commit in smaller units long before memory runs short |
+| Context packs of agent memory | kept 24 hours, the newest 256 per principal, 16,384 per server | HTTP 404 on `memory_expand` of a dropped pack | fixed |
+| A DL/I call waiting for a lock (server) | `oliviadb serve`: 30 s; the network server: no limit unless set | `oliviadb serve`: a refusal the client retries; the network server: the program ends with U3310, backed out | `oliviadb serve --lock-wait`; the `dli` section's `programs.lock_timeout_s` |
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, make our client handle OliviaDB's limits: retry HTTP 429
+    after its Retry-After and 503 busy with backoff, page lists with next/after instead of
+    offset, and keep each transaction small. Then write a test that sends 1,500 requests a
+    second from one address against a local server and shows the 429s are retried.
+    ```
+
+## Everything the code enforces
+
 What OliviaDB enforces today, read from the code as of 2026-12-01 (operations utilities: `docs/operations.md`), and what has no limit yet.
 "No limit" means the code does not check one; such a value is bounded only by memory and
 disk, and each is listed as open: an explicit limit with an explicit error belongs there.
@@ -26,6 +63,10 @@ A value that would silently wrap is refused with an error naming it.
 | Trees (LSM) per node | no limit in the code; measured with 4 000 (`docs/memory-model.md`); open table files capped at 1 024 per node by default | `docs/memory-model.md` | the design's 1-4 thousand ranges per node is a target, not a tested bound |
 | Lock wait | no timeout (waits are cooperative, deadlocks are detected) | `docs/status.md`, "What is open" | a lock timeout (design: section on transactions) |
 | Network API request body | 1 MiB (HTTP 413 above) | `open/crates/oliviadb-server/src/lib.rs` (`MAX_BODY`) | |
+| Network API connections and deadlines | 1 024 connections, 256 from one client address (0: none); TLS handshake 10 s, request head 10 s, body 60 s (then 408 `request-timeout`), 60 s without a request in flight; over a connection limit the connection is closed at once. Server configuration `http_limits` (`max_connections`, `max_connections_per_address`, `handshake_timeout_ms`, `header_timeout_ms`, `body_timeout_ms`, `idle_timeout_ms`); the Redis facade takes the connection limits and the handshake deadline | `open/crates/oliviadb-server/src/limits.rs`, spec `server-limits.md` 8 | |
+| Network API request rates and work at a time | 1 000 requests a second from one client address (bursts of 2 000) and 500 of one caller (bursts of 1 000), then 429 `rate-limited` with `Retry-After`; 256 requests worked on at a time, a request waiting more than 5 s for a place gets 503 `busy`. `http_limits` keys `requests_per_second_per_address`, `burst_per_address`, `requests_per_second_per_caller`, `burst_per_caller` (0: no limit), `max_blocking`, `blocking_wait_ms` | `open/crates/oliviadb-server/src/limits.rs`, spec `server-limits.md` 8 | |
+| Context packs and agent state pages | packs kept for `memory_expand`: 24 hours, the newest 256 per principal, 16 384 per server (an expand of a dropped pack is 404); state pages: `limit` 1 to 1000, `offset` at most 10 000 (deeper with the cursor `next` passed as `after`, no depth bound), search vectors at most 4096 components (422 beyond); agent views of the enterprise server: 16 per principal, 1 024 in all | `open/crates/oliviadb-mcp/src/lib.rs` (`MAX_PACKS*`), `open/crates/oliviadb-memory/src/state.rs` (`MAX_PAGE`), spec `server-limits.md` 9 | a ranked search scores every candidate under its prefix for each page; a reversed list reads its namespace from the start to the cursor |
+| Native protocol connections | 1 024 connections, 256 from one client address (0: none), ERROR 503 beyond; handshake (TLS through AUTH_OK) 10 s, idle 300 s. Server configuration `native_limits` | `open/crates/oliviadb-server/src/wire.rs`, spec `native-protocol.md` 3 | |
 | Findings listed by `oliviadb check` | 100 per code and database; the rest counted (`suppressed`) | `open/crates/oliviadb-dli/src/check.rs` (`MAX_PER_KIND`) | |
 | Backup copy attempts | 100 per store (the owner replaced files being copied each time); then the backup fails naming the store | `open/crates/oliviadb-ops/src/backup.rs` (`COPY_ATTEMPTS`) | |
 | Restore at an older version | not below a copy's GC watermark (error naming it); the rebuild holds the store's versions in memory | `backup.rs` (`restore`, `cut`) | a streaming rebuild; a log archive for recovery to any point |

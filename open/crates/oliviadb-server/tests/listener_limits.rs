@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+//! The HTTP listener's connection limits and deadlines (spec/server-limits.md 8), as a slow or
+//! hostile client meets them over real sockets: a TCP connection that never starts TLS, one
+//! that sends nothing, a request head that trickles in, a body that never completes, and more
+//! connections than the listener or one address may hold. Each case waits for the server to
+//! close the connection (end of file), bounded far above the configured deadline, and
+//! checks that a well-behaved client is still served.
+
+use oliviadb_mcp::{Core, Identity, Profile};
+use oliviadb_memory::{Config, Memory};
+use oliviadb_server::auth::{ApiKey, AuthConfig, sha256};
+use oliviadb_server::limits::HttpLimits;
+use oliviadb_server::{App, MemoryOnly};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+/// Far above every deadline these tests configure: a connection still open after it was
+/// not closed by the server.
+const BOUND: Duration = Duration::from_secs(10);
+
+fn app(name: &str, limits: HttpLimits) -> Arc<App> {
+    let d = std::env::temp_dir().join(format!("oliviadb-listener-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap());
+    let auth = AuthConfig {
+        jwt: None,
+        api_keys: vec![ApiKey {
+            id: None,
+            expires_ms: None,
+            sha256: sha256(b"key-a"),
+            identity: Identity { tenant: "acme".into(), principal: "agent-a".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
+            attrs: HashMap::new(),
+        }],
+    };
+    let mut app = App::new(Core::new(mem), auth, Arc::new(MemoryOnly));
+    app.http = limits;
+    Arc::new(app)
+}
+
+async fn start(app: Arc<App>, tls: Option<Arc<rustls::ServerConfig>>) -> std::net::SocketAddr {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(app, l, tls));
+    a
+}
+
+/// Reads until the server closes the connection; how long that took. Panics past [`BOUND`].
+async fn closed(s: &mut TcpStream) -> (Duration, Vec<u8>) {
+    let t = Instant::now();
+    let mut got = vec![];
+    let mut buf = [0u8; 4096];
+    loop {
+        match tokio::time::timeout(BOUND, s.read(&mut buf)).await {
+            Err(_) => panic!("the server kept the connection open for {BOUND:?}"),
+            Ok(Ok(0)) | Ok(Err(_)) => return (t.elapsed(), got),
+            Ok(Ok(n)) => got.extend_from_slice(&buf[..n]),
+        }
+    }
+}
+
+/// One `GET /healthz` on a connection of its own: its status.
+async fn healthz(a: std::net::SocketAddr) -> u16 {
+    let mut s = TcpStream::connect(a).await.unwrap();
+    s.write_all(b"GET /healthz HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n").await.unwrap();
+    let (_, out) = closed(&mut s).await;
+    String::from_utf8_lossy(&out).split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0)
+}
+
+fn fast() -> HttpLimits {
+    HttpLimits {
+        handshake_timeout: Duration::from_millis(300),
+        header_timeout: Duration::from_millis(300),
+        body_timeout: Duration::from_millis(300),
+        idle_timeout: Duration::from_millis(300),
+        ..HttpLimits::default()
+    }
+}
+
+/// Security review SEC-04: TCP connections that never send a TLS ClientHello stayed open; now
+/// each is closed at the handshake deadline, and a TLS client is served meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_that_never_starts_tls_is_closed_at_the_handshake_deadline() {
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let tls = oliviadb_server::tls_config(cert.cert.pem().as_bytes(), cert.signing_key.serialize_pem().as_bytes()).unwrap();
+    let a = start(app("tls", fast()), Some(tls)).await;
+    let mut silent = vec![];
+    for _ in 0..16 {
+        silent.push(TcpStream::connect(a).await.unwrap());
+    }
+    // A real TLS client still gets through while they wait.
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(cert.cert.der().clone()).unwrap();
+    let cc = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let mut s = tokio_rustls::TlsConnector::from(Arc::new(cc)).connect("localhost".try_into().unwrap(), TcpStream::connect(a).await.unwrap()).await.unwrap();
+    s.write_all(b"GET /healthz HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n").await.unwrap();
+    let mut out = vec![];
+    s.read_to_end(&mut out).await.unwrap();
+    assert!(out.starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&out));
+    for s in &mut silent {
+        let (_, got) = closed(s).await;
+        assert!(got.is_empty(), "nothing is sent to a client that never started TLS");
+    }
+}
+
+/// A plain connection that sends nothing, and a keep-alive connection after its answer, are
+/// closed once no request has been in flight for idle_timeout.
+#[tokio::test(flavor = "multi_thread")]
+async fn connections_without_a_request_in_flight_are_closed_when_idle() {
+    let a = start(app("idle", fast()), None).await;
+    let mut s = TcpStream::connect(a).await.unwrap();
+    let (took, got) = closed(&mut s).await;
+    assert!(got.is_empty() && took >= Duration::from_millis(250), "closed after {took:?}");
+    let mut s = TcpStream::connect(a).await.unwrap();
+    s.write_all(b"GET /healthz HTTP/1.1\r\nhost: t\r\n\r\n").await.unwrap();
+    let (_, got) = closed(&mut s).await;
+    let text = String::from_utf8_lossy(&got);
+    assert!(text.starts_with("HTTP/1.1 200") && text.contains("\"ok\""), "{text}");
+}
+
+/// A request head sent a byte at a time (slowloris) never completes it within header_timeout:
+/// the connection is closed although bytes keep arriving.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_head_that_trickles_in_is_cut_off() {
+    let limits = HttpLimits { idle_timeout: Duration::from_secs(30), ..fast() };
+    let a = start(app("trickle", limits), None).await;
+    let mut s = TcpStream::connect(a).await.unwrap();
+    s.write_all(b"GET /healthz HTTP/1.1\r\n").await.unwrap();
+    let t = Instant::now();
+    let mut tick = tokio::time::interval(Duration::from_millis(50));
+    let mut buf = [0u8; 1024];
+    let closed_after = loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                if s.write_all(b"x").await.is_err() {
+                    break t.elapsed();
+                }
+            }
+            // Anything read (an error answer) or the end of the connection: the server cut it.
+            _ = s.read(&mut buf) => break t.elapsed(),
+        }
+        assert!(t.elapsed() < BOUND, "the server kept reading a trickling head for {BOUND:?}");
+    };
+    assert!(closed_after < Duration::from_secs(5), "closed after {closed_after:?}");
+    assert_eq!(healthz(a).await, 200);
+}
+
+/// A body that does not arrive within body_timeout: 408 `request-timeout`, and the
+/// connection closes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_that_does_not_arrive_is_answered_408() {
+    let limits = HttpLimits { idle_timeout: Duration::from_secs(30), ..fast() };
+    let a = start(app("body", limits), None).await;
+    let mut s = TcpStream::connect(a).await.unwrap();
+    s.write_all(b"POST /v1/memory/remember HTTP/1.1\r\nhost: t\r\nauthorization: Bearer key-a\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{\"text\":").await.unwrap();
+    let mut buf = vec![0u8; 4096];
+    let n = tokio::time::timeout(BOUND, s.read(&mut buf)).await.expect("an answer").unwrap();
+    let text = String::from_utf8_lossy(&buf[..n]);
+    assert!(text.starts_with("HTTP/1.1 408"), "{text}");
+    assert!(text.contains("request-timeout"), "{text}");
+}
+
+/// More connections than one address may hold, or than the listener holds: the extra one is
+/// closed at once (nothing read, nothing sent), and served again once a place is free.
+#[tokio::test(flavor = "multi_thread")]
+async fn connections_over_the_limits_are_closed_at_once() {
+    for (name, limits) in [
+        ("per-address", HttpLimits { max_connections: 100, max_connections_per_address: 2, idle_timeout: Duration::from_secs(30), ..fast() }),
+        ("total", HttpLimits { max_connections: 2, max_connections_per_address: 0, idle_timeout: Duration::from_secs(30), ..fast() }),
+    ] {
+        let a = start(app(name, limits), None).await;
+        let held = [TcpStream::connect(a).await.unwrap(), TcpStream::connect(a).await.unwrap()];
+        let mut third = TcpStream::connect(a).await.unwrap();
+        let (took, got) = closed(&mut third).await;
+        assert!(got.is_empty() && took < Duration::from_secs(5), "{name}: closed after {took:?}");
+        drop(held);
+        // The server sees the two close and gives their places back: a request then succeeds.
+        let t = Instant::now();
+        while healthz(a).await != 200 {
+            assert!(t.elapsed() < BOUND, "{name}: no place given back");
+            tokio::task::yield_now().await;
+        }
+    }
+}
+
+/// The limits are read from the configuration file (`http_limits`); a wrong value is an
+/// error that names the key.
+#[test]
+fn http_limits_in_the_configuration() {
+    let d = std::env::temp_dir().join(format!("oliviadb-listener-cfg-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let write = |v: serde_json::Value| {
+        let p = d.join("server.json");
+        std::fs::write(&p, v.to_string()).unwrap();
+        oliviadb_server::config::Config::load(&p)
+    };
+    let base = serde_json::json!({"listen": "127.0.0.1:0", "dir": d.join("data"), "api_keys": []});
+    let c = write(base.clone()).unwrap();
+    assert_eq!(c.http_limits, HttpLimits::default());
+    let mut v = base.clone();
+    v["http_limits"] = serde_json::json!({"max_connections": 10, "max_connections_per_address": 0, "handshake_timeout_ms": 2000, "header_timeout_ms": 3000, "body_timeout_ms": 4000, "idle_timeout_ms": 5000,
+        "requests_per_second_per_address": 0, "burst_per_address": 7, "requests_per_second_per_caller": 20, "burst_per_caller": 40, "max_blocking": 8, "blocking_wait_ms": 900});
+    let c = write(v).unwrap();
+    assert_eq!(
+        c.http_limits,
+        HttpLimits {
+            max_connections: 10,
+            max_connections_per_address: 0,
+            handshake_timeout: Duration::from_secs(2),
+            header_timeout: Duration::from_secs(3),
+            body_timeout: Duration::from_secs(4),
+            idle_timeout: Duration::from_secs(5),
+            rate_per_address: oliviadb_server::limits::Rate { per_second: 0, burst: 7 },
+            rate_per_caller: oliviadb_server::limits::Rate { per_second: 20, burst: 40 },
+            max_blocking: 8,
+            blocking_wait: Duration::from_millis(900),
+        }
+    );
+    let mut v = base;
+    v["http_limits"] = serde_json::json!({"idle_timeout_ms": 0});
+    let e = write(v).err().expect("0 ms refused");
+    assert!(e.contains("http_limits.idle_timeout_ms"), "{e}");
+}
+
+/// The Redis-protocol facade takes the same connection limits and TLS deadline: a connection
+/// that never starts TLS is closed at the deadline, one over the per-address limit at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_redis_facade_has_the_same_connection_limits() {
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let tls = oliviadb_server::tls_config(cert.cert.pem().as_bytes(), cert.signing_key.serialize_pem().as_bytes()).unwrap();
+    let limits = HttpLimits { max_connections_per_address: 2, ..fast() };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::resp::serve(app("resp", limits), l, Some(tls)));
+    let t0 = Instant::now();
+    let mut silent = [TcpStream::connect(a).await.unwrap(), TcpStream::connect(a).await.unwrap()];
+    let mut third = TcpStream::connect(a).await.unwrap();
+    let (took, _) = closed(&mut third).await;
+    assert!(took < Duration::from_millis(250), "over the per-address limit: closed at once, not at the deadline ({took:?})");
+    for s in &mut silent {
+        let (_, got) = closed(s).await;
+        let took = t0.elapsed();
+        assert!(got.is_empty() && took >= Duration::from_millis(250), "closed at the handshake deadline ({took:?})");
+    }
+}

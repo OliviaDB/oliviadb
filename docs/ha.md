@@ -71,24 +71,27 @@ by the master key, so both need the same 32-byte file:
 not the cluster's), `api_keys` or `jwt`, and optionally `schema` and `audit_log`. The `dir`
 member is not used: the node keeps its data in `--dir`.
 
-**4. Start the witness, then the nodes.** Each process reads commands on its standard input
-and stops when it ends, so keep it open (under systemd, `StandardInput=` a socket or a pipe;
-by hand, as below).
+**4. Start the witness, then the nodes.** Each process runs until it is signalled (SIGTERM
+or SIGINT); its standard input may be `/dev/null`, as under systemd. By hand, as below; under
+systemd, one unit per process with the command line as `ExecStart=` and
+`Restart=on-failure` (a data node whose disk fails exits with status 3 and is started again).
+Older builds of `oliviadb-ha-node` stopped when their standard input ended (the enterprise
+changelog's "runs until signalled" fix); keep it open for those (`tail -f /dev/null | ...`).
 
 ```sh
 # on the witness
-tail -f /dev/null | oliviadb-ha-node --role witness --id witness --listen 10.0.0.3:7700 \
+oliviadb-ha-node --role witness --id witness --listen 10.0.0.3:7700 \
   --peer node-a=10.0.0.1:7700 --peer node-b=10.0.0.2:7700 --state /srv/oliviadb/witness.state \
   --ca ca.pem --cert witness.pem --key witness.key
 
 # on node-a: --initial makes it the first primary
-tail -f /dev/null | oliviadb-ha-node --role data --id node-a --listen 10.0.0.1:7700 \
+oliviadb-ha-node --role data --id node-a --listen 10.0.0.1:7700 \
   --peer node-b=10.0.0.2:7700 --witness witness=10.0.0.3:7700 --dir /srv/oliviadb \
   --ca ca.pem --cert node-a.pem --key node-a.key \
   --memory --master-key master.key --serve server.json --peer-url https://10.0.0.2:8443 --initial
 
 # on node-b
-tail -f /dev/null | oliviadb-ha-node --role data --id node-b --listen 10.0.0.2:7700 \
+oliviadb-ha-node --role data --id node-b --listen 10.0.0.2:7700 \
   --peer node-a=10.0.0.1:7700 --witness witness=10.0.0.3:7700 --dir /srv/oliviadb \
   --ca ca.pem --cert node-b.pem --key node-b.key \
   --memory --master-key master.key --serve server.json --peer-url https://10.0.0.1:8443
@@ -116,7 +119,7 @@ tests (`oliviadb-ha/tests/e2e*.rs`) run the three processes, kill them and cut t
 
 !!! agent "Ask your agent"
     ```text
-    Using the oliviadb-develop skill, write the systemd units and the certificates for an
+    Using the oliviadb-operate skill, write the systemd units and the certificates for an
     OliviaDB HA pair on node-a, node-b and a witness, with our server.json on both nodes.
     Then test failover on staging: kill the primary, time until the standby's /readyz is
     200, check a write acknowledged before the kill is there, and bring the old primary
@@ -181,6 +184,36 @@ comes back as the standby.
 The node refuses to start unless `t_lease > t_fail + drift_margin`, `t_sync < t_lease` and
 `t_lease > 2 * drift_margin`. Shorter values fail over sooner and fail over more often on a
 slow network.
+
+## When a standby catches up
+
+A standby that was away longer than the primary keeps commits for (a restart, a long network
+cut, a new standby) is sent the data again as a **snapshot**: every stored version of every
+key, streamed from the primary's disk in chunks of about 1 MiB while the primary goes on
+serving.
+
+* **Memory stays bounded** on both nodes: at most four chunks in flight beyond what the
+  standby has confirmed, and the standby writes what it receives into a new tree as it goes
+  (in tests, a 16 MB history moved with at most four 64 KiB chunks held). The size of the
+  data decides how long it takes, not how much memory it needs.
+* **The window**: until the snapshot is complete, the primary has no up-to-date standby, so
+  durable writes wait for it and are refused (503 `standby behind`, retryable) as when the
+  standby is away. Plan a new standby, or one that was down for long, outside peak hours.
+* **Interruptions**: a stalled transfer is asked for again; one the standby has not mentioned
+  for `t_fail` is given up and a restarted standby asks for a new one. Nothing is
+  half-installed: the standby switches to the new tree only when the last chunk is in.
+* **Overflow**: when writes during a long transfer overflow the primary's buffer, the standby
+  finishes behind the buffer and is sent another snapshot; a write load that keeps doing so
+  keeps the standby resynchronising, so start such a transfer at a quiet time.
+
+Details: [high availability internals](ha-internals.md), "Resynchronisation".
+
+## Limits on the nodes
+
+Each data node serves the network API with the `http_limits` of the configuration given with
+`--serve` (connections, request rates, work at a time), exactly as a single `oliviadb-server`
+does ([limits](limits.md)); set them in that file. The cluster's own port (7700 above) only
+accepts the other processes' mutual TLS certificates.
 
 ## Not built yet
 

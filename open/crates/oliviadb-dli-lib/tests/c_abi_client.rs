@@ -100,6 +100,8 @@ struct Server {
     tls: Option<(String, String)>,
     tcp: Option<std::net::SocketAddr>,
     app: Option<Arc<oliviadb_server::App>>,
+    /// The server's `dli.randomizers`.
+    randomizers: Vec<(String, PathBuf)>,
 }
 
 const KEY: &str = "k-prog";
@@ -110,7 +112,7 @@ impl Server {
     }
 
     fn start_with(dir: &Path, sources: &[String], tls: Option<(String, String)>) -> Server {
-        let mut s = Server { rt: None, dir: dir.to_path_buf(), sources: sources.to_vec(), tls, tcp: None, app: None };
+        let mut s = Server { rt: None, dir: dir.to_path_buf(), sources: sources.to_vec(), tls, tcp: None, app: None, randomizers: vec![] };
         s.restart();
         s
     }
@@ -139,12 +141,19 @@ impl Server {
             databases: vec![],
             runtime: oliviadb_dli::Runtime::ASCII_BE,
             views: vec![],
+            randomizers: self.randomizers.clone(),
             programs: Some(oliviadb_server::dli_programs::ProgramsConfig { unix: None, lock_timeout: None, grants }),
         };
         let dli = oliviadb_server::dli::Dli::open(&cfg).unwrap();
         let mem = Arc::new(oliviadb_memory::Memory::open(oliviadb_memory::Config::new(self.dir.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
         let id = oliviadb_mcp::Identity { tenant: "t".into(), principal: "prog".into(), teams: vec![], profiles: vec![oliviadb_mcp::Profile::Read] };
-        let keys = vec![oliviadb_server::auth::ApiKey { sha256: oliviadb_server::auth::sha256(KEY.as_bytes()), identity: id, attrs: HashMap::new() }];
+        let keys = vec![oliviadb_server::auth::ApiKey {
+            id: None,
+            expires_ms: None,
+            sha256: oliviadb_server::auth::sha256(KEY.as_bytes()),
+            identity: id,
+            attrs: HashMap::new(),
+        }];
         let mut app = oliviadb_server::App::new(
             oliviadb_mcp::Core::new(mem),
             oliviadb_server::auth::AuthConfig { jwt: None, api_keys: keys },
@@ -185,12 +194,17 @@ fn tmp(tag: &str) -> PathBuf {
 
 /// Run a C program of tests/c unchanged in client mode.
 fn unchanged(file: &str, tag: &str) {
+    unchanged_with(file, tag, vec![]);
+}
+
+fn unchanged_with(file: &str, tag: &str, randomizers: Vec<(String, PathBuf)>) {
     let d = tmp(tag);
     let exe = d.join("prog");
     if !compile(file, &exe) {
         return;
     }
-    let srv = Server::start(&d, &c_sources(file));
+    let mut srv = Server { rt: None, dir: d.clone(), sources: c_sources(file), tls: None, tcp: None, app: None, randomizers };
+    srv.restart();
     let out = Command::new(&exe)
         .arg(d.join("unused"))
         .env("OLIVIADB_DLI_SERVER", format!("unix:{}", srv.sock().display()))
@@ -208,6 +222,14 @@ fn unchanged(file: &str, tag: &str) {
 #[test]
 fn basic_c_in_client_mode() {
     unchanged("basic.c", "basic");
+}
+
+/// An HDAM database whose randomizing module only the server registers (its
+/// `dli.randomizers`): the client schedules and calls without it. Before, scheduling failed
+/// in the client's copy of the library, naming the module.
+#[test]
+fn hdam_c_in_client_mode() {
+    unchanged_with("hdam.c", "hdam", vec![("DFSHDC40".into(), PathBuf::from("OLVHASH1"))]);
 }
 
 #[test]

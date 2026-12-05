@@ -14,7 +14,7 @@ pub mod cli;
 pub mod client;
 pub mod demo;
 mod local;
-pub mod rmlib;
+pub use oliviadb_dli_serve::rmlib;
 pub mod schema_cmd;
 pub mod server;
 pub mod wire;

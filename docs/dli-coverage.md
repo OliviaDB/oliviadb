@@ -19,23 +19,66 @@ you find out for your own programs.
   databases; variable-length segments; field sensitivity; your own HDAM randomizing routines.
 * **Database calls**: GU, GN, GNP and their hold forms, ISRT, REPL, DLET, FLD; SSAs with
   command codes (C D F L N P Q U V -) and boolean qualification; path calls.
+* **Multiple positioning (`POS=M`)** on physical databases: a position per hierarchic path,
+  as IMS keeps it; the four examples of the manual's Table 41 run as tests
+  (`oliviadb-dli/tests/multiple_positioning.rs`).
 * **System service calls**: CHKP, XRST, ROLL, ROLB, ROLS, SETS, SETU, SYNC, INIT, INQY, LOG,
   DEQ, STAT, SNAP, RLSE.
 * **Entry points**: `CBLTDLI`, `CEETDLI`, `ASMTDLI`, `PLITDLI`, `AIBTDLI`.
 * **OliviaDB Enterprise adds** Fast Path (DEDB, MSDB), HALDB (PHDAM, PHIDAM), the IMS unload
-  readers and change capture from IMS logs.
+  readers and change capture from IMS logs ([Fast Path and HALDB](fastpath-haldb.md),
+  [OliviaDB Enterprise](enterprise.md)).
 
 ## What is refused
 
 * **Parts of IMS that are not here**: the transaction manager (message queues, message calls,
   MPP and IFP regions, terminals), EXEC DLI command-level programs (a host translates them to
   calls), the CICS DL/I interface, the IMS catalog database, the Utility Control Facility.
+* **Multiple positioning (`POS=M` on a DB PCB) where it is not built**: it is served on
+  physical databases (HDAM, HIDAM, HISAM, SHISAM, PHDAM, PHIDAM; the table under "Where
+  IMS behaviour was checked against the manuals"). A PCB with `POS=M` on an HSAM or SHSAM database (IMS does not support it there),
+  through a logical database, with a secondary
+  processing sequence (`PROCSEQ=`) or on an index database read as a database is refused
+  when the program is scheduled, naming the case. Running it with single positioning would
+  answer the program's calls differently without any error.
+* **A call on a DEDB with two dependent segment types under the root that single and multiple
+  positioning answer differently**: Application Programming p.250 gives DEDBs multiple
+  positioning only, Application Programming APIs p.678 single positioning for a DEDB with two
+  or fewer dependent segments. Each call on such a PCB runs under both; one whose results
+  differ is refused (AO naming both pages) and leaves the position as it was.
+* **The calls the manual calls unpredictable under multiple positioning** fail with AO and
+  the reason in `oliviadb_last_error()`: a qualified GN or GNP in another hierarchic path
+  after an unqualified GN or GNP (rule 2 of "Mixing qualified and unqualified GN and GNP
+  calls"), an unqualified GN or GNP when a position is held on a segment it could reach (rule
+  3), an unqualified GN or GNP after a call that ended without a position, a GU or ISRT with
+  no SSA for a level between two SSAs while a position is held at that level, and a path
+  call GU of another root than the one positioned on.
 * **How a refusal looks**: a call gets the status IMS gives for a call it cannot do there
   (POS: AD or AJ; GSCD: AD, no IMS control blocks; GUR: AD through a PCB, AIB return code
   X'104'/X'248', no IMS catalog; INIT VERSION: BF, no database versioning), or the C ABI
   returns -1 with the reason in `oliviadb_last_error()` (a DBD or PSB statement that is not
   understood, a function the client mode cannot do). A program never gets a blank status for
   something that did not happen.
+
+## Where IMS behaviour was checked against the manuals
+
+Each case below once ran without telling the program anything. Each is now settled from the
+IMS 15.5 manual named in the row: the same as IMS, built to the manual, or refused with an
+error that names it.
+
+| Case | What IMS does (manual, section) | OliviaDB |
+|---|---|---|
+| REPL of a logical child with a changed logical parent's concatenated key (LPCK) in the I/O area | The LPCK is not replaceable and is not checked; the REPL does not fail and the LPCK is not changed (Database Administration, "Logical relationship pointer types", note) | The same: the change is ignored, the call succeeds |
+| An HDAM, PHDAM or DEDB database whose `RMNAME=` module is not registered | The DBD names the randomizing module that places the roots, IBM's or the installation's own (Database Administration, "Determining which randomizing module to use (HDAM and PHDAM only)"); the root order is that module's | Refused when the database is first used: AO, the error names the module. `OLVHASH1` serves only when the installation registers it under `*` (`oliviadb serve --randomizer '*=OLVHASH1'`) |
+| HALDB with a partition selection exit: the order of the partitions | The exit gives the first and the next partition; sequential processing follows it (Database Administration, "Partition selection using a partition selection exit routine") | The exit's order: the Rust trait's `order`, or `next` of `oliviadb_register_partition_selector2` (C ABI 15). The older `oliviadb_register_partition_selector` keeps partition ID order, as documented with it |
+| A FLD VERIFY true at call time and false at the sync point | The unit of work is backed out and reprocessed (Database Administration, "Overhead resulting from reprocessing") | Backed out; the sync call (or the end of the program) fails, AO, with an error that asks the host to reprocess. Before, the FLD's change was dropped and the rest committed |
+| A DB batch program that calls a DEDB or MSDB | Not possible: "A DB batch program cannot access DEDBs or MSDBs" (Application Programming, "DB batch processing") | AO with that reason, unless the host says the program is a BMP (`Program::set_bmp`, `oliviadb_set_bmp`, C ABI 15) or online (`oliviadb_set_online`). A BMP that ends with Fast Path calls after its last sync point ends U1008 (`oliviadb_terminate` returns -1 naming it) |
+| Replica: a captured insert of a twin without a unique key | FIRST, LAST or HERE on the SEGM statement places it (Application Programming APIs, "ISRT command", Usage) | FIRST before the twins, LAST after them; HERE among existing twins stops the applier with an error naming the segment (the log does not say where the program put it). Before, every such insert went last |
+| GSAM record search arguments (RSAs) | The RSA's content depends on the access method: a relative byte address, or a disk address in relative track and record form; a program saves one from GN or ISRT and gives it back on GU; a fullword 1 and zeros resets to the start (Application Programming, "Processing GSAM databases") | The documented uses behave as IMS: a saved RSA finds its record, the reset RSA starts over. The RSA holds OliviaDB's record number, so an RSA a program computes from an address is not supported (gap: such a program reads another record) |
+| A DEDB PCB's positioning | `POS=` is disregarded on a DEDB; multiple positioning for a DEDB with more than two dependent segment types (Application Programming, "Multiple positioning", p.250; Application Programming APIs, "DB PCB statement", POS=, p.678). For one or two the pages differ: multiple only (p.250), single (p.678) | `POS=` ignored on DEDB PCBs; more than two dependent types: multiple positioning; two under the root: each call run under both readings and refused (AO, naming both pages) when they answer differently; one path (one dependent type, or two in a chain): single positioning, which gives the same results there. Tests: enterprise `oliviadb-dli-fp` `tests/dedb_positioning.rs`. Before, `POS=M` on a DEDB was refused and every DEDB ran with single positioning |
+| A PCB with multiple positioning (`POS=M`) | IMS keeps a position in each hierarchic path; retrieving a segment clears its dependents' positions only; qualified GN and GNP move forward in the path their SSAs name; GU and ISRT take missing levels from the position at each level; an unqualified GN or GNP starts from the last call and leaves one path; a GU of a root resets (Application Programming, chapter 15, "Multiple positioning" to "Resetting position with multiple positioning", p.250-255) | Built on physical databases, Table 41's four examples as tests; the calls the manual calls unpredictable are refused (AO, naming the rule); an unqualified GNP after a GNP that ended GE ends GE again, as the reference runs show (suite fp1); refused at schedule on HSAM, logical databases, secondary processing sequences and index databases (see "What is refused"). Before, a PSB with `POS=M` was refused at load |
+| A qualified GNP that finds nothing, then another GNP (single positioning) | Position follows the last segment IMS examined (Application Programming, "Position after an unsuccessful retrieval or ISRT call", p.247); in Table 41, example 1, single positioning, GNP B finds nothing to the right of C11 and the next GNP C returns C12 (p.252) | The same: a GNP that examined no segment of its path's types leaves position where it was. Before, it moved position to the end of the parent and the next GNP found nothing |
+| Program isolation through a logical database | IMS locks the database record when position is first obtained in it, and the other segments an insert or delete alters (Database Administration, "Locking to provide program isolation") | Built: a call through a logical database locks every physical database record on the path of the segment it reaches (the logical root's, each concatenated segment's logical child and destination parent, in whichever database and store); an insert, replace or delete of a physically paired logical child also locks the record of its pair, and a delete the records its delete rules reach. Test `oliviadb-dli/tests/logical_isolation.rs` |
 
 ## How you find out
 

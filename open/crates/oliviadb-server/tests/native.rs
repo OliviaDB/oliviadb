@@ -71,6 +71,8 @@ profile kyc for agent "kyc" {
 
 fn key(k: &str, principal: &str, attrs: &[(&str, &str)], write: bool) -> ApiKey {
     ApiKey {
+        id: None,
+        expires_ms: None,
         sha256: sha256(k.as_bytes()),
         identity: Identity {
             tenant: "acme".into(),
@@ -362,6 +364,7 @@ fn versions_decode_by_their_writers_layout() {
     let v1 = "schema s version 1\naggregate Item {\n  key id: string(4)\n  1 label: string(8)\n  2 qty: int32\n}\nprofile p for service \"svc\" {\n  get Item/{id}\n  insert Item\n  update Item/{id}\n  watch Item/**\n}\n";
     let v2 = v1.replace("  2 qty: int32\n", "  2 qty: int32\n  3 unit: string(3)\n").replace("version 1", "version 2");
     let caller = oliviadb_server::auth::Caller {
+        key_id: None,
         identity: Identity { tenant: "acme".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         user: None,
         attrs: HashMap::new(),
@@ -497,6 +500,7 @@ fn a_type_added_between_others_keeps_the_codes_of_the_deployed_types() {
         .replace("  child Note ordered", "  child Address [kind: string(8)] unique { 1 city: string(40) }\n  child Note ordered")
         .replace("  insert Customer/{id}/Note\n", "  insert Customer/{id}/Note\n  insert Customer/{id}/Address\n");
     let caller = oliviadb_server::auth::Caller {
+        key_id: None,
         identity: Identity { tenant: "acme".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         user: None,
         attrs: HashMap::new(),

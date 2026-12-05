@@ -85,7 +85,7 @@ fn all_calls_at_once_never_deadlock() {
                             if let Ok(f) = m.entity_facts(&v, p, None, true)
                                 && let Some(x) = f.first()
                             {
-                                let _ = m.retract("acme", x.id, "stress");
+                                let _ = m.retract(&Viewer { tenant: "acme".into(), principal: "agent0".into(), teams: vec![] }, x.id, "stress", true);
                             }
                         }
                         7 => {

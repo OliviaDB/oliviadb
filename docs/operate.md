@@ -27,7 +27,8 @@ by task: when you need it, the exact command, what it prints, and what to do whe
   ([migrate from the mainframe](guide-mainframe.md)).
 * **`oliviadb-sql-server`**, optional: the SQL projection of DL/I databases for reports.
 * **High availability** (OliviaDB Enterprise): two data nodes and a witness, one primary at a
-  time ([high availability](ha.md)).
+  time ([high availability](ha.md)). What else the commercial edition adds, and how it is
+  licensed: [OliviaDB Enterprise](enterprise.md).
 
 ## Sizing
 
@@ -42,9 +43,10 @@ Measured numbers for one node against PostgreSQL are on [performance](performanc
 
 ## Backups
 
-Back up the data directory with `oliviadb backup` while the server runs, then the keys
-directory and the master key, and keep them on another disk or site. Restore into a new
-directory and start the server on it. The exact commands, and how a backup interacts with
+Back up the data directory with `oliviadb backup --server-dir` while the server runs (the
+trees, the keys and the master key in one command), and keep the backup on another disk or
+site. Restore into a new directory with `oliviadb restore --server-dir` and start the
+server on it. The exact commands, and how a backup interacts with
 erasure: [operations, back up and restore](operations.md#back-up-and-restore).
 
 ## Monitoring
@@ -80,9 +82,9 @@ named in the release notes and in the server's refusal when it is skipped (for e
 
 !!! agent "Ask your agent"
     ```text
-    Using the oliviadb-develop skill, write a production runbook for our OliviaDB server:
+    Using the oliviadb-operate skill, write a production runbook for our OliviaDB server:
     a systemd unit, the data directory on /srv/oliviadb, a nightly backup with oliviadb
-    backup plus the keys and master key to /backup, Prometheus scraping /metrics with an
+    backup --server-dir to /backup, Prometheus scraping /metrics with an
     admin key, and alerts on /readyz and on writes frozen. Test the backup by restoring it
     into a scratch directory and starting a server on it.
     ```

@@ -58,7 +58,12 @@ pub const MAX_TREE: usize = crate::native::MAX_TREE;
 /// `store`: the DL/I system's directory; `library`: the DBD and PSB sources
 /// (`System::load_library`); `databases` (optional): databases kept in stores of their own
 /// (a data set each), DBD name to directory; `runtime`: the data's representation, `ebcdic`
-/// (default), `ascii-be` or `ascii-le`; `views`: principal to its view PSB's source file.
+/// (default), `ascii-be` or `ascii-le`; `views`: principal to its view PSB's source file;
+/// `randomizers` (optional): the installation's HDAM and PHDAM randomizing modules, the
+/// module name as the DBD's RMNAME= gives it (or `*` for every module not named) to a shared
+/// library exporting `oliviadb_randomizer` ([`oliviadb_dli_serve::rmlib`]), or `OLVHASH1` for
+/// OliviaDB's own. A database whose module is registered neither way is refused when first
+/// used (docs/integration.md, "HDAM and PHDAM root order").
 #[derive(Debug, Clone)]
 pub struct DliConfig {
     pub store: PathBuf,
@@ -68,6 +73,8 @@ pub struct DliConfig {
     pub databases: Vec<(String, PathBuf)>,
     pub runtime: Runtime,
     pub views: Vec<(String, PathBuf)>,
+    /// Module name (or `*`) to its shared library, or `OLVHASH1`.
+    pub randomizers: Vec<(String, PathBuf)>,
     /// DL/I programs run through the server ([`crate::dli_programs`]), when configured.
     pub programs: Option<crate::dli_programs::ProgramsConfig>,
 }
@@ -90,6 +97,19 @@ impl DliConfig {
             }
         };
         let views = pairs("views")?;
+        // OLVHASH1 is OliviaDB's own module, not a path.
+        let randomizers = match &v["randomizers"] {
+            Value::Null => vec![],
+            Value::Object(o) => o
+                .iter()
+                .map(|(n, p)| match p.as_str() {
+                    Some("OLVHASH1") => Ok((n.clone(), PathBuf::from("OLVHASH1"))),
+                    Some(p) if !p.is_empty() && !n.is_empty() => Ok((n.clone(), rel(p))),
+                    _ => Err(format!("dli.randomizers.{n}: a shared library's path or \"OLVHASH1\"")),
+                })
+                .collect::<Result<_, _>>()?,
+            _ => return Err("dli.randomizers: an object (module name or \"*\" to a library or \"OLVHASH1\")".into()),
+        };
         let programs = match &v["programs"] {
             Value::Null => None,
             p => Some(crate::dli_programs::ProgramsConfig::from_json(p, rel)?),
@@ -98,7 +118,16 @@ impl DliConfig {
             return Err("dli: views (principals and their view PSBs), programs, or both".into());
         }
         let store = s("store")?;
-        Ok(DliConfig { store: rel(&store), store_name: store, library: rel(&s("library")?), databases: pairs("databases")?, runtime, views, programs })
+        Ok(DliConfig {
+            store: rel(&store),
+            store_name: store,
+            library: rel(&s("library")?),
+            databases: pairs("databases")?,
+            runtime,
+            views,
+            randomizers,
+            programs,
+        })
     }
 }
 
@@ -320,7 +349,10 @@ impl Dli {
     /// exclusively; compile the view PSBs. Fails when a store is held by another process.
     pub fn open(cfg: &DliConfig) -> Result<Dli, String> {
         let store = cfg.store.to_str().ok_or("dli.store: not UTF-8")?;
-        let sys = System::open(OsVfs::arc(), store, oliviadb_core::Options::default()).map_err(|e| format!("dli.store {store}: {e}"))?;
+        let mut sys = System::open(OsVfs::arc(), store, oliviadb_core::Options::default()).map_err(|e| format!("dli.store {store}: {e}"))?;
+        for (name, lib) in &cfg.randomizers {
+            oliviadb_dli_serve::rmlib::register(&mut sys, name, lib).map_err(|e| format!("dli.randomizers.{name}: {e}"))?;
+        }
         let opts = oliviadb_dli_serve::Options {
             libraries: vec![cfg.library.clone()],
             lock_timeout: cfg.programs.as_ref().and_then(|p| p.lock_timeout),

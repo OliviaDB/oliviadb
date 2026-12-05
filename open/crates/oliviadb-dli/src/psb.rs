@@ -76,13 +76,22 @@ impl Psb {
                     let dbd = s.word("DBDNAME").or_else(|| s.word("NAME")).or_else(|| s.positional(0).and_then(|v| v.word())).unwrap_or("").to_string();
                     let procopt = s.word("PROCOPT").unwrap_or("A").to_ascii_uppercase();
                     let keylen = if kind == PcbKind::Db { num(s.word("KEYLEN"), s.line, what, "KEYLEN")? } else { 0 };
+                    // POS=S|SINGLE or M|MULTIPLE (IMS Application Programming APIs, IMS 15.5,
+                    // "DB PCB statement", POS=, p.678); anything else is refused. Where multiple
+                    // positioning is not built is refused when the program is scheduled
+                    // (program/multipos.rs).
+                    let pos_multiple = match s.word("POS").map(|p| p.to_ascii_uppercase()).as_deref() {
+                        None | Some("S") | Some("SINGLE") => false,
+                        Some("M") | Some("MULTIPLE") => true,
+                        Some(o) => return Err(e(format!("PCB POS={o}: give S, SINGLE, M or MULTIPLE"))),
+                    };
                     pcbs.push(PcbDef {
                         kind,
                         dbd,
                         procopt,
                         keylen,
                         view_msdb: s.word("VIEW").is_some_and(|v| v.eq_ignore_ascii_case("MSDB")),
-                        pos_multiple: s.word("POS").is_some_and(|p| p.eq_ignore_ascii_case("M") || p.eq_ignore_ascii_case("MULTIPLE")),
+                        pos_multiple,
                         procseq: s.word("PROCSEQ").map(String::from),
                         name: s.word("PCBNAME").map(String::from).or_else(|| s.label.clone()),
                         sensegs: vec![],
@@ -131,12 +140,19 @@ mod tests {
 
     #[test]
     fn parse_psb() {
-        let src = "         PCB   TYPE=DB,DBDNAME=BANKDB,PROCOPT=A,KEYLEN=26,POS=M\n         SENSEG NAME=CUST,PARENT=0\n         SENSEG NAME=ACCT,PARENT=CUST,PROCOPT=G\n         SENFLD NAME=ACCTNO,START=1\n         SENFLD NAME=BAL,START=11,REPLACE=NO\nGSPCB    PCB   TYPE=GSAM,DBDNAME=GSDB,PROCOPT=GS\n         PSBGEN LANG=COBOL,PSBNAME=BANKPSB,CMPAT=YES\n         END\n";
+        let src = "         PCB   TYPE=DB,DBDNAME=BANKDB,PROCOPT=A,KEYLEN=26\n         SENSEG NAME=CUST,PARENT=0\n         SENSEG NAME=ACCT,PARENT=CUST,PROCOPT=G\n         SENFLD NAME=ACCTNO,START=1\n         SENFLD NAME=BAL,START=11,REPLACE=NO\nGSPCB    PCB   TYPE=GSAM,DBDNAME=GSDB,PROCOPT=GS\n         PSBGEN LANG=COBOL,PSBNAME=BANKPSB,CMPAT=YES\n         END\n";
         let p = Psb::parse(src).unwrap();
         assert_eq!(p.name, "BANKPSB");
         assert!(p.cmpat);
         assert_eq!(p.pcbs.len(), 2);
-        assert!(p.pcbs[0].pos_multiple);
+        assert!(!p.pcbs[0].pos_multiple);
+        // POS=M or MULTIPLE asks for multiple positioning; other values are refused.
+        for pos in ["M", "MULTIPLE", "m"] {
+            assert!(Psb::parse(&src.replace("KEYLEN=26", &format!("KEYLEN=26,POS={pos}"))).unwrap().pcbs[0].pos_multiple);
+        }
+        let e = Psb::parse(&src.replace("KEYLEN=26", "KEYLEN=26,POS=X")).unwrap_err();
+        assert!(e.msg.contains("POS=X"), "{e:?}");
+        assert!(!Psb::parse(&src.replace("KEYLEN=26", "KEYLEN=26,POS=S")).unwrap().pcbs[0].pos_multiple);
         assert_eq!(p.pcbs[0].sensegs[1].senflds[1].start, 10);
         assert!(!p.pcbs[0].sensegs[1].senflds[1].replace);
         assert_eq!(p.pcbs[1].kind, PcbKind::Gsam);

@@ -66,6 +66,12 @@ pub enum SyncOutcome {
     /// Back out the interval's changes; the sync call gets FA (Messages and Codes,
     /// Volume 4, GC19-4243-03, "FA", PDF p.142).
     Overflow,
+    /// A FLD VERIFY that held at call time no longer holds: IMS backs out the unit of work
+    /// and reprocesses it (Database Administration, "Overhead resulting from reprocessing":
+    /// "Verify failures at sync point time"). OliviaDB cannot run the program again: the
+    /// interval's changes are backed out and the sync point fails with an error naming the
+    /// segment, so that the host reprocesses the unit of work.
+    Reprocess,
 }
 
 /// HALDB: partitioned databases.

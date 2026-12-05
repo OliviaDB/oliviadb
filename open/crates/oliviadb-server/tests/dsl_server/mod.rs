@@ -59,6 +59,8 @@ fn key(k: &str, principal: &str) -> ApiKey {
 
 fn key_with(k: &str, principal: &str, attrs: &[(&str, &str)]) -> ApiKey {
     ApiKey {
+        id: None,
+        expires_ms: None,
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "bank".into(), principal: principal.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<HashMap<_, _>>(),

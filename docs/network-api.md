@@ -1,15 +1,121 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
 # Network API
 
-Crate `open/crates/oliviadb-server`, binary `oliviadb-server --config FILE`: agent memory over
-HTTPS, REST/JSON with server-sent events for watches. Enterprise binary
-`oliviadb-agent-server` (crate `oliviadb-enterprise/crates/oliviadb-agent-server`) adds the replica's
-databases as layer-1 data under agent PSBs. Contract: [`spec/oliviadb-api.openapi.json`]
-(../spec/oliviadb-api.openapi.json) (OpenAPI 3.1, Apache-2.0), generated from the MCP tool
-catalogue, so request bodies are exactly the MCP tools' arguments and responses their
-structured results (a test fails when the file is stale).
+The network API is OliviaDB's HTTPS interface: one address that takes everything an application
+does with OliviaDB, as JSON. Your records (the aggregates of your schema), agent memory and agent
+state, the change stream, read access to DL/I databases and the operator's reports are all
+routes under `/v1/`.
 
-## One implementation, two transports
+Use it when:
+
+* your language has an HTTP client and no OliviaDB library, or you want no library at all
+  (a shell script, a serverless function, a browser behind your own backend);
+* you work with agent memory or agent state, which only the network API serves;
+* you want to try a call by hand with `curl` before writing code.
+
+For many reads and writes of records at a high rate, the native protocol is faster
+([client libraries](sdks.md#which-client)); it serves the same records under the same rules.
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/network-api.svg"
+
+<figcaption>An application sends HTTPS requests with its API key; every route family reaches the same store under the key's access profile, and answers come back as JSON</figcaption>
+</figure>
+
+## How it works
+
+1. Your application opens an HTTPS connection to the server (`oliviadb-server`; in the
+   container image, port 8443).
+2. Each request carries a credential: an API key in the header `Authorization: Token <key>`,
+   or an OAuth access token as `Authorization: Bearer <token>` (see
+   [Authentication](#authentication)). The key names who is calling (a tenant and a principal)
+   and what it may do (its profiles).
+3. The server checks the request against the caller's access profile: which records it may
+   read or change, which fields it sees, how many rows a listing may return.
+4. The answer is JSON. An error is JSON too (`application/problem+json`), with an HTTP status
+   and a `retryable` member that says whether sending the same request again is safe.
+
+## Your first request
+
+You need a running server and an API key. With the container image of
+[Get started](run.md) both are there: the server listens on `https://localhost:8443`, and the
+key is in the container (`docker exec oliviadb cat /data/api-key`). Set two variables, and let
+`curl` trust the image's self-signed certificate:
+
+```sh
+export OLIVIADB_URL=https://localhost:8443
+export OLIVIADB_KEY=$(docker exec oliviadb cat /data/api-key)
+docker cp oliviadb:/data/tls/server.pem oliviadb-ca.pem
+export CURL_CA_BUNDLE=$PWD/oliviadb-ca.pem
+```
+
+The requests below use the `Shelf` aggregate of [the HTTP examples' schema](http-examples.md#the-schema)
+(a shelf with its books); with the image's demo schema, use one of its aggregates instead.
+They ask whether the server is up, create one shelf, and read it back:
+
+<!-- test: http/00-first-request.sh -->
+```sh
+curl -fsS -w '\n' "$OLIVIADB_URL/healthz"
+curl -fsS -w '\n' -X POST "$OLIVIADB_URL/v1/aggregates/Shelf/first" \
+  -H "Authorization: Token $OLIVIADB_KEY" -H 'content-type: application/json' \
+  -d '{"fields": {"label": "My first shelf", "count": 0}}'
+curl -fsS -w '\n' "$OLIVIADB_URL/v1/aggregates/Shelf/first" -H "Authorization: Token $OLIVIADB_KEY"
+```
+
+It prints three answers (your versions and layout id differ):
+
+```json
+{"status":"ok"}
+{"path":"Shelf/first","version":"117731298176532480"}
+{"fields":{"count":0,"label":"My first shelf"},"key":{"id":"first"},"layout":"sha256:f4ed0c00...","path":"Shelf/first","type":"Shelf","version":"117731298176532480"}
+```
+
+* `/healthz` needs no key: it answers as soon as the server is up.
+* In `/v1/aggregates/Shelf/first`, `Shelf` is the aggregate type of the schema and `first` the
+  record's key. A child is addressed below its parent: `Shelf/first/Book/9780000000017`.
+* `POST` creates the record (201; 409 when it exists), `GET` reads it, `PATCH` changes fields,
+  `DELETE` removes it with everything below it.
+* The answer names the record (`path`, `key`), its `fields`, the `layout` the fields were
+  decoded with, and the `version` it was read at (a transaction time; pass it as `?as_of=` to
+  read the record as it was then).
+* `curl -f` turns an HTTP error into a non-zero exit code; leave it out to see the error's JSON.
+
+More requests, each one run in CI: [HTTP API by example](http-examples.md).
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, write a small HTTP client for our service that reads
+    OLIVIADB_URL and OLIVIADB_KEY, creates and reads a Shelf record over the network API,
+    retries 429 and 503 answers after their Retry-After, and treats 504 as "outcome unknown"
+    (read before writing again). Test it against a local oliviadb-server.
+    ```
+
+## Turn it on, change it, turn it off
+
+The network API is `oliviadb-server`'s HTTPS listener; the server always has it.
+
+| What | How |
+|---|---|
+| Address | `"listen": "0.0.0.0:8443"` in the server's configuration file (`oliviadb-server --config FILE`); the image listens on 8443 |
+| TLS | `"tls": {"cert": "server.pem", "key": "server.key"}`; without it the server answers plain HTTP only on a loopback address (`127.0.0.1`) and refuses to start on any other |
+| Who may call | `"api_keys"` (each stored as the SHA-256 of the key: `oliviadb-server --hash-key`), `"jwt"` for OAuth tokens; the image makes one key in `/data/api-key` and, with `OLIVIADB_ADMIN_KEY=1`, an operator key |
+| What each caller may do | the access profiles of `"schema"` (a `.olv` file); see [Access profiles](#access-profiles) |
+| Limits | `"http_limits"` (connections, request rate, work at a time): [limits](limits.md) |
+| Other front ends on the same server | `"native_listen"` (the native protocol), `"resp_listen"` (the [Redis facade](facades.md)); each is off unless configured |
+| Off | not available: to keep clients away, do not publish the port (`docker run` without `-p 8443:8443`) or listen on `127.0.0.1` |
+
+## Reference
+
+The server is the binary `oliviadb-server --config FILE` (crate `open/crates/oliviadb-server`).
+The enterprise binary `oliviadb-agent-server` (crate
+`oliviadb-enterprise/crates/oliviadb-agent-server`) adds the replica's databases as layer-1 data
+under agent PSBs. Contract: [`spec/oliviadb-api.openapi.json`](spec/oliviadb-api.openapi.json)
+(OpenAPI 3.1, Apache-2.0), generated from the MCP tool catalogue, so request bodies are exactly
+the MCP tools' arguments and responses their structured results (a test fails when the file is
+stale).
+
+### One implementation, two transports
 
 Each request is authenticated, becomes a session of the caller's identity over the
 process's shared core (`oliviadb_mcp::Core`: memory, the handle sealing key, watches, packs,
@@ -33,7 +139,7 @@ attributes).
 | `POST /v1/admin/subjects/export`, `/erase` | export; erase: 202 with the confirmation URL and `request_state`, repeated after approval (`purge`: the recall index's purge after it) | admin |
 | `GET`, `POST /v1/admin/confirmations/{nonce}` | the confirmation URL of an erasure (`<public_url>/v1/admin/confirmations/<nonce>`, `public_url` in the configuration, default the listen address): GET shows the waiting request, POST confirms it; another principal than the one that asked (403 for that one), 404 when unknown, expired or used | admin |
 | `POST /v1/admin/memory/index/purge` | `memory_index_purge`: flush and full compaction of the memory trees (spec `memory-index.md`, "Erasure") | admin |
-| `POST /v1/state/put`, `/append`, `/delete`, `/get`, `/list`, `/namespaces`, `/search` | agent state: namespaced JSON documents (`state_*` tools) | memory (writes) / read |
+| `POST /v1/state/put`, `/append`, `/delete`, `/get`, `/list`, `/namespaces`, `/search` | agent state: namespaced JSON documents (`state_*` tools); an item written with `"visibility": "tenant"` is read by the whole tenant but changed and deleted only by the principal that created it, or, created with `"shared": true`, changed by any principal with `expected_version` (403 `forbidden` otherwise) | memory (writes) / read |
 | `GET /v1/path?p=` | the path language (memory and layer 1, `?as_of=`, pages) | read |
 | `GET /v1/data/catalog`, `POST /v1/data/recall` | layer-1 catalog and search | read |
 | `POST /v1/watches`, `GET /v1/watches/{id}`, `GET /v1/watches/{id}/events` | watches; events as SSE (`id:` position, resume with `Last-Event-ID`) | memory / read |
@@ -66,7 +172,9 @@ The clients take every node's URL (`OliviaDbClient(["https://a:8443", "https://b
 Errors: `application/problem+json` (RFC 9457) with `retryable`; 401 unauthenticated, 403
 tool not granted or confirmation missing, 404 not found or not visible (the same), 409
 version conflict, 412 not yet visible, 413 body over 1 MiB, 422 invalid, 429 over the
-quota, 503 unavailable, 504 outcome unknown. Data responses carry `Cache-Control: private,
+quota or the request rate (`rate-limited`: by default 1 000 requests a second from one
+address and 500 of one caller, `http_limits` in `spec/server-limits.md` 8), 503 unavailable
+(or `busy`: more requests in work than `http_limits.max_blocking`), 504 outcome unknown. Data responses carry `Cache-Control: private,
 no-store`.
 
 `retryable: true` (with `Retry-After`) means sending the same request again, here after
@@ -348,6 +456,12 @@ With a `dli` section in the configuration, `oliviadb-server` serves DL/I databas
   no PCB names, a segment type no SENSEG names, and a segment outside the ROWS predicates are
   not found (404). Fields outside SENFLD are left out; MASK fields show their mask. PDATA is
   refused at start.
+* `randomizers` (optional): the installation's randomizing modules for HDAM and PHDAM
+  databases, `{"MODULE": "lib/libmodule.so"}` with the module name of the DBD's `RMNAME=` (or
+  `*` for every module not named) and a shared library that exports `oliviadb_randomizer`, or
+  `"OLVHASH1"` for OliviaDB's own order of roots. Without an entry for its module an HDAM or
+  PHDAM database is refused, naming the module
+  ([HDAM and PHDAM root order](integration.md#hdam-and-phdam-root-order-your-own-randomizing-routine)).
 
 **The server holds these stores.** At start the server opens the DL/I system and every
 store of the databases the views name, and holds each exclusively until it ends (the store
@@ -423,7 +537,8 @@ on loopback unless `native_plaintext_remote` (which logs a warning). HELLO, READ
 the credentials the `Authorization` header takes, then REQUEST frames, each one of the HTTP routes
 above (GET, LOOKUP, SEARCH, TXN, WRITE, DLI) answered through the same handler: the JSON text of
 the HTTP answer, or its status and problem document. Limits (`native_limits`): frame size,
-streams in flight, connections, handshake and idle timeouts; a failed authentication is
+streams in flight, connections in all and from one address, handshake and idle timeouts
+(`spec/server-limits.md` 8, which also gives the HTTP listener's `http_limits`); a failed authentication is
 answered after a back-off per address (100 ms doubling up to 5 s; the connection closes at
 the third), which the HTTP listener applies too.
 
@@ -516,6 +631,9 @@ each user or assistant message is one memory as written; search ranks by the ser
 embedder (cosine, `threshold` applies); filters `AND`/`OR`/`NOT`, `in`, `gte`, `lte`, `gt`,
 `lt`, `ne`, `contains`, `icontains`, `*` on entity ids, dates, categories and metadata, other
 fields refused (400); exports, summaries, profiles, projects and webhooks answer 501.
+A memory's history is the caller's own: an id the caller has no history of (never added, or
+another principal's; the two are not told apart) is 404 `Memory not found`, as Get Memory
+answers, and the history of a deleted memory stays, ending with its `DELETE` event.
 Evidence: `adapters/mem0-compat` of the `oliviadb-python` repository runs Mem0's own client against OliviaDB (add, search with
 filters and thresholds, pagination, get, update, history, delete, delete all, entities,
 batch, feedback, expiry, the async client, a wrong key refused).

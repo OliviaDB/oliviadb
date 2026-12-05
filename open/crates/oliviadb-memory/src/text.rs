@@ -84,12 +84,33 @@ pub trait Embedder: Send + Sync {
         true
     }
     fn dims(&self) -> usize;
+    /// [`Embedder::embed`] for an embedder that can fail (a model behind a network service):
+    /// the agent memory calls only the `try_` forms, and turns an error into a retryable
+    /// "unavailable" refusal of the request (nothing written). An embedder that can fail
+    /// stores its vectors ([`Embedder::stored`] true): the memory never computes them again
+    /// where it could not answer an error.
+    fn try_embed(&self, s: &str) -> Result<Vec<f32>, String> {
+        Ok(self.embed(s))
+    }
+    /// [`Embedder::embed_query`] that can fail.
+    fn try_embed_query(&self, s: &str) -> Result<Vec<f32>, String> {
+        Ok(self.embed_query(s))
+    }
+    /// The vectors of several texts in their order (one request to a service where it takes
+    /// several texts).
+    fn try_embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        texts.iter().map(|t| self.try_embed(t)).collect()
+    }
 }
 
 /// Scores how well passages answer a query (a cross-encoder); higher is better.
 pub trait Reranker: Send + Sync {
     fn score(&self, query: &str, passages: &[&str]) -> Vec<f32>;
     fn model_id(&self) -> &str;
+    /// [`Reranker::score`] for a reranker that can fail (a service): one score per passage.
+    fn try_score(&self, query: &str, passages: &[&str]) -> Result<Vec<f32>, String> {
+        Ok(self.score(query, passages))
+    }
 }
 
 /// Feature hashing of terms and character trigrams: lexical, deterministic, no model.

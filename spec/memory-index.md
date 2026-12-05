@@ -113,7 +113,17 @@ Only for an embedder whose vectors are stored. The built-in embedder `oliviadb-h
 (feature hashing of terms and trigrams, microseconds per text) is not: a store indexed with
 it has no vector entries, and a reader that needs a document's vector embeds the
 document's indexed text, opened from its record, again. Every other embedder's vectors are
-stored, because computing them again would cost a model run per document.
+stored, because computing them again would cost a model run per document, or a request to
+a service.
+
+The model id names the embedder and its version: `oliviadb-hash-v1`, the Hugging Face name
+of a built-in model (`BAAI/bge-small-en-v1.5`), or, for a model behind a network service,
+`<provider>:<model>` as the server's configuration names them (`openai:text-embedding-3-small`),
+followed by `+masked` when the text is masked before it is sent (its vectors are those of
+the masked text). A model behind a service may fail to answer; the write or recall that
+needed it is then refused as unavailable (retryable) with nothing written, and no vector is
+ever made up in place of the one the service did not return. Every vector has `dims`
+components; an answer with another number is such a failure.
 
 The value is sealed exactly as the record's text: under a fresh data key, wrapped so that
 every key the record's text needs (each subject's key and, for an episode, the thread key)
@@ -162,6 +172,9 @@ A tree whose marker is `complete` holds the index entries of every record in it.
 embedder, masker and analyzer recorded in the marker are the ones every entry was written
 with; opening the store with another embedder, masker or analyzer is refused, with an error
 naming both and the build tool (vectors and tokens of different models do not compare).
+For a model behind a service the id carries the provider, the model and the masking, and
+`dims` its vectors' size: a change of any of them is refused the same way, while a change of
+the service's address alone (the same model through a proxy) is not.
 
 ## Writes
 

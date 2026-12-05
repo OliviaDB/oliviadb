@@ -195,9 +195,25 @@ fn not_expired(show_expired: bool, f: Value) -> Value {
     json!({"$and": [f, {"$or": [{"expiration_date": {"$exists": false}}, {"expiration_date": {"$gte": today}}]}]})
 }
 
+/// Every item of a namespace of the caller, in key order, read in pages of the largest size
+/// a page may have, each page's cursor `next` passed as `after` (spec server-limits.md 9).
+fn all_items(srv: &Server, namespace: Value) -> Result<Vec<Value>, Mem0Error> {
+    let mut all = vec![];
+    let mut a = json!({"namespace": namespace, "limit": oliviadb_memory::state::MAX_PAGE});
+    loop {
+        let page = call(srv, "state_list", a.clone())?;
+        all.extend(page["items"].as_array().cloned().unwrap_or_default());
+        match page["next"].as_str() {
+            Some(c) => a["after"] = json!(c),
+            None => return Ok(all),
+        }
+    }
+}
+
+/// The caller's memories whose documents pass the filter `f`, in key order (time order).
 fn all_matching(srv: &Server, f: Value) -> Result<Vec<Value>, Mem0Error> {
-    let r = call(srv, "state_search", json!({"namespace_prefix": ns(&[]), "filter": f, "limit": 1_000_000}))?;
-    Ok(r["items"].as_array().cloned().unwrap_or_default().into_iter().filter(|i| i["namespace"].as_array().is_some_and(|n| n.len() == MEM.len())).collect())
+    let filter: BTreeMap<String, Value> = f.as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+    Ok(all_items(srv, ns(&[]))?.into_iter().filter(|i| oliviadb_memory::state::filter_matches(&i["value"], &filter)).collect())
 }
 
 fn get_doc(srv: &Server, id: &str) -> Result<Value, Mem0Error> {
@@ -440,11 +456,16 @@ pub fn handle(srv: &Server, method: &str, path: &str, q: &BTreeMap<String, Strin
         ("PUT", ["v1", "memories", id]) => update(srv, id, &b),
         ("DELETE", ["v1", "memories", id]) => delete(srv, id),
         ("DELETE", ["v1", "memories"]) => delete_where(srv, q),
-        ("GET", ["v1", "memories", id, "history"]) => {
-            get_doc(srv, id).ok();
-            call(srv, "state_list", json!({"namespace": ns(&["~history", id]), "limit": 10_000}))
-                .map(|r| (200, Value::Array(r["items"].as_array().cloned().unwrap_or_default().into_iter().map(|i| i["value"].clone()).collect())))
-        }
+        // A memory the caller has no history of (never added, or another principal's: the
+        // two are not told apart) is 404 Memory not found, as Get Memory answers; one that was
+        // added has its history, also after it was deleted (security review SEC-17).
+        ("GET", ["v1", "memories", id, "history"]) => all_items(srv, ns(&["~history", id])).and_then(|items| {
+            if items.is_empty() {
+                Err(Mem0Error(404, "Memory not found".into()))
+            } else {
+                Ok((200, Value::Array(items.into_iter().map(|i| i["value"].clone()).collect())))
+            }
+        }),
         ("GET", ["v1", "entities"]) => entities(srv),
         ("DELETE", ["v2", "entities", ty, name]) => {
             let field = match *ty {

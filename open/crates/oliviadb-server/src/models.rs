@@ -18,6 +18,12 @@
 //! * `masker`: the personal-data detector (rules with checksums and dslim/bert-base-NER, MIT)
 //!   as the masker of the personal-data sensitivity class (default true).
 //!
+//! `embedder` and `reranker` may instead be a model behind a network service, an object with a
+//! `provider` (`openai` for an embedder that speaks the OpenAI embeddings API, `cohere` for a
+//! reranker that speaks the Cohere rerank API: OpenAI, Cohere, a LiteLLM proxy in front of
+//! Bedrock, Ollama ...); see `models_external.rs`. Such a model needs no download and no
+//! `models` feature.
+//!
 //! Without the block the server uses the lexical embedder and no model: nothing to download,
 //! nothing loaded. A block that asks for a model needs a build with the `models` feature (the
 //! Docker image has it); without it the server refuses to start and says so. A model that does
@@ -31,7 +37,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// The sentence embedder of the agent memory's recall index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum EmbedderChoice {
     /// The built-in hashing embedder (no model; the default without a `models` block).
     Lexical,
@@ -39,6 +45,8 @@ pub enum EmbedderChoice {
     BgeSmall,
     /// sentence-transformers/all-MiniLM-L6-v2 (`dir/minilm`).
     MiniLm,
+    /// A model behind a network service (`models_external.rs`).
+    External(crate::models_external::ExternalModel),
 }
 
 impl EmbedderChoice {
@@ -53,11 +61,14 @@ impl EmbedderChoice {
 }
 
 /// The `models` block.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ModelsConfig {
     pub dir: PathBuf,
     pub embedder: EmbedderChoice,
+    /// The built-in cross-encoder.
     pub reranker: bool,
+    /// A reranker behind a network service (instead of the built-in one).
+    pub external_reranker: Option<crate::models_external::ExternalModel>,
     pub guard: bool,
     pub masker: bool,
 }
@@ -92,24 +103,41 @@ impl ModelsConfig {
         let embedder = match m.get("embedder") {
             None | Some(Value::Null) => EmbedderChoice::BgeSmall,
             Some(Value::String(e)) => EmbedderChoice::parse(e)?,
-            Some(_) => return Err("models.embedder: a name".into()),
+            Some(Value::Object(o)) => EmbedderChoice::External(crate::models_external::ExternalModel::parse("embedder", o, base)?),
+            Some(_) => return Err("models.embedder: a name, or an object with a provider (docs/models.md)".into()),
         };
-        Ok(Some(ModelsConfig { dir, embedder, reranker: flag("reranker")?, guard: flag("guard")?, masker: flag("masker")? }))
+        let (reranker, external_reranker) = match m.get("reranker") {
+            Some(Value::Object(o)) => (false, Some(crate::models_external::ExternalModel::parse("reranker", o, base)?)),
+            Some(Value::Bool(_)) | Some(Value::Null) | None => (flag("reranker")?, None),
+            Some(_) => return Err("models.reranker: true, false, or an object with a provider (docs/models.md)".into()),
+        };
+        Ok(Some(ModelsConfig { dir, embedder, reranker, external_reranker, guard: flag("guard")?, masker: flag("masker")? }))
     }
 
     /// Whether the block asks for any model (an embedder other than `lexical`, or a switch on).
     pub fn wants_models(&self) -> bool {
-        self.embedder != EmbedderChoice::Lexical || self.reranker || self.guard || self.masker
+        self.embedder != EmbedderChoice::Lexical || self.reranker || self.external_reranker.is_some() || self.guard || self.masker
+    }
+
+    /// Whether the block asks for a built-in model (weights in `dir`, the `models` feature).
+    pub fn wants_builtin(&self) -> bool {
+        matches!(self.embedder, EmbedderChoice::BgeSmall | EmbedderChoice::MiniLm) || self.reranker || self.guard || self.masker
     }
 
     /// One line for the start-up log: what is loaded.
     pub fn summary(&self) -> String {
-        let e = match self.embedder {
-            EmbedderChoice::Lexical => "lexical",
-            EmbedderChoice::BgeSmall => "bge-small-en-v1.5",
-            EmbedderChoice::MiniLm => "all-MiniLM-L6-v2",
+        let e = match &self.embedder {
+            EmbedderChoice::Lexical => "lexical".to_string(),
+            EmbedderChoice::BgeSmall => "bge-small-en-v1.5".to_string(),
+            EmbedderChoice::MiniLm => "all-MiniLM-L6-v2".to_string(),
+            EmbedderChoice::External(x) => x.summary(),
         };
-        format!("models from {}: embedder {e}, reranker {}, guard {}, masker {}", self.dir.display(), on(self.reranker), on(self.guard), on(self.masker))
+        let r = match &self.external_reranker {
+            Some(x) => x.summary(),
+            None => on(self.reranker).to_string(),
+        };
+        let from = if self.wants_builtin() { format!(" from {}", self.dir.display()) } else { String::new() };
+        format!("models{from}: embedder {e}, reranker {r}, guard {}, masker {}", on(self.guard), on(self.masker))
     }
 }
 
@@ -128,15 +156,40 @@ pub fn default_dir() -> PathBuf {
 /// Puts the block's models into the agent memory's configuration: nothing without a block.
 pub fn apply(models: Option<&ModelsConfig>, mc: &mut oliviadb_memory::Config) -> Result<(), String> {
     let Some(m) = models else { return Ok(()) };
-    if !m.wants_models() {
-        return Ok(());
+    if m.wants_builtin() {
+        load(m, mc)?;
     }
-    load(m, mc)
+    external(m, mc)
+}
+
+/// The block's models behind a network service, after the built-in ones (`send_masked` uses
+/// the built-in masker). The embedder is probed: an answer with another number of
+/// dimensions, or a refusal (a wrong key or model), stops the start; a service that does not
+/// answer now is logged, and requests that need it are refused as unavailable until it does.
+fn external(m: &ModelsConfig, mc: &mut oliviadb_memory::Config) -> Result<(), String> {
+    use crate::models_external::{CohereReranker, OpenAiEmbedder};
+    use std::sync::Arc;
+    if let EmbedderChoice::External(x) = &m.embedder {
+        let e = OpenAiEmbedder::new(x, mc.masker.clone())?;
+        match e.probe() {
+            Ok(None) => {}
+            Ok(Some(why)) => eprintln!(
+                "oliviadb-server: models.embedder {} does not answer now ({why}); memory requests that need it are refused with 503 until it does",
+                x.id()
+            ),
+            Err(why) => return Err(format!("models.embedder {}: {why}", x.id())),
+        }
+        mc.embedder = Arc::new(e);
+    }
+    if let Some(x) = &m.external_reranker {
+        mc.reranker = Some(Arc::new(CohereReranker::new(x, mc.masker.clone())?));
+    }
+    Ok(())
 }
 
 #[cfg(not(feature = "models"))]
 fn load(_: &ModelsConfig, _: &mut oliviadb_memory::Config) -> Result<(), String> {
-    Err("the configuration's models block asks for built-in models, but this oliviadb-server was built without the `models` feature (cargo build --features oliviadb-server/models; the Docker image has it); remove the block or set every switch off".into())
+    Err("the configuration's models block asks for built-in models, but this oliviadb-server was built without the `models` feature (cargo build --features oliviadb-server/models; the Docker image has it); remove the block, set every built-in switch off, or use models behind a service (docs/models.md)".into())
 }
 
 #[cfg(feature = "models")]
@@ -150,7 +203,7 @@ fn load(m: &ModelsConfig, mc: &mut oliviadb_memory::Config) -> Result<(), String
         )
     };
     match m.embedder {
-        EmbedderChoice::Lexical => {}
+        EmbedderChoice::Lexical | EmbedderChoice::External(_) => {}
         EmbedderChoice::BgeSmall => {
             mc.embedder = Arc::new(oliviadb_models::BgeEmbedder::load(&m.dir, "bge-small").map_err(|e| fail("the embedder bge-small-en-v1.5", e))?)
         }
@@ -178,7 +231,10 @@ mod tests {
         let base = Path::new("/etc/oliviadb");
         assert_eq!(ModelsConfig::parse(&Value::Null, base).unwrap(), None);
         let m = ModelsConfig::parse(&json!({"dir": "models"}), base).unwrap().unwrap();
-        assert_eq!(m, ModelsConfig { dir: base.join("models"), embedder: EmbedderChoice::BgeSmall, reranker: true, guard: true, masker: true });
+        assert_eq!(
+            m,
+            ModelsConfig { dir: base.join("models"), embedder: EmbedderChoice::BgeSmall, reranker: true, external_reranker: None, guard: true, masker: true }
+        );
         let m = ModelsConfig::parse(&json!({"dir": "/m", "embedder": "lexical", "reranker": false, "guard": false, "masker": false}), base).unwrap().unwrap();
         assert!(!m.wants_models());
         assert_eq!(ModelsConfig::parse(&json!({"embedder": "all-MiniLM-L6-v2", "guard": false}), base).unwrap().unwrap().embedder, EmbedderChoice::MiniLm);
@@ -197,7 +253,8 @@ mod tests {
     fn no_block_or_all_off_loads_nothing() {
         let mut mc = oliviadb_memory::Config::new("/tmp/x", [0; 32]);
         apply(None, &mut mc).unwrap();
-        let off = ModelsConfig { dir: "/nowhere".into(), embedder: EmbedderChoice::Lexical, reranker: false, guard: false, masker: false };
+        let off =
+            ModelsConfig { dir: "/nowhere".into(), embedder: EmbedderChoice::Lexical, reranker: false, external_reranker: None, guard: false, masker: false };
         apply(Some(&off), &mut mc).unwrap();
         assert_eq!(mc.embedder.model_id(), oliviadb_memory::Config::new("/tmp/y", [0; 32]).embedder.model_id());
         assert!(mc.reranker.is_none() && mc.guard.is_none() && mc.masker.is_none());
@@ -208,7 +265,14 @@ mod tests {
     #[test]
     fn a_model_that_cannot_load_stops_the_start() {
         let mut mc = oliviadb_memory::Config::new("/tmp/x", [0; 32]);
-        let m = ModelsConfig { dir: "/nonexistent-models".into(), embedder: EmbedderChoice::BgeSmall, reranker: false, guard: false, masker: false };
+        let m = ModelsConfig {
+            dir: "/nonexistent-models".into(),
+            embedder: EmbedderChoice::BgeSmall,
+            reranker: false,
+            external_reranker: None,
+            guard: false,
+            masker: false,
+        };
         let e = apply(Some(&m), &mut mc).unwrap_err();
         if cfg!(feature = "models") {
             assert!(e.contains("fetch-models.sh --server /nonexistent-models"), "{e}");

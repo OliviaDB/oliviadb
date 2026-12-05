@@ -7,8 +7,9 @@
 //!  "jwt": {"issuer": "https://login.bank", "audience": "https://oliviadb.bank/api",
 //!          "jwks_file": "jwks.json", "tenant_claim": "oliviadb_tenant", "default_tenant": null,
 //!          "teams_claim": "groups", "attr_claims": {"branch": "branch"}},
-//!  "api_keys": [{"sha256": "<hex>", "tenant": "acme", "principal": "dev-agent",
-//!                "profiles": ["read", "memory"], "teams": [], "attrs": {}}],
+//!  "api_keys": [{"id": "dev-2026-q4", "sha256": "<hex>", "tenant": "acme", "principal": "dev-agent",
+//!                "profiles": ["read", "memory"], "teams": [], "attrs": {},
+//!                "expires": "2026-12-31T00:00:00Z"}],
 //!  "audit_log": "audit.jsonl",
 //!  "schema": "bank.olv", "environment": "production", "cache_mb": 512}
 //! ```
@@ -33,8 +34,18 @@
 //! spec/native-protocol.md; the default port is 7655), with the same TLS and credentials;
 //! plain text only on a loopback address unless `native_plaintext_remote` is true (the
 //! server then warns at start-up). `native_socket` (optional): a Unix socket path for it.
-//! `native_limits` (optional): `{"max_frame", "max_streams", "max_connections", "max_descriptors",
-//! "handshake_timeout_ms", "idle_timeout_ms"}`, each optional (spec section 3's defaults).
+//! `native_limits` (optional): `{"max_frame", "max_streams", "max_connections",
+//! "max_connections_per_address", "max_descriptors", "handshake_timeout_ms", "idle_timeout_ms"}`,
+//! each optional (spec section 3's defaults; `max_connections_per_address` 256, 0 for none).
+//!
+//! `http_limits` (optional): `{"max_connections", "max_connections_per_address",
+//! "handshake_timeout_ms", "header_timeout_ms", "body_timeout_ms", "idle_timeout_ms",
+//! "requests_per_second_per_address", "burst_per_address", "requests_per_second_per_caller",
+//! "burst_per_caller", "max_blocking", "blocking_wait_ms"}` of the HTTP listener, each
+//! optional, defaults in spec/server-limits.md 8 (1024 connections, 256 from one address, 0 for
+//! none; 10 s for the TLS handshake and for a request's head, 60 s for its body, 60 s without a
+//! request in flight; 1000 requests a second from one address with bursts of 2000, 500 of one
+//! caller with bursts of 1000, 0 for none; 256 requests worked on at a time, a 5 s wait).
 //!
 //! `watch_limits` (optional): `{"max_per_principal", "max_total", "max_events", "max_targets",
 //! "idle_ms"}` and `stream_limits` (optional): `{"max_total", "max_per_principal"}`, each
@@ -84,6 +95,8 @@ pub struct Config {
     pub native_socket: Option<PathBuf>,
     pub native_plaintext_remote: bool,
     pub native_limits: crate::wire::Limits,
+    /// The HTTP listener's connection limits and deadlines (spec `server-limits.md` 8).
+    pub http_limits: crate::limits::HttpLimits,
     /// Watches and event streams of the HTTP API (spec `server-limits.md`).
     pub watch_limits: oliviadb_mcp::WatchLimits,
     pub stream_limits: crate::StreamLimits,
@@ -191,6 +204,15 @@ impl Config {
         let mut api_keys = vec![];
         for k in v["api_keys"].as_array().cloned().unwrap_or_default() {
             api_keys.push(ApiKey {
+                id: k["id"].as_str().map(String::from),
+                expires_ms: match &k["expires"] {
+                    Value::Null => None,
+                    e => Some(
+                        oliviadb_schema::codec::parse_timestamp(e.as_str().ok_or("api_keys[].expires: an RFC 3339 timestamp")?)
+                            .map_err(|m| format!("api_keys[].expires: {m}"))?
+                            / 1000,
+                    ),
+                },
                 sha256: hex32(k["sha256"].as_str().ok_or("api_keys[].sha256 missing")?)?,
                 identity: Identity {
                     tenant: k["tenant"].as_str().ok_or("api_keys[].tenant missing")?.into(),
@@ -201,6 +223,15 @@ impl Config {
                 attrs: map(&k["attrs"]).into_iter().map(|(a, b)| (a.to_ascii_lowercase(), b)).collect(),
             });
         }
+        // Key ids name keys in the audit log: one id, one key.
+        let mut ids = std::collections::HashSet::new();
+        for k in &api_keys {
+            if let Some(i) = &k.id
+                && !ids.insert(i.clone())
+            {
+                return Err(format!("api_keys: id {i:?} is given to two keys"));
+            }
+        }
         let mut cdc_sinks = vec![];
         for s in v["cdc_sinks"].as_array().cloned().unwrap_or_default() {
             let (t, p) = (s["tenant"].as_str().unwrap_or(""), s["principal"].as_str().unwrap_or(""));
@@ -208,7 +239,7 @@ impl Config {
                 .iter()
                 .find(|k: &&ApiKey| k.identity.tenant == t && k.identity.principal == p)
                 .ok_or_else(|| format!("cdc_sinks: no api key for tenant {t:?} principal {p:?}"))?;
-            let caller = crate::auth::Caller { identity: k.identity.clone(), user: None, attrs: k.attrs.clone(), method: "sink" };
+            let caller = crate::auth::Caller { identity: k.identity.clone(), user: None, attrs: k.attrs.clone(), method: "sink", key_id: None };
             let file = rel(s["file"].as_str().ok_or("cdc_sinks[].file missing")?);
             let from = s["from"].as_str().unwrap_or("start");
             if from != "start" && from != "now" {
@@ -242,6 +273,13 @@ impl Config {
             if let Some(x) = n("max_connections")? {
                 native_limits.max_connections = x as usize;
             }
+            match &l["max_connections_per_address"] {
+                Value::Null => {}
+                x => {
+                    native_limits.max_connections_per_address =
+                        x.as_u64().ok_or("native_limits.max_connections_per_address: a number, 0 for no limit")? as usize
+                }
+            }
             if let Some(x) = n("max_descriptors")? {
                 native_limits.max_descriptors = x as usize;
             }
@@ -258,6 +296,58 @@ impl Config {
                 x => x.as_u64().filter(|&n| n > 0).map(Some).ok_or_else(|| format!("{sect}.{k}: a positive number")),
             }
         };
+        let mut http_limits = crate::limits::HttpLimits::default();
+        if let Some(l) = v.get("http_limits").filter(|l| !l.is_null()) {
+            let ms = |k: &str| -> Result<Option<std::time::Duration>, String> { Ok(pos(l, "http_limits", k)?.map(std::time::Duration::from_millis)) };
+            if let Some(x) = pos(l, "http_limits", "max_connections")? {
+                http_limits.max_connections = x as usize;
+            }
+            match &l["max_connections_per_address"] {
+                Value::Null => {}
+                x => http_limits.max_connections_per_address = x.as_u64().ok_or("http_limits.max_connections_per_address: a number, 0 for no limit")? as usize,
+            }
+            if let Some(d) = ms("handshake_timeout_ms")? {
+                http_limits.handshake_timeout = d;
+            }
+            if let Some(d) = ms("header_timeout_ms")? {
+                http_limits.header_timeout = d;
+            }
+            if let Some(d) = ms("body_timeout_ms")? {
+                http_limits.body_timeout = d;
+            }
+            if let Some(d) = ms("idle_timeout_ms")? {
+                http_limits.idle_timeout = d;
+            }
+            // Rates: 0 switches a limit off.
+            let num = |k: &str| -> Result<Option<u32>, String> {
+                match &l[k] {
+                    Value::Null => Ok(None),
+                    x => x
+                        .as_u64()
+                        .filter(|n| *n <= u32::MAX as u64)
+                        .map(|n| Some(n as u32))
+                        .ok_or_else(|| format!("http_limits.{k}: a whole number, 0 for no limit")),
+                }
+            };
+            if let Some(x) = num("requests_per_second_per_address")? {
+                http_limits.rate_per_address.per_second = x;
+            }
+            if let Some(x) = num("burst_per_address")? {
+                http_limits.rate_per_address.burst = x;
+            }
+            if let Some(x) = num("requests_per_second_per_caller")? {
+                http_limits.rate_per_caller.per_second = x;
+            }
+            if let Some(x) = num("burst_per_caller")? {
+                http_limits.rate_per_caller.burst = x;
+            }
+            if let Some(x) = pos(l, "http_limits", "max_blocking")? {
+                http_limits.max_blocking = x as usize;
+            }
+            if let Some(d) = ms("blocking_wait_ms")? {
+                http_limits.blocking_wait = d;
+            }
+        }
         let mut watch_limits = oliviadb_mcp::WatchLimits::default();
         if let Some(l) = v.get("watch_limits").filter(|l| !l.is_null()) {
             if let Some(x) = pos(l, "watch_limits", "max_per_principal")? {
@@ -316,6 +406,7 @@ impl Config {
             native_socket: s("native_socket").map(|p| rel(&p)),
             native_plaintext_remote: v["native_plaintext_remote"].as_bool().unwrap_or(false),
             native_limits,
+            http_limits,
             watch_limits,
             stream_limits,
             txn_limits,

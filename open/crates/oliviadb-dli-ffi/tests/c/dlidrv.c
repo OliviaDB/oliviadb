@@ -30,6 +30,9 @@ static void rtrim(char *s) {
 int main(int argc, char **argv) {
     if (argc < 6) return 2;
     oliviadb_system *s = oliviadb_open(argv[1], 1);
+    /* The reference runs' DBDs name the installation's randomizing modules, which this driver
+     * does not have: OliviaDB's OLVHASH1 serves them, chosen explicitly (C ABI 15). */
+    if (s) oliviadb_register_olvhash1(s, "*");
     if (!s || oliviadb_load_library(s, argv[2]) != 0) { fprintf(stderr, "%s\n", oliviadb_last_error()); return 1; }
     oliviadb_program *p = oliviadb_schedule(s, argv[3], OLIVIADB_RUNTIME_EBCDIC);
     if (!p) { fprintf(stderr, "%s\n", oliviadb_last_error()); return 1; }

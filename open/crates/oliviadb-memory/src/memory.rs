@@ -767,7 +767,18 @@ impl Memory {
 
     /// Commit `ops` and the index entries of `w` in one commit of `db`, move its short
     /// watermark, and update the caches.
+    /// The vector of a recall query (an embedder that fails: unavailable, retry).
+    fn query_vector(&self, q: &str) -> Result<Vec<f32>> {
+        let e = &self.cfg.embedder;
+        let v = e.try_embed_query(q).map_err(|x| MemError::Unavailable(format!("the embedder {}: {x}", e.model_id())))?;
+        if v.len() != e.dims() {
+            return Err(MemError::Unavailable(format!("the embedder {} returned a vector of {} dimensions, not {}", e.model_id(), v.len(), e.dims())));
+        }
+        Ok(v)
+    }
+
     fn commit_indexed(&self, db: &mut Db, idx: &mut Index, mut w: IndexWrite, ops: impl FnOnce(u64) -> Vec<(Vec<u8>, Option<Vec<u8>>)>) -> Result<u64> {
+        self.embed_pending(&mut w)?;
         let ts = db.commit_with(|ts| {
             Self::patch_pending(&mut w, ts);
             let mut all = ops(ts);
@@ -858,21 +869,43 @@ impl Memory {
     /// (the returned `wts`).
     pub fn remember(&self, r: &Remember) -> Result<RememberResult> {
         self.admit()?;
-        let ikey = key(&[r.tenant.as_bytes(), b"I", r.step_id.as_bytes()]);
+        // A step is idempotent per principal: another principal's step of the same id is
+        // another step, and learns nothing of the first (its episode, its decisions).
+        let ikey = key(&[r.tenant.as_bytes(), b"IP", r.principal.as_bytes(), r.step_id.as_bytes()]);
+        // Steps recorded before steps were per principal: (tenant, step); one counts as this
+        // principal's step only when its episode is this principal's.
+        let legacy = key(&[r.tenant.as_bytes(), b"I", r.step_id.as_bytes()]);
         let mut idx = crate::lockorder::write(&self.idx, crate::lockorder::INDEX);
         let mut ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
         let mut sdb = crate::lockorder::write(&self.session, crate::lockorder::SESSION);
+        let mine = |db: &Db, class: Durability, episode: u64| -> Result<bool> {
+            Ok(self.stored_node(db, &r.tenant, class, episode)?.is_some_and(|n| n.author == r.principal))
+        };
         // The record is in the durable tree when the step wrote there (it ships with those
         // writes to a standby), else in the session tree.
-        let seen = match ddb.get(&ikey, u64::MAX)? {
-            Some(v) => {
-                let st: StepRec = uj(&v)?;
-                // A subject of the step erased since: its decisions cannot be shown.
-                let decisions = self.keys.open(&st.decisions, &st.episode.to_be_bytes()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-                Some(RememberResult { episode: st.episode, wts: st.wts, decisions, replayed: false })
+        let mut seen = None;
+        for k in [&ikey, &legacy] {
+            seen = match ddb.get(k, u64::MAX)? {
+                Some(v) => {
+                    let st: StepRec = uj(&v)?;
+                    if k == &legacy && !mine(&ddb, Durability::Durable, st.episode)? {
+                        None
+                    } else {
+                        // A subject of the step erased since: its decisions cannot be shown.
+                        let decisions =
+                            self.keys.open(&st.decisions, &st.episode.to_be_bytes()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+                        Some(RememberResult { episode: st.episode, wts: st.wts, decisions, replayed: false })
+                    }
+                }
+                None => match sdb.get(k, u64::MAX)?.map(|v| uj::<RememberResult>(&v)).transpose()? {
+                    Some(res) if k == &legacy && !mine(&sdb, Durability::Session, res.episode)? => None,
+                    x => x,
+                },
+            };
+            if seen.is_some() {
+                break;
             }
-            None => sdb.get(&ikey, u64::MAX)?.map(|v| uj::<RememberResult>(&v)).transpose()?,
-        };
+        }
         if let Some(mut res) = seen {
             res.replayed = true;
             // The first call's writes may not have been confirmed (it answered
@@ -1024,6 +1057,8 @@ impl Memory {
 
     /// Assert a fact directly (deterministic agents, integrations): no extraction, the
     /// same decision rules and compare-and-set; `expected_version` of (entity, attribute).
+    /// The fact is visible to the whole tenant (a system of record's feed); a caller's own
+    /// fact is asserted with [`Memory::assert_fact_as`].
     #[allow(clippy::too_many_arguments)]
     pub fn assert_fact(
         &self,
@@ -1035,6 +1070,24 @@ impl Memory {
         evidence: &str,
         source: SourceKind,
         expected_version: Option<u64>,
+    ) -> Result<(Decision, u64)> {
+        self.assert_fact_as(tenant, principal, entity, attr, value, evidence, source, expected_version, Visibility::Tenant)
+    }
+
+    /// [`Memory::assert_fact`] with the fact's visibility: `Private` is seen by its author
+    /// only, as a remembered fact (the network API's and MCP's `memory_assert` default).
+    #[allow(clippy::too_many_arguments)]
+    pub fn assert_fact_as(
+        &self,
+        tenant: &str,
+        principal: &str,
+        entity: &str,
+        attr: &str,
+        value: &str,
+        evidence: &str,
+        source: SourceKind,
+        expected_version: Option<u64>,
+        visibility: Visibility,
     ) -> Result<(Decision, u64)> {
         self.admit()?;
         let mut idx = crate::lockorder::write(&self.idx, crate::lockorder::INDEX);
@@ -1055,7 +1108,7 @@ impl Memory {
             conf: 1.0,
             evidence: evidence.to_string(),
             author: principal,
-            visibility: Visibility::Tenant,
+            visibility,
             inferred: false,
             expected_version,
         };
@@ -1528,7 +1581,7 @@ impl Memory {
                 lists[0].extend(v.into_iter().take(200));
             }
         }
-        let qv = self.cfg.embedder.embed_query(&q.query);
+        let qv = self.query_vector(&q.query)?;
         if !policy.mask_personal_data || self.cfg.masker.is_some() {
             let m = policy.mask_personal_data;
             lists[1] = self.bm25_search(&tr, &idx, m, &q.query, 100, keep_search).into_iter().map(|x| x.0).collect();
@@ -1586,7 +1639,7 @@ impl Memory {
             for (pi, part) in tq.parts.iter().enumerate().filter(|(_, p)| !p.is_empty()) {
                 let mut best: Option<u64> = None;
                 if idx.stats.get(&q.tenant).is_some_and(|s| s.docs > 0) {
-                    let pv = self.cfg.embedder.embed_query(part);
+                    let pv = self.query_vector(part)?;
                     let l: Vec<u64> = self.vec_search(&tr, &idx, false, &pv, 40, keep_search).into_iter().map(|x| x.0).collect();
                     best = l.first().copied();
                     extra.push(("part-vector", l));
@@ -1654,7 +1707,10 @@ impl Memory {
                 texts.push(show(*id));
             }
             let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-            let ce = rr.score(&q.query, &refs);
+            let ce = rr.try_score(&q.query, &refs).map_err(|e| MemError::Unavailable(format!("the reranker {}: {e}", rr.model_id())))?;
+            if ce.len() != n {
+                return Err(MemError::Unavailable(format!("the reranker {} returned {} scores for {n} passages", rr.model_id(), ce.len())));
+            }
             let mut order: Vec<usize> = (0..n).collect();
             order.sort_by(|a, b| ce[*b].total_cmp(&ce[*a]).then(a.cmp(b)));
             let mut ce_rank = vec![0usize; n];
@@ -1816,7 +1872,9 @@ impl Memory {
         let mut kept_vecs: Vec<Vec<f32>> = vec![];
         for it in items {
             let v = match (it.kind.as_str(), if it.kind == "digest" { None } else { self.vector(&tr, &idx, it.node) }) {
-                ("digest", _) | (_, None) => self.cfg.embedder.embed(&it.text),
+                ("digest", _) | (_, None) => {
+                    self.cfg.embedder.try_embed(&it.text).map_err(|e| MemError::Unavailable(format!("the embedder {}: {e}", self.cfg.embedder.model_id())))?
+                }
                 (_, Some(v)) => v,
             };
             if kept_vecs.iter().any(|k| cosine(k, &v) > self.cfg.dedupe_cos) {
@@ -2187,20 +2245,33 @@ impl Memory {
 
     // ---- FORGET -----------------------------------------------------------------
 
-    /// Withdraw a wrong claim: kept for audit, never recalled again.
-    pub fn retract(&self, tenant: &str, claim: u64, reason: &str) -> Result<u64> {
+    /// Withdraw a wrong claim: kept for audit, never recalled again. Its author may
+    /// retract it; so may a curator (`curator`: the caller holds the admin profile), of a
+    /// claim the caller can see (a private claim of another principal stays out of reach).
+    /// Anyone else gets the answer a missing claim gets, so a claim id is no capability.
+    pub fn retract(&self, v: &Viewer, claim: u64, reason: &str, curator: bool) -> Result<u64> {
         self.admit()?;
-        let r = self.retract_inner(tenant, claim, reason);
+        let r = self.retract_inner(v, claim, reason, curator);
         self.durable_sync()?;
         r
     }
 
-    fn retract_inner(&self, tenant: &str, claim: u64, reason: &str) -> Result<u64> {
+    fn retract_inner(&self, v: &Viewer, claim: u64, reason: &str, curator: bool) -> Result<u64> {
+        let tenant = v.tenant.as_str();
         let mut idx = crate::lockorder::write(&self.idx, crate::lockorder::INDEX);
         let mut db = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
         let n = self
             .stored_node(&db, tenant, Durability::Durable, claim)?
             .filter(|n| n.kind == Kind::Claim)
+            .filter(|n| {
+                n.author == v.principal
+                    || (curator
+                        && match &n.visibility {
+                            Visibility::Private => false,
+                            Visibility::Team(t) => v.teams.contains(t),
+                            Visibility::Tenant => true,
+                        })
+            })
             .ok_or_else(|| MemError::NotFound(format!("claim {claim}")))?;
         let mut c: ClaimRec = uj(&db.get(&n.key, u64::MAX)?.ok_or_else(|| MemError::NotFound(format!("claim {claim}")))?)?;
         c.status = ClaimStatus::Retracted(reason.to_string());

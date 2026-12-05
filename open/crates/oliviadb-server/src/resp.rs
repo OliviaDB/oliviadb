@@ -689,14 +689,22 @@ pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, tls: Option
         return Err(std::io::Error::other("the Redis-protocol facade is served in plain text only on a loopback address; configure TLS"));
     }
     let acceptor = tls.map(tokio_rustls::TlsAcceptor::from);
+    // The HTTP listener's connection limits and TLS handshake deadline (spec server-limits.md
+    // 8): over a limit the connection is closed at once; a handshake not finished in time ends it.
+    let conns = crate::limits::Connections::new();
     loop {
         let (sock, peer) = listener.accept().await?;
-        let app = app.clone();
-        let acceptor = acceptor.clone();
+        let l = &app.http;
+        let Ok(slot) = conns.admit(Some(peer.ip()), l.max_connections, l.max_connections_per_address) else {
+            drop(sock);
+            continue;
+        };
+        let (app, acceptor, deadline) = (app.clone(), acceptor.clone(), l.handshake_timeout);
         tokio::spawn(async move {
+            let _slot = slot;
             match acceptor {
                 Some(a) => {
-                    if let Ok(s) = a.accept(sock).await {
+                    if let Ok(Ok(s)) = tokio::time::timeout(deadline, a.accept(sock)).await {
                         session(app, s, peer.to_string()).await;
                     }
                 }

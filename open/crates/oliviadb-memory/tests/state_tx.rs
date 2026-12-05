@@ -33,10 +33,13 @@ fn concurrent_increments_are_all_counted() {
                     let (_, rep) = m
                         .state
                         .transact("acme", principal, TxPolicy::default(), |tx| {
-                            let cur = tx.get(&ns(&["tally"]), "votes")?.map(|i| i.value);
-                            let next = apply_update(cur, &[json!({"op": "inc", "path": "/yes", "by": 1})]).map_err(StateError::Invalid)?;
+                            let cur = tx.get(&ns(&["tally"]), "votes")?;
+                            let read = cur.as_ref().map_or(0, |i| i.version);
+                            let next = apply_update(cur.map(|i| i.value), &[json!({"op": "inc", "path": "/yes", "by": 1})]).map_err(StateError::Invalid)?;
                             std::thread::sleep(std::time::Duration::from_micros(300));
-                            tx.put(&ns(&["tally"]), "votes", next, &Put { tenant_visible: true, index: Some(vec![]), ..Put::default() })
+                            // A shared tally: the other principal changes it with the version it read.
+                            let opt = Put { tenant_visible: true, shared: true, expected_version: Some(read), index: Some(vec![]), ..Put::default() };
+                            tx.put(&ns(&["tally"]), "votes", next, &opt)
                         })
                         .unwrap();
                     retried += (rep.attempts > 1) as u32;

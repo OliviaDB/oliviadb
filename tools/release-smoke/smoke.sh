@@ -244,7 +244,7 @@ step_skills() {
   cmd=$(curl -fsSL https://raw.githubusercontent.com/OliviaDB/oliviadb/main/README.md | grep -o 'mkdir -p ~/.claude/skills && curl[^`]*' | head -1)
   [ -n "$cmd" ] || { fail "skills: no install command in the README"; return; }
   run skills-install env HOME="$d/home" bash -euo pipefail -c "$cmd"
-  run skills-present sh -c "test -f '$d/home/.claude/skills/oliviadb-develop/SKILL.md' && test -f '$d/home/.claude/skills/oliviadb-migrate/SKILL.md'"
+  run skills-present sh -c "test -f '$d/home/.claude/skills/oliviadb-develop/SKILL.md' && test -f '$d/home/.claude/skills/oliviadb-migrate/SKILL.md' && test -f '$d/home/.claude/skills/oliviadb-operate/SKILL.md'"
 }
 
 # --- site: olivia-db.com, its links and the image its install command names -----------------

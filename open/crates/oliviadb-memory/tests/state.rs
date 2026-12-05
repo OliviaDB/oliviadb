@@ -159,3 +159,59 @@ fn concurrent_writes_share_syncs() {
     drop(m);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Security review SEC-06: a listing read every item of its namespace before cutting its page.
+/// Now it reads about one page per scope (forward), and pages forward and backward over both
+/// scopes give the same items as one full listing, with an item of one's own shadowing the
+/// tenant's of the same key and expired items left out.
+#[test]
+fn listing_pages_read_about_one_page() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-pages-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-3"))).unwrap();
+    let st = &m.state;
+    let n = ns(&["big"]);
+    for i in 0..2000 {
+        let tenant = i % 3 == 0;
+        st.put("acme", "a", &n, &format!("k{i:05}"), json!({"i": i}), &Put { tenant_visible: tenant, ..Put::default() }).unwrap();
+    }
+    // An own item shadowing a tenant item of the same key, and an expired one.
+    st.put("acme", "a", &n, "k00003", json!({"own": true}), &Put::default()).unwrap();
+    st.put("acme", "a", &n, "k00004", json!({}), &Put { ttl_ms: Some(1), ..Put::default() }).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let before = st.records_read();
+    let first = st.list("acme", "a", &n, None, 10, false).unwrap();
+    assert!(st.records_read() - before <= 22, "{} records read for a page of 10", st.records_read() - before);
+    let keys = |v: &[oliviadb_memory::state::Item]| v.iter().map(|i| i.key.clone()).collect::<Vec<_>>();
+    assert_eq!(keys(&first), ["k00000", "k00001", "k00002", "k00003", "k00005", "k00006", "k00007", "k00008", "k00009", "k00010"]);
+    assert_eq!(first[3].value, json!({"own": true}));
+    // Every page forward, then backward, is the whole listing in order.
+    let mut fwd = vec![];
+    let mut after: Option<String> = None;
+    loop {
+        let p = st.list("acme", "a", &n, after.as_deref(), 97, false).unwrap();
+        if p.is_empty() {
+            break;
+        }
+        after = Some(p.last().unwrap().key.clone());
+        fwd.extend(keys(&p));
+    }
+    assert_eq!(fwd.len(), 1999);
+    assert!(fwd.windows(2).all(|w| w[0] < w[1]));
+    let mut back = vec![];
+    let mut before_key: Option<String> = None;
+    loop {
+        let p = st.list("acme", "a", &n, before_key.as_deref(), 97, true).unwrap();
+        if p.is_empty() {
+            break;
+        }
+        before_key = Some(p.last().unwrap().key.clone());
+        back.extend(keys(&p));
+    }
+    back.reverse();
+    assert_eq!(back, fwd);
+    // Another principal sees only the tenant's items.
+    assert_eq!(st.list("acme", "b", &n, None, 1000, false).unwrap().len(), 667);
+    drop(m);
+    let _ = std::fs::remove_dir_all(&d);
+}

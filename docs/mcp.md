@@ -112,7 +112,7 @@ a time. Subject erasure needs a confirmation route the stdio server does not hav
 | read | `memory_expand` (one ref of a pack) | read-only |
 | read | `oliviadb_path` (path language) | read-only |
 | memory | `memory_remember` (episode + facts, idempotent per step) | not destructive, idempotent |
-| memory | `memory_assert` (fact with evidence, expected_version) | not destructive |
+| memory | `memory_assert` (fact with evidence, expected_version; private unless `visibility` is `tenant`) | not destructive |
 | memory | `memory_feedback` (used refs or answer, outcome) | not destructive |
 | memory | `memory_retract` | destructive |
 | memory | `watch_create` (returns a watch resource link) | not destructive |

@@ -86,8 +86,8 @@ jobs:
           pip install --require-hashes -r docs/requirements.txt
           mkdocs build --strict
 
-  # The documentation's examples (tools/docs-snippets.py): the HTTP examples against a server
-  # built here, the DL/I examples in C and GnuCOBOL against liboliviadb_dli. The SDK and DL/I
+  # The documentation's examples (tools/docs-snippets.py): the HTTP examples (with redis-cli on
+  # the Redis facade) against a server built here, the SQL page's psql session, the DL/I examples in C and GnuCOBOL against liboliviadb_dli. The SDK and DL/I
   # binding examples need the SDKs' checkouts and are reported SKIPPED here; the release smoke
   # test runs them against the registries' packages.
   docs-snippets:
@@ -97,10 +97,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: GnuCOBOL
-        run: sudo apt-get update -q && sudo apt-get install -yq gnucobol
-      - name: Build the server, the command line and the DL/I library
-        run: cargo build --release --locked -p oliviadb-server -p oliviadb-ops -p oliviadb-dli-lib
+      - name: GnuCOBOL, psql and redis-cli
+        run: sudo apt-get update -q && sudo apt-get install -yq gnucobol postgresql-client redis-tools
+      - name: Build the server, the command line, the SQL projection and the DL/I library
+        run: cargo build --release --locked -p oliviadb-server -p oliviadb-ops -p oliviadb-sql -p oliviadb-dli-lib
       - name: Run the examples
         run: python3 tools/docs-snippets.py
 
