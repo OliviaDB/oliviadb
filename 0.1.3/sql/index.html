@@ -14,7 +14,7 @@
         <link rel="prev" href="../http-examples/">
       
       
-        <link rel="next" href="../facades/">
+        <link rel="next" href="../layouts/">
       
       
         
@@ -1161,6 +1161,8 @@
       
         
       
+        
+      
     
     
     
@@ -1410,6 +1412,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#data-described-by-an-oliviadb-schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data described by an OliviaDB schema
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#limits" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1444,10 +1457,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#tables" class="md-nav__link">
+  <a href="#tables-data-described-by-a-dbdpsb" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Tables
+        Tables (data described by a DBD/PSB)
       
     </span>
   </a>
@@ -1455,10 +1468,21 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#rights" class="md-nav__link">
+  <a href="#rights-data-described-by-a-dbdpsb" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Rights
+        Rights (data described by a DBD/PSB)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#data-described-by-an-oliviadb-schema_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data described by an OliviaDB schema
       
     </span>
   </a>
@@ -1562,6 +1586,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -3121,6 +3173,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#data-described-by-an-oliviadb-schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data described by an OliviaDB schema
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#limits" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3155,10 +3218,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#tables" class="md-nav__link">
+  <a href="#tables-data-described-by-a-dbdpsb" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Tables
+        Tables (data described by a DBD/PSB)
       
     </span>
   </a>
@@ -3166,10 +3229,21 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#rights" class="md-nav__link">
+  <a href="#rights-data-described-by-a-dbdpsb" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Rights
+        Rights (data described by a DBD/PSB)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#data-described-by-an-oliviadb-schema_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data described by an OliviaDB schema
       
     </span>
   </a>
@@ -3291,60 +3365,97 @@
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <h1 id="the-sql-projection">The SQL projection<a class="headerlink" href="#the-sql-projection" title="Permanent link">&para;</a></h1>
-<p>The SQL projection shows your hierarchical (DL/I) databases as read-only SQL tables, served over
-the PostgreSQL protocol. <code>psql</code>, JDBC (pgJDBC), ODBC and BI tools connect to it as to a
-PostgreSQL server, with no driver of OliviaDB's own. Each segment type is a table, each field a
-column, and a child's table carries its parents' keys, so a report joins the hierarchy as it
-would join relational tables.</p>
+<p>The SQL projection shows the data of an OliviaDB store as read-only SQL tables, served over the
+PostgreSQL protocol. <code>psql</code>, JDBC (pgJDBC), ODBC and BI tools connect to it as to a PostgreSQL
+server, with no driver of OliviaDB's own. Each node type is a table, each field a column, and a
+child's table carries its parents' keys, so a report joins the hierarchy as it would join
+relational tables.</p>
+<p>There is one engine and one storage model; what differs is how the data is described, and the
+projection serves both kinds:</p>
+<table>
+<thead>
+<tr>
+<th>The data is described by</th>
+<th>Tables show</th>
+<th>The user's profile is</th>
+<th>The projection runs in</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a <strong>DBD and PSB</strong> (IMS segments, bytes as IMS wrote them)</td>
+<td>segment types; columns from the layout (copybook, DBD fields)</td>
+<td>an agent PSB (SENSEG, SENFLD, ROWS, MASK)</td>
+<td><code>oliviadb-sql-server</code> beside the store, or <code>oliviadb-ha-node --sql</code></td>
+</tr>
+<tr>
+<td>an <strong>OliviaDB schema</strong> (DDL, the <code>.olv</code> language)</td>
+<td>aggregate node types; typed columns from the schema</td>
+<td>the schema's access profile for the user's principal (grants, <code>fields</code>, <code>except</code>, <code>rows</code>, <code>mask</code>, <code>pii masked</code>)</td>
+<td>the network server, <code>oliviadb-server</code>, with its <code>sql</code> section</td>
+</tr>
+</tbody>
+</table>
 <p>Use it when:</p>
 <ul>
-<li>analysts and BI tools need reports on data that DL/I programs keep;</li>
+<li>analysts and BI tools need reports on the data;</li>
 <li>you check a migration: count and compare records with SQL instead of a program;</li>
-<li>a team that knows SQL needs to read the data without learning DL/I calls.</li>
+<li>a team that knows SQL needs to read the data without learning DL/I calls or the network API.</li>
 </ul>
-<p>It does not write. The hierarchy stays the system of record, changed only by the programs;
-<code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code> and DDL are refused. Each user sees only what a profile (an agent
-PSB) grants: segment types, fields, rows, masked values.</p>
+<p>It does not write. Programs and applications change the data; <code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code> and
+DDL are refused. Each user sees only what its profile grants: node types, fields, rows, masked
+values.</p>
 <figure class="olv-diagram">
-<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 330" role="img" aria-label="Programs write the hierarchical databases; a node's SQL projection serves them read-only over the PostgreSQL protocol to psql, JDBC and BI tools, each user seeing only what the profile grants; on an HA pair it runs on the standby"><title>Programs write the hierarchical databases; a node's SQL projection serves them read-only over the PostgreSQL protocol to psql, JDBC and BI tools, each user seeing only what the profile grants; on an HA pair it runs on the standby</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 380" role="img" aria-label="Programs and applications write one store; one SQL projection serves its data read-only over the PostgreSQL protocol to psql, JDBC and BI tools: data described by a DBD and PSB as segment tables, data described by an OliviaDB schema as typed tables, each user seeing only what its profile grants"><title>Programs and applications write one store; one SQL projection serves its data read-only over the PostgreSQL protocol to psql, JDBC and BI tools: data described by a DBD and PSB as segment tables, data described by an OliviaDB schema as typed tables, each user seeing only what its profile grants</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
 <g class="d-g"><rect x="20" y="40" width="180" height="70" rx="6"/>
 <text x="110.0" y="70.5" font-size="13" text-anchor="middle">DL/I programs,</text>
 <text x="110.0" y="88.5" font-size="13" text-anchor="middle">IMS loads and logs</text>
 </g>
-<path class="d-l" d="M200,75 L280,75" marker-end="url(#a)"/>
-<text class="d-n" x="240" y="66" font-size="12" text-anchor="middle">writes</text>
-<g class="d-g"><rect x="280" y="20" width="340" height="290" rx="6"/></g>
-<text class="d-h" x="294" y="42" font-size="14" font-weight="650">a node (single, or the standby)</text>
-<g class="d-s"><rect x="300" y="50" width="300" height="60" rx="6"/>
-<text x="450.0" y="75.5" font-size="14" text-anchor="middle" font-weight="650">replica</text>
-<text x="450.0" y="93.5" font-size="13" text-anchor="middle">segments in their hierarchy</text>
+<g class="d-g"><rect x="20" y="130" width="180" height="70" rx="6"/>
+<text x="110.0" y="160.5" font-size="13" text-anchor="middle">applications</text>
+<text x="110.0" y="178.5" font-size="13" text-anchor="middle">(network API, SDKs)</text>
 </g>
-<path class="d-l" d="M450,110 L450,150" marker-end="url(#a)"/>
-<g class="d-o"><rect x="300" y="150" width="300" height="70" rx="6"/>
-<text x="450.0" y="180.6" font-size="14" text-anchor="middle" font-weight="650">oliviadb-sql-server</text>
-<text x="450.0" y="198.6" font-size="13" text-anchor="middle">segments as tables, read only</text>
+<path class="d-l" d="M200,75 L300,90" marker-end="url(#a)"/>
+<path class="d-l" d="M200,165 L300,110" marker-end="url(#a)"/>
+<text class="d-n" x="245" y="70" font-size="12" text-anchor="middle">writes</text>
+<g class="d-g"><rect x="280" y="20" width="340" height="340" rx="6"/></g>
+<text class="d-h" x="294" y="42" font-size="14" font-weight="650">one OliviaDB node (single, or the standby)</text>
+<g class="d-s"><rect x="300" y="50" width="300" height="90" rx="6"/>
+<text x="450.0" y="73.5" font-size="14" text-anchor="middle" font-weight="650">one store, one engine</text>
+<text x="450.0" y="93.5" font-size="12" text-anchor="middle">described by a DBD/PSB: IMS segments</text>
+<text x="450.0" y="111.5" font-size="12" text-anchor="middle">described by an OliviaDB schema (DDL):</text>
+<text x="450.0" y="127.5" font-size="12" text-anchor="middle">typed fields</text>
 </g>
-<g class="d-s"><rect x="300" y="236" width="300" height="60" rx="6"/>
-<text x="450.0" y="261.7" font-size="13" text-anchor="middle" font-weight="650">the user's profile (PSB)</text>
-<text x="450.0" y="278.7" font-size="12" text-anchor="middle">tables, columns, rows, masks</text>
+<path class="d-l" d="M450,140 L450,170" marker-end="url(#a)"/>
+<g class="d-o"><rect x="300" y="170" width="300" height="70" rx="6"/>
+<text x="450.0" y="200.6" font-size="14" text-anchor="middle" font-weight="650">the SQL projection</text>
+<text x="450.0" y="218.6" font-size="13" text-anchor="middle">node types as tables, read only</text>
 </g>
-<path class="d-l" d="M450,236 L450,220" marker-end="url(#a)"/>
-<path class="d-l" d="M600,185 L690,185" marker-end="url(#a)"/>
-<path class="d-l" d="M690,205 L600,205" marker-end="url(#a)"/>
-<text class="d-n" x="645" y="175" font-size="12" text-anchor="middle">PostgreSQL</text>
-<text class="d-n" x="645" y="224" font-size="12" text-anchor="middle">protocol</text>
-<g class="d-g"><rect x="690" y="130" width="190" height="110" rx="6"/>
-<text x="785.0" y="171.6" font-size="13" text-anchor="middle">psql, JDBC,</text>
-<text x="785.0" y="189.6" font-size="13" text-anchor="middle">ODBC, BI tools</text>
-<text x="785.0" y="207.6" font-size="13" text-anchor="middle">SELECT ... only</text>
+<g class="d-s"><rect x="300" y="260" width="300" height="80" rx="6"/>
+<text x="450.0" y="283.7" font-size="13" text-anchor="middle" font-weight="650">the user's profile</text>
+<text x="450.0" y="301.7" font-size="12" text-anchor="middle">an agent PSB (DBD-described data) or</text>
+<text x="450.0" y="318.7" font-size="12" text-anchor="middle">an access profile (DDL-described data):</text>
+<text x="450.0" y="334.7" font-size="12" text-anchor="middle">tables, columns, rows, masks</text>
 </g>
-<text class="d-n" x="450" y="326" font-size="12" text-anchor="middle">INSERT, UPDATE, DELETE and DDL are refused (SQLSTATE 25006); the primary of an HA pair refuses sessions (57P03)</text>
+<path class="d-l" d="M450,260 L450,240" marker-end="url(#a)"/>
+<path class="d-l" d="M600,195 L690,195" marker-end="url(#a)"/>
+<path class="d-l" d="M690,215 L600,215" marker-end="url(#a)"/>
+<text class="d-n" x="645" y="185" font-size="12" text-anchor="middle">PostgreSQL</text>
+<text class="d-n" x="645" y="234" font-size="12" text-anchor="middle">protocol</text>
+<g class="d-g"><rect x="690" y="140" width="190" height="110" rx="6"/>
+<text x="785.0" y="181.6" font-size="13" text-anchor="middle">psql, JDBC,</text>
+<text x="785.0" y="199.6" font-size="13" text-anchor="middle">ODBC, BI tools</text>
+<text x="785.0" y="217.6" font-size="13" text-anchor="middle">SELECT ... only</text>
+</g>
+<text class="d-n" x="450" y="376" font-size="12" text-anchor="middle">INSERT, UPDATE, DELETE and DDL are refused (SQLSTATE 25006); the primary of an HA pair refuses sessions (57P03)</text>
 </svg></p>
-<figcaption>Programs write the hierarchical databases; the SQL projection serves them read only over the PostgreSQL protocol, each user seeing only what its profile grants; on an HA pair it runs on the standby</figcaption>
+<figcaption>Programs and applications write one store; one SQL projection serves it read only over the PostgreSQL protocol, data described by a DBD/PSB and data described by an OliviaDB schema alike, each user seeing only what its profile grants</figcaption>
 </figure>
 <h2 id="turn-it-on-and-off">Turn it on and off<a class="headerlink" href="#turn-it-on-and-off" title="Permanent link">&para;</a></h2>
-<p>The projection is a server of its own, <code>oliviadb-sql-server --config FILE</code>, beside the
-databases it reads. It is on while that process runs.</p>
+<p>For data described by a DBD/PSB the projection is a server of its own, <code>oliviadb-sql-server
+--config FILE</code>, beside the store it reads; it is on while that process runs. For data described
+by an OliviaDB schema it runs inside the network server: on while the server's configuration
+has an <code>sql</code> section (<a href="#data-described-by-an-oliviadb-schema">below</a>), off without one.</p>
 <table>
 <thead>
 <tr>
@@ -3354,6 +3465,11 @@ databases it reads. It is on while that process runs.</p>
 </tr>
 </thead>
 <tbody>
+<tr>
+<td>The network server (schema-described data)</td>
+<td><code>"sql": {"listen": "127.0.0.1:5433", "users": [...]}</code> in <code>config.json</code></td>
+<td>leave out <code>sql</code></td>
+</tr>
 <tr>
 <td>One machine</td>
 <td>run <code>oliviadb-sql-server --config sql.json</code> (the file below)</td>
@@ -3371,7 +3487,7 @@ databases it reads. It is on while that process runs.</p>
 </tr>
 </tbody>
 </table>
-<p>The configuration file is JSON; paths in it are relative to the file:</p>
+<p>The configuration file of <code>oliviadb-sql-server</code> is JSON; paths in it are relative to the file:</p>
 <table>
 <thead>
 <tr>
@@ -3425,7 +3541,7 @@ databases it reads. It is on while that process runs.</p>
 </table>
 <p><code>OLIVIADB_SQL_LOG=1</code> in the environment logs statements and errors on standard error.</p>
 <h2 id="a-first-session">A first session<a class="headerlink" href="#a-first-session" title="Permanent link">&para;</a></h2>
-<p>This session serves the parts database of <a href="../dli-quickstart/">the DL/I start page</a> to a
+<p>This session serves the parts database, described by a DBD, of <a href="../dli-quickstart/">the DL/I start page</a> to a
 reporting user. Every block runs in CI, in order, in one directory (<code>tools/docs-snippets.py</code>,
 group <code>guide-sql</code>), with <code>oliviadb</code>, <code>oliviadb-sql-server</code> and <code>psql</code> on <code>PATH</code>.</p>
 <p>The database's DBD, in <code>lib/</code>: a <code>PART</code> root keyed by part number, with <code>STOCK</code> children keyed
@@ -3531,9 +3647,137 @@ psql<span class="w"> </span>-X<span class="w"> </span>-v<span class="w"> </span>
 <div class="highlight"><pre><span></span><code>ERROR:  25006: cannot execute UPDATE in a read-only transaction (the SQL projection is read-only)
 </code></pre></div>
 <p>Stop the projection with <code>kill $(cat oliviadb.pid)</code>.</p>
+<h2 id="data-described-by-an-oliviadb-schema">Data described by an OliviaDB schema<a class="headerlink" href="#data-described-by-an-oliviadb-schema" title="Permanent link">&para;</a></h2>
+<p>The same projection serves aggregates described in the schema language, from the network
+server that holds them: a schema per aggregate, a table per node type, typed columns, and each
+SQL user reading as a principal under the profile the schema declares for it, exactly as that
+principal reads through the network API.</p>
+<p>This part continues in the same directory. It stops the projection of the parts database,
+starts a network server with a small schema, an API key for the application that writes, and
+an <code>sql</code> section with two SQL users, then writes two customers over HTTPS:</p>
+<!-- test: guide-sql/05-native.sh -->
+<div class="highlight"><pre><span></span><code><span class="nb">kill</span><span class="w"> </span><span class="k">$(</span>cat<span class="w"> </span>oliviadb.pid<span class="k">)</span>
+cat<span class="w"> </span>&gt;<span class="w"> </span>shop.olv<span class="w"> </span><span class="s">&lt;&lt;'OLV'</span>
+<span class="s">schema shop version 1</span>
+<span class="s">aggregate Customer {</span>
+<span class="s">  key id: string(8)</span>
+<span class="s">  1 name: string(20)</span>
+<span class="s">  2 tax_id: string(12)</span>
+<span class="s">  3 branch: string(4)</span>
+<span class="s">  child Order [no: int32] unique {</span>
+<span class="s">    1 total: decimal(9,2)</span>
+<span class="s">    2 placed: timestamp</span>
+<span class="s">  }</span>
+<span class="s">}</span>
+<span class="s">profile app for service "shop-app" {</span>
+<span class="s">  get Customer/{id}/**</span>
+<span class="s">  insert Customer</span>
+<span class="s">  insert Customer/{id}/Order</span>
+<span class="s">}</span>
+<span class="s">profile analyst for service "reports" {</span>
+<span class="s">  rows Customer where branch = $user.branch</span>
+<span class="s">  mask Customer.tax_id partial(4)</span>
+<span class="s">  list Customer limit 100</span>
+<span class="s">  list Customer/{id}/Order</span>
+<span class="s">}</span>
+<span class="s">OLV</span>
+openssl<span class="w"> </span>req<span class="w"> </span>-x509<span class="w"> </span>-newkey<span class="w"> </span>ec<span class="w"> </span>-pkeyopt<span class="w"> </span>ec_paramgen_curve:P-256<span class="w"> </span>-nodes<span class="w"> </span>-days<span class="w"> </span><span class="m">365</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-subj<span class="w"> </span>/CN<span class="o">=</span>localhost<span class="w"> </span>-addext<span class="w"> </span><span class="nv">subjectAltName</span><span class="o">=</span>DNS:localhost,IP:127.0.0.1<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-addext<span class="w"> </span><span class="nv">basicConstraints</span><span class="o">=</span>critical,CA:FALSE<span class="w"> </span>-addext<span class="w"> </span><span class="nv">extendedKeyUsage</span><span class="o">=</span>serverAuth<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-keyout<span class="w"> </span>server.key<span class="w"> </span>-out<span class="w"> </span>server.pem<span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">077</span><span class="p">;</span><span class="w"> </span>openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">24</span><span class="w"> </span>&gt;<span class="w"> </span>api-key<span class="o">)</span>
+cat<span class="w"> </span>&gt;<span class="w"> </span>config.json<span class="w"> </span><span class="s">&lt;&lt;EOF2</span>
+<span class="s">{"listen": "127.0.0.1:8443", "dir": "data", "schema": "shop.olv",</span>
+<span class="s"> "tls": {"cert": "server.pem", "key": "server.key"},</span>
+<span class="s"> "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",</span>
+<span class="s">               "principal": "shop-app", "profiles": ["read", "memory"]}],</span>
+<span class="s"> "sql": {"listen": "127.0.0.1:5433",</span>
+<span class="s">         "users": [{"name": "north", "password": "$(oliviadb-sql-server --scram &lt; reports-password)",</span>
+<span class="s">                    "tenant": "shop", "principal": "reports", "attrs": {"branch": "N"}}]}}</span>
+<span class="s">EOF2</span>
+oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.json<span class="w"> </span>&gt;&gt;<span class="w"> </span>server.log<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="nb">echo</span><span class="w"> </span><span class="nv">$!</span><span class="w"> </span>&gt;<span class="w"> </span>oliviadb.pid
+<span class="k">until</span><span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>https://localhost:8443/readyz<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">0</span>.2<span class="p">;</span><span class="w"> </span><span class="k">done</span>
+<span class="k">until</span><span class="w"> </span>pg_isready<span class="w"> </span>-q<span class="w"> </span>-h<span class="w"> </span><span class="m">127</span>.0.0.1<span class="w"> </span>-p<span class="w"> </span><span class="m">5433</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">0</span>.2<span class="p">;</span><span class="w"> </span><span class="k">done</span>
+put<span class="o">()</span><span class="w"> </span><span class="o">{</span>
+<span class="w">  </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>-H<span class="w"> </span><span class="s2">"authorization: Token </span><span class="k">$(</span>cat<span class="w"> </span>api-key<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-H<span class="w"> </span><span class="s1">'content-type: application/json'</span><span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span><span class="s2">"https://localhost:8443/v1/aggregates/</span><span class="nv">$1</span><span class="s2">"</span><span class="w"> </span>-d<span class="w"> </span><span class="s2">"</span><span class="nv">$2</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
+<span class="o">}</span>
+put<span class="w"> </span>Customer/C1<span class="w"> </span><span class="s1">'{"fields": {"name": "Ada", "tax_id": "123456789012", "branch": "N"}}'</span>
+put<span class="w"> </span>Customer/C2<span class="w"> </span><span class="s1">'{"fields": {"name": "Bo", "tax_id": "999888777666", "branch": "S"}}'</span>
+put<span class="w"> </span>Customer/C1/Order/1<span class="w"> </span><span class="s1">'{"fields": {"total": "19.9", "placed": "2026-03-01T10:00:00Z"}}'</span>
+put<span class="w"> </span>Customer/C2/Order/1<span class="w"> </span><span class="s1">'{"fields": {"total": "5", "placed": "2026-03-02T11:30:00.5Z"}}'</span>
+</code></pre></div>
+<p>The SQL user <code>north</code> reads as the principal <code>reports</code>: its branch's customers only, the tax id
+showing its last four characters, the orders of those customers, every column typed by the
+schema:</p>
+<!-- test: guide-sql/06-native-query.sh -->
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">PGPASSWORD</span><span class="o">=</span><span class="k">$(</span>cat<span class="w"> </span>reports-password<span class="k">)</span>
+psql<span class="w"> </span>-X<span class="w"> </span><span class="s2">"host=127.0.0.1 port=5433 user=north dbname=oliviadb"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-c<span class="w"> </span><span class="s1">'SELECT c.id, c.name, c.tax_id, o.no, o.total, o.placed FROM customer.customer c JOIN customer."order" o ON o.customer_id = c.id'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-c<span class="w"> </span><span class="s1">'\dt customer.*'</span>
+</code></pre></div>
+<!-- test: guide-sql/06-native-query.out -->
+<div class="highlight"><pre><span></span><code> id | name |    tax_id    | no | total |         placed
+----+------+--------------+----+-------+------------------------
+ C1 | Ada  | ********9012 |  1 | 19.90 | 2026-03-01 10:00:00+00
+(1 row)
+
+             List of tables
+  Schema  |   Name   | Type  |  Owner
+----------+----------+-------+----------
+ customer | customer | table | oliviadb
+ customer | order    | table | oliviadb
+(2 rows)
+</code></pre></div>
+<ul>
+<li>The schema <code>customer</code> is the aggregate; the tables <code>customer</code> and <code>order</code> its node types.</li>
+<li>A type the profile does not reach is no table; a field a grant leaves out (<code>fields</code>,
+  <code>except</code>) is no column; a masked field is <code>text</code>.</li>
+<li><code>AS OF VERSION n</code> and <code>AS OF TIMESTAMP '...'</code> read an older version when the profile allows
+  it (<code>consistency ..., as_of allowed</code>); versions are those the network API names.</li>
+</ul>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
-<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, set up OliviaDB's SQL projection for our DL/I databases:
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, add an sql section to our oliviadb-server configuration
+so that the analysts' principal can read the Customer aggregate with psql: one SQL user per
+branch with its branch attribute, SCRAM verifiers made with oliviadb-sql-server --scram,
+and a psql script that shows each user sees only its branch's rows, the masked tax id, and
+that an UPDATE is refused with SQLSTATE 25006.
+</code></pre></div>
+</div>
+<p>Stop the server with <code>kill $(cat oliviadb.pid)</code>.</p>
+<p>The <code>sql</code> section of the network server's configuration:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Meaning</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>listen</code></td>
+<td>the address of the PostgreSQL protocol</td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>users</code></td>
+<td>each <code>{"name", "password", "tenant", "principal", "attrs", "scan_rows", "timeout_ms"}</code>: the password as a SCRAM-SHA-256 verifier (<code>oliviadb-sql-server --scram</code>), the tenant and principal the user reads as (the schema's profile for that principal applies), the attributes its <code>rows</code> rules read (<code>$user.&lt;attribute&gt;</code>), the user's <a href="#limits">limits</a></td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>max_connections</code>, <code>max_connections_per_address</code>, <code>auth_timeout_ms</code>, <code>idle_timeout_ms</code></td>
+<td>as for <code>oliviadb-sql-server</code></td>
+<td>as there</td>
+</tr>
+</tbody>
+</table>
+<p>The server's <code>tls</code> certificate serves the projection too. <code>OLIVIADB_SQL_LOG=1</code> logs statements.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, set up OliviaDB's SQL projection for our IMS data (DBD/PSB):
 an agent PSB per reporting role (SENSEG, SENFLD, ROWS, MASK), a sql.json with SCRAM
 verifiers and TLS, and a psql script that checks each role sees only its tables, columns
 and rows and that writes are refused. Run it against a local oliviadb-sql-server and show
@@ -3609,7 +3853,7 @@ the output.
   (<code>standby</code>, <code>primary</code>, <code>single</code>). The startup parameters report <code>in_hot_standby</code> and
   <code>default_transaction_read_only = on</code>.</li>
 </ul>
-<h3 id="tables">Tables<a class="headerlink" href="#tables" title="Permanent link">&para;</a></h3>
+<h3 id="tables-data-described-by-a-dbdpsb">Tables (data described by a DBD/PSB)<a class="headerlink" href="#tables-data-described-by-a-dbdpsb" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
 <tr>
@@ -3667,7 +3911,7 @@ the output.
   else the variant whose discriminator values the row's discriminator field has.</li>
 <li>Without <code>ORDER BY</code> rows come in hierarchic sequence (key order of the source).</li>
 </ul>
-<h3 id="rights">Rights<a class="headerlink" href="#rights" title="Permanent link">&para;</a></h3>
+<h3 id="rights-data-described-by-a-dbdpsb">Rights (data described by a DBD/PSB)<a class="headerlink" href="#rights-data-described-by-a-dbdpsb" title="Permanent link">&para;</a></h3>
 <p>A user's profile is an agent PSB (<code>docs/agent-data.md</code>): PSBGEN source with SENSEG,
 SENFLD and PROCOPT, plus OliviaDB's ROWS, MASK and PDATA statements. It is compiled by the same
 code as for agents (<code>oliviadb_dli_view::agentpsb::AgentPsb::compile</code>), from the first version:</p>
@@ -3682,6 +3926,64 @@ code as for agents (<code>oliviadb_dli_view::agentpsb::AgentPsb::compile</code>)
 </ul>
 <p>Masks and predicates are applied by the engine to every row before anything else sees
 it (filters, joins, aggregates, results).</p>
+<h3 id="data-described-by-an-oliviadb-schema_1">Data described by an OliviaDB schema<a class="headerlink" href="#data-described-by-an-oliviadb-schema_1" title="Permanent link">&para;</a></h3>
+<p>Served by <code>oliviadb-server</code> with an <code>sql</code> section (<code>oliviadb_server::sql</code>), on the same engine
+(<code>oliviadb_sql</code>: statements, plans, limits, catalogs, protocol, SCRAM; the source of rows is
+<code>oliviadb_sql::data::Data</code>).</p>
+<table>
+<thead>
+<tr>
+<th>SQL</th>
+<th>schema</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>schema</td>
+<td>aggregate (lower case)</td>
+</tr>
+<tr>
+<td>table</td>
+<td>node type (its name; its type path with <code>_</code> when two types share a name)</td>
+</tr>
+<tr>
+<td>column</td>
+<td>key part or field (lower case, other characters as <code>_</code>)</td>
+</tr>
+<tr>
+<td>primary key</td>
+<td>the key parts of the type's ancestors (<code>&lt;type&gt;_&lt;part&gt;</code>) and its own, plus <code>seq</code> (<code>&lt;type&gt;_seq</code>) for types whose twins share a key</td>
+</tr>
+<tr>
+<td>foreign key</td>
+<td>the ancestors' key columns, referencing the parent's table</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Types</strong>: <code>string(n)</code> <code>character varying(n)</code>; <code>decimal(p,s)</code> <code>numeric(p,s)</code>; <code>int8</code>, <code>int16</code>,
+  <code>uint8</code> <code>smallint</code>; <code>int32</code>, <code>uint16</code> <code>integer</code>; <code>int64</code>, <code>uint32</code> <code>bigint</code>; <code>uint64</code>
+  <code>numeric(20,0)</code>; <code>date</code> <code>date</code>; <code>timestamp</code> <code>timestamp with time zone</code> (shown in UTC,
+  <code>2026-03-01 10:00:00+00</code>); <code>bool</code> <code>boolean</code>; <code>float64</code> <code>double precision</code> (written as
+  PostgreSQL 16 writes it: <code>1.2e-05</code>, <code>1e+15</code>); <code>bytes(n)</code> <code>bytea</code>; <code>enum</code> (its member's name),
+  <code>text</code>, <code>ref</code> <code>text</code>. A masked field is <code>text</code>. Variant fields are columns of the type's
+  table, NULL in rows of another case.</li>
+<li><strong>Rights</strong>, as on the network API: the user reads as its tenant's principal under the
+  profile the schema declares for it. A type is a table when the profile grants listing it
+  (<code>list</code>, <code>range</code>, or <code>get</code> of a subtree <code>**</code>) or getting its nodes; with <code>get</code> only, a
+  statement must fix the whole key (<code>WHERE</code> equalities on every key column), else it is refused
+  with <code>42501</code>, as the network API refuses the listing. Columns are the fields the grant shows
+  (<code>fields</code>, <code>except</code>); <code>mask</code> and <code>pii masked</code> give the masked text; <code>rows</code> rules hide rows
+  of the type and of its ancestors; an erased data subject has no rows. Each statement is one
+  call of the profile's quota (<code>53400</code> past it), and its consistency rule decides whether an
+  older version may be read (<code>42501</code> without <code>as_of allowed</code>).</li>
+<li><strong>Versions</strong>: the network API's versions. <code>AS OF VERSION n</code> reads version <code>n</code> (refused with
+  <code>22023</code> when not reached or older than the history kept); <code>AS OF TIMESTAMP 'UTC'</code> the newest
+  version at or before that time (versions carry their commit time in milliseconds); <code>AS OF
+  SOURCE</code> is refused (<code>0A000</code>): it names a replicated source system's time.</li>
+<li><strong>Where it runs</strong>: on the network server, a single node. Statements read under the store's
+  read lock one table read at a time; <code>scan_rows</code> and <code>timeout_ms</code> bound them as below.</li>
+</ul>
 <h3 id="reading-as-of-a-version">Reading as of a version<a class="headerlink" href="#reading-as-of-a-version" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="k">SELECT</span><span class="w"> </span><span class="p">...</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="k">OF</span><span class="w"> </span><span class="k">VERSION</span><span class="w"> </span><span class="mi">7392811893096448</span><span class="p">;</span>
 <span class="k">SELECT</span><span class="w"> </span><span class="p">...</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="k">OF</span><span class="w"> </span><span class="k">SOURCE</span><span class="w"> </span><span class="mi">15781339290763182080</span><span class="p">;</span><span class="w">      </span><span class="c1">-- a source time (store clock)</span>
@@ -3734,8 +4036,9 @@ call protocol. Texts compare by code points (no collations).</p>
 what the session's profile lets it see. A few client queries that use constructs outside
 the subset are answered from the projection's own catalogs (psql's publications and
 triggers of a table, pgJDBC's primary and foreign key metadata; <code>oliviadb_sql::pgcat</code>).</p>
-<p>Tested clients: psql 16 (<code>\dt</code>, <code>\dn</code>, <code>\d table</code> with keys and referencing tables,
-queries, TLS) and pgJDBC 42.7.15 (statements, prepared statements with server-side
+<p>Tested clients: psql 16 and 19 (<code>\dt</code>, <code>\dn</code>, <code>\d table</code> with keys and referencing tables,
+queries, TLS; psql 19 starts its describe queries with a comment, which the projection skips
+as PostgreSQL's lexer does) and pgJDBC 42.7.15 (statements, prepared statements with server-side
 preparation and binary transfer, <code>ResultSetMetaData</code>, <code>DatabaseMetaData.getTables</code>,
 <code>getColumns</code>, <code>getPrimaryKeys</code>, <code>getImportedKeys</code>).</p>
 <h3 id="protocol-and-authentication">Protocol and authentication<a class="headerlink" href="#protocol-and-authentication" title="Permanent link">&para;</a></h3>
@@ -3773,6 +4076,14 @@ capture records (format <code>ims-data-capture</code>, crate <code>oliviadb-dli-
 relative to the file.
 <code>OLIVIADB_SQL_LOG=1</code> logs statements and errors on standard error.</p>
 <h3 id="evidence">Evidence<a class="headerlink" href="#evidence" title="Permanent link">&para;</a></h3>
+<p>Data described by an OliviaDB schema: <code>open/crates/oliviadb-server/tests/sql_native.rs</code> writes
+through the network API and reads with SQL per profile (rows rules, <code>partial(4)</code> masks showing
+the last four characters, <code>pii masked</code>, <code>except</code>, <code>get</code> without <code>list</code>, no profile), as of a
+version before and after a change, refused writes, DDL and <code>AS OF SOURCE</code>, the scan limit; the
+SQLSTATEs are PostgreSQL's (Appendix A of its documentation); <code>float8</code> and <code>timestamptz</code> text
+as a PostgreSQL 16 server writes them (<code>oliviadb_sql::value::float_text</code>). The guide's psql
+session above runs in CI.</p>
+<p>Data described by a DBD/PSB:</p>
 <p>Expected rows come from outside OliviaDB: segments built by the tests themselves (code page
 037, packed decimal) and the rows PostgreSQL returns for the same tables and statements;
 psql (<code>tests/psql.rs</code>: a local psql named by <code>OLIVIADB_PSQL</code>, psql in an existing container
@@ -3792,6 +4103,11 @@ ROWS absent, writes refused.</p>
 <li>ODBC and BI tools beyond psql and pgJDBC are untested; Arrow Flight for extracts.</li>
 <li>The change stream is applied at startup (<code>apply</code>); a node that applies a live stream
   embeds <code>oliviadb_sql::server::Server</code> next to its applier.</li>
+<li>Schema-described data: a scan walks the aggregate's entries from the fixed key prefix and
+  counts every entry it reads (the other node types' too) against <code>scan_rows</code>; lookup indexes
+  (<code>index ... -&gt; Aggregate</code>) are not used by plans; variants are columns, not views; the
+  projection runs on the network server of a single node, not on an HA standby; pgJDBC is
+  untested against it.</li>
 </ul>
 
 
@@ -3847,13 +4163,13 @@ ROWS absent, writes refused.</p>
         
         
           
-          <a href="../facades/" class="md-footer__link md-footer__link--next" aria-label="Next: Protocol facades">
+          <a href="../layouts/" class="md-footer__link md-footer__link--next" aria-label="Next: Layouts and copybooks">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Protocol facades
+                Layouts and copybooks
               </div>
             </div>
             <div class="md-footer__button md-icon">

@@ -1255,6 +1255,8 @@
       
         
       
+        
+      
     
     
     
@@ -1427,6 +1429,34 @@
     
   
     SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
   
 
     
@@ -3314,10 +3344,11 @@ its change log after the bulk load, then the application switches over.</p>
 </tbody>
 </table>
 <h2 id="what-stays-sql">What stays SQL<a class="headerlink" href="#what-stays-sql" title="Permanent link">&para;</a></h2>
-<p>The <a href="../sql/">SQL projection</a> serves hierarchical databases as read-only tables over the
-PostgreSQL wire protocol (psql, JDBC, BI tools), today for DL/I databases (an IMS replica,
-the image's demo bank). Aggregates of the schema language are not projected to SQL yet:
-read them over the network API, or feed reporting from the change stream.</p>
+<p>The <a href="../sql/">SQL projection</a> serves the store's data as read-only tables over the
+PostgreSQL wire protocol (psql, JDBC, BI tools), whether a DBD/PSB describes it (an IMS
+replica, the image's demo bank) or your schema does: with an <code>sql</code> section in the server's
+configuration, each aggregate is a schema and each node type a table, typed from the schema
+and read under the profile of the SQL user's principal. Writes stay with the network API.</p>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
 <div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, read the DDL of our PostgreSQL schema in

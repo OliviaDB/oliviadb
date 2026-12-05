@@ -1159,6 +1159,8 @@
       
         
       
+        
+      
     
     
     
@@ -1331,6 +1333,34 @@
     
   
     SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
   
 
     
@@ -3716,11 +3746,25 @@ default (<code>oliviadb_schema::codec::default_value</code>).</p>
   registered it (<code>kind</code>, <code>name</code>, <code>digest</code>): several sources (a copybook and the Java class
   generated from it, two classes with the same fields) may map to one layout. Adding a
   source to an existing layout changes neither its id nor its local number.</li>
+<li><strong>Source texts.</strong> A registration's <code>source</code> may carry <code>text</code>: the source itself (the
+  copybook, the class, the schema declaration), UTF-8, at most 1 MiB. Its <code>digest</code> is then
+  <code>sha256:</code> and the SHA-256 (FIPS 180-4) of the text's UTF-8 bytes in lower-case
+  hexadecimal; a <code>digest</code> given with a text must be that one, else the registration is
+  refused. The registry keeps the text once under its digest, whatever number of sources
+  name it; the source's own JSON (<code>kind</code>, <code>name</code>, <code>digest</code>) never holds the text, so a text
+  changes neither the layout's identity nor its number. Texts are read back by digest, as
+  of a version, like the rest of the registry. Registrations that carry texts: a host's call
+  site (<code>oliviadb_call_layout</code>, <code>dli-programs.md</code> 3.5) with the copybook it compiled the I/O
+  area from; the semantic catalog with the copybook member; the native aggregates with the
+  aggregate's declaration (the deployed schema reduced to it, as <code>oliviadb schema fmt</code>
+  writes it); clients with the class or schema they generated from.</li>
 <li><strong>Inside the database.</strong> The registry is a tree in the store's catalog namespace (with
   the database catalog of <code>oliviadb-dli</code>), so it is backed up, replicated, versioned and read
   "as of" like any data. Catalog keys: <code>L/d/&lt;digest&gt;</code> (number and canonical JSON),
-  <code>L/n/&lt;number&gt;</code>, <code>L/next</code>, <code>L/s/&lt;digest&gt;&lt;source JSON&gt;</code>, <code>L/def/&lt;DBD&gt; 0x00 &lt;segment&gt;</code>,
-  <code>L/bind/&lt;program&gt; 0x00 &lt;DBD&gt; 0x00 &lt;segment&gt;</code>.</li>
+  <code>L/n/&lt;number&gt;</code>, <code>L/next</code>, <code>L/s/&lt;digest&gt;&lt;source JSON&gt;</code>, <code>L/x/&lt;SHA-256 of a source text&gt;</code>
+  (the text), <code>L/def/&lt;DBD&gt; 0x00 &lt;segment&gt;</code>, <code>L/bind/&lt;program&gt; 0x00 &lt;DBD&gt; 0x00 &lt;segment&gt;</code>.
+  The native aggregates' registry, in the network server's store, has the same keys without
+  the <code>L/</code> prefix (<code>d/</code>, <code>n/</code>, <code>next</code>, <code>s/</code>, <code>x/</code>).</li>
 <li><strong>Registration on a standby.</strong> A standby refuses registration: on an HA node the
   registry is a replicated class (4.7) written only by the primary; a node without HA can
   be told to refuse (<code>Registration::Refused</code>, C ABI <code>oliviadb_set_layout_registration(sys,
@@ -3775,8 +3819,8 @@ flags        : bit 0 layout present, bit 1 variant present, other bits reserved 
 </tr>
 <tr>
 <td>DL/I call from a migrated program (CBLTDLI, AIBTDLI, C ABI)</td>
-<td>the copybook layout bound to (program, segment) in the semantic catalog, when known; else the node type's default</td>
-<td>not recorded (the catalog's discriminator rule decides at read time)</td>
+<td>the call site's layout when the host gave one for the call (<code>oliviadb_call_layout</code>, <code>dli-programs.md</code> 3.5); else the copybook layout bound to (program, segment) in the semantic catalog, when known; else the node type's default</td>
+<td>the call site's when it gave one; else not recorded (the catalog's discriminator rule decides at read time)</td>
 </tr>
 <tr>
 <td>replica applier (IMS log, unload)</td>

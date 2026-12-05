@@ -1159,6 +1159,8 @@
       
         
       
+        
+      
     
     
     
@@ -1331,6 +1333,34 @@
     
   
     SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
   
 
     
@@ -6095,8 +6125,8 @@ them with <code>bench/table.py &lt;file&gt;.jsonl</code>.</p>
 <p><code>remember</code> and <code>recall</code> on PostgreSQL are what an application would build with it, not the
 same function: RECALL also ranks by recency and facts, assembles a context within a token
 budget and applies policies. They are there to show the cost, not to claim equivalence.
-The SQL projection of OliviaDB (PostgreSQL wire) serves DL/I databases, not native
-aggregates, so it is not part of this comparison.</p>
+The SQL projection of OliviaDB (PostgreSQL wire) is read only and was not part of this
+comparison when it was measured.</p>
 <h2 id="measures">Measures<a class="headerlink" href="#measures" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Throughput at fixed concurrency</strong>: a closed loop of 16 workers for 20 s (<code>run</code>).</li>

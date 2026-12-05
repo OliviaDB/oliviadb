@@ -1244,6 +1244,8 @@
       
         
       
+        
+      
     
     
     
@@ -1416,6 +1418,34 @@
     
   
     SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
   
 
     
@@ -3101,9 +3131,10 @@ many programs share the databases with program isolation and the server's view
 <p><strong>MCP</strong> (<a href="../mcp/">MCP server</a>). The Model Context Protocol for AI agents, over HTTP
 (<code>POST /mcp</code>) or stdio (<code>oliviadb-mcp</code>): memory tools (remember, recall, facts, watches) and
 read access to operational data through agent views with their masks and row rules (the sources of systems of record are in OliviaDB Enterprise).</p>
-<p><strong>PostgreSQL wire protocol</strong> (<a href="../sql/">SQL projection</a>). <code>oliviadb-sql-server</code>: DL/I databases
-(an IMS replica) as read-only SQL tables for psql, JDBC, ODBC and BI tools; on the standby
-of a pair, so reports do not load the primary.</p>
+<p><strong>PostgreSQL wire protocol</strong> (<a href="../sql/">SQL projection</a>). The store's data as read-only SQL
+tables for psql, JDBC, ODBC and BI tools: data a DBD/PSB describes through
+<code>oliviadb-sql-server</code> (on the standby of a pair, so reports do not load the primary), data an
+OliviaDB schema describes through the <code>sql</code> section of <code>oliviadb-server</code>.</p>
 <p><strong>Redis protocol</strong> (<a href="../facades/">facades</a>). RESP2/RESP3 over native aggregates: a key is a
 node's path, a node a hash, <code>MULTI</code>/<code>EXEC</code> a transaction. For applications that already
 speak Redis.</p>
@@ -3139,7 +3170,7 @@ speak Redis.</p>
 <td>DL/I databases</td>
 <td>DL/I databases</td>
 <td>memory, operational views</td>
-<td>DL/I databases</td>
+<td>aggregates; data a DBD/PSB describes</td>
 <td>aggregates</td>
 </tr>
 <tr>
