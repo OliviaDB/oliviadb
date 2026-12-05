@@ -3188,9 +3188,15 @@ HALDB extension); there is no fallback.</p>
   segment a pointer points to moves the pointer to the next twin.</li>
 <li><strong>Variable-length segments</strong>, and the MSDB commit view (<code>VIEW=MSDB</code> on a DEDB PCB: REPL
   takes effect at the sync point).</li>
-<li><strong>Positioning</strong>: DEDB PCBs run with single positioning, and a DEDB PCB that asks for
-  multiple positioning (<code>POS=M</code>) is refused when the program is scheduled: IMS disregards
-  <code>POS=</code> on a DEDB and decides by the database, and its two manuals differ on how
+<li><strong>Positioning</strong>: <code>POS=</code> is disregarded on a DEDB PCB, as IMS disregards it; the database
+  decides. A DEDB with more than two dependent segment types runs with multiple positioning
+  (IMS 15.5 Application Programming, "Multiple positioning", p.250, and Application
+  Programming APIs, "DB PCB statement", <code>POS=</code>, p.678, agree). A DEDB whose dependents form one
+  path (one dependent type, or two in a chain) runs with single positioning, which gives the
+  same results there. For two dependent types under the root the two pages differ (multiple
+  positioning only, p.250; single, p.678): each call runs under both readings, and a call the
+  two answer differently is refused with AO naming both pages. An unqualified GNP after a GNP
+  that ended GE ends GE again, as the reference run of suite fp1 shows
   (<a href="../dli-coverage/">status code coverage</a>).</li>
 </ul>
 <h2 id="fast-path-msdbs">Fast Path: MSDBs<a class="headerlink" href="#fast-path-msdbs" title="Permanent link">&para;</a></h2>
@@ -3270,8 +3276,8 @@ INIT.PART DBD(CUSTDB) PART(CUSTB) KEYSTRNG(X'FF')
 <td>U1008, as IMS</td>
 </tr>
 <tr>
-<td><code>POS=M</code> on a DEDB PCB</td>
-<td>IMS disregards <code>POS=</code> there; refused at schedule</td>
+<td>A call on a DEDB with two dependent types under the root that single and multiple positioning answer differently</td>
+<td>the manuals differ there (Application Programming p.250, Application Programming APIs p.678): AO, naming both pages</td>
 </tr>
 <tr>
 <td>Terminal-related MSDBs, HSSP, DEDB areas as separate units, the Fast Path buffer statuses (FD, FF, FH, FI, FP, FR, FS, FV, FW, FY), GC</td>
@@ -3286,7 +3292,7 @@ INIT.PART DBD(CUSTDB) PART(CUSTB) KEYSTRNG(X'FF')
 <h2 id="where-this-is-tested">Where this is tested<a class="headerlink" href="#where-this-is-tested" title="Permanent link">&para;</a></h2>
 <p>The examples on this page need the Enterprise build, so this documentation's CI, which builds
 the open core, does not run them. OliviaDB Enterprise's own test suite runs every rule above
-(<code>oliviadb-dli-fp</code>: <code>tests/fastpath.rs</code>, <code>msdb.rs</code>, <code>haldb.rs</code>; the C ABI
+(<code>oliviadb-dli-fp</code>: <code>tests/fastpath.rs</code>, <code>msdb.rs</code>, <code>haldb.rs</code>, <code>dedb_positioning.rs</code>; the C ABI
 in <code>oliviadb-dli-ffi-ent</code>: <code>tests/haldb_abi.rs</code>, <code>ext_abi.rs</code>), and the reference replay compares
 the Fast Path runs of a real IMS (suite fp1, a DEDB with sequential dependents and subset
 pointers) call by call.</p>
