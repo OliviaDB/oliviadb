@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 420" role="img" aria-label="Applications, COBOL programs, AI agents and SQL tools reach oliviadb-server, each through its protocol"><title>Applications, COBOL programs, AI agents and SQL tools reach oliviadb-server, each through its protocol</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-o"><rect x="600" y="40" width="280" height="250" rx="6"/>
+</g>
+<text class="d-w" x="740" y="64" font-size="14" text-anchor="middle" font-weight="650">oliviadb-server</text>
+<g class="d-s"><rect x="620" y="84" width="240" height="40" rx="6"/>
+<text x="740.0" y="108.9" font-size="14" text-anchor="middle">native aggregates</text>
+</g>
+<g class="d-s"><rect x="620" y="134" width="240" height="40" rx="6"/>
+<text x="740.0" y="158.9" font-size="14" text-anchor="middle">DL/I databases</text>
+</g>
+<g class="d-s"><rect x="620" y="184" width="240" height="40" rx="6"/>
+<text x="740.0" y="208.9" font-size="14" text-anchor="middle">agent memory and state</text>
+</g>
+<g class="d-s"><rect x="620" y="234" width="240" height="40" rx="6"/>
+<text x="740.0" y="258.6" font-size="13" text-anchor="middle">access profiles on every call</text>
+</g>
+<g class="d-o"><rect x="600" y="310" width="280" height="40" rx="6"/>
+<text x="740.0" y="334.9" font-size="14" text-anchor="middle">oliviadb-sql-server (read only)</text>
+</g>
+<g class="d-g"><rect x="20" y="40" width="290" height="40" rx="6"/>
+<text x="165.0" y="64.5" font-size="13" text-anchor="middle">Service: Rust, Java, Node.js, Python</text>
+</g>
+<path class="d-l" d="M310,60.0 L600,60" marker-end="url(#a)"/>
+<text class="d-n" x="330" y="54" font-size="12" text-anchor="start">native protocol :7655</text>
+<g class="d-g"><rect x="20" y="94" width="290" height="40" rx="6"/>
+<text x="165.0" y="118.5" font-size="13" text-anchor="middle">Any HTTP client, scripts, browsers</text>
+</g>
+<path class="d-l" d="M310,114.0 L600,114" marker-end="url(#a)"/>
+<text class="d-n" x="330" y="108" font-size="12" text-anchor="start">HTTPS / JSON :8443</text>
+<g class="d-g"><rect x="20" y="148" width="290" height="40" rx="6"/>
+<text x="165.0" y="172.6" font-size="13" text-anchor="middle">COBOL / C program + liboliviadb_dli</text>
+</g>
+<path class="d-l" d="M310,168.0 L600,168" marker-end="url(#a)"/>
+<text class="d-n" x="330" y="162" font-size="12" text-anchor="start">DL/I client mode :7655</text>
+<g class="d-g"><rect x="20" y="202" width="290" height="40" rx="6"/>
+<text x="165.0" y="226.6" font-size="13" text-anchor="middle">AI agent</text>
+</g>
+<path class="d-l" d="M310,222.0 L600,222" marker-end="url(#a)"/>
+<text class="d-n" x="330" y="216" font-size="12" text-anchor="start">MCP  POST /mcp</text>
+<g class="d-g"><rect x="20" y="256" width="290" height="40" rx="6"/>
+<text x="165.0" y="280.6" font-size="13" text-anchor="middle">Redis client</text>
+</g>
+<path class="d-l" d="M310,276.0 L600,276" marker-end="url(#a)"/>
+<text class="d-n" x="330" y="270" font-size="12" text-anchor="start">RESP (resp_listen)</text>
+<g class="d-g"><rect x="20" y="310" width="290" height="40" rx="6"/>
+<text x="165.0" y="334.6" font-size="13" text-anchor="middle">psql, JDBC, BI tools</text>
+</g>
+<path class="d-l" d="M310,330.0 L600,330" marker-end="url(#a)"/>
+<text class="d-n" x="330" y="324" font-size="12" text-anchor="start">PostgreSQL wire :5432</text>
+<g class="d-g"><rect x="20" y="372" width="290" height="40" rx="6"/>
+<text x="165.0" y="396.6" font-size="13" text-anchor="middle">COBOL batch: liboliviadb_dli in process</text>
+</g>
+<g class="d-s"><rect x="600" y="372" width="280" height="40" rx="6"/>
+<text x="740.0" y="396.9" font-size="14" text-anchor="middle">DL/I store (directory)</text>
+</g>
+<path class="d-l" d="M310,392.0 L600,392.0" marker-end="url(#a)"/>
+<text class="d-n" x="330" y="386" font-size="12" text-anchor="start">DL/I calls, no network</text>
+</svg>
