@@ -96,11 +96,7 @@
 .md-typeset .olv-diagram svg { display: block; width: 100%; height: auto; max-width: 900px;
   font-family: var(--md-text-font-family), "Schibsted Grotesk", Helvetica, Arial, sans-serif; }
 .md-typeset .olv-diagram figcaption { font-size: .72rem; color: var(--md-default-fg-color--light); }
-/* on a phone a diagram keeps a legible size and scrolls sideways inside its figure */
-@media screen and (max-width: 44.9375em) {
-  .md-typeset figure.olv-diagram { overflow-x: auto; }
-  .md-typeset .olv-diagram svg { min-width: 640px; }
-}
+.md-typeset .olv-diagram-zoom { display: none; }
 .olv-diagram-svg .d-o rect { fill: #7F8F3A; stroke: #7F8F3A; }
 .olv-diagram-svg .d-o text, .olv-diagram-svg .d-w { fill: #FFFFFF; }
 .olv-diagram-svg .d-s rect { fill: #EEF2DA; stroke: #7F8F3A; stroke-width: 1.2; }
@@ -169,3 +165,74 @@
 .md-typeset .agent .md-code__button { color: var(--olv-olive); opacity: 1; }
 .md-typeset .agent .md-clipboard:hover,
 .md-typeset .agent .md-code__button:hover { color: var(--md-accent-fg-color); }
+
+/* Match Material's drawer breakpoint, including tablets without sidebars. */
+@media screen and (max-width: 76.234375em) {
+  .md-header .md-header__button, .md-version__current, .md-version__link,
+  .md-search__icon[for="__search"], .md-search__options > .md-icon {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .md-search__icon[for="__search"], .md-search__options > .md-icon {
+    align-content: center;
+    text-align: center;
+  }
+  .md-search__icon[for="__search"], .md-search__options { top: .1rem; }
+  .md-nav--primary .md-nav__link, .md-version__current, .md-version__link {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .md-typeset .md-button, .md-typeset summary, .md-typeset .tabbed-labels > label,
+  .md-typeset .tabbed-labels--linked > label > a {
+    min-height: 44px;
+    min-width: 44px;
+    align-content: center;
+  }
+  .md-typeset .tabbed-control { min-width: 44px; height: 44px; }
+  .md-typeset .tabbed-button { width: 44px; height: 44px; flex: none; }
+  .md-typeset .tabbed-button::after { mask-size: .9rem; }
+  .md-typeset .olv-hero h1 { font-size: clamp(1.7rem, 8vw, 2.5rem); }
+  .md-content { min-width: 0; }
+  .md-typeset .grid.cards > ul > li { min-width: 0; overflow-wrap: anywhere; }
+  .md-typeset .olv-diagram-zoom {
+    display: block;
+    margin-inline-start: auto;
+    min-height: 44px;
+    padding: .3rem .8rem;
+    font-size: .72rem;
+  }
+  .md-typeset .olv-diagram-zoom[aria-pressed="true"] {
+    color: var(--md-default-bg-color);
+    background: var(--md-typeset-a-color);
+  }
+  .olv-diagram-zoom[aria-pressed="true"] + .olv-diagram-viewport { overflow-x: auto; }
+  .md-typeset .olv-diagram-zoom[aria-pressed="true"] + .olv-diagram-viewport svg { min-width: 40rem; }
+
+  /* Keep Material's scroll containers, but not the edge-to-edge gutters. */
+  .md-content__inner.md-typeset > .highlight,
+  .md-typeset .md-typeset__scrollwrap { margin-inline: 0; }
+  .md-typeset .md-typeset__scrollwrap { max-width: 100%; }
+  .md-typeset .md-typeset__scrollwrap .md-typeset__table { padding-inline: 0; }
+  .md-typeset th:first-child:nth-last-child(n + 4),
+  .md-typeset th:first-child:nth-last-child(n + 4) ~ th { min-width: 7rem; }
+
+  /* Reserve a row for the toolbar so it never covers code or a wrapped prompt. */
+  .md-typeset pre:has(> .md-code__nav) { background: var(--md-code-bg-color); border-radius: 12px; }
+  .md-typeset pre > .md-code__nav {
+    position: static;
+    justify-content: flex-end;
+    padding: 0 .2rem;
+    border-radius: 12px 12px 0 0;
+    background: transparent;
+  }
+  .md-typeset pre > .md-code__nav + code { border-radius: 0 0 12px 12px; padding-top: .25rem; }
+  .md-typeset pre > code { font-size: .72rem; }
+  .md-typeset .md-code__button {
+    width: 44px;
+    height: 44px;
+    color: var(--md-default-fg-color--light);
+  }
+  .md-typeset .agent .md-code__button { color: var(--md-typeset-a-color); }
+  .md-typeset .agent pre > code { line-height: 1.55; }
+}
