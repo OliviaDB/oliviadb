@@ -82,6 +82,26 @@ fn fast() -> HttpLimits {
 /// Security review SEC-04: TCP connections that never send a TLS ClientHello stayed open; now
 /// each is closed at the handshake deadline, and a TLS client is served meanwhile.
 #[tokio::test(flavor = "multi_thread")]
+async fn native_tls_capacity_applies_before_handshake() {
+    use oliviadb_server::wire::{Limits, serve};
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let tls = oliviadb_server::tls_config(cert.cert.pem().as_bytes(), cert.signing_key.serialize_pem().as_bytes()).unwrap();
+    for (max_connections, max_connections_per_address) in [(1, 0), (10, 1)] {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a = l.local_addr().unwrap();
+        let limits = Limits { max_connections, max_connections_per_address, handshake_timeout: Duration::from_secs(10), ..Limits::default() };
+        let server = tokio::spawn(serve(app(&format!("native-tls-capacity-{max_connections}"), fast()), l, Some(tls.clone()), limits, false));
+        // With the first slot in use, the next socket must close without entering TLS.
+        let first = TcpStream::connect(a).await.unwrap();
+        let mut next = TcpStream::connect(a).await.unwrap();
+        assert_eq!(tokio::time::timeout(Duration::from_secs(2), next.read(&mut [0])).await.unwrap().unwrap(), 0);
+        drop(first);
+        server.abort();
+        let _ = server.await;
+    }
+}
+
+#[tokio::test]
 async fn a_connection_that_never_starts_tls_is_closed_at_the_handshake_deadline() {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
     let tls = oliviadb_server::tls_config(cert.cert.pem().as_bytes(), cert.signing_key.serialize_pem().as_bytes()).unwrap();

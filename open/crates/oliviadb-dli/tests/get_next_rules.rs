@@ -26,7 +26,7 @@ const RT: Runtime = Runtime::ASCII_BE;
 
 /// A over B and E, B over C and D (the shape of the manual's example: C111, C112 and D111
 /// under B11 under A1).
-const SEGS: &[(&str, &str)] = &[("A", "0"), ("B", "A"), ("C", "B"), ("D", "B"), ("E", "A")];
+const SEGS: &[(&str, &str)] = &[("A", "0"), ("B", "A"), ("C", "B"), ("F", "C"), ("D", "B"), ("E", "A")];
 
 struct Run {
     sys: System,
@@ -39,7 +39,9 @@ struct Run {
 fn ssa(s: &str) -> Vec<u8> {
     for op in [">=", "=", ">"] {
         if let Some((seg, k)) = s.split_once(op) {
-            return format!("{seg:<8}({:<8}{op:>2}{k:<4})", format!("{seg}KEY")).into_bytes();
+            let (name, code) = seg.split_once('*').unwrap_or((seg, ""));
+            let cmd = if code.is_empty() { String::new() } else { format!("*{code}") };
+            return format!("{name:<8}{cmd}({:<8}{op:>2}{k:<4})", format!("{name}KEY")).into_bytes();
         }
     }
     match s.split_once('*') {
@@ -50,12 +52,17 @@ fn ssa(s: &str) -> Vec<u8> {
 
 impl Run {
     fn new(records: &[&str]) -> Run {
+        Self::with_nonunique(records, &[])
+    }
+
+    fn with_nonunique(records: &[&str], nonunique: &[&str]) -> Run {
         let v: Arc<dyn Vfs> = SimVfs::new(7);
         let mut sys = System::open(v, "gn", Options::tiny()).unwrap();
         let mut dbd = "         DBD   NAME=GNDB,ACCESS=(HIDAM,VSAM)\n".to_string();
         let mut psb = "         PCB   TYPE=DB,DBDNAME=GNDB,PROCOPT=AP,KEYLEN=12\n".to_string();
         for (seg, parent) in SEGS {
-            dbd += &format!("         SEGM  NAME={seg},PARENT={parent},BYTES=4\n         FIELD NAME=({seg}KEY,SEQ,U),BYTES=4,START=1\n");
+            let uniqueness = if nonunique.contains(seg) { "M" } else { "U" };
+            dbd += &format!("         SEGM  NAME={seg},PARENT={parent},BYTES=4\n         FIELD NAME=({seg}KEY,SEQ,{uniqueness}),BYTES=4,START=1\n");
             psb += &format!("         SENSEG NAME={seg},PARENT={parent}\n");
         }
         psb += "         PSBGEN LANG=COBOL,PSBNAME=GNPSB\n";
@@ -197,6 +204,53 @@ fn unqualified_gn_after_a_gn_ending_ge_resumes_after_the_last_stock_twin() {
     assert_eq!(r.get("GN", &[]), (Status::OK, "E11".into()));
 }
 
+// Issues #8–#10: A/B/C/E stand for PART/STOCK/LOT/UNITX. The final row
+// of each issue is the control.
+#[test]
+fn issue8_gnp_after_last_examined_twin() {
+    for f in ["GNP", "GHNP"] {
+        for next in [&[][..], &["B"][..]] {
+            let mut r = issue7_data();
+            assert_eq!(r.get("GU", &["A=A1"]).0, Status::OK);
+            assert_eq!(r.get(f, &["B=B13"]).0, Status::GE, "{f}");
+            assert_eq!(r.kfb(), "A1  ");
+            let want = if next.is_empty() { (Status::OK, "E11".into()) } else { (Status::GE, "".into()) };
+            assert_eq!(r.get("GNP", next), want, "{f} {next:?}");
+        }
+    }
+    unqualified_gn_after_a_gn_ending_ge_resumes_after_the_last_stock_twin();
+}
+
+#[test]
+fn issue9_unique_parent_without_the_requested_type() {
+    for f in ["GN", "GHN"] {
+        for next in [&[][..], &["A=A1", "E"][..]] {
+            let mut r = Run::new(&["A1", "A1/E11", "A2", "A2/B21", "A2/E21"]);
+            assert_eq!(r.get("GU", &["A=A1"]).0, Status::OK);
+            assert_eq!(r.get(f, &["A=A1", "B=B13"]).0, Status::GE);
+            assert_eq!(r.kfb(), "A1  ");
+            assert_eq!(r.get("GN", next), (Status::OK, "E11".into()), "{f} {next:?}");
+            assert_eq!(r.get("GU", &["A=A2"]).0, Status::OK);
+            assert_eq!(r.get(f, &["A=A2", "B=B23"]).0, Status::GE);
+            assert_eq!(r.get("GN", &[]), (Status::OK, "E21".into()));
+        }
+    }
+}
+
+#[test]
+fn issue10_gnp_after_exhausting_a_unique_intermediate_parent() {
+    for (exhaust, next) in [(true, &["B"][..]), (true, &[][..]), (false, &["B"][..])] {
+        let mut r = Run::new(&["A1", "A1/B11", "A1/B11/C111", "A1/B12", "A2"]);
+        assert_eq!(r.get("GU", &["A=A1"]).0, Status::OK);
+        assert_eq!(r.get("GNP", &["B=B11", "C"]), (Status::OK, "C111".into()));
+        if exhaust {
+            assert_eq!(r.get("GNP", &["B=B11", "C"]).0, Status::GE);
+            assert_eq!(r.kfb(), "A1  B11 ");
+        }
+        assert_eq!(r.get("GNP", next), (Status::OK, "B12".into()), "{next:?}");
+    }
+}
+
 /// A GNP that ends GE after the last twin of its type leaves the position where it was, so
 /// a GNP for the next type under the parent finds it: Application Programming, IMS 15.5,
 /// Table 41, example 1, single positioning (printed p.252): after GNP C returns C11, GNP B
@@ -209,6 +263,109 @@ fn after_a_gnp_that_ends_ge_a_gnp_for_the_next_type_finds_it() {
     assert_eq!(r.get("GNP", &["B"]), (Status::OK, "B12".into()));
     assert_eq!(r.get("GNP", &["B"]).0, Status::GE);
     assert_eq!(r.get("GNP", &["E"]), (Status::OK, "E11".into()));
+}
+
+#[test]
+fn path_get_ge_reports_the_partial_path_and_resumes_after_the_last_twin() {
+    for f in ["GU", "GHU", "GN", "GHN", "GNP", "GHNP"] {
+        let mut r = issue7_data();
+        assert_eq!(r.get("GU", &["A=A1"]).0, Status::OK);
+        assert_eq!(r.get(f, &["A*D=A1", "B=B13"]), (Status::GE, "A1".into()), "{f}");
+        assert_eq!(r.kfb(), "A1  ");
+        let next = if f.ends_with('P') { "GNP" } else { "GN" };
+        assert_eq!(r.get(next, &[]), (Status::OK, "E11".into()), "{f}");
+    }
+}
+
+#[test]
+fn a_gnp_or_ghnp_rejected_with_gp_does_not_consume_a_child() {
+    for f in ["GNP", "GHNP"] {
+        let mut r = issue7_data();
+        assert_eq!(r.get("GU", &["A=A1"]).0, Status::OK);
+        assert_eq!(r.get(f, &["A"]).0, Status::GP);
+        assert_eq!(r.get(f, &[]), (Status::OK, "B11".into()));
+        // GB clears parentage; no-parent GP still must not consume the next GN.
+        while r.get("GN", &[]).0 != Status::GB {}
+        assert_eq!(r.get(f, &[]).0, Status::GP);
+        assert_eq!(r.get("GN", &[]), (Status::OK, "A1".into()));
+    }
+}
+
+#[test]
+fn insert_ge_resumes_after_the_last_examined_parent_candidate() {
+    for (records, target) in [(&["A1", "A1/B11", "A1/B12", "A1/E11", "A2"][..], "E11"), (&["A1", "A1/E11", "A2"][..], "E11")] {
+        for ssas in [&["A=A1", "B=B13", "C"][..], &["A=A1", "B=B13", "C*D", "F"][..]] {
+            let mut r = Run::new(records);
+            assert_eq!(r.get("GU", &["A=A2"]).0, Status::OK);
+            assert_eq!(r.call("ISRT", ssas, "C111").0, Status::GE);
+            assert_eq!(r.kfb(), "A1  ");
+            assert_eq!(r.get("GN", &[]), (Status::OK, target.into()));
+        }
+    }
+}
+
+#[test]
+fn insert_ii_resumes_before_the_duplicate() {
+    // IMS 15.5 Messages and Codes, "II": current position is just before the duplicate.
+    // https://www.ibm.com/docs/en/SSEPH2_15.5.0/com.ibm.ims155.doc.mc/msgs/ii.htm
+    for (ssas, input, duplicate, next) in
+        [(&["A"][..], "A1", "A1", &["A"][..]), (&["A=A1", "B"][..], "B11", "B11", &["B"][..]), (&["A*D", "B"][..], "A1  B13 ", "A1", &["A"][..])]
+    {
+        let mut r = issue7_data();
+        assert_eq!(r.get("GU", &["A=A2"]).0, Status::OK);
+        assert_eq!(r.call("ISRT", ssas, input).0, Status::II, "{ssas:?}");
+        assert_eq!(r.get("GN", next), (Status::OK, duplicate.into()), "{ssas:?}");
+    }
+}
+
+#[test]
+fn root_ge_stops_before_the_next_root_and_gb_restarts() {
+    for f in ["GU", "GHU", "GN", "GHN"] {
+        let mut r = Run::new(&["A1", "A3"]);
+        assert_eq!(r.get("GU", &["A=A1"]).0, Status::OK);
+        assert_eq!(r.get(f, &["A=A2"]).0, Status::GE, "{f}");
+        assert_eq!(r.get("GN", &[]), (Status::OK, "A3".into()));
+        assert_eq!(r.get(f, &["A=A9"]).0, Status::GE);
+        assert_eq!(r.get("GHN", &[]).0, Status::GB);
+        assert_eq!(r.get("GN", &[]), (Status::OK, "A1".into()));
+    }
+}
+
+#[test]
+fn gnp_ge_at_the_end_of_parentage_does_not_consume_the_next_root() {
+    for f in ["GNP", "GHNP"] {
+        let mut r = Run::new(&["A1", "A1/B11", "A2"]);
+        assert_eq!(r.get("GU", &["A=A1"]).0, Status::OK);
+        assert_eq!(r.get(f, &[]), (Status::OK, "B11".into()));
+        assert_eq!(r.get(f, &[]).0, Status::GE);
+        assert_eq!(r.get(f, &[]).0, Status::GE);
+        assert_eq!(r.get("GN", &["A=A2"]), (Status::OK, "A2".into()));
+    }
+}
+
+#[test]
+fn ge_after_nonunique_parent_skips_that_parents_subtree() {
+    // IMS 15.5 Application Programming, "Position after an unsuccessful retrieval
+    // or ISRT call": a nonunique B11 may have another occurrence with the same key.
+    let mut r = Run::with_nonunique(&["A1", "A1/B11", "A1/B11/C111", "A1/B12", "A1/E11", "A2"], &["B"]);
+    assert_eq!(r.get("GU", &["A=A1"]).0, Status::OK);
+    assert_eq!(r.get("GN", &["A=A1", "B=B11", "C=C113"]).0, Status::GE);
+    assert_eq!(r.kfb(), "A1  B11 ");
+    assert_eq!(r.get("GN", &[]), (Status::OK, "B12".into()));
+}
+
+#[test]
+fn ge_after_a_lower_bound_on_the_intermediate_key() {
+    // IMS 15.5 Application Programming, "Position after an unsuccessful retrieval
+    // or ISRT call": B >= B11 permits searching B11 through B13, but not another A.
+    for f in ["GU", "GHU", "GN", "GHN", "GNP", "GHNP"] {
+        let mut r = Run::new(&["A1", "A1/B11", "A1/B11/C111", "A1/B12", "A1/B13", "A1/E11", "A2"]);
+        assert_eq!(r.get("GU", &["A=A1"]).0, Status::OK);
+        assert_eq!(r.get(f, &["A=A1", "B>=B11", "C=C113"]).0, Status::GE, "{f}");
+        assert_eq!(r.kfb(), "A1  B13 ");
+        let next = if f.ends_with('P') { "GNP" } else { "GN" };
+        assert_eq!(r.get(next, &["E"]), (Status::OK, "E11".into()), "{f}");
+    }
 }
 
 /// A path call (D) past the last root's last dependent still ends GB, as the reference runs

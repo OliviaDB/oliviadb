@@ -2023,48 +2023,63 @@ impl Program {
         Ok(lv)
     }
 
-    /// Where a GU or GN that ends GE goes on when its path down to the target's parent is fixed
-    /// by `sequence field = value` on unique keys and that parent was found: after the last
-    /// occurrence of the target type under it, the last segment IMS examined in trying to
-    /// satisfy the call (Application Programming, IMS 15.5, "Position after an unsuccessful
-    /// retrieval or ISRT call", p.247-248: GN A(=A1) B(=B11) C(=C113) ends GE, position
-    /// follows C112, and an unqualified GN returns D111). None when the rule does not apply
-    /// (the search position stays as the search left it).
-    fn after_last_twin(&self, i: usize, sys: &System, levels: &[Level], deepest: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
+    /// Resume within a parent fixed by position or by exact unique keys: after the last
+    /// target twin, or immediately after the parent if there are no twins. If an
+    /// ancestor can vary under a fixed parent, resume after its eligible subtrees.
+    /// The feedback need not describe the last occurrence examined.
+    /// IMS 15.5 Application Programming, "Current position after unsuccessful calls",
+    /// "Position after an unsuccessful retrieval or ISRT call" (pp. 247–248).
+    /// https://www.ibm.com/docs/en/SSEPH2_15.5.0/com.ibm.ims155.doc.apg/ims_currentpostafterfail.htm
+    fn after_last_twin(&self, i: usize, sys: &System, levels: &[Level], fixed: usize, deepest: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
         let (Some(Space::Phys(store)), Some(parent)) = (self.pcbs[i].space.as_deref(), deepest) else { return Ok(None) };
         let k = levels.len();
-        if k < 2 || self.comps_of(i, parent).len() != k - 1 {
+        if k < 2 {
             return Ok(None);
         }
-        for lv in &levels[..k - 1] {
+        let comps = self.comps_of(i, parent);
+        let mut scan_level = k - 1;
+        for (j, lv) in levels[..k - 1].iter().enumerate().skip(fixed) {
             let seg = &store.dbd.segments[lv.vt];
-            if lv.first || lv.last || !seg.unique_key() || lv.qual.as_ref().and_then(|q| q.exact_key(seg.key_len())).is_none() {
+            if lv.first || lv.last || lv.rptr.is_some() {
                 return Ok(None);
             }
-        }
-        let space = self.pcbs[i].space.clone().unwrap();
-        let mut it = space.cursor(Rd::new(&self.txns, sys, self.dx(i)));
-        it.seek(&key_successor(parent))?;
-        let (mut comps, mut last) = (vec![], None);
-        while it.valid() && it.key().starts_with(parent) {
-            let key = it.key().to_vec();
-            if !space.split(&key, &mut comps) || comps.len() < k {
-                break;
-            }
-            let c = comps[k - 1];
-            if c.ty != levels[k - 1].vt {
-                if last.is_some() {
+            if lv.qual.as_ref().and_then(|q| q.exact_key(seg.key_len())).is_none() {
+                if j > 0 && lv.lo.is_some() && lv.hi.is_none() {
+                    scan_level = j;
                     break;
                 }
-            } else {
-                last = Some(key[..c.end].to_vec());
+                return Ok(None);
             }
-            match prefix_successor(&key[..c.end]) {
-                Some(n) => it.seek(&n)?,
-                None => break,
+            if !seg.unique_key() {
+                // All occurrences of this sequence key were eligible. Resume after
+                // their subtrees, not amongst the dependents of the last matching one.
+                return Ok(comps.get(j).and_then(|c| prefix_successor(&parent[..c.key_end])));
             }
         }
-        Ok(last.map(|l| key_successor(&l)))
+        let Some(parent_comp) = comps.get(scan_level - 1) else { return Ok(None) };
+        let parent = &parent[..parent_comp.end];
+        let space = self.pcbs[i].space.as_deref().unwrap();
+        let mut twins = parent.to_vec();
+        twins.extend_from_slice(&space.schema().types[levels[scan_level].vt].code.to_be_bytes());
+        let mut it = self.pcb_cursor(i, space, Rd::new(&self.txns, sys, self.dx(i)));
+        it.seek(&twins)?;
+        let (mut comps, mut last) = (vec![], None);
+        while it.valid() && it.key().starts_with(&twins) {
+            if !space.split(it.key(), &mut comps) || comps.len() <= scan_level {
+                break;
+            }
+            let key = it.key()[..comps[scan_level].end].to_vec();
+            let next = prefix_successor(&key);
+            last = Some((key, next.clone()));
+            if !seek_or_end(it.as_mut(), next)? {
+                break;
+            }
+        }
+        Ok(Some(match last {
+            Some((_, Some(next))) if scan_level < k - 1 => next,
+            Some((key, _)) => key_successor(&key),
+            None => key_successor(parent),
+        }))
     }
 
     /// The full key of the path when every level is qualified by `sequence field = value`
@@ -2767,7 +2782,7 @@ impl Program {
             }
             Outcome::NotFound { deepest, eod, stop, examined } => {
                 let gb = base == Func::Gn && eod && !root_max;
-                let twin_resume = if !gb && matches!(base, Func::Gu | Func::Gn) { self.after_last_twin(i, sys, &levels, deepest.as_deref())? } else { None };
+                let twin_resume = if !gb { self.after_last_twin(i, sys, &levels, fixed.len(), deepest.as_deref())? } else { None };
                 if !gb {
                     match &deepest {
                         Some(d) => self.report_key(i, mask, d),
@@ -2802,12 +2817,21 @@ impl Program {
                     // (Application Programming, IMS 15.5, p.252), example 1, single
                     // positioning: after GNP B finds no B to the right of C11, GNP C
                     // returns C12.
-                    if base == Func::Gnp {
+                    if let Some(r) = twin_resume {
+                        // A sequential get cannot rewind past dependents already returned.
+                        if base == Func::Gu || start.as_ref().is_some_and(|s| r >= *s) {
+                            p.resume = Resume::From(r);
+                            if base == Func::Gnp && fixed.len() + 1 < levels.len() {
+                                // Record the deepest satisfied SSA separately from parentage
+                                // (IMS 15.5 Application Programming, "Position after an
+                                // unsuccessful retrieval or ISRT call", pp. 247–248).
+                                p.cur.clone_from(&deepest);
+                            }
+                        }
+                    } else if base == Func::Gnp {
                         if let Some(e) = examined {
                             p.resume = Resume::From(key_successor(&e));
                         }
-                    } else if let Some(r) = twin_resume {
-                        p.resume = Resume::From(r);
                     } else {
                         p.resume = match stop {
                             Some(s) => Resume::From(s),
@@ -3100,6 +3124,13 @@ impl Program {
         p.resume = Resume::From(prefix_successor(at).unwrap_or_else(|| key_successor(at)));
     }
 
+    /// IMS 15.5 Messages and Codes, "II": current position is just before the duplicate.
+    fn ii_position(&mut self, i: usize, duplicate: Vec<u8>, parent: &[u8]) {
+        let p = &mut self.pcbs[i];
+        p.resume = Resume::From(duplicate);
+        p.cur = (parent.len() > NS_LEN).then(|| parent.to_vec());
+    }
+
     /// The parent under which an ISRT inserts (`parent_levels` levels down, the space's
     /// prefix for a root), from the SSAs and the current position: levels above the first
     /// SSA come from the position (Application Programming APIs, SC19-3647-04, "ISRT call",
@@ -3180,13 +3211,20 @@ impl Program {
                 } else {
                     match self.search(i, sys, &levels, &fixed, &start, &scope, None)? {
                         Outcome::Found(key, _) => key,
-                        Outcome::NotFound { deepest, .. } => {
-                            // A parent is missing: GE, the PCB level shows the deepest one
-                            // found (Application Programming APIs, SC19-3647-04, "ISRT call",
-                            // PDF p.42).
-                            match deepest {
-                                Some(d) => self.report_key(i, mask, &d),
+                        Outcome::NotFound { deepest, stop, .. } => {
+                            // A missing parent positions like a failed retrieval of that
+                            // parent (Application Programming, "Position after an
+                            // unsuccessful retrieval or ISRT call", pp. 247–248).
+                            match &deepest {
+                                Some(d) => self.report_key(i, mask, d),
                                 None => self.report_nothing_at_root(i, mask),
+                            }
+                            if !load {
+                                let resume = self.after_last_twin(i, sys, &levels, fixed.len(), deepest.as_deref())?.or(stop);
+                                let p = &mut self.pcbs[i];
+                                p.resume = resume.map_or(Resume::End, Resume::From);
+                                p.cur = deepest;
+                                p.parent = None;
                             }
                             return Ok(Err(Status::GE));
                         }
@@ -3338,6 +3376,9 @@ impl Program {
             // attempted key is OliviaDB's choice; the manual does not state it.
             if self.txns[dx].get(sys.db_at(dx), &kp)?.is_some() {
                 self.report_key(i, mask, &kp);
+                if !load && self.pcbs[i].space.as_deref().is_some_and(Space::is_phys) {
+                    self.ii_position(i, kp, parent);
+                }
                 return Ok(Err(if load { Status::LB } else { Status::II }));
             }
             kp.clone()
@@ -4526,6 +4567,7 @@ impl Program {
                     if self.txns[store.db_ix].get(sys.db_at(store.db_ix), &attempt)?.is_some() {
                         let vk = ls.attempt_vkey(parent, vt, &attempt, &[]);
                         self.report_key(i, mask, &vk);
+                        self.ii_position(i, vk, parent);
                         return Ok(Status::II);
                     }
                     if let Err(st) = self.dest_parent(sys, i, mask, &ls.stores[*dst].clone(), *dp, &lcdata[..link.lpck_len], dpdata.as_deref())? {
@@ -4562,6 +4604,7 @@ impl Program {
                 if !attempt.is_empty() && self.txns[rstore.db_ix].get(sys.db_at(rstore.db_ix), &attempt)?.is_some() {
                     let vk = ls.attempt_vkey(parent, vt, &attempt, &shown);
                     self.report_key(i, mask, &vk);
+                    self.ii_position(i, vk, parent);
                     return Ok(Status::II);
                 }
                 if let Err(st) = self.dest_parent(sys, i, mask, &rstore, *dp, &shown[..ppck], dpdata.as_deref())? {
@@ -4585,6 +4628,8 @@ impl Program {
                 self.report_key(i, mask, &vk);
                 if st == Status::IX && at.is_some() {
                     self.ix_position(i, &vk);
+                } else if st == Status::II {
+                    self.ii_position(i, vk, parent);
                 }
                 return Ok(st);
             }

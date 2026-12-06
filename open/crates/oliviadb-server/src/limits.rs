@@ -145,12 +145,18 @@ impl Drop for Slot {
 /// many, the full ones (a key quiet long enough to have its whole burst again) are dropped,
 /// which forgets nothing a limit needs.
 pub struct Rates<K> {
-    buckets: Mutex<HashMap<K, (f64, Instant)>>,
+    table: Mutex<RateTable<K>>,
+}
+
+struct RateTable<K> {
+    buckets: HashMap<K, (f64, Instant)>,
+    // Throttle scans while all buckets still account for recent requests.
+    sweep_at: Option<Instant>,
 }
 
 impl<K: std::hash::Hash + Eq + Clone> Default for Rates<K> {
     fn default() -> Rates<K> {
-        Rates { buckets: Mutex::new(HashMap::new()) }
+        Rates { table: Mutex::new(RateTable { buckets: HashMap::new(), sweep_at: None }) }
     }
 }
 
@@ -163,12 +169,23 @@ impl<K: std::hash::Hash + Eq + Clone> Rates<K> {
             return Ok(());
         }
         let (per, burst) = (rate.per_second as f64, rate.burst.max(1) as f64);
+        let mut m = self.table.lock().unwrap();
         let now = Instant::now();
-        let mut m = self.buckets.lock().unwrap();
-        if m.len() >= Self::MAX_KEYS && !m.contains_key(k) {
-            m.retain(|_, (t, at)| *t + now.duration_since(*at).as_secs_f64() * per < burst);
+        if m.buckets.len() >= Self::MAX_KEYS && !m.buckets.contains_key(k) {
+            if let Some(at) = m.sweep_at
+                && at > now
+            {
+                return Err(at.duration_since(now));
+            }
+            m.buckets.retain(|_, (t, at)| *t + now.duration_since(*at).as_secs_f64() * per < burst);
+            if m.buckets.len() >= Self::MAX_KEYS {
+                let retry = Duration::from_secs(1);
+                m.sweep_at = Some(now + retry);
+                return Err(retry);
+            }
+            m.sweep_at = None;
         }
-        let b = m.entry(k.clone()).or_insert((burst, now));
+        let b = m.buckets.entry(k.clone()).or_insert((burst, now));
         b.0 = (b.0 + now.duration_since(b.1).as_secs_f64() * per).min(burst);
         b.1 = now;
         if b.0 >= 1.0 {
@@ -181,7 +198,7 @@ impl<K: std::hash::Hash + Eq + Clone> Rates<K> {
 
     /// Buckets kept now.
     pub fn len(&self) -> usize {
-        self.buckets.lock().unwrap().len()
+        self.table.lock().unwrap().buckets.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -301,11 +318,22 @@ mod tests {
         let one = Rate { per_second: 1, burst: 1 };
         big.take(&0, one).unwrap();
         for k in 1..Rates::<u32>::MAX_KEYS as u32 {
-            big.buckets.lock().unwrap().insert(k, (1.0, Instant::now()));
+            big.table.lock().unwrap().buckets.insert(k, (1.0, Instant::now()));
         }
         big.take(&u32::MAX, one).unwrap();
         assert_eq!(big.len(), 2, "the drained bucket and the new one");
         assert!(big.take(&0, one).is_err(), "the drained bucket was kept");
+    }
+
+    #[test]
+    fn a_full_rate_table_preserves_drained_buckets_and_refuses_new_keys() {
+        let r: Rates<usize> = Rates::default();
+        let rate = Rate { per_second: 1, burst: 3600 };
+        let now = Instant::now();
+        r.table.lock().unwrap().buckets.extend((0..Rates::<usize>::MAX_KEYS).map(|k| (k, (0.0, now))));
+        assert!(r.take(&usize::MAX, rate).is_err());
+        assert_eq!(r.len(), Rates::<usize>::MAX_KEYS);
+        assert!(r.take(&0, rate).is_err());
     }
 
     #[test]

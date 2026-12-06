@@ -232,6 +232,8 @@ pub struct App {
     pub dli: Option<Arc<dli::Dli>>,
     /// Whether MCP sessions get the data tools ([`mcp::DataTools`]; `mcp_data`, default true).
     pub mcp_data: bool,
+    /// The trusted HTTP origin of this server, derived from its configured public URL.
+    pub mcp_origin: Option<String>,
     /// Open event streams (`/v1/watches/{id}/events`, `/v1/changes` as SSE).
     pub streams: StreamLimits,
     /// The HTTP listener's connection limits and deadlines (spec `server-limits.md` 8).
@@ -314,6 +316,7 @@ impl App {
             backoff: wire::Backoff::default(),
             dli: None,
             mcp_data: true,
+            mcp_origin: None,
             streams: StreamLimits::default(),
             http: limits::HttpLimits::default(),
             open_streams: Arc::new(Mutex::new(HashMap::new())),
@@ -897,8 +900,7 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
         if method != "POST" {
             return Response::builder().status(405).header("allow", "POST").body(full(String::new())).unwrap();
         }
-        let host = req.headers().get("host").and_then(|v| v.to_str().ok()).map(String::from).or_else(|| req.uri().authority().map(|a| a.to_string()));
-        if !mcp::origin_ok(req.headers().get("origin").and_then(|v| v.to_str().ok()), host.as_deref()) {
+        if !mcp::origin_ok(req.headers(), app.mcp_origin.as_deref()) {
             return json_response(403, &json!({"jsonrpc": "2.0", "error": {"code": -32600, "message": "Origin not allowed"}}), &[]);
         }
     }

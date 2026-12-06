@@ -82,7 +82,8 @@
 //! `public_url` (optional): the URL the HTTP API is reached at from outside (behind a
 //! proxy, a load balancer or a DNS name); default the `listen` address (`http://`, or
 //! `https://` with `tls`; `0.0.0.0` as `localhost`). Confirmation links (subject erasure)
-//! are `<public_url>/v1/admin/confirmations/<nonce>`.
+//! are `<public_url>/v1/admin/confirmations/<nonce>`. MCP over HTTP also uses its origin
+//! (scheme, host and port) to validate browser requests.
 //!
 //! `models` (optional): the built-in CPU models of the agent memory (embedder, reranker,
 //! injection guard, personal-data masker), `crate::models`; without it the lexical embedder.

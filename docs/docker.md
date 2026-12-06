@@ -6,7 +6,7 @@ protocol, MCP for agents and the web console (`oliviadb-server`), and the SQL pr
 (`oliviadb-sql-server`), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd64` and
-`arm64`, tagged by release (`0.2`, `0.2.1`).
+`arm64`, tagged by release (`0.2`, `0.2.2`).
 
 <figure class="olv-diagram" markdown>
 
@@ -235,7 +235,7 @@ clone), and, to rebuild it yourself, check that commit out and build with
 
 3. Check: `/readyz` answers, and `GET /v1/admin/check` reports `"result":"clean"`.
 
-A tag such as `0.2` moves to the newest 0.2 release; pin `0.2.1` to choose when you move.
+A tag such as `0.2` moves to the newest 0.2 release; pin `0.2.2` to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: `docker run --rm --entrypoint oliviadb-server -v

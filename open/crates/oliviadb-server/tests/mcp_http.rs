@@ -31,10 +31,12 @@ fn key(k: &str, principal: &str, profiles: Vec<Profile>) -> ApiKey {
 /// A raw request: (status, body as JSON or Null).
 async fn req(a: std::net::SocketAddr, method: &str, headers: &[(&str, &str)], body: &str) -> (u16, Value) {
     let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+    let default_host = a.to_string();
+    let host = headers.iter().find(|(k, _)| *k == "host").map_or(default_host.as_str(), |(_, v)| *v);
     let mut h = format!(
-        "{method} /mcp HTTP/1.1\r\nhost: {a}\r\nconnection: close\r\ncontent-type: application/json\r\naccept: application/json, text/event-stream\r\n"
+        "{method} /mcp HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\ncontent-type: application/json\r\naccept: application/json, text/event-stream\r\n"
     );
-    for (k, v) in headers {
+    for (k, v) in headers.iter().filter(|(k, _)| *k != "host") {
         h.push_str(&format!("{k}: {v}\r\n"));
     }
     h.push_str(&format!("content-length: {}\r\n\r\n{body}", body.len()));
@@ -57,7 +59,8 @@ async fn mcp_over_http() {
     let core = Core::new(Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap()));
     let auth =
         AuthConfig { jwt: None, api_keys: vec![key("key-a", "agent-a", vec![Profile::Read, Profile::Memory]), key("key-ro", "agent-ro", vec![Profile::Read])] };
-    let app = App::new(core.clone(), auth, Arc::new(MemoryOnly));
+    let mut app = App::new(core.clone(), auth, Arc::new(MemoryOnly));
+    app.mcp_origin = oliviadb_server::mcp::origin_from_public_url("https://db.example/proxy");
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a = l.local_addr().unwrap();
     tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
@@ -129,9 +132,11 @@ async fn mcp_over_http() {
     let mut evil = std_headers("tools/list", None);
     evil.push(("origin", "https://evil.example"));
     assert_eq!(req(a, "POST", &evil, &msg(9, "tools/list", json!({})).to_string()).await.0, 403);
-    let same = format!("http://{a}");
+    let mut untrusted = std_headers("tools/list", None);
+    untrusted.extend([("host", "untrusted.example"), ("origin", "https://untrusted.example")]);
+    assert_eq!(req(a, "POST", &untrusted, &msg(9, "tools/list", json!({})).to_string()).await.0, 403);
     let mut ok = std_headers("tools/list", None);
-    ok.push(("origin", &same));
+    ok.push(("origin", "https://db.example"));
     assert_eq!(req(a, "POST", &ok, &msg(10, "tools/list", json!({})).to_string()).await.0, 200);
     assert_eq!(req(a, "POST", &std_headers("tools/list", None)[1..], &msg(11, "tools/list", json!({})).to_string()).await.0, 401);
     let _ = std::fs::remove_dir_all(&d);

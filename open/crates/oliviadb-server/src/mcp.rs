@@ -74,11 +74,32 @@ fn decode_header(v: &str) -> Option<String> {
     }
 }
 
-/// Whether an `Origin` header names this server (scheme and the `Host` it was reached by).
-pub fn origin_ok(origin: Option<&str>, host: Option<&str>) -> bool {
-    let Some(o) = origin else { return true };
-    let Some(h) = host else { return false };
-    o == format!("https://{h}") || o == format!("http://{h}")
+/// The browser origin of a configured public URL, which may have a path prefix.
+pub fn origin_from_public_url(url: &str) -> Option<String> {
+    let uri: hyper::Uri = url.parse().ok()?;
+    let scheme = uri.scheme_str()?;
+    let default_port = match scheme {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    let authority = uri.authority()?;
+    if authority.as_str().contains('@') {
+        return None;
+    }
+    let host = authority.host().to_ascii_lowercase();
+    match authority.port_u16() {
+        Some(p) if p != default_port => Some(format!("{scheme}://{host}:{p}")),
+        _ => Some(format!("{scheme}://{host}")),
+    }
+}
+
+/// A missing Origin is fine for non-browser clients. A present one must match trusted
+/// configuration, never the request Host or forwarding headers.
+pub(crate) fn origin_ok(headers: &hyper::HeaderMap, trusted: Option<&str>) -> bool {
+    let mut origins = headers.get_all(hyper::header::ORIGIN).into_iter();
+    let Some(origin) = origins.next() else { return true };
+    origins.next().is_none() && origin.to_str().ok().zip(trusted).is_some_and(|(o, t)| o == t)
 }
 
 /// The server's data as MCP tools for one caller: each tool is one route of the network API,
@@ -302,8 +323,16 @@ mod tests {
         assert_eq!(decode_header("=?base64?IHBhZGRlZCA=?=").as_deref(), Some(" padded "));
         assert_eq!(decode_header("=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?=").as_deref(), Some("=?base64?literal?="));
         assert_eq!(decode_header("us-west1").as_deref(), Some("us-west1"));
-        assert!(origin_ok(None, Some("h:1")));
-        assert!(origin_ok(Some("https://h:1"), Some("h:1")));
-        assert!(!origin_ok(Some("https://evil.example"), Some("h:1")));
+        let mut headers = hyper::HeaderMap::new();
+        assert!(origin_ok(&headers, None));
+        let trusted = origin_from_public_url("https://DB.Example:443/proxy");
+        assert_eq!(trusted.as_deref(), Some("https://db.example"));
+        let origin = hyper::header::HeaderValue::from_static("https://db.example");
+        headers.insert(hyper::header::ORIGIN, origin.clone());
+        assert!(!origin_ok(&headers, None));
+        assert!(origin_ok(&headers, trusted.as_deref()));
+        assert!(!origin_ok(&headers, Some("http://db.example")));
+        headers.append(hyper::header::ORIGIN, origin);
+        assert!(!origin_ok(&headers, trusted.as_deref()));
     }
 }

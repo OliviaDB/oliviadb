@@ -118,6 +118,7 @@ fn main() {
     app.streams = cfg.stream_limits.clone();
     app.http = cfg.http_limits.clone();
     app.mcp_data = cfg.mcp_data;
+    app.mcp_origin = oliviadb_server::mcp::origin_from_public_url(&cfg.public_url);
     if let Some(p) = &cfg.audit_log {
         let f = std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap_or_else(|e| die(format!("{}: {e}", p.display())));
         app = app.with_audit(Box::new(f));

@@ -884,7 +884,8 @@ where
 }
 
 /// Serves the native protocol on `listener` (TLS from the first byte when given; plain
-/// only on a loopback address unless `plaintext_remote`).
+/// only on a loopback address unless `plaintext_remote`). A TLS connection refused
+/// for capacity is closed before the handshake, so it cannot receive a protocol 503.
 pub async fn serve(
     app: Arc<App>,
     listener: tokio::net::TcpListener,
@@ -902,25 +903,34 @@ pub async fn serve(
         tokio_rustls::TlsAcceptor::from(Arc::new(c))
     });
     let open = crate::limits::Connections::new();
+    let refusal = Arc::new(tokio::sync::Semaphore::new(1));
     loop {
         let (sock, peer) = listener.accept().await?;
+        // The peer address is known after accept. Admit before spawning a session or
+        // starting TLS, and hold the slot from then until the socket is closed.
+        let slot = open.admit(Some(peer.ip()), limits.max_connections, limits.max_connections_per_address);
+        let refused = if slot.is_err() {
+            if acceptor.is_some() {
+                continue;
+            }
+            // Preserve READY/503 on plaintext when the single refusal slot is free.
+            let Ok(permit) = refusal.clone().try_acquire_owned() else { continue };
+            Some(permit)
+        } else {
+            None
+        };
         let _ = sock.set_nodelay(true);
-        let (app, acceptor, limits, open) = (app.clone(), acceptor.clone(), limits.clone(), open.clone());
+        let (app, acceptor, limits) = (app.clone(), acceptor.clone(), limits.clone());
         tokio::spawn(async move {
-            // Over max_connections or max_connections_per_address: ERROR 503 after the
-            // handshake, then closed (spec section 3); the TLS handshake is bounded by
-            // handshake_timeout either way.
-            let slot = open.admit(Some(peer.ip()), limits.max_connections, limits.max_connections_per_address);
-            let over = slot.is_err();
             match acceptor {
                 Some(a) => {
                     if let Ok(Ok(s)) = tokio::time::timeout(limits.handshake_timeout, a.accept(sock)).await {
-                        session(app, s, Some(peer.ip()), limits, over).await;
+                        session(app, s, Some(peer.ip()), limits, false).await;
                     }
                 }
-                None => session(app, sock, Some(peer.ip()), limits, over).await,
+                None => session(app, sock, Some(peer.ip()), limits, refused.is_some()).await,
             }
-            drop(slot);
+            drop((slot, refused));
         });
     }
 }
@@ -929,14 +939,20 @@ pub async fn serve(
 #[cfg(unix)]
 pub async fn serve_unix(app: Arc<App>, listener: tokio::net::UnixListener, limits: Limits) -> std::io::Result<()> {
     let open = crate::limits::Connections::new();
+    let refusal = Arc::new(tokio::sync::Semaphore::new(1));
     loop {
         let (sock, _) = listener.accept().await?;
-        let (app, limits, open) = (app.clone(), limits.clone(), open.clone());
+        let slot = open.admit(None, limits.max_connections, 0);
+        let refused = if slot.is_err() {
+            let Ok(permit) = refusal.clone().try_acquire_owned() else { continue };
+            Some(permit)
+        } else {
+            None
+        };
+        let (app, limits) = (app.clone(), limits.clone());
         tokio::spawn(async move {
-            let slot = open.admit(None, limits.max_connections, 0);
-            let over = slot.is_err();
-            session(app, sock, None, limits, over).await;
-            drop(slot);
+            session(app, sock, None, limits, refused.is_some()).await;
+            drop((slot, refused));
         });
     }
 }

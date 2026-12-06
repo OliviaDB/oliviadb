@@ -7,6 +7,25 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-06
+
+### Fixed
+
+- Resume after the last eligible twin when a qualified GNP ends with GE
+  ([#8](https://github.com/OliviaDB/oliviadb/issues/8)).
+- Keep GN within the uniquely identified parent on GE when it has no children
+  of the requested type ([#9](https://github.com/OliviaDB/oliviadb/issues/9)).
+- Let the next GNP find the next eligible dependent after exhausting a uniquely
+  identified intermediate parent's children ([#10](https://github.com/OliviaDB/oliviadb/issues/10)).
+- Correct related DL/I position handling for path retrievals, nonunique and
+  range-qualified ancestors, and unsuccessful insertions.
+
+### Security
+
+- Apply native connection limits before beginning TLS handshakes.
+- Validate browser MCP origins against the configured public URL.
+- Enforce a hard limit on HTTP rate-limit buckets.
+
 ## [0.2.1] - 2026-12-06
 
 ### Fixed

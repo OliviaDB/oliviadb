@@ -135,6 +135,10 @@ completion offers only catalogue names (path types), never values.
 
 ### Data of the server
 
+For MCP over HTTP, a request with an `Origin` header must match the scheme, host and
+port of the server's `public_url`. Set `public_url` to the browser-facing URL when using
+a reverse proxy. Non-browser clients can omit `Origin`; authentication still applies.
+
 On `oliviadb-server` an MCP session reads the server's data through tools named after the
 network API's operations (`spec/oliviadb-api.openapi.json`: the arguments of a tool are the
 route's path parameter and its query parameters or body). Each call runs the route's own
