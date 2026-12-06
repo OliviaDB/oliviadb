@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 190" role="img" aria-label="The limits a request meets, in order: connections, rate, work at a time, then the request itself"><title>The limits a request meets, in order: connections, rate, work at a time, then the request itself</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="150" height="60" rx="6"/>
+<text x="95.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">your application</text>
+<text x="95.0" y="83.9" font-size="13" text-anchor="middle">HTTP or native</text></g>
+<g class="d-s"><rect x="198" y="40" width="150" height="60" rx="6"/>
+<text x="273.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">connection</text>
+<text x="273.0" y="83.9" font-size="13" text-anchor="middle">1,024; 256 per address</text></g>
+<path class="d-l" d="M170,70 L198,70" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M273.0,100 L273.0,132" marker-end="url(#a)"/>
+<text class="d-n" x="273.0" y="150" font-size="13" text-anchor="middle">over it: closed / 503</text>
+<g class="d-s"><rect x="376" y="40" width="150" height="60" rx="6"/>
+<text x="451.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">rate (HTTP)</text>
+<text x="451.0" y="83.9" font-size="13" text-anchor="middle">1,000/s per address</text></g>
+<path class="d-l" d="M348,70 L376,70" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M451.0,100 L451.0,132" marker-end="url(#a)"/>
+<text class="d-n" x="451.0" y="150" font-size="13" text-anchor="middle">over it: 429 Retry-After</text>
+<g class="d-s"><rect x="554" y="40" width="150" height="60" rx="6"/>
+<text x="629.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">work (HTTP)</text>
+<text x="629.0" y="83.9" font-size="13" text-anchor="middle">256 at a time</text></g>
+<path class="d-l" d="M526,70 L554,70" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M629.0,100 L629.0,132" marker-end="url(#a)"/>
+<text class="d-n" x="629.0" y="150" font-size="13" text-anchor="middle">over it: 503 busy</text>
+<g class="d-o"><rect x="732" y="40" width="150" height="60" rx="6"/>
+<text x="807.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">request</text>
+<text x="807.0" y="83.9" font-size="13" text-anchor="middle">1 MiB body, pages</text></g>
+<path class="d-l" d="M704,70 L732,70" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M807.0,100 L807.0,132" marker-end="url(#a)"/>
+<text class="d-n" x="807.0" y="150" font-size="13" text-anchor="middle">over it: 413, 422</text>
+<text class="d-n" x="20" y="176" font-size="12">Most are keys of http_limits (native_limits for the native protocol) in the server configuration; the table below gives each.</text>
+</svg>

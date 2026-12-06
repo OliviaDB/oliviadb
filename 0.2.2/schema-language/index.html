@@ -1,0 +1,4383 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://docs.olivia-db.com/0.2.2/schema-language/">
+      
+      
+        <link rel="prev" href="../ha/">
+      
+      
+        <link rel="next" href="../spec/schema/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/mark.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Schema language - OliviaDB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Schibsted+Grotesk:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Schibsted Grotesk";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#the-schema-language" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-header__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            OliviaDB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Schema language
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../get-started/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Get started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guide-bank/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../concepts/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../sdks/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Build
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../ai-agents/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  AI agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../legacy/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Legacy & DL/I
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operate/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="./" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../performance/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../release-notes/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Release notes
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-nav__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    OliviaDB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Get started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../get-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1. Run the server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2. Connect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../databases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3. Databases and tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schemas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4. Write a schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../applications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5. Connect an application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills for coding agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-bank/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-relational/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from a relational database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-mainframe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from the mainframe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How OliviaDB stores data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../platforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platforms and languages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../protocols/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocols
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Build
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client libraries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../typed-clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Typed clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../http-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP API by example
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../facades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocol facades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../editors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editor support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Legacy & DL/I
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Legacy & DL/I
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../semantic-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema language
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#aggregates-and-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Aggregates and keys
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fields
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Types
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#child-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Child types
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#variants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Variants
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#indexes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Indexes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#data-protection-history-and-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data protection, history and storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Profiles
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Profiles">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#grants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grants
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#checking-profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checking profiles
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changing-a-schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing a schema
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-ims-equivalents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The IMS equivalents
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/native-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/dli-programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/path-keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/storage-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/unload-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unload format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/COMPATIBILITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specification changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Against PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lab notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../e2e-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    End-to-end answer accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in models: evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory cost of many trees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi-raft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Distributed: multi-Raft plan (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../considered/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designs considered
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#aggregates-and-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Aggregates and keys
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fields
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Types
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#child-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Child types
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#variants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Variants
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#indexes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Indexes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#data-protection-history-and-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data protection, history and storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Profiles
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Profiles">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#grants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grants
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#checking-profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checking profiles
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changing-a-schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing a schema
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-ims-equivalents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The IMS equivalents
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<h1 id="the-schema-language">The schema language<a class="headerlink" href="#the-schema-language" title="Permanent link">&para;</a></h1>
+<p>A schema is one text file, by convention <code>NAME.olv</code>. It says what your data is (aggregates,
+their record types, keys and fields), how it is found (indexes) and who may do what with it
+(profiles). This page shows every construct you can write, each with an example and what it
+means. The normative definition, with the grammar and the intermediate representation, is the
+specification <a href="../spec/schema/">Schemas, access profiles and the layout registry</a>; where this
+page and the specification differ, the specification wins.</p>
+<p>Every example on this page is a complete schema file that passes <code>oliviadb schema check</code> (and
+<code>oliviadb profile check</code> when it has profiles); the documentation's test suite runs them. The
+examples shown as invalid are checked to fail with the error shown.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 345" role="img" aria-label="The parts of a schema file and what each becomes: the header versions the layouts, an aggregate becomes one contiguous range of path keys, an index its entries, a profile the checks on every request and the typed client&#x27;s methods"><title>The parts of a schema file and what each becomes: the header versions the layouts, an aggregate becomes one contiguous range of path keys, an index its entries, a profile the checks on every request and the typed client&#x27;s methods</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="24" font-size="12" text-anchor="start" font-weight="650">in the .olv file</text>
+<text class="d-h" x="400" y="24" font-size="12" text-anchor="start" font-weight="650">what it becomes</text>
+<g class="d-s"><rect x="20" y="40" width="320" height="56" rx="6"/>
+<text x="180.0" y="72.2" font-size="12" text-anchor="middle">schema bank version 1</text>
+</g>
+<g class="d-g"><rect x="400" y="40" width="460" height="56" rx="6"/>
+<text x="630.0" y="64.2" font-size="12" text-anchor="middle" font-weight="650">layout registry</text>
+<text x="630.0" y="80.2" font-size="12" text-anchor="middle">every stored version names its layout</text>
+</g>
+<path class="d-l" d="M340,68.0 L400,68.0" marker-end="url(#a)"/>
+<g class="d-s"><rect x="20" y="110" width="320" height="56" rx="6"/>
+<text x="180.0" y="142.2" font-size="12" text-anchor="middle">aggregate Customer { key, fields, child }</text>
+</g>
+<g class="d-o"><rect x="400" y="110" width="460" height="56" rx="6"/>
+<text x="630.0" y="134.2" font-size="12" text-anchor="middle" font-weight="650">path keys, one range per customer</text>
+<text x="630.0" y="150.2" font-size="12" text-anchor="middle">Customer/C1, .../Account/A1, ...</text>
+</g>
+<path class="d-l" d="M340,138.0 L400,138.0" marker-end="url(#a)"/>
+<g class="d-s"><rect x="20" y="180" width="320" height="56" rx="6"/>
+<text x="180.0" y="212.2" font-size="12" text-anchor="middle">index account_by_number on ...</text>
+</g>
+<g class="d-g"><rect x="400" y="180" width="460" height="56" rx="6"/>
+<text x="630.0" y="204.2" font-size="12" text-anchor="middle" font-weight="650">index entries</text>
+<text x="630.0" y="220.2" font-size="12" text-anchor="middle">written in the same transaction</text>
+</g>
+<path class="d-l" d="M340,208.0 L400,208.0" marker-end="url(#a)"/>
+<g class="d-s"><rect x="20" y="250" width="320" height="56" rx="6"/>
+<text x="180.0" y="282.2" font-size="12" text-anchor="middle">profile app for service &quot;app&quot; { ... }</text>
+</g>
+<g class="d-g"><rect x="400" y="250" width="460" height="56" rx="6"/>
+<text x="630.0" y="274.2" font-size="12" text-anchor="middle" font-weight="650">what principal app may do</text>
+<text x="630.0" y="290.2" font-size="12" text-anchor="middle">checked on every request; codegen</text>
+</g>
+<path class="d-l" d="M340,278.0 L400,278.0" marker-end="url(#a)"/>
+<text class="d-n" x="20" y="332" font-size="12" text-anchor="start">Field numbers (1 name, 2 branch) are each field&#x27;s identity in storage across versions.</text>
+</svg></p>
+<figcaption>The parts of a schema file and what each becomes in the database</figcaption>
+</figure>
+<p>Commands that read schema files:</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>oliviadb schema check FILE...</code></td>
+<td>parses and validates; errors name the line and column</td>
+</tr>
+<tr>
+<td><code>oliviadb profile check FILE [--profile NAME]</code></td>
+<td>gives each grant of each profile its access plan; fails (exit code 2) when a grant would scan without saying <code>scan</code></td>
+</tr>
+<tr>
+<td><code>oliviadb schema fmt FILE [--write]</code></td>
+<td>writes the file in the one canonical layout</td>
+</tr>
+<tr>
+<td><code>oliviadb schema json FILE</code></td>
+<td>prints the schema's canonical JSON (the intermediate representation)</td>
+</tr>
+<tr>
+<td><code>oliviadb schema plan NEW --against OLD</code></td>
+<td>compares two versions and refuses breaking changes (<a href="#changing-a-schema">below</a>)</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, write an OliviaDB schema for our domain in schema/app.olv
+(the tables in db/schema.sql show what we store; the transactions in src/ show what changes
+together), with one profile per service that grants only what it uses. Run
+oliviadb schema check and oliviadb profile check, and explain each aggregate's boundary.
+</code></pre></div>
+</div>
+<h2 id="the-file">The file<a class="headerlink" href="#the-file" title="Permanent link">&para;</a></h2>
+<!-- test: schema-language/01-file.olv -->
+<div class="highlight"><pre><span></span><code>// A schema file starts with its name and version.
+schema library version 1
+
+aggregate Book {          // a comment runs to the end of the line
+  key isbn: string(13)
+  1 title: string(200)
+}
+</code></pre></div>
+<ul>
+<li><strong><code>schema NAME version N</code></strong> comes first. <code>N</code> is a whole number; each new version of the
+  file you deploy takes a higher one. <code>oliviadb schema check</code> refuses a file without this
+  line.</li>
+<li><strong>Comments</strong> start with <code>//</code> and run to the end of the line.</li>
+<li><strong>Names</strong> (of aggregates, types, fields, indexes, profiles) are ASCII letters, digits and
+  <code>_ # @ $</code>, starting with a letter or one of those four signs, and may have a <code>-</code> between two
+  of their characters (<code>teller-ui</code>); any other text can be a name when written in backquotes,
+  <code>`like this`</code>.</li>
+<li><strong>Keywords</strong> are lowercase and mean something only where the grammar expects them.</li>
+<li>After the first line come <code>aggregate</code>, <code>index</code> and <code>profile</code> declarations, in any order.
+  <code>database</code> may be written for <code>aggregate</code> and <code>psb</code> for <code>profile</code> (their IMS names).</li>
+<li>The text is UTF-8. Spaces and line breaks are free; <code>oliviadb schema fmt</code> lays a file out
+  one way.</li>
+</ul>
+<h2 id="aggregates-and-keys">Aggregates and keys<a class="headerlink" href="#aggregates-and-keys" title="Permanent link">&para;</a></h2>
+<p>An <strong>aggregate</strong> is a tree of record types (IMS: a DBD). Its root type has the aggregate's
+name, unless <code>root NAME</code> names it otherwise. A root record and everything under it is an
+<em>aggregate record</em>: one customer and its accounts, stored as one contiguous range of keys
+(<a href="../concepts/">how OliviaDB stores data</a>).</p>
+<!-- test: schema-language/02-keys.olv -->
+<div class="highlight"><pre><span></span><code>schema keys version 1
+
+// One key part: no two customers have the same id.
+aggregate Customer {
+  key id: string(12)
+  1 name: string(80)
+}
+
+// Two key parts, the second newest first; duplicates allowed.
+aggregate Ledger {
+  key branch: string(4), day: date desc duplicate
+  1 total: decimal(18,2)
+}
+
+// The root type named apart from the aggregate; no key: records keep their order.
+aggregate Journal root Entry {
+  ordered
+  1 line: text
+}
+</code></pre></div>
+<ul>
+<li><strong><code>key NAME: TYPE</code></strong> is the root's key; several parts are separated by commas and written
+  on one <code>key</code> line. Records sort by the first part, then the second, and so on.</li>
+<li><strong><code>desc</code></strong> after a part sorts that part in descending order (newest first for a date or a
+  timestamp).</li>
+<li>A root key is <strong>unique</strong> unless the line ends with <strong><code>duplicate</code></strong>.</li>
+<li><strong><code>ordered</code></strong> instead of a key: records have no key and keep the order they were inserted
+  in.</li>
+<li><strong><code>format 1</code></strong> after the key (<code>key k: bytes(8) format 1</code>) keeps the key as raw bytes, the
+  format of DL/I databases: one ascending part of type <code>bytes(n)</code>. Imported DBDs use it;
+  declared aggregates use the typed format 2, the default. The network API's native aggregates
+  serve format 2 only.</li>
+</ul>
+<p>A key part is not a field: it has no number, it is part of the record's place in the tree,
+and it cannot change by a schema change.</p>
+<h2 id="fields">Fields<a class="headerlink" href="#fields" title="Permanent link">&para;</a></h2>
+<!-- test: schema-language/03-fields.olv -->
+<div class="highlight"><pre><span></span><code>schema people version 1
+
+aggregate Person {
+  key id: string(12)
+  1 name:    string(80)   pii(name)            "Full name"
+  2 email:   string(120)  pii   description "Where receipts go"
+  3 country: string(2)
+  5 joined:  date                              // 4 was removed in an earlier version
+}
+</code></pre></div>
+<p>A field is <strong><code>NUMBER NAME: TYPE</code></strong>, followed by any of:</p>
+<ul>
+<li><strong><code>pii</code></strong> or <strong><code>pii(CLASS)</code></strong>: the field holds personal data, of class <code>CLASS</code> (any name you
+  choose; <code>pii</code> alone is the class <code>personal</code>). Profiles mask personal data with
+  <code>pii masked</code>, and an aggregate with a <a href="#data-protection-history-and-storage"><code>subject</code></a>
+  seals it per data subject.</li>
+<li><strong><code>"TEXT"</code></strong>: a label, a short human name for the field.</li>
+<li><strong><code>description "TEXT"</code></strong>: a longer description.</li>
+</ul>
+<p>Labels and descriptions are kept in the schema (<code>oliviadb schema json</code> shows them) for people
+and tools; they change nothing in how data is stored or who may read it.</p>
+<p><strong>Field numbers.</strong> The number is the field's identity, as a tag is in Protocol Buffers: a
+record stores each value under its field's number, never under its name or its position in the
+file. Numbers start at 1, are unique within one record type (each type numbers its own
+fields), need not be contiguous, and need not be in order. Renaming a field keeps its number
+and its data; a new field takes a number no field of the type has had; a number is never given
+to another field of a different type (<a href="#changing-a-schema">changing a schema</a>,
+<a href="../schemas/#field-numbers">field numbers</a>).</p>
+<!-- test: schema-language/04-duplicate-number.bad.olv -->
+<div class="highlight"><pre><span></span><code>schema people version 1
+
+aggregate Person {
+  key id: string(12)
+  1 name:  string(80)
+  1 email: string(120)
+}
+</code></pre></div>
+<p>is refused:</p>
+<!-- test: schema-language/04-duplicate-number.bad.err -->
+<div class="highlight"><pre><span></span><code>Person: field number 1 used twice
+</code></pre></div>
+<h2 id="types">Types<a class="headerlink" href="#types" title="Permanent link">&para;</a></h2>
+<!-- test: schema-language/05-types.olv -->
+<div class="highlight"><pre><span></span><code>schema types version 1
+
+aggregate Sample {
+  key id: string(12)
+  1  name:     string(40)
+  2  code:     string(8, ebcdic(37))
+  3  notes:    text
+  4  small:    int8
+  5  count:    int32
+  6  big:      int64
+  7  flags:    uint16
+  8  amount:   decimal(18,2)
+  9  whole:    decimal(9)
+  10 born:     date
+  11 seen:     timestamp
+  12 active:   bool
+  13 ratio:    float64
+  14 raw:      bytes(16)
+  15 status:   enum { open = "O" "Open", closed = "C" "Closed" }
+  16 owner:    ref Owner on delete keep
+}
+
+aggregate Owner {
+  key id: string(12)
+  1 name: string(40)
+}
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>string(n)</code></td>
+<td>text of at most <code>n</code> bytes in UTF-8, stored in a fixed width of <code>n</code> bytes</td>
+</tr>
+<tr>
+<td><code>string(n, COLLATION)</code></td>
+<td>the same, with a collation that orders it where it is a key part (<code>ebcdic(37)</code>: EBCDIC code page 37 order, as imported DL/I databases sort)</td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td>text of any length</td>
+</tr>
+<tr>
+<td><code>int8</code>, <code>int16</code>, <code>int32</code>, <code>int64</code></td>
+<td>signed whole numbers of that many bits</td>
+</tr>
+<tr>
+<td><code>uint8</code>, <code>uint16</code>, <code>uint32</code>, <code>uint64</code></td>
+<td>unsigned whole numbers of that many bits</td>
+</tr>
+<tr>
+<td><code>decimal(p,s)</code></td>
+<td>an exact decimal number of <code>p</code> digits (1 to 63), <code>s</code> of them after the point (<code>s</code> at most <code>p</code>); <code>decimal(p)</code> has no fraction</td>
+</tr>
+<tr>
+<td><code>date</code></td>
+<td>a calendar date</td>
+</tr>
+<tr>
+<td><code>timestamp</code></td>
+<td>a point in time</td>
+</tr>
+<tr>
+<td><code>bool</code></td>
+<td><code>true</code> or <code>false</code></td>
+</tr>
+<tr>
+<td><code>float64</code></td>
+<td>a binary floating-point number (IEEE 754 double)</td>
+</tr>
+<tr>
+<td><code>bytes(n)</code></td>
+<td>exactly <code>n</code> bytes</td>
+</tr>
+<tr>
+<td><code>enum { NAME = "STORED" ["LABEL"], ... }</code></td>
+<td>one of a fixed set of members: <code>NAME</code> is what programs and profiles say, <code>"STORED"</code> what is stored, the optional <code>"LABEL"</code> a human name (IMS: COBOL 88-level condition names)</td>
+</tr>
+<tr>
+<td><code>ref PATH [on delete RULE]</code></td>
+<td>a reference to a record of the type <code>PATH</code> names (<a href="#references">references</a>)</td>
+</tr>
+</tbody>
+</table>
+<p>These are logical types: what a value is. How a value is laid out in bytes (packed decimal,
+EBCDIC, an offset in a copybook record) belongs to a layout, which the server keeps per type
+and version (<a href="../spec/schema/#41-layout">layouts</a>).</p>
+<p>An <code>enum</code> may gain members in a later version (<strong>widening</strong>). A record written before a field existed reads that field as its type's default:
+empty text, zero, <code>false</code>, the first member of an <code>enum</code>.</p>
+<h2 id="child-types">Child types<a class="headerlink" href="#child-types" title="Permanent link">&para;</a></h2>
+<!-- test: schema-language/06-children.olv -->
+<div class="highlight"><pre><span></span><code>schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name: string(80)
+
+  child Account [number: string(20)] unique {
+    1 currency: string(3)
+
+    child Txn [posted: timestamp desc, seq: int32] {
+      1 amount: decimal(18,2)
+    }
+  }
+
+  child Address [kind: string(1)] duplicate {
+    1 line: string(80)
+  }
+
+  child Note ordered {
+    1 text: text
+  }
+}
+</code></pre></div>
+<p><strong><code>child NAME [KEY PARTS] [unique | duplicate] { ... }</code></strong> declares a record type under the
+enclosing one (IMS: a segment with <code>PARENT=</code>). Its body takes the same statements as the
+root's: fields, further children, variants, references.</p>
+<ul>
+<li>The key is in square brackets, parts separated by commas, each <code>NAME: TYPE</code> with an optional
+  <code>desc</code>. A child's key orders and identifies it among the children of one parent: two
+  accounts of different customers may have the same number.</li>
+<li><strong><code>unique</code></strong>: no two children of one parent have the same key. Without it a keyed child
+  allows <strong>duplicates</strong> (<code>duplicate</code> says so explicitly).</li>
+<li><strong><code>ordered</code></strong>, with no key: the children keep the order they were inserted in (IMS: no
+  sequence field).</li>
+<li>A keyed child cannot be <code>ordered</code>, and <code>unique</code> or <code>duplicate</code> need a key.</li>
+</ul>
+<!-- test: schema-language/07-unique-without-key.bad.olv -->
+<div class="highlight"><pre><span></span><code>schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  child Note unique {
+    1 text: text
+  }
+}
+</code></pre></div>
+<p>is refused:</p>
+<!-- test: schema-language/07-unique-without-key.bad.err -->
+<div class="highlight"><pre><span></span><code>Note: unique or duplicate needs a key [name: type]
+</code></pre></div>
+<h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
+<!-- test: schema-language/08-refs.olv -->
+<div class="highlight"><pre><span></span><code>schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 home: ref Branch on delete restrict
+
+  child Account [number: string(20)] unique {
+    1 currency: string(3)
+  }
+
+  child Card [pan: string(19)] unique {
+    1 account: ref ../Account on delete cascade
+  }
+}
+
+aggregate Branch {
+  key code: string(4)
+  1 name: string(40)
+}
+</code></pre></div>
+<p>A <strong><code>ref</code></strong> field holds the key of another record.</p>
+<ul>
+<li>The path names the target type: an aggregate (<code>Branch</code>), a type within one
+  (<code>Customer/Account</code>), or a path relative to the field's record: each <code>../</code> goes up one level
+  (<code>ref ../Account</code> on a card: up to the customer, then one of its accounts).</li>
+<li><strong><code>on delete</code></strong> says what happens to the referring record when the target is deleted:
+  <strong><code>restrict</code></strong> (the default) refuses the delete while a reference to it exists,
+  <strong><code>cascade</code></strong> deletes the referring records with it, <strong><code>keep</code></strong> keeps them with a reference
+  to nothing (IMS: the logical delete rules).</li>
+</ul>
+<p>A <strong>relationship without a field</strong>, <code>ref NAME -&gt; PATH [on delete RULE]</code>, written as a statement
+in a type's body, is what imported DBDs' logical relationships become; the network API does not
+serve native aggregates with such statements yet (<a href="../network-api/#native-aggregates">network API</a>).</p>
+<h2 id="variants">Variants<a class="headerlink" href="#variants" title="Permanent link">&para;</a></h2>
+<!-- test: schema-language/09-variants.olv -->
+<div class="highlight"><pre><span></span><code>schema party version 1
+
+aggregate Party {
+  key id: string(12)
+  1 name: string(80)
+  2 kind: enum { person = "P", company = "C", trust = "T" }
+  variant on kind {
+    person         { 3 birth_date: date pii }
+    company, trust { 4 reg_no: string(20)  5 country: string(2) }
+    "X"            { 6 legacy: bytes(40) }
+  }
+}
+</code></pre></div>
+<p><strong><code>variant on FIELD { CASES }</code></strong> declares fields that exist only for some values of another
+field, the discriminator (IMS: a <code>REDEFINES</code> in a copybook, with the condition that selects it
+written down instead of guessed). The discriminator is a field declared before the <code>variant</code>.
+Each case lists the values it applies to, separated by commas: members of the discriminator's
+<code>enum</code>, or stored values in quotes. Then, in braces, its fields, written one after the other
+without commas. Field numbers are shared with the type's other fields. A value belongs to one
+case only.</p>
+<h2 id="indexes">Indexes<a class="headerlink" href="#indexes" title="Permanent link">&para;</a></h2>
+<!-- test: schema-language/10-indexes.olv -->
+<div class="highlight"><pre><span></span><code>schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:  string(80)
+  2 email: string(120)
+
+  child Order [placed: timestamp desc, seq: int32] {
+    1 total:  decimal(18,2)
+    2 status: enum { open = "O", paid = "P" }
+  }
+}
+
+index customer_by_email on Customer(email) unique
+index order_by_status   on Customer/Order(status, placed desc) async
+</code></pre></div>
+<p><strong><code>index NAME on TYPE-PATH(FIELD [desc], ...) [unique] [async]</code></strong> (IMS: a secondary index,
+<code>LCHILD</code> and <code>XDFLD</code>).</p>
+<ul>
+<li><code>TYPE-PATH</code> is the type the index finds (<code>Customer</code>, <code>Customer/Order</code>); the parts are its
+  fields or key parts, or fields of a type under it, each ascending or <code>desc</code>.</li>
+<li><strong><code>unique</code></strong>: no two indexed records have the same values.</li>
+<li><strong><code>async</code></strong>: the index is brought up to date after each transaction commits instead of in
+  it; reads through it may lag the data. Without <code>async</code> it changes in the same transaction
+  as the record. The uniqueness of an <code>async unique</code> index is not checked yet
+  (<a href="../spec/schema/#9-open">specification, open items</a>).</li>
+<li>A profile uses an index with a <a href="#grants"><code>lookup</code></a> grant.</li>
+</ul>
+<p>A type that is listed far more than it is read whole may also keep a <strong>listing index</strong>, a
+copy of its keys with no subtrees between them: <code>listing index</code> in the type's body, with
+<code>include (FIELD, ...)</code> for fields a listing shows (<a href="../spec/schema/#48-listing-indexes">listing
+indexes</a>).</p>
+<h2 id="data-protection-history-and-storage">Data protection, history and storage<a class="headerlink" href="#data-protection-history-and-storage" title="Permanent link">&para;</a></h2>
+<!-- test: schema-language/11-aggregate-options.olv -->
+<div class="highlight"><pre><span></span><code>schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  subject id                              // personal data sealed per customer
+  history 7y                              // versions kept for seven years
+  residency eu
+  placement hash(id) buckets 4096
+  partition by range(id)
+  listing index include (name)
+
+  1 name:   string(80)  pii(name)
+  2 tax_id: string(12)  pii(tax_id)
+
+  child Txn [posted: timestamp desc, seq: int32] {
+    1 amount: decimal(18,2)
+    tier cold after 400d
+  }
+}
+</code></pre></div>
+<p>Statements of the aggregate (at the top level of its body):</p>
+<table>
+<thead>
+<tr>
+<th>Statement</th>
+<th>Means</th>
+<th>Today</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>subject KEY</code></td>
+<td>each aggregate record is one data subject's: its data is sealed under a key of its own, and erasing the subject destroys that key</td>
+<td>acted on (the root's one-part unique key; <a href="../network-api/#native-aggregates">data subjects</a>)</td>
+</tr>
+<tr>
+<td><code>history DURATION</code></td>
+<td>how long old versions are kept, for reads as of a past version and the change stream</td>
+<td>acted on: the server keeps the longest <code>history</code> of the aggregates it serves, at least a day</td>
+</tr>
+<tr>
+<td><code>residency NAME</code></td>
+<td>where the aggregate's data must live (a label, such as a jurisdiction)</td>
+<td>recorded, not acted on yet</td>
+</tr>
+<tr>
+<td><code>placement hash(KEYS) buckets N</code></td>
+<td>spread root records over <code>N</code> buckets by a hash of these root key parts (IMS: an HDAM randomizer)</td>
+<td>accepted; on one node or an HA pair records stay in key order</td>
+</tr>
+<tr>
+<td><code>partition by range(KEYS)</code></td>
+<td>divide the aggregate into ranges of these root key parts (IMS: HALDB partitions)</td>
+<td>as <code>placement</code></td>
+</tr>
+</tbody>
+</table>
+<p>Statements of any type (in its body):</p>
+<table>
+<thead>
+<tr>
+<th>Statement</th>
+<th>Means</th>
+<th>Today</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tier NAME after DURATION</code></td>
+<td>records of this type older than the duration move to a storage tier (<code>cold</code>)</td>
+<td>recorded, not acted on yet</td>
+</tr>
+<tr>
+<td><code>listing index [include (FIELDS)]</code></td>
+<td><a href="#indexes">above</a></td>
+<td></td>
+</tr>
+<tr>
+<td><code>code N</code></td>
+<td>the type's code in stored keys (0 to 65535)</td>
+<td>set by the server when the type is first deployed; written only to keep the code of an imported type</td>
+</tr>
+</tbody>
+</table>
+<p>Durations are a whole number and a unit: <code>ms</code>, <code>s</code>, <code>min</code>, <code>h</code>, <code>d</code>, <code>w</code>, <code>y</code> (<code>400d</code>, <code>7y</code>).</p>
+<p><code>ims { ... }</code> statements (on aggregates, types, fields, references and indexes, and
+<code>ims aggregate { ... }</code>) carry the attributes of an imported IMS definition as JSON, so that it
+exports back unchanged; you do not write them by hand.</p>
+<h2 id="profiles">Profiles<a class="headerlink" href="#profiles" title="Permanent link">&para;</a></h2>
+<p>A <strong>profile</strong> says what one service, AI agent or program may do (IMS: a PSB). Everything a
+profile does not grant is refused (HTTP 403).</p>
+<!-- test: schema-language/12-profiles.olv -->
+<div class="highlight"><pre><span></span><code>schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)  pii(name)
+  2 tax_id: string(12)  pii(tax_id)
+  3 region: string(4)
+
+  child Order [placed: timestamp desc, seq: int32] {
+    1 total: decimal(18,2)
+    2 note:  text
+  }
+}
+
+index customer_by_name on Customer(name)
+
+profile support for service "support-ui" {
+  identity oidc client "support-ui"
+  consistency follower max_lag 2s, as_of allowed
+  txn scope aggregate
+  purpose "customer support"
+  quota 100 calls/s
+
+  rows Customer where region in ($user.regions, "EU")
+  mask Customer.tax_id partial(4)
+
+  get    Customer/{id}                  fields(name, region)
+  get    Customer/{id}/**               except Customer/Order.note
+  list   Customer                       limit 50
+  range  Customer/{id}/Order by placed limit 100
+  insert Customer/{id}/Order
+  update Customer/{id}                  fields(region)
+  delete Customer/{id}/Order/{p}
+  lookup customer_by_name -&gt; Customer
+  watch  Customer/*/Order
+}
+
+profile kyc for agent "kyc-agent" {
+  mode observe
+  pii masked
+  search Customer by text budget 2000 tokens
+  propose update Customer/{id} fields(region)
+  list   Customer/*/Order scan
+}
+</code></pre></div>
+<p><strong><code>profile NAME for service|agent|program "ID" { ... }</code></strong>: the principal the profile is for, a
+service, an AI agent, or a program (a DL/I program, whose imported PSB is a profile). The body
+holds settings and grants.</p>
+<h3 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Statement</th>
+<th>Means</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>identity KIND ATTRIBUTE "VALUE"</code></td>
+<td>a caller proving this identity is under the profile (<code>identity oidc client "support-ui"</code>); several may be given</td>
+<td>the principal named in the header</td>
+</tr>
+<tr>
+<td><code>mode enforce</code> | <code>mode observe</code></td>
+<td><code>observe</code> lets refused calls through and records each in the audit log, for trying a profile out; a production server refuses to start with a profile in observe mode</td>
+<td><code>enforce</code></td>
+</tr>
+<tr>
+<td><code>consistency strong</code></td>
+<td>reads see every committed write: served by the primary only</td>
+<td><code>strong</code></td>
+</tr>
+<tr>
+<td><code>consistency follower [max_lag DURATION]</code></td>
+<td>reads may come from a follower, while it is less than <code>max_lag</code> behind (else 503, retryable)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>..., as_of allowed</code></td>
+<td>after either consistency: reads as of a past version are allowed (else 403)</td>
+<td>not allowed</td>
+</tr>
+<tr>
+<td><code>txn scope aggregate</code></td>
+<td>a transaction writes within one aggregate record</td>
+<td><code>aggregate</code></td>
+</tr>
+<tr>
+<td><code>txn scope cross [max N records] [on (A, B, ...)]</code></td>
+<td>a transaction writes any records the profile may write, all or none: at most <code>N</code> records (else 413; without <code>max</code> the server's bound, 16 by default), of the aggregates <code>on</code> names. Services may say it; agents only with <code>propose</code> grants; imported PSBs say it without <code>max</code> and <code>on</code> (a DL/I sync point commits every record the program changed). The server's <code>"cross_txn": false</code> refuses such service and agent profiles at start</td>
+<td></td>
+</tr>
+<tr>
+<td><code>purpose "TEXT"</code></td>
+<td>why the principal reads the data, written to the audit log</td>
+<td></td>
+</tr>
+<tr>
+<td><code>quota N calls/s\|min\|h</code></td>
+<td>calls allowed per second, minute or hour; more are answered 429 (retryable)</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>rows TYPE-PATH where FIELD = \| != \| in VALUES</code></td>
+<td>only records whose field matches are visible (and what is under them); a write that would leave a record the profile cannot see is refused. Values are strings or <code>$user.ATTRIBUTE</code>, taken from the caller's credentials; several in parentheses</td>
+<td>every record</td>
+</tr>
+<tr>
+<td><code>rows TYPE-PATH all</code></td>
+<td>every record of the type, said explicitly</td>
+<td></td>
+</tr>
+<tr>
+<td><code>mask TYPE-PATH.FIELD redact\|token\|partial(N)</code></td>
+<td>the field's value is replaced: <code>redact</code> hides it, <code>token</code> replaces it with a token, <code>partial(N)</code> shows only <code>N</code> of its characters</td>
+<td></td>
+</tr>
+<tr>
+<td><code>pii masked [on AGGREGATE, ...]</code></td>
+<td>every <code>pii</code> field is masked, of the aggregates named or of all</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="grants">Grants<a class="headerlink" href="#grants" title="Permanent link">&para;</a></h3>
+<p>A grant is a verb and a path: <strong><code>VERB PATH [options]</code></strong>. The path alternates types and keys from
+the aggregate down: <code>Customer/{id}/Order</code> is the orders of the customer whose key the caller
+names, <code>Customer/{id}/Order/{p}</code> one order. <code>{name}</code> stands for one key the caller names, <code>*</code>
+for any key, and <code>/**</code> at the end for everything under a record.</p>
+<table>
+<thead>
+<tr>
+<th>Verb</th>
+<th>Allows</th>
+<th>IMS</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>get PATH</code></td>
+<td>reading the record the path names (with <code>/**</code>: and everything under it)</td>
+<td>PROCOPT G</td>
+</tr>
+<tr>
+<td><code>list PATH</code></td>
+<td>listing the records of a type under one parent (or the aggregate's roots)</td>
+<td>PROCOPT G</td>
+</tr>
+<tr>
+<td><code>range PATH by FIELD</code></td>
+<td>reading a type's records within a range of one field; <code>by</code> is required</td>
+<td>PROCOPT G</td>
+</tr>
+<tr>
+<td><code>insert PATH</code></td>
+<td>adding records of the type (a path ending with the type covers any key)</td>
+<td>PROCOPT I</td>
+</tr>
+<tr>
+<td><code>update PATH</code></td>
+<td>changing the records the path names</td>
+<td>PROCOPT R</td>
+</tr>
+<tr>
+<td><code>delete PATH</code></td>
+<td>deleting them</td>
+<td>PROCOPT D</td>
+</tr>
+<tr>
+<td><code>lookup INDEX -&gt; AGGREGATE</code></td>
+<td>finding records of the aggregate through the index</td>
+<td>PROCSEQ</td>
+</tr>
+<tr>
+<td><code>search PATH by text</code></td>
+<td>text search over the records, ranked</td>
+<td></td>
+</tr>
+<tr>
+<td><code>watch PATH</code></td>
+<td>following changes of the records under the path</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>Options after the path:</p>
+<ul>
+<li><strong><code>fields(F, ...)</code></strong>: only these fields are shown, or, for <code>update</code>, may be changed.</li>
+<li><strong><code>except TYPE-PATH.FIELD, ...</code></strong>: these fields are taken out, from every grant of the profile
+  that reaches the type (IMS: <code>SENFLD</code>, the other way round).</li>
+<li><strong><code>limit N</code></strong>: at most <code>N</code> records per call of a <code>list</code> or <code>range</code>.</li>
+<li><strong><code>by FIELD</code></strong>: the field of a <code>range</code>; <code>by text</code> for <code>search</code>.</li>
+<li><strong><code>budget N tokens</code></strong>: the most text a <code>search</code> returns per call.</li>
+<li><strong><code>scan</code></strong>: the grant may read a whole aggregate or type, and says so (<a href="#checking-profiles">below</a>).</li>
+<li><strong><code>propose</code></strong>, before <code>insert</code>, <code>update</code> or <code>delete</code>: the principal may propose the write
+  for someone to approve, not make it.</li>
+</ul>
+<h3 id="checking-profiles">Checking profiles<a class="headerlink" href="#checking-profiles" title="Permanent link">&para;</a></h3>
+<p><code>oliviadb profile check</code> plans each grant: through the record's key, a key prefix, an index, a
+listing with a limit, the text index or the change stream. A grant that would read a whole
+aggregate or type (a <code>*</code> key, every record without a limit, a range by a field that is not the
+first key part) fails the check unless it says <code>scan</code>:</p>
+<!-- test: schema-language/13-scan.bad.olv -->
+<div class="highlight"><pre><span></span><code>schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  child Order [placed: timestamp desc, seq: int32] {
+    1 total: decimal(18,2)
+  }
+}
+
+profile report for service "report" {
+  list Customer/*/Order
+}
+</code></pre></div>
+<p>is refused:</p>
+<!-- test: schema-language/13-scan.bad.err -->
+<div class="highlight"><pre><span></span><code>report: list Customer/*/Order
+1 of 1 paths scan without declaring scan
+</code></pre></div>
+<h2 id="changing-a-schema">Changing a schema<a class="headerlink" href="#changing-a-schema" title="Permanent link">&para;</a></h2>
+<p>A schema changes by a new version of the file, with a higher version number. Data already
+stored stays as it was written: every stored version records the layout it was written with,
+and reads show a field a newer version adds with its type's default. Before deploying the new
+version, plan it against the deployed one (<code>oliviadb schema plan NEW --against OLD</code>, where
+<code>OLD</code> is the deployed file or the server's store); a server started with a schema the stored
+data cannot follow refuses to start, naming the changes.</p>
+<p><strong>Allowed:</strong> a new field with a new number; renaming a field (its number stays); removing a
+field no profile names; a new child type, anywhere among its siblings; widening an <code>enum</code>; a new
+or changed index (built online); a new or changed profile.</p>
+<p><strong>Refused:</strong> changing a key part's type, order, direction (<code>desc</code>) or collation; giving a field
+number to a field of another type; removing a field a profile grants; making a fixed layout
+shorter; changing a variant's discriminator or moving a value to another case; removing a type
+or moving it under another parent; changing a type's code; removing an aggregate; changing
+<code>placement</code> or <code>partition</code>; making an index unique.</p>
+<p>Version 1:</p>
+<!-- test: schema-language/14-v1.olv -->
+<div class="highlight"><pre><span></span><code>schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)
+  2 status: enum { active = "A", closed = "C" }
+}
+</code></pre></div>
+<p>Version 2 renames a field, widens the <code>enum</code>, adds a field and a child type:</p>
+<!-- test: schema-language/14-v2.olv -->
+<div class="highlight"><pre><span></span><code>schema shop version 2
+
+aggregate Customer {
+  key id: string(12)
+  1 full_name: string(80)
+  2 status:    enum { active = "A", closed = "C", frozen = "F" }
+  3 email:     string(120)
+
+  child Note ordered { 1 text: text }
+}
+</code></pre></div>
+<!-- test: schema-language/14-plan.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>plan<span class="w"> </span><span class="m">14</span>-v2.olv<span class="w"> </span>--against<span class="w"> </span><span class="m">14</span>-v1.olv
+</code></pre></div>
+<!-- test: schema-language/14-plan.out -->
+<div class="highlight"><pre><span></span><code>ok      field Customer.name: renamed to full_name (number 1 kept)
+ok      field Customer.status: enum widened
+ok      field Customer.email: added (number 3; older versions read without it)
+ok      node Customer/Note: added (a new type in a code gap: online)
+plan accepted
+</code></pre></div>
+<p>Version 3 changes the key's type, gives number 1 to an <code>int32</code>, and drops the notes: refused
+(exit code 2), each change named:</p>
+<!-- test: schema-language/15-v3.olv -->
+<div class="highlight"><pre><span></span><code>schema shop version 3
+
+aggregate Customer {
+  key id: int64
+  1 full_name: int32
+  2 status:    enum { active = "A", closed = "C", frozen = "F" }
+}
+</code></pre></div>
+<!-- test: schema-language/15-plan.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>plan<span class="w"> </span><span class="m">15</span>-v3.olv<span class="w"> </span>--against<span class="w"> </span><span class="m">14</span>-v2.olv<span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nb">test</span><span class="w"> </span><span class="nv">$?</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">2</span>
+</code></pre></div>
+<!-- test: schema-language/15-plan.out -->
+<div class="highlight"><pre><span></span><code>REFUSED node Customer: key part id: type, collation or direction changes ("string(12)" -&gt; "int64")
+REFUSED field Customer.full_name: number 1 reused with another type: "string(80)" -&gt; "int32"
+ok      field Customer.email: removed (number 3; stored versions keep their bytes)
+REFUSED node Customer/Note: removed (its stored nodes would be orphaned)
+plan refused: breaking changes
+</code></pre></div>
+<p>The rules are the specification's <a href="../spec/schema/#45-schema-evolution-checks">schema evolution checks</a>.</p>
+<h2 id="the-ims-equivalents">The IMS equivalents<a class="headerlink" href="#the-ims-equivalents" title="Permanent link">&para;</a></h2>
+<p>Each construct next to what an IMS definition says. <code>oliviadb schema export --lib DIR</code> turns
+DBDGEN and PSBGEN sources into a schema (<a href="../spec/schema/#5-import">importing</a>).</p>
+<table>
+<thead>
+<tr>
+<th>Schema language</th>
+<th>IMS</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>aggregate</code></td>
+<td>DBD (a physical database); its root type is the root segment</td>
+</tr>
+<tr>
+<td><code>child</code></td>
+<td><code>SEGM</code> with <code>PARENT=</code></td>
+</tr>
+<tr>
+<td>key parts (<code>key ...</code>, <code>[...]</code>)</td>
+<td><code>FIELD</code> with <code>SEQ=</code>; <code>format 1</code>: the sequence field's bytes</td>
+</tr>
+<tr>
+<td><code>unique</code> / <code>duplicate</code> / <code>ordered</code></td>
+<td><code>SEQ=(...,U)</code> / <code>SEQ=(...,M)</code> / no sequence field, <code>RULES=(,FIRST\|LAST\|HERE)</code></td>
+</tr>
+<tr>
+<td>numbered fields</td>
+<td><code>FIELD</code> statements without <code>SEQ</code> (<code>START=</code> offsets; here: numbers, with layouts for the bytes)</td>
+</tr>
+<tr>
+<td><code>variant on</code></td>
+<td><code>REDEFINES</code> in a copybook, with its discriminator</td>
+</tr>
+<tr>
+<td><code>enum</code> members and labels</td>
+<td>COBOL 88-level condition names</td>
+</tr>
+<tr>
+<td><code>ref ... on delete</code></td>
+<td>logical child and logical parent; insert, replace and delete rules P, L, V</td>
+</tr>
+<tr>
+<td><code>placement hash</code></td>
+<td>HDAM or PHDAM randomizing module</td>
+</tr>
+<tr>
+<td><code>partition by range</code></td>
+<td>HALDB partitions</td>
+</tr>
+<tr>
+<td><code>index</code></td>
+<td><code>LCHILD</code> and <code>XDFLD</code> (a secondary index)</td>
+</tr>
+<tr>
+<td><code>profile</code></td>
+<td>PSB</td>
+</tr>
+<tr>
+<td>a grant's path</td>
+<td>PCB and <code>SENSEG</code></td>
+</tr>
+<tr>
+<td><code>get</code>, <code>list</code>, <code>range</code> / <code>insert</code> / <code>update</code> / <code>delete</code></td>
+<td><code>PROCOPT</code> G / I / R / D</td>
+</tr>
+<tr>
+<td><code>fields(...)</code>, <code>except</code></td>
+<td><code>SENFLD</code></td>
+</tr>
+<tr>
+<td><code>lookup INDEX -&gt; AGGREGATE</code></td>
+<td><code>PROCSEQ</code></td>
+</tr>
+<tr>
+<td><code>rows</code>, <code>mask</code>, <code>pii masked</code></td>
+<td>no equivalent</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../ha/" class="md-footer__link md-footer__link--prev" aria-label="Previous: High availability (Enterprise)">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                High availability (Enterprise)
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../spec/schema/" class="md-footer__link md-footer__link--next" aria-label="Next: Schema specification">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Schema specification
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      OliviaDB contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/OliviaDB" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "navigation.instant", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/diagram-zoom.js"></script>
+      
+    
+  </body>
+</html>

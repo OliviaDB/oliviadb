@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 250" role="img" aria-label="Programs, a host's call sites, the Java mapping and the native schema register layouts with their source texts; the registry keeps them in the database; the admin API and oliviadb layouts list and show them and write a COBOL copybook from one"><title>Programs, a host's call sites, the Java mapping and the native schema register layouts with their source texts; the registry keeps them in the database; the admin API and oliviadb layouts list and show them and write a COBOL copybook from one</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="190" height="64" rx="6"/>
+<text x="115.0" y="68.0" font-size="13" text-anchor="middle">COBOL host</text>
+<text x="115.0" y="85.0" font-size="13" text-anchor="middle">call site + copybook</text>
+</g>
+<g class="d-g"><rect x="20" y="150" width="190" height="64" rx="6"/>
+<text x="115.0" y="178.0" font-size="13" text-anchor="middle">Java mapping,</text>
+<text x="115.0" y="195.0" font-size="13" text-anchor="middle">native schema</text>
+</g>
+<g class="d-s"><rect x="300" y="95" width="220" height="64" rx="6"/>
+<text x="410.0" y="123.0" font-size="13" text-anchor="middle">Layout registry</text>
+<text x="410.0" y="140.0" font-size="13" text-anchor="middle">in the database</text>
+</g>
+<g class="d-o"><rect x="620" y="40" width="240" height="64" rx="6"/>
+<text x="740.0" y="68.0" font-size="13" text-anchor="middle">GET /v1/admin/layouts</text>
+<text x="740.0" y="85.0" font-size="13" text-anchor="middle">console Layouts tab</text>
+</g>
+<g class="d-o"><rect x="620" y="150" width="240" height="64" rx="6"/>
+<text x="740.0" y="178.0" font-size="13" text-anchor="middle">oliviadb layouts</text>
+<text x="740.0" y="195.0" font-size="13" text-anchor="middle">list, show, copybook</text>
+</g>
+<path class="d-l" d="M210,72.0 L300,118.0" marker-end="url(#a)"/>
+<path class="d-l" d="M210,182.0 L300,136.0" marker-end="url(#a)"/>
+<path class="d-l" d="M520,118.0 L620,72.0" marker-end="url(#a)"/>
+<path class="d-l" d="M520,136.0 L620,182.0" marker-end="url(#a)"/>
+</svg>
