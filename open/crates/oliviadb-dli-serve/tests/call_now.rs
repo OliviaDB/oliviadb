@@ -232,9 +232,9 @@ fn a_lock_wait_tried_first_without_waiting_ends_as_call_alone() {
 
 /// A deadlock: B (INIT STATUS GROUPB, dynamic backout) updated K002 and waits for K001,
 /// which A updated; A then asks for K002 and closes the cycle. The victim is B (waiting,
-/// prepared for BC); A gets K002 as committed. `inline`: A's request goes through
-/// `call_now` first.
-fn deadlock(inline: bool) -> ((Status, Option<String>, u64), (Status, Option<String>), (u64, u64), Option<String>) {
+/// prepared for BC; see docs/status.md); A gets K002 as committed. `inline`: A's request
+/// goes through `call_now` first.
+fn deadlock(inline: bool) -> ((Status, Option<String>, u64), (Status, Option<String>), (u64, u64)) {
     let e = engine();
     let mut a = sched(&e, Batch::default());
     let mut b = sched(&e, Batch { bko: true, disk_log: true });
@@ -249,33 +249,35 @@ fn deadlock(inline: bool) -> ((Status, Option<String>, u64), (Status, Option<Str
         (c.status, c.abend, b)
     });
     until_waits(&e, w0 + 1);
+    let waiting = snapshot(&e);
+    assert!(waiting.contains("(1 edges)"), "{waiting}");
     let mut io = vec![vec![0u8; 12], q(2)];
-    let mut chosen = None;
-    if inline {
-        // The attempt that closes the cycle chooses the victim and then waits (None).
+    let inline_victim = if inline {
         assert!(e.call_now(&mut a, b"GHU ", 1, None, &mut io).unwrap().is_none());
-        chosen = Some(e.read_system(|s| format!("{:?}", s.locks.victims.len())));
-    }
+        // B can consume its victim marker as soon as A's attempt wakes it. Observe B's
+        // answer before resuming A, so only the inline attempt could have chosen B.
+        Some(within(&tb))
+    } else {
+        None
+    };
     let e3 = e.clone();
     let ta = answer(move || {
         let c = e3.call(&mut a, b"GHU ", 1, None, &mut io, None).unwrap();
         (c.status, c.abend, value(&io[0]), a)
     });
     let (st, abend, v, mut a) = within(&ta);
-    let (bst, babend, b) = within(&tb);
+    let (bst, babend, b) = inline_victim.unwrap_or_else(|| within(&tb));
     e.commit(&mut a, true, None).unwrap();
     drop(b);
-    ((st, abend, v), (bst, babend), (committed(&e, 1), committed(&e, 2)), chosen)
+    ((st, abend, v), (bst, babend), (committed(&e, 1), committed(&e, 2)))
 }
 
 #[test]
 fn a_deadlock_closed_without_waiting_chooses_the_same_victim() {
     let alone = deadlock(false);
     let tried = deadlock(true);
-    assert_eq!((&alone.0, &alone.1, &alone.2), (&(Status::OK, None, 0), &(Status::BC, None), &(11, 0)));
-    assert_eq!((&tried.0, &tried.1, &tried.2), (&alone.0, &alone.1, &alone.2));
-    // One victim chosen by the attempt without waiting (B: A is not prepared for BC).
-    assert_eq!(tried.3.as_deref(), Some("1"));
+    assert_eq!(alone, ((Status::OK, None, 0), (Status::BC, None), (11, 0)));
+    assert_eq!(tried, alone);
 }
 
 #[test]
