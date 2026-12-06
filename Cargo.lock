@@ -1624,7 +1624,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-bench"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -1641,11 +1641,11 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-core"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "oliviadb-dli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "oliviadb-core",
  "oliviadb-schema",
@@ -1654,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-ffi"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "oliviadb-core",
  "oliviadb-dli",
@@ -1666,7 +1666,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-jni"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "jni",
  "oliviadb-core",
@@ -1681,7 +1681,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-lib"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "oliviadb-core",
  "oliviadb-dli",
@@ -1697,7 +1697,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-serve"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "libc",
  "oliviadb-core",
@@ -1707,7 +1707,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-view"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "oliviadb-core",
  "oliviadb-dli",
@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-fuzzing"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "oliviadb-core",
  "oliviadb-dli",
@@ -1732,7 +1732,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-lsp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "oliviadb-schema",
  "serde_json",
@@ -1740,7 +1740,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-mcp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "jsonschema",
  "oliviadb-memory",
@@ -1752,7 +1752,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-memory"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.3",
@@ -1768,7 +1768,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-memory-model"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.3",
@@ -1781,7 +1781,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-models"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-ops"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "libc",
  "oliviadb-core",
@@ -1811,11 +1811,11 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-raft"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "oliviadb-raftlog"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "oliviadb-core",
  "oliviadb-raft",
@@ -1823,14 +1823,14 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-schema"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "oliviadb-core",
 ]
 
 [[package]]
 name = "oliviadb-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -1859,7 +1859,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-shm"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "libc",
  "oliviadb-core",
@@ -1867,14 +1867,14 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-sim"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "oliviadb-core",
 ]
 
 [[package]]
 name = "oliviadb-sql"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hmac",
  "oliviadb-core",
@@ -1890,7 +1890,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-testkit"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sha2",
 ]

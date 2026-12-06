@@ -39,6 +39,8 @@ theme:
       toggle: {icon: material/weather-sunny, name: Light mode}
 extra_css:
   - assets/extra.css
+extra_javascript:
+  - assets/diagram-zoom.js
 extra:
   version:
     provider: mike

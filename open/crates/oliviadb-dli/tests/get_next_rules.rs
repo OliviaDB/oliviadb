@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
-//! GN and GNP rules taken from the IMS 15.5 manuals, each test naming its page:
+//! GU, GN and GNP rules taken from the IMS 15.5 manuals, each test naming its source:
 //!
 //! * Application Programming APIs, "GNP/GHNP call", Usage
 //!   (https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_Application_Programming_APIs.pdf,
@@ -171,6 +171,30 @@ fn after_a_gn_that_ends_ge_the_position_follows_the_last_segment_examined() {
     // The key feedback area reflects the levels it could satisfy: A1 and B11.
     assert_eq!(r.kfb(), "A1  B11 ");
     assert_eq!(r.get("GN", &[]), (Status::OK, "D111".into()));
+}
+
+// IBM IMS 15.5 Application Programming, "Current position after unsuccessful calls",
+// "Position after an unsuccessful retrieval or ISRT call":
+// https://www.ibm.com/docs/en/SSEPH2_15.5.0/com.ibm.ims155.doc.apg/ims_currentpostafterfail.htm
+// After GE, an unqualified GN resumes after the last occurrence examined. A/B/E here
+// correspond to PART/STOCK/UNITX in issue #7, with unique keys throughout.
+fn issue7_data() -> Run {
+    Run::new(&["A1", "A1/B11", "A1/B12", "A1/E11", "A2"])
+}
+
+#[test]
+fn unqualified_gn_after_a_gu_ending_ge_resumes_after_the_last_stock_twin() {
+    let mut r = issue7_data();
+    assert_eq!(r.get("GU", &["A=A1", "B=B13"]).0, Status::GE);
+    assert_eq!(r.get("GN", &[]), (Status::OK, "E11".into()));
+}
+
+#[test]
+fn unqualified_gn_after_a_gn_ending_ge_resumes_after_the_last_stock_twin() {
+    let mut r = issue7_data();
+    assert_eq!(r.get("GU", &["A=A1"]), (Status::OK, "A1".into()));
+    assert_eq!(r.get("GN", &["A=A1", "B=B13"]).0, Status::GE);
+    assert_eq!(r.get("GN", &[]), (Status::OK, "E11".into()));
 }
 
 /// A GNP that ends GE after the last twin of its type leaves the position where it was, so

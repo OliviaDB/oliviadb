@@ -7,6 +7,16 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-06
+
+### Fixed
+
+- Preserve the DL/I position after a qualified GU ends with GE when the parent
+  path is fixed by unique keys, so a following GN can find the next segment
+  in sequence ([#7](https://github.com/OliviaDB/oliviadb/issues/7)).
+- Make the documentation readable and navigable on small touch screens.
+- Update the JDBC benchmark's PostgreSQL driver to address dependency vulnerabilities.
+
 ## [0.2.0] - 2026-12-06
 
 OliviaDB 0.2.0 raises the DL/I library's C ABI to 16 and adds transactions across records, MCP tools

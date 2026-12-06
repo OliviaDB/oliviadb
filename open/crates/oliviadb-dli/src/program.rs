@@ -2023,7 +2023,7 @@ impl Program {
         Ok(lv)
     }
 
-    /// Where a GN that ends GE goes on when its path down to the target's parent is fixed
+    /// Where a GU or GN that ends GE goes on when its path down to the target's parent is fixed
     /// by `sequence field = value` on unique keys and that parent was found: after the last
     /// occurrence of the target type under it, the last segment IMS examined in trying to
     /// satisfy the call (Application Programming, IMS 15.5, "Position after an unsuccessful
@@ -2766,8 +2766,8 @@ impl Program {
                 Status::OK
             }
             Outcome::NotFound { deepest, eod, stop, examined } => {
-                let twin_resume = if base == Func::Gn { self.after_last_twin(i, sys, &levels, deepest.as_deref())? } else { None };
                 let gb = base == Func::Gn && eod && !root_max;
+                let twin_resume = if !gb && matches!(base, Func::Gu | Func::Gn) { self.after_last_twin(i, sys, &levels, deepest.as_deref())? } else { None };
                 if !gb {
                     match &deepest {
                         Some(d) => self.report_key(i, mask, d),

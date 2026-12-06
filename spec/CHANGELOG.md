@@ -6,6 +6,10 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-06
+
+Version alignment with OliviaDB 0.2.1. No specification or interface changes.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

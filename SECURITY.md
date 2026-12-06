@@ -37,3 +37,13 @@ The engine, the server (network API, MCP), the DL/I library and the container im
 this repository. Problems in third-party dependencies: please report them upstream as
 well; `cargo deny check advisories` runs on every pull request and nightly, and Dependabot
 proposes dependency updates weekly.
+
+## Known dependency advisories
+
+- [RUSTSEC-2024-0436](https://rustsec.org/advisories/RUSTSEC-2024-0436.html):
+  `paste` 1.0.15 in the workspace `Cargo.lock` is unmaintained. There is no
+  fixed release and the advisory does not identify a security vulnerability.
+  The model dependencies (including Candle and `tokenizers`) use it as a
+  compile-time procedural macro. The macro does not execute in shipped binaries
+  or process runtime input. Keep the finding visible and revisit it when those
+  dependencies no longer require `paste`.

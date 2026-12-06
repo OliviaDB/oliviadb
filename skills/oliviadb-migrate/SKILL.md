@@ -13,7 +13,7 @@ Principles: migrate in steps that can each be checked; prove each step by compar
 OliviaDB's answers with the source system's (never with OliviaDB's own earlier output);
 anything the target does not support must fail loudly, not be emulated quietly.
 
-Versions: release 0.2.0 (archives, the `:0.2` image, clients 0.2.0) has everything below,
+Versions: release 0.2.1 (archives, the `:0.2` image, clients 0.2.1) has everything below,
 transactions across records included. Release 0.1.x has no transactions across records: its
 `oliviadb schema check` refuses `txn scope cross` in a profile for a service or an agent
 (imported PSBs keep it); with 0.1.x keep each transaction to one aggregate record.
