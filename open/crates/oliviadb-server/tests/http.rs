@@ -591,14 +591,31 @@ async fn idle_streams_do_not_poll_and_a_change_reaches_each() {
         assert!(String::from_utf8_lossy(&buf[..n]).contains("text/event-stream"));
         streams.push(s);
     }
-    // 40 intervals with nothing written: each stream looked once, when it opened.
-    let polls = app.stream_polls();
-    let quiet = tokio::time::Instant::now() + std::time::Duration::from_millis(800);
-    while tokio::time::Instant::now() < quiet {
-        tokio::task::yield_now().await;
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    // Wait on the notifier, not on the clock: the setup wrote (the watches), so it may wake
+    // the streams a few times; it has seen the last of that once two of its looks woke
+    // nothing, and each stream has made its first look.
+    let t0 = std::time::Instant::now();
+    let settled = loop {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30), "the notifier does not settle: {:?}", app.notifier_counts());
+        let (looks, wakes) = app.notifier_counts();
+        let polls = app.stream_polls();
+        while app.notifier_counts().0 < looks + 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        if app.notifier_counts().1 == wakes && app.stream_polls() == polls && polls >= 3 {
+            break wakes;
+        }
+    };
+    // 40 looks with nothing written wake no stream ...
+    let looks = app.notifier_counts().0;
+    while app.notifier_counts().0 < looks + 40 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
-    assert!(app.stream_polls() <= polls + 3, "{} polls of 3 idle streams in 40 intervals", app.stream_polls() - polls);
+    assert_eq!(app.notifier_counts().1, settled, "the notifier woke idle streams");
+    // ... and a stream looks only when it opens and when it is woken (the keep-alive is 15 s
+    // away): never more than once per stream per wake-up.
+    let (polls, wakes) = (app.stream_polls(), app.notifier_counts().1);
+    assert!(polls <= 3 * (1 + wakes), "{polls} polls of 3 streams for {wakes} wake-ups");
     let rem = json!({"step_id": "n1", "thread": "t", "text": "Eve moved to Oslo.", "entities": ["Eve"], "facts": [{"entity": "Eve", "attr": "city", "value": "Oslo"}]});
     assert_eq!(call(a, "POST", "/v1/memory/remember", ka, Some(&rem)).await.0, 200);
     for s in &mut streams {

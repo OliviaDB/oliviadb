@@ -168,6 +168,9 @@ struct Metrics {
     in_flight: AtomicU64,
     /// Looks of event streams at their watch or change position.
     stream_polls: AtomicU64,
+    /// Looks of the streams' notifier at the change mark, and the times it woke the streams.
+    notifier_looks: AtomicU64,
+    notifier_wakes: AtomicU64,
     txn: Mutex<TxnMetrics>,
 }
 
@@ -364,6 +367,13 @@ impl App {
         self.metrics.stream_polls.load(Ordering::Relaxed)
     }
 
+    /// Looks of the streams' notifier at the change mark so far, and how many of them woke
+    /// the streams (diagnostics, tests). A look counts after its wake-up was sent, so once
+    /// the looks moved on with the wakes unchanged, the notifier has seen the current mark.
+    pub fn notifier_counts(&self) -> (u64, u64) {
+        (self.metrics.notifier_looks.load(Ordering::Acquire), self.metrics.notifier_wakes.load(Ordering::Acquire))
+    }
+
     /// What the streams could report may have changed when this changes: the memory's latest
     /// transaction time and the provider's mark; `None` when unknown (operational data of a
     /// provider without a mark, native aggregates, DL/I databases).
@@ -397,12 +407,15 @@ impl App {
                             continue;
                         }
                         let Some(app) = weak.upgrade() else { return };
-                        let mark = tokio::task::spawn_blocking(move || app.change_mark()).await.ok().flatten();
+                        let a = app.clone();
+                        let mark = tokio::task::spawn_blocking(move || a.change_mark()).await.ok().flatten();
                         if mark.is_none() || mark != last {
                             last = mark;
                             n += 1;
+                            app.metrics.notifier_wakes.fetch_add(1, Ordering::Release);
                             tx.send_replace(n);
                         }
+                        app.metrics.notifier_looks.fetch_add(1, Ordering::Release);
                     }
                 });
                 rx

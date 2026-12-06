@@ -44,12 +44,14 @@ COBOL compilers were used.
 | Linux | aarch64 | musl (static binaries) | `aarch64-unknown-linux-musl` | built |
 | macOS | arm64 (Apple silicon) | – | `aarch64-apple-darwin` | built (cross-compiled; tested on developers' machines) |
 | macOS | x86_64 | – | `x86_64-apple-darwin` | yes |
-| Windows | x86_64 | – | none yet: build from source | compiled and linted (cross, every change); tests once the repository is public |
+| Windows | x86_64 | – | none: no Windows release archive is built; build from source | compiled and linted (cross, every change); test runs being brought up |
 
 * **Container image** `ghcr.io/oliviadb/oliviadb` (also `docker.io/oliviadb/oliviadb`):
   `linux/amd64` and `linux/arm64`, Debian trixie slim, non-root ([the container image](docker.md)).
 * **Windows**: the workspace compiles (CI cross-compiles every crate and test for
-  `x86_64-pc-windows-gnu` and lints it). What needs Unix is refused there, naming it:
+  `x86_64-pc-windows-gnu` and lints it). Test runs on Windows are being brought up: the
+  `test-windows` job runs the workspace's tests on Windows, but does not gate a change yet,
+  and no Windows release archive is built. What needs Unix is refused there, naming it:
   `native_socket` and `dli.programs.unix` in the server's configuration (use
   `native_listen`), the DL/I library's local call path (shared memory and a Unix socket: use
   the TCP client), and randomizing libraries (`--randomizer`, `randomizers`: loaded with

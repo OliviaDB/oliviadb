@@ -73,9 +73,15 @@ jobs:
 
   # The workspace's tests on Windows (MSVC), once the repository is public (Windows minutes
   # count double on a private repository's plan).
+  # Not gating yet (docs/platforms.md: Windows test runs are being brought up, no Windows
+  # release archive is built). Its first run (0.2.0) failed to link: getrusage in
+  # oliviadb-memory's example remember_cpu and in oliviadb-server's native probe, now
+  # GetProcessTimes on Windows. What the tests themselves do on Windows has not been seen yet;
+  # make the job gating once a run passes.
   test-windows:
     if: ${{ !github.event.repository.private }}
     runs-on: windows-2025
+    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

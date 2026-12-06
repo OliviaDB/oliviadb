@@ -246,7 +246,7 @@ whole subtree), under the SQL user's profile PSB and program isolation; a statem
 checks (seed known records, run the programs, compare). Do not use them for routine business
 updates: they bypass the programs' validation and the other databases a program updates in the
 same unit of work. Keys cannot change (0A000), `DELETE` cascades, an `INSERT` gives every column
-(bytes outside the FIELDs become blanks), each statement reads committed data plus its own
+(bytes outside the FIELD statements become blanks), each statement reads committed data plus its own
 transaction's changes (inside BEGIN it sees its own inserts, updates and deletes; a row another
 unit of work changed since the statement read it: 40001, retry), deadlocks 40P01, lock wait limit 55P03, no parent 23503,
 duplicate 23505, PROCOPT missing 42501.

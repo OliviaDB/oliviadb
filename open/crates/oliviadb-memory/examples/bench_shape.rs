@@ -38,28 +38,44 @@ const WORDS: &[&str] = &[
     "budget",
 ];
 
-#[repr(C)]
-struct Timeval {
-    sec: i64,
-    #[cfg(target_os = "macos")]
-    usec: i32,
-    #[cfg(not(target_os = "macos"))]
-    usec: i64,
-}
-#[repr(C)]
-struct Rusage {
-    utime: Timeval,
-    stime: Timeval,
-    rest: [i64; 14],
-}
-unsafe extern "C" {
-    fn getrusage(who: i32, u: *mut Rusage) -> i32;
-}
+/// CPU seconds of the process (user and system): getrusage(2) with RUSAGE_SELF (0).
+#[cfg(unix)]
 fn cpu() -> f64 {
+    #[repr(C)]
+    struct Timeval {
+        sec: i64,
+        #[cfg(target_os = "macos")]
+        usec: i32,
+        #[cfg(not(target_os = "macos"))]
+        usec: i64,
+    }
+    #[repr(C)]
+    struct Rusage {
+        utime: Timeval,
+        stime: Timeval,
+        rest: [i64; 14],
+    }
+    unsafe extern "C" {
+        fn getrusage(who: i32, u: *mut Rusage) -> i32;
+    }
     let mut u: Rusage = unsafe { std::mem::zeroed() };
     unsafe { getrusage(0, &mut u) };
     let t = |v: &Timeval| v.sec as f64 + v.usec as f64 * 1e-6;
     t(&u.utime) + t(&u.stime)
+}
+
+/// CPU seconds of the process (user and kernel): GetProcessTimes, whose FILETIMEs count
+/// 100-nanosecond units.
+#[cfg(windows)]
+fn cpu() -> f64 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn GetProcessTimes(p: *mut std::ffi::c_void, creation: *mut u64, exit: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    }
+    let (mut c, mut e, mut k, mut u) = (0u64, 0u64, 0u64, 0u64);
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) };
+    (k + u) as f64 * 1e-7
 }
 
 struct Rng(u64);

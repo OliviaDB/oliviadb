@@ -65,6 +65,7 @@ fn ts(k: u64) -> String {
 /// User plus system CPU time of this process, in seconds (getrusage(2), RUSAGE_SELF = 0:
 /// two timevals then 14 longs; a timeval's microseconds read from its low 32 bits, which
 /// holds on 64-bit Linux and macOS).
+#[cfg(unix)]
 fn cpu_seconds() -> f64 {
     unsafe extern "C" {
         fn getrusage(who: i32, usage: *mut [i64; 18]) -> i32;
@@ -73,6 +74,20 @@ fn cpu_seconds() -> f64 {
     unsafe { getrusage(0, &mut ru) };
     let tv = |i: usize| ru[i] as f64 + (ru[i + 1] as i32) as f64 * 1e-6;
     tv(0) + tv(2)
+}
+
+/// User plus kernel CPU time of this process, in seconds: GetProcessTimes, whose FILETIMEs
+/// count 100-nanosecond units.
+#[cfg(windows)]
+fn cpu_seconds() -> f64 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn GetProcessTimes(p: *mut std::ffi::c_void, creation: *mut u64, exit: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    }
+    let (mut c, mut e, mut k, mut u) = (0u64, 0u64, 0u64, 0u64);
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) };
+    (k + u) as f64 * 1e-7
 }
 
 #[test]

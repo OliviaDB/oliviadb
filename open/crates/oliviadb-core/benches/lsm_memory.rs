@@ -13,24 +13,46 @@ use oliviadb_core::{Db, Node, Options};
 use std::sync::Arc;
 use std::time::Instant;
 
-#[repr(C)]
-struct Rusage {
-    utime: [i64; 2],
-    stime: [i64; 2],
-    maxrss: i64,
-    rest: [i64; 13],
-}
-
-unsafe extern "C" {
-    fn getrusage(who: i32, usage: *mut Rusage) -> i32;
-}
-
 /// Peak resident set size of the process in KiB (it only grows here, so peaks are
-/// what each phase reached).
+/// what each phase reached): getrusage(2) with RUSAGE_SELF (0), `ru_maxrss` in bytes on
+/// macOS and KiB elsewhere.
+#[cfg(unix)]
 fn rss_kib() -> u64 {
+    #[repr(C)]
+    struct Rusage {
+        utime: [i64; 2],
+        stime: [i64; 2],
+        maxrss: i64,
+        rest: [i64; 13],
+    }
+    unsafe extern "C" {
+        fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+    }
     let mut u = Rusage { utime: [0; 2], stime: [0; 2], maxrss: 0, rest: [0; 13] };
     unsafe { getrusage(0, &mut u) };
     if cfg!(target_os = "macos") { (u.maxrss / 1024) as u64 } else { u.maxrss as u64 }
+}
+
+/// Peak working set of the process in KiB: K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS
+/// (`cb`, `PageFaultCount`, then `PeakWorkingSetSize` and seven more sizes).
+#[cfg(windows)]
+fn rss_kib() -> u64 {
+    #[repr(C)]
+    struct Counters {
+        cb: u32,
+        page_faults: u32,
+        peak_working_set: usize,
+        rest: [usize; 7],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn K32GetProcessMemoryInfo(p: *mut std::ffi::c_void, c: *mut Counters, cb: u32) -> i32;
+    }
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut c = Counters { cb: size, page_faults: 0, peak_working_set: 0, rest: [0; 7] };
+    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, size) };
+    c.peak_working_set as u64 / 1024
 }
 
 fn open_fds() -> usize {
