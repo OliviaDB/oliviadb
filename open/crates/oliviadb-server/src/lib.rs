@@ -227,6 +227,8 @@ pub struct App {
     pub backoff: wire::Backoff,
     /// The DL/I databases served read only (`GET /v1/dli/...`), when configured.
     pub dli: Option<Arc<dli::Dli>>,
+    /// Whether MCP sessions get the data tools ([`mcp::DataTools`]; `mcp_data`, default true).
+    pub mcp_data: bool,
     /// Open event streams (`/v1/watches/{id}/events`, `/v1/changes` as SSE).
     pub streams: StreamLimits,
     /// The HTTP listener's connection limits and deadlines (spec `server-limits.md` 8).
@@ -308,6 +310,7 @@ impl App {
             native: None,
             backoff: wire::Backoff::default(),
             dli: None,
+            mcp_data: true,
             streams: StreamLimits::default(),
             http: limits::HttpLimits::default(),
             open_streams: Arc::new(Mutex::new(HashMap::new())),

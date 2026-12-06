@@ -62,6 +62,34 @@ fn total_len(cap: usize) -> usize {
     HEADER + 2 * area_len(cap)
 }
 
+/// The local call path needs shared file mappings and Unix sockets (docs/operations.md, "The
+/// local call path"); elsewhere every slot operation fails saying so.
+#[cfg(not(unix))]
+fn unsupported() -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, "the local call path (shared-memory call slot) needs Unix; use the TCP client")
+}
+
+#[cfg(not(unix))]
+fn map(_file: &File, _len: usize) -> io::Result<*mut u8> {
+    Err(unsupported())
+}
+
+#[cfg(not(unix))]
+unsafe fn unmap(_p: *mut u8, _len: usize) {}
+
+/// Unmaps a mapping made by `map`.
+///
+/// # Safety
+/// `p` and `len` are those of one mapping made by `map`, not used afterwards.
+#[cfg(unix)]
+unsafe fn unmap(p: *mut u8, len: usize) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        libc::munmap(p as *mut libc::c_void, len);
+    }
+}
+
+#[cfg(unix)]
 fn map(file: &File, len: usize) -> io::Result<*mut u8> {
     use std::os::fd::AsRawFd;
     // SAFETY: a fresh shared mapping of a file opened read-write and at least `len` long;
@@ -74,8 +102,15 @@ fn map(file: &File, len: usize) -> io::Result<*mut u8> {
 }
 
 impl Slot {
+    /// Without Unix there is no call slot (see [`unsupported`]).
+    #[cfg(not(unix))]
+    pub fn create(_path: &Path, _cap: usize, _epoch: u64) -> io::Result<Slot> {
+        Err(unsupported())
+    }
+
     /// Create the slot file at `path` (it must not exist) with areas of `cap` bytes, for
     /// a server run identified by `epoch`.
+    #[cfg(unix)]
     pub fn create(path: &Path, cap: usize, epoch: u64) -> io::Result<Slot> {
         if cap == 0 || cap > u32::MAX as usize {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "slot capacity out of range"));
@@ -88,6 +123,7 @@ impl Slot {
             f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
             f
         };
+
         let len = total_len(cap);
         file.set_len(len as u64)?;
         let ptr = map(&file, len)?;
@@ -110,7 +146,7 @@ impl Slot {
         let (magic, cap) = unsafe {
             let m = (*(head.add(O_MAGIC) as *const AtomicU64)).load(Ordering::Acquire);
             let c = (*(head.add(O_CAP) as *const AtomicU64)).load(Ordering::Relaxed);
-            libc::munmap(head as *mut libc::c_void, HEADER);
+            unmap(head, HEADER);
             (m, c as usize)
         };
         if magic != MAGIC {
@@ -226,7 +262,7 @@ impl Drop for Slot {
     fn drop(&mut self) {
         // SAFETY: the mapping made in `create`/`open`, unmapped once.
         unsafe {
-            libc::munmap(self.ptr as *mut libc::c_void, self.len);
+            unmap(self.ptr, self.len);
         }
     }
 }

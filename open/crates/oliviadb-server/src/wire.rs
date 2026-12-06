@@ -412,6 +412,10 @@ impl Conn {
                 let mut o = BTreeMap::new();
                 o.insert("compression".to_string(), "none".to_string());
                 o.insert("max_streams".to_string(), self.limits.max_streams.to_string());
+                // DL/I read-ahead (spec/dli-programs.md 3.6): offered when the client asks.
+                if options.get("dli_read_ahead").is_some_and(|v| v != "0") {
+                    o.insert("dli_read_ahead".to_string(), oliviadb_dli_serve::MAX_READ_AHEAD.to_string());
+                }
                 put_map(&mut b, &o);
                 let mut out = frame(op::READY, s, &b);
                 if self.over_capacity {
@@ -574,6 +578,10 @@ where
     let descs = Arc::new(Mutex::new(crate::native::rows::Descs::new(limits.max_descriptors)));
     let done: Arc<Mutex<Vec<u32>>> = Arc::default();
     let progs: Arc<Mutex<crate::dli_programs::ConnPrograms>> = Arc::default();
+    let conn_id = {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        N.fetch_add(1, Ordering::Relaxed)
+    };
     let mut buf: Vec<u8> = Vec::with_capacity(16 << 10);
     let started = Instant::now();
     'conn: loop {
@@ -615,16 +623,46 @@ where
                         flag.store(true, Ordering::Relaxed);
                     }
                 }
+                Act::Dli(s, o, _) if o == crate::dli_programs::op::DLI_WATCH => {
+                    // The session's control stream (spec/dli-programs.md 3.6): open until the
+                    // connection ends; DLI_TAKE_BACK frames go out on it.
+                    let caller = c.caller.clone().expect("a caller once ready");
+                    if !crate::dli_programs::watch(&caller, &c.dli_session, conn_id, s, tx.clone()) {
+                        let p = Problem::new(400, "invalid-request", "DLI_WATCH on a connection whose HELLO named no dli_session");
+                        done.lock().unwrap().push(s);
+                        let _ = tx.send((frame(op::ERROR, s, &error_body(p.status, &p.json())), false)).await;
+                    }
+                }
                 Act::Dli(s, o, body) => {
-                    // Calls block while they wait for locks: on the blocking pool.
+                    // A retrieval that needs no lock wait is answered here (frame_now); calls
+                    // that block (lock waits, sync points, writes) run on the blocking pool.
+                    let rest = match crate::dli_programs::frame_now(&app, &progs, o, &body) {
+                        crate::dli_programs::Now::Done(out) => {
+                            let (bytes, status) = match out {
+                                Ok((aop, b)) => (frame(aop, s, &b), 200),
+                                Err(p) => (frame(op::ERROR, s, &error_body(p.status, &p.json())), p.status),
+                            };
+                            crate::audit(&app, c.caller.as_ref(), "DLI", &format!("dli/{o:#04x}"), status, None);
+                            c.streams.remove(&s);
+                            if tx.send((bytes, false)).await.is_err() {
+                                break 'conn;
+                            }
+                            continue;
+                        }
+                        crate::dli_programs::Now::Pool => None,
+                        crate::dli_programs::Now::Rest(f) => Some(f),
+                    };
                     let (app, caller, tx, done, progs) = (app.clone(), c.caller.clone().expect("a caller once ready"), tx.clone(), done.clone(), progs.clone());
                     let session = c.dli_session.clone();
+                    let budget = (limits.max_frame / 2) as usize;
                     tokio::spawn(async move {
                         let a2 = app.clone();
                         let c2 = caller.clone();
-                        let out = tokio::task::spawn_blocking(move || crate::dli_programs::frame(&a2, &c2, &session, &progs, o, &body))
-                            .await
-                            .unwrap_or_else(|e| Err(Problem::new(500, "internal", e.to_string())));
+                        let job = move || match rest {
+                            Some(f) => f(),
+                            None => crate::dli_programs::frame(&a2, &c2, &session, &progs, o, &body, budget),
+                        };
+                        let out = tokio::task::spawn_blocking(job).await.unwrap_or_else(|e| Err(Problem::new(500, "internal", e.to_string())));
                         let (bytes, status) = match out {
                             Ok((aop, b)) => (frame(aop, s, &b), 200),
                             Err(p) => (frame(op::ERROR, s, &error_body(p.status, &p.json())), p.status),
@@ -840,6 +878,7 @@ where
     }
     // The connection ended: its DL/I programs end abnormally (backed out, locks released).
     crate::dli_programs::end_connection(app.dli.as_ref().map(|d| d.engine()), &progs);
+    crate::dli_programs::unwatch(&c.dli_session, conn_id);
     drop(tx);
     let _ = writer.await;
 }

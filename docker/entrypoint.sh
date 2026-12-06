@@ -157,6 +157,18 @@ elif [ -n "${OLIVIADB_MODELS:-}" ]; then
   onoff() { if [ "${1:-1}" = 1 ]; then echo true; else echo false; fi; }
   SCHEMA="$SCHEMA, \"models\": {\"dir\": \"$OLIVIADB_MODELS\", \"embedder\": \"${OLIVIADB_MODELS_EMBEDDER:-bge-small-en-v1.5}\", \"reranker\": $(onoff "${OLIVIADB_MODELS_RERANKER:-1}" OLIVIADB_MODELS_RERANKER), \"guard\": $(onoff "${OLIVIADB_MODELS_GUARD:-1}" OLIVIADB_MODELS_GUARD), \"masker\": $(onoff "${OLIVIADB_MODELS_MASKER:-1}" OLIVIADB_MODELS_MASKER)}"
 fi
+# OLIVIADB_SQL_WRITES=1: the SQL projection runs inside the network server, beside the DL/I
+# engine that holds the store, and takes INSERT, UPDATE and DELETE as DL/I calls for a profile
+# PSB (OLIVIADB_AGENT_PSB) whose PROCOPT allows them (docs/sql.md, "Writes as DL/I calls").
+# Off by default: oliviadb-sql-server serves the store read only.
+SQLW="${OLIVIADB_SQL_WRITES:-0}"
+case "$SQLW" in 0|1) ;; *) echo "OLIVIADB_SQL_WRITES: 1 or 0, not $SQLW" >&2; exit 2 ;; esac
+[ "${OLIVIADB_SQL:-1}" != "0" ] || SQLW=0
+if [ "$SQLW" = 1 ]; then
+  SCHEMA="$SCHEMA, \"dli\": {\"store\": \"$REPLICA\", \"library\": \"$LIBRARY\", \"programs\": {\"grants\": {}}},
+ \"sql\": {\"listen\": \"0.0.0.0:5432\", \"writes\": true,
+         \"users\": [{\"name\": \"${OLIVIADB_SQL_USER:-oliviadb}\", \"password\": \"$VERIFIER\", \"psb\": \"$PSB\"}]}"
+fi
 cat > "$D/server.json" <<JSON
 {"listen": "0.0.0.0:8443", "dir": "state"$SCHEMA,
  "tls": {"cert": "tls/server.pem", "key": "tls/server.key"},
@@ -169,7 +181,7 @@ cat > "$D/sql.json" <<JSON
 JSON
 # The SQL projection runs beside the network API (tini, PID 1, reaps both), unless
 # OLIVIADB_SQL=0.
-if [ "${OLIVIADB_SQL:-1}" != "0" ]; then
+if [ "${OLIVIADB_SQL:-1}" != "0" ] && [ "$SQLW" = 0 ]; then
   oliviadb-sql-server --config "$D/sql.json" &
 fi
 exec oliviadb-server --config "$D/server.json"

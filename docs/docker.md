@@ -6,7 +6,7 @@ protocol, MCP for agents and the web console (`oliviadb-server`), and the SQL pr
 (`oliviadb-sql-server`), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd64` and
-`arm64`, tagged by release (`0.1`, `0.1.3`).
+`arm64`, tagged by release (`0.2`, `0.2.0`).
 
 <figure class="olv-diagram" markdown>
 
@@ -88,6 +88,7 @@ the container.
 | `OLIVIADB_MODELS_RERANKER`, `OLIVIADB_MODELS_GUARD`, `OLIVIADB_MODELS_MASKER` | `1` | with `OLIVIADB_MODELS`: the reranker, the prompt-injection guard, the personal-data masker | `0` each |
 | `OLIVIADB_MODELS_BLOCK` | none | the whole `models` block as JSON, for models behind a service; their keys in the variables its `api_key_env` names, given with `-e` ([your own models](models.md#your-own-models-openai-compatible-litellm-bedrock)); not together with `OLIVIADB_MODELS` | unset |
 | `OLIVIADB_SQL` | `1` | the SQL projection (`oliviadb-sql-server`) on port 5432 | `0` |
+| `OLIVIADB_SQL_WRITES` | `0` | `1`: the SQL projection runs inside the network server beside the DL/I engine that holds the store (`dli` and `sql` sections of `/data/server.json`) and takes `INSERT`, `UPDATE`, `DELETE` as DL/I calls for a profile PSB (`OLIVIADB_AGENT_PSB`) whose `PROCOPT` allows them ([writes as DL/I calls](sql.md#writes-as-dli-calls)); the demo's teller PSB only reads | `0` |
 | `OLIVIADB_SQL_USER`, `OLIVIADB_SQL_PASSWORD` | `oliviadb`, generated into `/data/sql-password` | the SQL user (stored as a SCRAM-SHA-256 verifier) | |
 | `OLIVIADB_REPLICA`, `OLIVIADB_LIBRARY`, `OLIVIADB_AGENT_PSB` | the demo's | the store, DBD and PSB library and agent PSB the SQL projection serves (paths under `/data`) | |
 | `OLIVIADB_DEMO` | `1` | the demo bank, made at the first start | `0` |
@@ -234,7 +235,7 @@ clone), and, to rebuild it yourself, check that commit out and build with
 
 3. Check: `/readyz` answers, and `GET /v1/admin/check` reports `"result":"clean"`.
 
-A tag such as `0.1` moves to the newest 0.1 release; pin `0.1.3` to choose when you move.
+A tag such as `0.2` moves to the newest 0.2 release; pin `0.2.0` to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: `docker run --rm --entrypoint oliviadb-server -v

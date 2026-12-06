@@ -10,6 +10,7 @@
 
 use crate::model::Node;
 use oliviadb_core::pathkey::Comp;
+use oliviadb_core::{Db, DbIter, Txn, TxnIter};
 use oliviadb_dli_view::layout::encode;
 use oliviadb_dli_view::replica::ReplicaSource;
 use oliviadb_memory::operational::PathElem;
@@ -67,6 +68,62 @@ impl Budget {
     }
 }
 
+/// A cursor over the committed state at the statement's version, or over that state merged
+/// with the session's own uncommitted DL/I writes (docs/sql.md, "Writes as DL/I calls": a
+/// statement sees the changes earlier statements of its transaction made, PostgreSQL 16
+/// documentation, 13.2.1 "Read Committed Isolation Level").
+enum Cursor<'a> {
+    Db(DbIter<'a>),
+    Own(TxnIter<'a>),
+}
+
+impl<'a> Cursor<'a> {
+    fn open(db: &'a Db, at: u64, own: Option<&'a Txn>) -> Cursor<'a> {
+        match own {
+            Some(t) if !t.is_empty() => Cursor::Own(t.iter_at(db, at)),
+            _ => Cursor::Db(db.iter(at)),
+        }
+    }
+    fn seek(&mut self, k: &[u8]) -> Result<(), String> {
+        match self {
+            Cursor::Db(i) => i.seek(k).map_err(err),
+            Cursor::Own(i) => i.seek(k).map_err(err),
+        }
+    }
+    fn next(&mut self) -> Result<(), String> {
+        match self {
+            Cursor::Db(i) => i.next().map_err(err),
+            Cursor::Own(i) => i.next().map_err(err),
+        }
+    }
+    fn valid(&self) -> bool {
+        match self {
+            Cursor::Db(i) => i.valid(),
+            Cursor::Own(i) => i.valid(),
+        }
+    }
+    fn key(&self) -> &[u8] {
+        match self {
+            Cursor::Db(i) => i.key(),
+            Cursor::Own(i) => i.key(),
+        }
+    }
+    /// The value as stored (its version header included).
+    fn value(&self) -> &[u8] {
+        match self {
+            Cursor::Db(i) => i.value(),
+            Cursor::Own(i) => i.stored_value(),
+        }
+    }
+    /// The value's version; an uncommitted write of the session reads as written now.
+    fn version(&self) -> u64 {
+        match self {
+            Cursor::Db(i) => i.version(),
+            Cursor::Own(i) => i.version().unwrap_or(u64::MAX),
+        }
+    }
+}
+
 /// The first key after every key that starts with `k`.
 fn successor(k: &[u8]) -> Option<Vec<u8>> {
     let mut s = k.to_vec();
@@ -84,13 +141,15 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 /// Rows of segment `seg` of `dbd` at version `at`, under the leading fixed keys `fixed`
 /// (one per level from the root; an unfixed level ends the prefix), each given to `f`
 /// with its lineage (root first; ancestors decoded only when `ancestors`). `f` returns
-/// false to stop.
+/// false to stop. `own`: the uncommitted writes of the session's unit of work, by the
+/// system's database index, read on top of the version `at`.
 #[allow(clippy::too_many_arguments)]
 pub fn scan(
     src: &ReplicaSource,
     dbd: &str,
     seg: usize,
     at: u64,
+    own: Option<&[Txn]>,
     fixed: &[Fixed],
     ancestors: bool,
     budget: &Budget,
@@ -136,8 +195,8 @@ pub fn scan(
                 }
             };
             // The node: the `want`th entry of this type and key under the parent.
-            let mut it = db.iter(at);
-            it.seek(&kp).map_err(err)?;
+            let mut it = Cursor::open(db, at, own.and_then(|v| v.get(st.db_ix)));
+            it.seek(&kp)?;
             let mut n = 0;
             let mut found = None;
             while it.valid() && it.key().starts_with(&kp) {
@@ -151,11 +210,11 @@ pub fn scan(
                     }
                     // Past this node's dependents to its next twin.
                     match successor(&k[..comps[lvl].end]) {
-                        Some(nx) => it.seek(&nx).map_err(err)?,
+                        Some(nx) => it.seek(&nx)?,
                         None => break,
                     }
                 } else {
-                    it.next().map_err(err)?;
+                    it.next()?;
                 }
             }
             let Some((full, v, vts, c)) = found else { return Ok(()) };
@@ -181,8 +240,8 @@ pub fn scan(
         let mut rows: Vec<Vec<Node>> = vec![];
         {
             let db = sys.db_at(st.db_ix);
-            let mut it = db.iter(at);
-            it.seek(&resume).map_err(err)?;
+            let mut it = Cursor::open(db, at, own.and_then(|v| v.get(st.db_ix)));
+            it.seek(&resume)?;
             let mut n = 0;
             while it.valid() && it.key().starts_with(&start) {
                 if n == CHUNK {
@@ -193,14 +252,14 @@ pub fn scan(
                 budget.charge(keyed)?;
                 let key = it.key().to_vec();
                 if !st.split(&key, &mut comps) || comps.is_empty() {
-                    it.next().map_err(err)?;
+                    it.next()?;
                     continue;
                 }
                 // The first level that is not on the segment's path: skip its subtree.
                 let off = comps.iter().take(depth).zip(&path).position(|(c, &p)| c.ty != p).or(if comps.len() > depth { Some(depth) } else { None });
                 if let Some(bad) = off {
                     match successor(&key[..comps[bad].end]) {
-                        Some(s) => it.seek(&s).map_err(err)?,
+                        Some(s) => it.seek(&s)?,
                         None => break,
                     }
                     continue;
@@ -208,7 +267,7 @@ pub fn scan(
                 let lvl = comps.len() - 1;
                 if lvl < fixed_levels {
                     // A fixed node: already in the lineage.
-                    it.next().map_err(err)?;
+                    it.next()?;
                     continue;
                 }
                 let c = comps[lvl];
@@ -231,11 +290,11 @@ pub fn scan(
                         rows.push(lineage.clone());
                     }
                     match successor(&key[..c.end]) {
-                        Some(s) => it.seek(&s).map_err(err)?,
+                        Some(s) => it.seek(&s)?,
                         None => break,
                     }
                 } else {
-                    it.next().map_err(err)?;
+                    it.next()?;
                 }
             }
         }

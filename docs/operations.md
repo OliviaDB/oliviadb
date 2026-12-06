@@ -679,6 +679,8 @@ error naming their user id.
   end at once (in `poll` mode it looks every 256 spins) and gets the errors of the table
   below, as over TCP.
 
+Nine DL/I workloads on each path, checked call by call against PostgreSQL, are in
+[benchmarks](benchmarks.md#dli-calls-on-every-call-path-checked-against-postgresql).
 Measured (`cargo bench -p oliviadb-ops --bench call_paths`: GU of a root by key, random
 keys over 20 000 cached roots, 100 000 calls per path, each timed; Apple M3 Max, macOS
 27.2, release build, 2026-12-02; the machine was not otherwise idle, so the tails are

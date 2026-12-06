@@ -58,6 +58,15 @@ pub struct BackupInfo {
     pub problems: Vec<String>,
 }
 
+/// The cut of a backup of several stores started at `started_millis`: the last HLC
+/// timestamp of that millisecond, so every commit stamped in it or before (each one
+/// acknowledged before the backup started among them) is in the cut. A cut at the start of
+/// the millisecond lost the commits made in it before the backup began, which a writer
+/// fast enough, or a backup started soon enough after the last write, had.
+fn cut_after(started_millis: u64) -> u64 {
+    ((started_millis + 1) << oliviadb_core::clock::LOGICAL_BITS) - 1
+}
+
 fn now_millis() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -201,6 +210,15 @@ fn copy_stores(stores: &[PathBuf], out: &Path) -> Result<BackupInfo, String> {
     }
     fs::create_dir_all(out).map_err(|e| err(&out.display().to_string(), e))?;
     let started_millis = now_millis();
+    // Several stores are cut at the end of the start's millisecond (`cut_after`): a commit
+    // acknowledged in that millisecond, before the backup started, is in the cut. The
+    // copies begin once that millisecond is over, so every commit stamped in it was made
+    // before they read the trees.
+    if stores.len() > 1 {
+        while now_millis() <= started_millis {
+            std::thread::yield_now();
+        }
+    }
     let mut info = BackupInfo { dir: out.to_path_buf(), version: 0, started_millis, stores: vec![], problems: vec![] };
     for (i, s) in stores.iter().enumerate() {
         let name = i.to_string();
@@ -218,9 +236,9 @@ fn copy_stores(stores: &[PathBuf], out: &Path) -> Result<BackupInfo, String> {
             attempts,
         });
     }
-    // One store: its copy's last version. Several: the start (HLC: milliseconds in the
-    // high 48 bits), so a cut there is in every copy.
-    info.version = if info.stores.len() == 1 { info.stores[0].last_version } else { (started_millis << 16).saturating_sub(1) };
+    // One store: its copy's last version. Several: the end of the start's millisecond
+    // (HLC: milliseconds in the high 48 bits), so a cut there is in every copy.
+    info.version = if info.stores.len() == 1 { info.stores[0].last_version } else { cut_after(started_millis) };
     Ok(info)
 }
 
@@ -591,4 +609,24 @@ fn cut(dir: &Path, at: u64) -> Result<u64, String> {
     fs::remove_dir_all(dir).map_err(|e| err(&dir.display().to_string(), e))?;
     fs::rename(&tmp, dir).map_err(|e| err(&dir.display().to_string(), e))?;
     Ok(dropped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cut_after;
+    use oliviadb_core::clock::{Hlc, ManualClock};
+
+    /// Every commit stamped in the millisecond a backup of several stores starts in, and
+    /// before, is at or below its cut; the next millisecond's first one is above it
+    /// (HLC: milliseconds in the high 48 bits, `oliviadb_core::clock`).
+    #[test]
+    fn a_cut_holds_the_commits_of_the_start_millisecond() {
+        let clock = ManualClock::new(1_700_000_000_123);
+        let mut h = Hlc::default();
+        let stamped: Vec<u64> = (0..50).map(|_| h.next(&clock)).collect();
+        let cut = cut_after(1_700_000_000_123);
+        assert!(stamped.iter().all(|&t| t <= cut), "a commit of the start's millisecond is above the cut");
+        clock.advance(1);
+        assert!(h.next(&clock) > cut, "the next millisecond's commit is in the cut");
+    }
 }

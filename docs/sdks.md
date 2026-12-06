@@ -6,11 +6,12 @@ one to read and write its records, to remember and recall as an agent, and to fo
 without writing HTTP requests or wire frames itself. Each library has two clients, one per
 protocol the server speaks, and the same calls on both where both serve them:
 
-* **The HTTP client** speaks the [network API](network-api.md): everything, JSON in and out.
-* **The native client** speaks the [native protocol](spec/native-protocol.md): one long-lived
+* **The native client**, the default for services, speaks the [native protocol](spec/native-protocol.md): one long-lived
   connection (TCP with TLS, or a Unix socket) carrying many requests at once. Reads come back as
   rows, decoded only when a field is read; writes are acknowledged in JSON. It serves records
   only: agent memory and agent state stay on HTTP.
+* **The HTTP client** speaks the [network API](network-api.md): everything, JSON in and out; agent memory and state (AI agents themselves connect through
+  [MCP](mcp.md)), scripts and tools.
 
 ## Which client { #which-client }
 
@@ -23,11 +24,11 @@ protocol the server speaks, and the same calls on both where both serve them:
 
 | You are building | Use | Why |
 |---|---|---|
-| An agent, or anything that uses agent memory or agent state | the HTTP client | memory and state are served over HTTP only |
 | A service that reads and writes records at a high rate, or needs low tail latency | the native client | one connection shared by every thread, small binary answers: reading a customer with all its accounts and entries, 3 times the throughput of HTTP and a p99 of 3.7 ms against 44 ms; small reads are close on both ([lab notes](benchmarks.md#oliviadb-over-its-native-protocol-postgresql-over-its-own-2026-12-02)) |
 | A service with a schema, that wants `Customer` and `Account` types instead of paths and JSON | [typed code](typed-clients.md) (`oliviadb codegen`), on either client | operations the profile does not grant do not compile |
-| A script, a tool, a serverless function, a browser backend | the HTTP client | no connection to keep, works through any HTTPS proxy |
+| An agent, or anything that uses agent memory or agent state | [MCP](mcp.md) for the agent itself; the HTTP client for code that calls memory and state | memory and state are served over MCP and HTTP |
 | A program that makes DL/I calls (GU, GN, ISRT, ...) | the DL/I binding of the language (`oliviadb-dli` packages) | calls on a store in the process, or through a DL/I server ([Start: a COBOL DL/I program](dli-quickstart.md#the-same-calls-from-c-rust-java-and-python)) |
+| A script, a tool, a serverless function, a browser backend | the HTTP client | no connection to keep, works through any HTTPS proxy |
 | A Spring Boot application | `com.olivia-db:oliviadb-spring-boot-starter` (repository `oliviadb-java`; [Spring Boot](spring.md)) | the typed client (`oliviadb.client.*`: a template, repositories, `@Transactional`, `@AsOf`) and DL/I databases in process (`oliviadb.data-dir`: a template, Spring Data repositories, a transaction manager), health and metrics |
 | A language without a library | the network API itself, or the Redis protocol ([facades](facades.md)) | any HTTP or Redis client works |
 
@@ -52,7 +53,7 @@ pip install oliviadb
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-client</artifactId>
-  <version>0.1.3</version>
+  <version>0.2.0</version>
 </dependency>
 ```
 

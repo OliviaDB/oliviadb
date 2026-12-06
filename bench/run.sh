@@ -43,6 +43,7 @@ if [ -n "${OLIVIADB_IMAGE:-}" ]; then docker compose up -d --no-build --wait; el
   echo "oliviadb: image ${OLIVIADB_IMAGE:-oliviadb:bench} ($(docker image inspect --format '{{.Id}}' "${OLIVIADB_IMAGE:-oliviadb:bench}" | cut -c8-19)), checkout $(git -C .. rev-parse --short HEAD)${OLIVIADB_IMAGE_COMMIT:+, image built from $OLIVIADB_IMAGE_COMMIT}"
   echo "order: targets $(echo $TARGETS); workloads $(echo $WORKLOADS)"
   echo "host load before the runs: $(uptime | sed 's/.*load average[s]*: //')"
+  echo "sync writes on the data volumes (fsync-probe.sh): postgres $(sh fsync-probe.sh oliviadb-bench-pg /var/lib/postgresql/data); oliviadb $(sh fsync-probe.sh oliviadb-bench-db /data)"
   echo "limits: 4 CPUs, 2 GiB each; concurrency $CONC; $SECS s per run; size $SIZE"
 } > "$OUT.env"
 cat "$OUT.env"

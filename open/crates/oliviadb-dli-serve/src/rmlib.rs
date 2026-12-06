@@ -14,12 +14,15 @@
 //! anchor point (1-based), or non-zero for a failure (the call gets AO). OliviaDB never
 //! supplies a vendor's module: the library is the installation's.
 
+#[cfg(unix)]
 use oliviadb_dli::dbd::Rmname;
 use oliviadb_dli::randomizer::FnRandomizer;
+#[cfg(unix)]
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::path::Path;
 use std::sync::Arc;
 
+#[cfg(unix)]
 #[repr(C)]
 struct RmParms {
     anchors: u32,
@@ -27,14 +30,19 @@ struct RmParms {
     bytes: u32,
 }
 
+#[cfg(unix)]
 type Entry = unsafe extern "C" fn(*mut c_void, *const c_char, *const u8, usize, *const RmParms, *mut u32, *mut u32) -> c_int;
 
+#[cfg(unix)]
 /// The library's handle, kept while its routine is registered.
 struct Lib(*mut c_void);
 // The handle is only used to keep the library loaded and to close it.
+#[cfg(unix)]
 unsafe impl Send for Lib {}
+#[cfg(unix)]
 unsafe impl Sync for Lib {}
 
+#[cfg(unix)]
 impl Drop for Lib {
     fn drop(&mut self) {
         // SAFETY: the handle dlopen gave, closed once, after the last call through it.
@@ -44,6 +52,7 @@ impl Drop for Lib {
     }
 }
 
+#[cfg(unix)]
 /// Load `lib` and return its routine as a randomizer.
 pub fn load(lib: &Path) -> Result<Arc<FnRandomizer>, String> {
     let c = CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|_| format!("{}: a NUL in the path", lib.display()))?;
@@ -87,4 +96,11 @@ pub fn register(sys: &mut oliviadb_dli::System, name: &str, lib: &Path) -> Resul
         if lib.as_os_str() == "OLVHASH1" { Arc::new(oliviadb_dli::randomizer::OlvHash1) } else { load(lib)? };
     sys.randomizers.register(name, r);
     Ok(())
+}
+
+/// Without dlopen (not Unix) an installation's randomizing library cannot be loaded: the
+/// server refuses the `--randomizer`/`randomizers` setting at start, naming it.
+#[cfg(not(unix))]
+pub fn load(lib: &Path) -> Result<Arc<FnRandomizer>, String> {
+    Err(format!("{}: randomizing libraries are loaded with dlopen, which this platform does not have", lib.display()))
 }

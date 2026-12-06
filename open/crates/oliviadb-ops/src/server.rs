@@ -96,7 +96,8 @@ pub(crate) struct Shared {
     /// Identifies this run of the server: a client that sees another one knows the server
     /// restarted (its program, positions and unit of work are gone).
     pub(crate) instance: String,
-    /// The run as a number (in the call slots' header).
+    /// The run as a number (in the call slots' header; no slots off Unix).
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) epoch: u64,
     started: Instant,
     open_millis: u64,
@@ -241,7 +242,7 @@ pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
             ])
         }
         "stats" => sh.engine.with_system(|sys| {
-            let mut j = sys.stats.to_json();
+            let mut j = sys.stats.snapshot().to_json();
             let (hits, misses) = sys.db.cache_stats();
             if let Json::Obj(m) = &mut j {
                 m.insert("block_cache".into(), obj([("hits", Json::Int(hits as i64)), ("misses", Json::Int(misses as i64))]));

@@ -4,8 +4,11 @@
 //! ABI of `liboliviadb_dli`; what a lost server means for the program is theirs to say.
 
 use crate::{Response, Slot, decode_response, encode_call, encode_control};
+#[cfg(not(unix))]
+use nounix::UnixStream;
 use oliviadb_core::json::Json;
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -141,5 +144,39 @@ impl LocalClient {
             }
         }
         self.slot.take_response(&mut self.resp).map_err(Failure::Protocol)
+    }
+}
+
+/// Without Unix sockets the local call path is not there: connecting fails saying so, so no
+/// [`LocalClient`] exists and the other methods are never reached.
+#[cfg(not(unix))]
+mod nounix {
+    use std::io;
+    use std::path::Path;
+
+    pub struct UnixStream(());
+
+    impl UnixStream {
+        pub fn connect(_: &Path) -> io::Result<UnixStream> {
+            Err(io::Error::new(io::ErrorKind::Unsupported, "the local call path (Unix socket) needs Unix; use the TCP client"))
+        }
+        pub fn set_nonblocking(&self, _: bool) -> io::Result<()> {
+            unreachable!("no UnixStream exists without Unix")
+        }
+    }
+
+    impl io::Read for UnixStream {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            unreachable!("no UnixStream exists without Unix")
+        }
+    }
+
+    impl io::Write for UnixStream {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            unreachable!("no UnixStream exists without Unix")
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            unreachable!("no UnixStream exists without Unix")
+        }
     }
 }

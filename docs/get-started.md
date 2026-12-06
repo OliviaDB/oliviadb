@@ -2,8 +2,10 @@
 # Get started
 
 This path takes you from nothing to an application that reads and writes its data in
-OliviaDB: run the server, connect, create a database, write its schema, connect an
-application in Rust, Java, TypeScript or Python. Each step is one page; every command and
+OliviaDB through the native client (the binary protocol, typed code generated from the
+schema): run the server, connect, create a database, write its schema, connect an
+application in Rust, Java, TypeScript or Python. curl shows the same steps over HTTP. An AI
+agent takes the [MCP server](mcp.md) instead ([OliviaDB for AI agents](ai-agents.md)). Each step is one page; every command and
 program on them runs in CI, in this order (`tools/docs-snippets.py`, groups `start` and
 `app-*`; the optional step 6, `guide-memory`).
 
@@ -101,7 +103,8 @@ Each step says what it does, how to do it by hand (every command, file and progr
 what to ask your coding agent.
 
 1. [Run the server](run.md): the container image, the release binaries, or from source.
-2. [Connect](connect.md): the API key, health checks, the console, a first call.
+2. [Connect](connect.md): the API key, a first call with the native client, health checks and
+   HTTP with curl, the console.
 3. [Databases and tenants](databases.md): what a database is in OliviaDB and how to create one.
 4. [Write a schema](schemas.md): aggregates, an index, a profile; deploy it; change it later.
 5. [Connect an application](applications.md): Rust, Java, TypeScript and Python, reading a

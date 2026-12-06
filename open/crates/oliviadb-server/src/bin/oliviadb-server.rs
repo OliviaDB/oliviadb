@@ -117,6 +117,7 @@ fn main() {
     let mut app = App::new(core, cfg.auth, Arc::new(MemoryOnly));
     app.streams = cfg.stream_limits.clone();
     app.http = cfg.http_limits.clone();
+    app.mcp_data = cfg.mcp_data;
     if let Some(p) = &cfg.audit_log {
         let f = std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap_or_else(|e| die(format!("{}: {e}", p.display())));
         app = app.with_audit(Box::new(f));
@@ -151,9 +152,16 @@ fn main() {
     });
     let tls = pem.as_ref().map(|(c, k)| oliviadb_server::tls_config(c, k).unwrap_or_else(|e| die(e)));
     if let Some(q) = &cfg.sql {
-        let q = oliviadb_server::sql::SqlConfig::from_json(q).unwrap_or_else(|e| die(format!("sql: {e}")));
+        let base = std::path::Path::new(&cfg_path).parent().unwrap_or(std::path::Path::new("."));
+        let q = oliviadb_server::sql::SqlConfig::from_json_at(q, base).unwrap_or_else(|e| die(format!("sql: {e}")));
         let at = oliviadb_server::sql::start(app.clone(), &q, pem.as_ref().map(|(c, k)| (&c[..], &k[..]))).unwrap_or_else(|e| die(e));
-        eprintln!("oliviadb-server SQL projection of the native aggregates on {at} (PostgreSQL protocol, read only)");
+        let what = match (q.users.is_empty(), q.dli_users.is_empty()) {
+            (false, false) => "the native aggregates and the DL/I databases",
+            (false, true) => "the native aggregates",
+            _ => "the DL/I databases",
+        };
+        let mode = if q.writes { "writes on the DL/I databases as DL/I calls" } else { "read only" };
+        eprintln!("oliviadb-server SQL projection of {what} on {at} (PostgreSQL protocol, {mode})");
     }
     let rt = tokio::runtime::Runtime::new().unwrap_or_else(|e| die(e.to_string()));
     rt.block_on(async {

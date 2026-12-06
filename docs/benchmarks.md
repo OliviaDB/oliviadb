@@ -15,9 +15,12 @@ the ones that went against OliviaDB, and what was changed after each.
 * **To rerun**: `cargo run --release -p oliviadb-models --example memory_bench -- locomo`
   (the memory benchmarks) and `bench/run.sh` (both databases in containers, about an hour).
 
-This page has two parts: recall quality on public memory benchmarks (first), and
+This page has four parts: recall quality on public memory benchmarks (first),
 [OliviaDB and PostgreSQL: the same workloads in two containers](#oliviadb-and-postgresql-the-same-workloads-in-two-containers)
-(second; it opens with how to read its tables).
+(second; it opens with how to read its tables), and
+[DL/I calls on every call path, checked against PostgreSQL](#dli-calls-on-every-call-path-checked-against-postgresql)
+(third), and [DL/I programs and a DL/I-to-JDBC adapter on PostgreSQL](#dli-programs-and-a-dli-to-jdbc-adapter-on-postgresql)
+(fourth).
 
 `cargo run --release -p oliviadb-models --example memory_bench -- locomo|lme`
 (datasets in `~/.cache/oliviadb-eval`: `locomo10.json` from snap-research/locomo,
@@ -1424,3 +1427,265 @@ the table:
   `p99 ≤ 50 ms` rate 757 in one "after" run, 1 079-1 092 in the others; page's 2 956 in
   one "before" run).
 
+# DL/I calls on every call path, checked against PostgreSQL
+
+**In short.** Data described by a DBD/PSB, read and written by DL/I calls on the four ways a
+program reaches OliviaDB, and the same calls mapped to SQL on PostgreSQL (first run,
+2026-12-05, one host):
+
+* **Every call gave the same status code and the same I/O area** on all four paths as on the
+  PostgreSQL mapping: 335 001 calls per path with one program, 1 010 016 with 16.
+* **Reads**: one program's GU of a root takes 1.9 µs in process, 2.5 µs through the local call
+  path (poll), 7 µs (wake), 33 µs over TCP; PostgreSQL's SELECT of the same row 200-300 µs
+  (its container, through Docker's network). With 16 programs the local call path (poll)
+  answers 376 000 GUs a second, PostgreSQL 28 700.
+* **Writes are bound by the flush, and OliviaDB's sync points are not grouped**: every
+  sync point waits for its own `F_FULLFSYNC` (4 ms on this machine), so OliviaDB commits
+  about 248 units of work a second **whatever the number of programs**; PostgreSQL, whose
+  flush inside Docker's VM costs 67 µs and which groups commits, 800-2 000 with one program and
+  7 700-10 400 with 16. The flushes do not give the same guarantee (below), so the write rows
+  compare two durability settings as much as two engines. Grouping DL/I sync points is open.
+* **To rerun**: `docker compose -f bench/compose.yml up -d --wait postgres`, then
+  `OLIVIADB_BENCH_PG=postgres://bench:bench@127.0.0.1:55432/bench cargo bench -p oliviadb-ops --bench dli_workloads`
+  (about 13 minutes; it exits 1 and names the call when any call differs).
+
+## What is measured
+
+The data: a HIDAM database (a root of 60 bytes, two orders of 40 under each root, three items
+of 24 under each order) with a secondary index on a root field (`XDFLD`, through a PCB with
+`PROCSEQ`), and an HDAM database of roots placed by OliviaDB's own randomizing module
+`OLVHASH1`; 5 000 roots in each, 50 000 segments in all. The program's PSB has `PROCOPT=AP`
+on the HIDAM database, so path calls are allowed.
+
+| workload | the calls of one operation |
+|---|---|
+| GU root (HIDAM), GU root (HDAM) | GU with the root's key |
+| GU path `*D` (3 levels) | GU with `D` on the root and the order: the three segments in one I/O area |
+| GU root + GNP to GE | GU of a root, then unqualified GNP until GE: 10 calls |
+| GN pass, GU to GB | GU of the first root, then unqualified GN until GB: the whole database, each call timed |
+| GU via XDFLD | GU with the indexed field, through the index PCB |
+| GHU+REPL+sync | GHU of an item, REPL, sync point |
+| ISRT+sync | ISRT of a new item under a given order, sync point |
+| GHU+DLET+sync | GHU of that item, DLET, sync point (the database is as loaded again) |
+
+Each workload runs 20 000 operations (the three that end in a sync point 2 000), split over
+the programs; programs pick random roots of their own share, so that concurrent updates give
+the same results everywhere. After the REPL workload every item is put back as loaded,
+outside the measurement, so each path starts each workload from the same data. Each
+operation is timed; the table gives its p50, p99 and p99.9 and the operations a second over
+the workload's wall time.
+
+The four paths: **in process** (the program's calls go straight to the engine of the server
+process); **TCP** (`oliviadb serve`'s DL/I protocol over loopback); **local, wake** and
+**local, poll** (the local call path's shared-memory slot, the server woken by a semaphore or
+polling it; [operations](operations.md#the-local-call-path)).
+
+**The PostgreSQL mapping** (`bench/compose.yml`'s container): one table per segment type,
+the concatenated key as primary key, a foreign key to the parent's row, a unique index on the
+indexed field; each DL/I call is one SQL statement (a `BEGIN` goes in the same round trip as
+the first statement of a unit of work), each sync point a `COMMIT`. GN is the next row in the
+order of the concatenated key over the three tables, GNP the same bounded by the parent's key,
+the path call a join that concatenates the three rows.
+
+**The checker.** Every call's status code and I/O area, on each path, must equal the
+mapping's. The mapping's status codes and order are taken from the manuals, not from
+OliviaDB: GE when a GU or GNP finds nothing, GB when GN reaches the end of the database, GA
+when an unqualified GN or GNP crosses into a higher level, DA when a REPL or DLET changes the
+key field, II for an existing segment; roots of a HIDAM database in ascending key sequence,
+dependents in hierarchic sequence, a path call's segments concatenated in the I/O area
+(Application Programming APIs, SC19-3647-04, "GN/GHN call", "GNP/GHNP call", "ISRT call",
+"DLET call", "D command code"; Messages and Codes, Volume 4, GC19-4243-03, "DL/I status
+codes"; pages in the bench's source). The first trial runs found two mistakes in the mapping
+(no GA, a DLET with an empty I/O area); OliviaDB answered both as the manuals say (GA; DA,
+nothing deleted), and the mapping was corrected.
+
+## The setup
+
+* **Machine**: one Apple M3 Max laptop (14 cores, 36 GiB, macOS). OliviaDB's server runs in
+  the benchmark's process on the host; PostgreSQL 16.6 in its container (4 CPUs, 2 GiB,
+  `bench/postgres/postgresql.conf`, `fsync` and `synchronous_commit` on), reached over
+  Docker's port forwarding without TLS. The PostgreSQL rows therefore include Docker's
+  network hop, which the OliviaDB rows do not; compare the TCP row with them, not the
+  in-process one.
+* **Durability**: both flush at each sync point, but not alike. OliviaDB syncs its log with
+  `F_FULLFSYNC`, which on macOS asks the drive to write its cache to stable storage: 4.04 ms
+  an 8 kB write here (248 a second, a 2-second loop of `pwrite` and `fcntl(F_FULLFSYNC)`).
+  PostgreSQL's `fdatasync` inside Docker's Linux VM takes 67 µs (`pg_test_fsync` in the
+  container); what reaches the Mac's drive by then is up to the VM's disk.
+* **Load**: the host's 1-minute load average was 3.3 when the run started; three other
+  containers used 11 % of one core together. A test run outside the benchmark started
+  during the 16-program runs of the local call path (load 14.7 at the end): those rows,
+  the write rows above all, carry it.
+* **Build**: core `fd9d07c` (main `3741df8` and the benchmark), release profile. Raw output:
+  `bench/published/2026-12-05/dli-run1.txt` and `.env`.
+
+## The numbers (first run, 2026-12-05)
+
+One program (p50 / p99 in µs; operations a second):
+
+| workload | in process | local, poll | local, wake | TCP | PostgreSQL |
+|---|---|---|---|---|---|
+| GU root (HIDAM) | 1.9 / 6.6; 393 885 | 2.5 / 3.7; 383 847 | 7.1 / 12.8; 134 463 | 32.8 / 69.0; 28 518 | 284 / 7 698; 1 921 |
+| GU root (HDAM) | 1.7 / 2.4; 557 013 | 2.2 / 3.4; 423 030 | 6.9 / 12.7; 137 987 | 31.9 / 63.5; 29 907 | 297 / 14 721; 1 007 |
+| GU path `*D` | 3.2 / 7.9; 273 978 | 3.7 / 5.0; 262 956 | 9.0 / 18.2; 101 280 | 37.1 / 78.3; 25 634 | 1 154 / 28 350; 285 |
+| GU root + GNP to GE (10 calls) | 14.2 / 21.2; 66 247 | 18.6 / 26.8; 50 519 | 73.8 / 118; 13 375 | 317 / 477; 3 053 | 2 083 / 53 602; 286 |
+| GN pass (per call) | 1.4 / 2.1; 677 004 | 1.8 / 3.3; 522 424 | 7.4 / 15.5; 132 606 | 30.2 / 49.8; 31 822 | 208 / 304; 4 927 |
+| GU via XDFLD | 5.3 / 7.2; 180 913 | 5.9 / 9.4; 163 623 | 11.9 / 21.5; 80 865 | 36.4 / 58.8; 26 473 | 199 / 370; 4 965 |
+| GHU+REPL+sync | 16 963 / 35 035; 59 | 3 997 / 5 066; 248 | 7 946 / 28 374; 133 | 11 941 / 29 842; 84 | 674 / 7 035; 807 |
+| ISRT+sync | 18 947 / 69 569; 46 | 4 002 / 4 584; 248 | 7 927 / 9 984; 155 | 12 189 / 24 993; 78 | 477 / 714; 2 027 |
+| GHU+DLET+sync | 17 036 / 35 900; 56 | 4 122 / 8 663; 172 | 7 923 / 9 990; 155 | 7 999 / 22 196; 118 | 773 / 1 091; 1 250 |
+
+16 programs (operations a second, all programs together; p99 in µs):
+
+| workload | in process | local, poll | local, wake | TCP | PostgreSQL |
+|---|---|---|---|---|---|
+| GU root (HIDAM) | 200 986; 1 586 | 376 015; 377 | 149 851; 892 | 83 225; 666 | 28 681; 949 |
+| GU root (HDAM) | 184 365; 1 282 | 404 562; 284 | 158 287; 799 | 87 128; 664 | 28 845; 965 |
+| GU path `*D` | 128 509; 3 390 | 200 273; 601 | 93 081; 425 | 73 338; 791 | 28 772; 956 |
+| GU root + GNP to GE | 23 382; 2 339 | 36 064; 2 140 | 18 599; 2 206 | 9 884; 8 041 | 2 907; 7 614 |
+| GN pass (per call) | 250 989; 808 | 417 228; 187 | 149 590; 644 | 100 422; 602 | 26 905; 1 029 |
+| GU via XDFLD | 88 781; 17 | 99 982; 362 | 52 316; 611 | 55 312; 1 110 | 26 291; 1 091 |
+| GHU+REPL+sync | 248; 1 084 892 | 73; 297 112 | 94; 615 547 | 247; 96 024 | 7 745; 2 847 |
+| ISRT+sync | 246; 632 032 | 89; 304 941 | 55; 609 812 | 247; 92 797 | 10 373; 2 770 |
+| GHU+DLET+sync | 238; 849 098 | 67; 587 004 | 55; 662 111 | 227; 174 069 | 7 944; 2 676 |
+
+## What the numbers say
+
+* **The hop is the cost of a read.** The engine's own work for a GU is 1.5-2 µs; the local
+  call path adds under 1 µs when the server polls and about 5 µs when it is woken, TCP
+  about 30 µs. Through any path a one-program read is faster than the same
+  row read from PostgreSQL (5 to 150 times), whose rows include Docker's network.
+* **Sixteen programs in process contend for the engine**: the in-process path holds one
+  lock per call, so its p99 rises to 1-3 ms and it answers fewer GUs than the local call
+  path (poll), where the server's threads take the calls.
+* **Sync points are serialized.** A DL/I sync point commits under the engine's lock and
+  waits for its own flush: about 248 a second (one `F_FULLFSYNC` each) with one program or
+  sixteen; with sixteen, each program waits for the others' flushes (p99 up to a second).
+  PostgreSQL groups the commits of concurrent sessions into one flush. Grouping sync points
+  (one flush for the units of work that are ready) is the change these rows ask for; it is
+  open.
+* **The one-program write rows vary between paths (4 to 19 ms a sync point) more than the
+  paths differ**: the same flush, on a drive other processes were using. They need a second
+  run in a quiet window before any of them is quoted alone.
+* **PostgreSQL's first three one-program workloads have tails of 8-30 ms** that the later
+  ones do not; the run started right after other work ended, and these rows are the first
+  PostgreSQL ran. A second run will show whether they stay.
+
+# DL/I programs and a DL/I-to-JDBC adapter on PostgreSQL
+
+**In short.** The same Java program, the same calls and the same bank database described by a
+DBD, on OliviaDB in the program's process, on OliviaDB's DL/I server, and on a DL/I-to-JDBC
+adapter over PostgreSQL (2026-12-05, two rounds, the second in the reverse order):
+
+* **Every call agreed**: the CRC of every program's status codes and I/O areas was the same on
+  the three targets in both rounds.
+* **In process OliviaDB wins with one program**: GU 24 times, dossier 4.4 times, GN sweep 1.5
+  times, batch update 13 times as fast as the adapter. With 16 programs only GU (2.5-2.8 times)
+  and nothing else.
+* **Through the DL/I server the adapter wins everything**: one round trip per DL/I call
+  against batched keyset reads, and about twice PostgreSQL's server CPU per call.
+* **To rerun**: `bench/dli-jdbc/run.sh` (its README; about 45 minutes).
+
+## The adapter
+
+No DL/I-to-relational product we know of publishes its SQL mapping, so this is OliviaDB's own
+reference adapter (`bench/dli-jdbc/src/main/java/bench/DliJdbc.java`, `schema.sql`), built as a
+migration team would build it:
+
+| DL/I | the adapter's SQL |
+|---|---|
+| segment types | one table each, with its parents' keys; the primary key is the hierarchic path; keys in the C collation |
+| GU | a prepared `SELECT data` by the full key |
+| GHU | the same `FOR UPDATE`, which opens the transaction |
+| unqualified GN | a keyset read in hierarchic order over the three tables (`UNION ALL`, each `WHERE (keys) > (position) ORDER BY` the path), 64 rows per round trip, the next GNs served from them |
+| GN/GHN on a segment type | the same keyset read on that table |
+| GNP | the keyset read bounded by the parent the last GU set, 64 rows per round trip |
+| REPL | a prepared `UPDATE` by the held segment's key |
+| sync point | `COMMIT` |
+| connections | one per program from a HikariCP pool |
+
+Its status codes follow the manuals (GE, GB, GA; IMS Messages and Codes, Volume 4,
+GC19-4243-03, "DL/I status codes"; Application Programming APIs, SC19-3647-04, "GN/GHN call",
+"GNP/GHNP call").
+
+## The setup
+
+* **Data**: `bench/dli-jdbc/lib/BANKDB.dbd`, HIDAM: 50 000 customers (200 bytes), 2 accounts
+  each (120), 10 transactions per account (80): 1 150 000 segments, about 100 MB.
+* **Workloads**: `gu` (40 000 GUs), `gn-sweep` (unqualified GN through the database, each
+  program its share, each call timed), `gnp-dossier` (10 000 times a GU and GNP to GE: 24
+  calls), `online-mix` (20 000: 60 % GU, 20 % dossier, 20 % GHU + REPL + sync point),
+  `batch-update` (one program: GHN through all 100 000 accounts, REPL, sync point every 1 000).
+  Each target first made one untimed GN pass (warm caches).
+* **Targets**: `olivia-local`, the Java binding with `liboliviadb_dli` built from main
+  `01a469c` in the program's JVM, the store on the host; `olivia-server`, the image
+  `oliviadb:bench-01a469c` (4 CPUs, 2 GiB, 512 MB cache), the binding in client mode, one
+  connection per program, native protocol with TLS; `pg`, PostgreSQL 16.6 with the same
+  limits and `bench/postgres/postgresql.conf`, TLS. The driver runs on the host; both
+  containers are reached through Docker's port forwarding.
+* **Durability**: on for all. `olivia-local` syncs with `F_FULLFSYNC` on the host's drive
+  (4 ms); the containers sync inside Docker's VM (PostgreSQL's `fdatasync` 67 µs there).
+* **Host**: Apple M3 Max, 14 cores; load average 1.4 at the start, four other containers
+  using 9-10 % of one core together (59 % before the last target of round 2).
+* **Raw records**: `bench/published/2026-12-05/dli-jdbc.{jsonl,env,load.jsonl}`;
+  `python3 bench/dli-jdbc/compare.py` prints the full table.
+
+## The numbers
+
+Round 1 / round 2, operations a second; p50 and p99 in µs (round 1); server CPU per
+operation (µs, `docker stats`) and the driving process's CPU per operation (µs; in process it
+holds the engine).
+
+| workload | programs | target | ops/s r1 / r2 | p50 / p99 | server CPU | process CPU |
+|---|---|---|---|---|---|---|
+| gu | 1 | in process | 111 516 / 99 992 | 8.0 / 15.5 | | 10.6 |
+| gu | 1 | DL/I server | 3 442 / 3 447 | 280 / 413 | 62.8 | 33.4 |
+| gu | 1 | adapter | 4 584 / 4 254 | 214 / 339 | 31.3 | 28.7 |
+| gu | 16 | in process | 70 219 / 77 181 | 15.1 / 3 607 | | 18.4 |
+| gu | 16 | DL/I server | 18 994 / 18 997 | 801 / 1 594 | 140.9 | 29.0 |
+| gu | 16 | adapter | 28 128 / 27 700 | 553 / 977 | | 31.3 |
+| gnp-dossier | 1 | in process | 8 460 / 8 410 | 119 / 148 | | 132.0 |
+| gnp-dossier | 1 | DL/I server | 151 / 151 | 6 478 / 8 613 | 1 436 | 630.6 |
+| gnp-dossier | 1 | adapter | 1 934 / 1 901 | 501 / 750 | 90.2 | 77.0 |
+| gnp-dossier | 16 | in process | 4 760 / 5 496 | 3 229 / 6 085 | | 290.9 |
+| gnp-dossier | 16 | DL/I server | 828 / 831 | 19 167 / 23 360 | 2 875 | 594.0 |
+| gnp-dossier | 16 | adapter | 12 539 / 13 189 | 1 200 / 3 233 | | 59.6 |
+| gn-sweep (calls) | 1 | in process | 219 620 / 219 323 | 4.4 / 6.3 | | 4.7 |
+| gn-sweep (calls) | 1 | DL/I server | 3 634 / 3 604 | 265 / 397 | 58.9 | 26.0 |
+| gn-sweep (calls) | 1 | adapter | 148 165 / 144 141 | 0.0 / 392 | 2.3 | 1.3 |
+| gn-sweep (calls) | 16 | in process | 120 672 / 142 993 | 7.9 / 896 | | 11.7 |
+| gn-sweep (calls) | 16 | DL/I server | 19 926 / 20 055 | 765 / 1 556 | 118.1 | 24.2 |
+| gn-sweep (calls) | 16 | adapter | 991 559 / 981 383 | 0.0 / 840 | | 1.0 |
+| online-mix | 1 | in process | 1 113 / 1 105 | 59 / 4 793 | | 159.6 |
+| online-mix | 1 | DL/I server | 878 / 867 | 226 / 5 724 | 285.5 | 81.5 |
+| online-mix | 1 | adapter | 2 796 / 3 427 | 224 / 875 | 54.9 | 54.7 |
+| online-mix | 16 | in process | 1 042 / 1 074 | 4 648 / 93 688 | | 266.5 |
+| online-mix | 16 | DL/I server | 2 960 / 2 910 | 1 177 / 25 454 | 641.9 | 140.8 |
+| online-mix | 16 | adapter | 17 175 / 17 261 | 611 / 2 485 | | 42.0 |
+| batch-update | 1 | in process | 56 480 / 51 086 | 12.0 / 22.4 | | 14.4 |
+| batch-update | 1 | DL/I server | 1 790 / 1 764 | 541 / 782 | 120.2 | 55.9 |
+| batch-update | 1 | adapter | 4 155 / 4 126 | 228 / 583 | 39.1 | 27.2 |
+
+(Blank server CPU: the 16-program run ended before `docker stats` returned a sample.)
+
+## What the numbers say
+
+* **The hop decides.** In process a GU costs 8 µs of the JVM's time; through either
+  container it costs 210-280 µs, most of it Docker's port forwarding and TLS. The adapter
+  hides the hop for GN and GNP by reading 64 rows per round trip (a GN served from its
+  buffer takes under 1 µs, hence p50 0.0); OliviaDB's client mode sends every call alone,
+  so a dossier is 24 round trips (151 a second against 1 934). Prefetching for unqualified
+  GN and GNP in the client is the change these rows ask for; it is open.
+* **The DL/I server's CPU per call is about twice PostgreSQL's per statement** (GU: 63 µs
+  against 31 µs of server CPU; GN: 59 µs per call against 2.3 µs per row of a batch). Where
+  that time goes is not yet profiled.
+* **Sixteen programs in one process contend for the engine's lock**: p99 of a GU 3.6 ms, and
+  sweeps and dossiers slower than with one program. Sixteen separate programs through the
+  server do scale (GU 3 442 to 18 994).
+* **Updates with a commit each favour PostgreSQL**: OliviaDB's sync points are flushed one at
+  a time (the DL/I part above: about 248 a second on this drive), PostgreSQL groups commits.
+  The batch run, one commit per 1 000 updates, shows the engine itself: 56 480 updates a
+  second in process against the adapter's 4 155.
+* **The hypothesis "OliviaDB reads are about 8 times as fast as a DL/I-to-JDBC adapter"**
+  holds for one program in process (24 times for GU, 4.4 for a dossier) and does not hold
+  through the server or for sweeps and dossiers with 16 programs.

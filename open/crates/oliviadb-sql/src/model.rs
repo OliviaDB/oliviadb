@@ -158,7 +158,9 @@ pub fn sql_name(s: &str) -> String {
 
 fn field_type(f: &FieldLayout) -> SqlType {
     match f.enc {
-        Enc::Char => SqlType::Varchar(f.len),
+        // A fixed-length field: character(n), its value padded with blanks as stored
+        // (PostgreSQL documentation 8.3 "Character Types"; issue #6).
+        Enc::Char => SqlType::Bpchar(f.len),
         Enc::Packed { scale, .. } => SqlType::Numeric((f.len * 2 - 1) as u32, scale as u32),
         Enc::Zoned { scale, .. } => SqlType::Numeric(f.len as u32, scale as u32),
         Enc::Binary { scale, .. } => {
@@ -202,6 +204,18 @@ pub fn build(
     key: [u8; 32],
     masker: Option<Arc<dyn TextMasker>>,
 ) -> Result<(Vec<Table>, Rights), String> {
+    build_for(src, apsb, rights_user, key, masker, false)
+}
+
+/// [`build`] for a session whose PSB may also write when `writes` (update PROCOPTs accepted).
+pub fn build_for(
+    src: &ReplicaSource,
+    apsb: &AgentPsb,
+    rights_user: HashMap<String, String>,
+    key: [u8; 32],
+    masker: Option<Arc<dyn TextMasker>>,
+    writes: bool,
+) -> Result<(Vec<Table>, Rights), String> {
     let mut sys = src.system().lock().unwrap();
     let mut dbds = HashMap::new();
     let mut layouts: HashMap<(String, String), SegLayout> = HashMap::new();
@@ -217,7 +231,7 @@ pub fn build(
         }
         dbds.insert(pcb.dbd.clone(), d);
     }
-    let policies = apsb.compile(&|n| dbds.get(n).cloned(), &|d, g| layouts.get(&(d.to_string(), g.to_string())).cloned())?;
+    let policies = apsb.compile_for(&|n| dbds.get(n).cloned(), &|d, g| layouts.get(&(d.to_string(), g.to_string())).cloned(), writes)?;
     for p in policies.values() {
         if p.mask_personal_data && masker.is_none() {
             return Err(format!("policy {} masks personal data (PDATA) but no masker is configured", p.name));
@@ -241,7 +255,7 @@ pub fn build(
                     return None;
                 }
                 let mask = p.mask_of(&attr).cloned();
-                let pdata = p.mask_personal_data && matches!(ty, SqlType::Varchar(_) | SqlType::Text) && mask.is_none();
+                let pdata = p.mask_personal_data && matches!(ty, SqlType::Varchar(_) | SqlType::Bpchar(_) | SqlType::Text) && mask.is_none();
                 let ty = if mask.is_some() || pdata { SqlType::Text } else { ty };
                 Some(Column { name, ty, src, attr: Some(attr), mask, pdata, not_null })
             };
@@ -413,6 +427,11 @@ pub fn typed(ty: SqlType, raw: &str) -> Val {
             Some(h) => Val::Bytes((0..h.len() / 2).filter_map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).ok()).collect()),
             None => Val::Bytes(raw.as_bytes().to_vec()),
         },
+        // Bytes not valid for the encoding (`x:` and hexadecimal) are shown as that text.
+        SqlType::Bpchar(n) if !raw.starts_with("x:") => {
+            let pad = n.saturating_sub(raw.chars().count());
+            Val::Char(format!("{raw}{}", " ".repeat(pad)))
+        }
         _ => Val::Text(raw.to_string()),
     }
 }

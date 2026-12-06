@@ -57,6 +57,33 @@ jobs:
       - run: cargo build --release --workspace --locked
       - run: cargo test --release --workspace --locked
 
+  # Windows (docs/platforms.md): every crate and test target compiled for Windows and linted,
+  # cross from Linux with mingw-w64 (cheap enough for the private repository). What needs Unix
+  # (the local call path, Unix sockets, randomizer libraries) fails there saying so.
+  windows-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - run: rustup target add x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --release --workspace --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
+
+  # The workspace's tests on Windows (MSVC), once the repository is public (Windows minutes
+  # count double on a private repository's plan).
+  test-windows:
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --release --workspace --locked
+      - run: cargo test --release --workspace --locked
+
   msrv:
     runs-on: ubuntu-24.04
     steps:

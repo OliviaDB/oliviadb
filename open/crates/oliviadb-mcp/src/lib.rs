@@ -316,6 +316,21 @@ pub struct Server {
     data: Option<Arc<operational::AgentView>>,
     /// The caller's access profile, when the server enforces profiles.
     access: Option<AccessCheck>,
+    /// Tools the host adds (the network server's native aggregates and DL/I databases).
+    host: Option<Arc<dyn HostTools>>,
+}
+
+/// Tools the host of a session serves beside memory's: the network server's native
+/// aggregates and DL/I databases, read by the same code as its REST routes and native
+/// protocol, under the caller's access profile. The host checks everything a call needs
+/// (profile, grants, rows, masks, consistency, quota); the session only offers each tool to
+/// callers with its profile.
+pub trait HostTools: Send + Sync {
+    /// The tools, each with the profile that offers it (MCP tool definitions).
+    fn catalogue(&self) -> Vec<(Profile, Value)>;
+    /// Call one: `None` when `name` is not one of these tools; `Ok` the structured result;
+    /// `Err` the message and the structured error (a problem document).
+    fn call(&self, name: &str, args: &Value) -> Option<Result<Value, (String, Value)>>;
 }
 
 /// An access profile enforced on a session's data calls (`spec/schema.md` 6): paths the
@@ -396,6 +411,7 @@ impl Server {
             user: HashMap::new(),
             data: None,
             access: None,
+            host: None,
         }
     }
 
@@ -424,6 +440,12 @@ impl Server {
         self.policy = policy;
         self.user = user;
         Ok(self)
+    }
+
+    /// Also offer the host's tools ([`HostTools`]).
+    pub fn with_host_tools(mut self, t: Arc<dyn HostTools>) -> Server {
+        self.host = Some(t);
+        self
     }
 
     /// Enforce an access profile on this session's data calls.
@@ -658,7 +680,10 @@ impl Server {
     }
 
     fn tools(&self) -> Vec<Value> {
-        let data = if self.data.is_some() { Self::data_catalogue() } else { vec![] };
+        let mut data = if self.data.is_some() { Self::data_catalogue() } else { vec![] };
+        if let Some(h) = &self.host {
+            data.extend(h.catalogue());
+        }
         let mut cat = Self::catalogue();
         if self.data.is_some()
             && let Some((_, t)) = cat.iter_mut().find(|(_, t)| t["name"] == "oliviadb_path")
@@ -1038,6 +1063,7 @@ impl Server {
         });
         let data: &[(Profile, String)] = if self.data.is_some() { data } else { &[] };
         memory.iter().chain(data).any(|(p, n)| n == name && self.profiles.contains(p))
+            || self.host.as_ref().is_some_and(|h| h.catalogue().iter().any(|(p, t)| t["name"] == name && self.profiles.contains(p)))
     }
 
     /// Call a tool for a transport other than MCP (the network API): the same code, policy
@@ -1151,6 +1177,19 @@ impl Server {
     }
 
     fn call(&self, name: &str, a: &Value, params: &Value) -> Value {
+        if let Some(r) = self.host.as_ref().and_then(|h| h.call(name, a)) {
+            return match r {
+                Ok(mut v) => {
+                    exact_ints(&mut v);
+                    text_result(v.to_string(), v)
+                }
+                Err((msg, problem)) => {
+                    let mut e = tool_error(msg);
+                    e["structuredContent"] = problem;
+                    e
+                }
+            };
+        }
         match self.call_inner(name, a, params) {
             Ok(mut v) => {
                 exact_ints(&mut v);

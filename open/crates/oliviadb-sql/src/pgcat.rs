@@ -36,7 +36,7 @@ fn ns_of(s: &Session, schema: &str) -> u32 {
     schemas(s).into_iter().find(|(_, n)| n == schema).map_or(0, |x| x.0)
 }
 
-const TYPES: [SqlType; 11] = [
+const TYPES: [SqlType; 12] = [
     SqlType::Bool,
     SqlType::Bytea,
     SqlType::Int8,
@@ -45,6 +45,7 @@ const TYPES: [SqlType; 11] = [
     SqlType::Text,
     SqlType::Float8,
     SqlType::Varchar(0),
+    SqlType::Bpchar(0),
     SqlType::Date,
     SqlType::Timestamptz,
     SqlType::Numeric(0, 0),
@@ -93,7 +94,7 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
             for x in &s.tables {
                 for (n, c) in x.columns.iter().enumerate() {
                     let (len, prec, scale) = match c.ty {
-                        SqlType::Varchar(l) if l > 0 => (i(l as i64), Val::Null, Val::Null),
+                        SqlType::Varchar(l) | SqlType::Bpchar(l) if l > 0 => (i(l as i64), Val::Null, Val::Null),
                         SqlType::Numeric(p, sc) if p > 0 => (Val::Null, i(p as i64), i(sc as i64)),
                         SqlType::Int4 => (Val::Null, i(32), i(0)),
                         SqlType::Int8 => (Val::Null, i(64), i(0)),
@@ -324,7 +325,7 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
             let mut rows = vec![];
             for x in &s.tables {
                 for (n, c) in x.columns.iter().enumerate() {
-                    let coll = if matches!(c.ty, SqlType::Varchar(_) | SqlType::Text) { 100 } else { 0 };
+                    let coll = if matches!(c.ty, SqlType::Varchar(_) | SqlType::Bpchar(_) | SqlType::Text) { 100 } else { 0 };
                     rows.push(vec![
                         i(x.oid as i64),
                         t(&c.name),
@@ -568,7 +569,7 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                         i(0),
                         i(0),
                         i(-1),
-                        i(if matches!(ty, SqlType::Varchar(_) | SqlType::Text) { 100 } else { 0 }),
+                        i(if matches!(ty, SqlType::Varchar(_) | SqlType::Bpchar(_) | SqlType::Text) { 100 } else { 0 }),
                     ]
                 })
                 .collect(),
@@ -733,6 +734,7 @@ pub fn format_type(oid: u32, typmod: i32) -> String {
         1082 => SqlType::Date,
         1184 => SqlType::Timestamptz,
         1043 => SqlType::Varchar(if typmod > 4 { typmod as usize - 4 } else { 0 }),
+        1042 => SqlType::Bpchar(if typmod > 4 { typmod as usize - 4 } else { 0 }),
         1700 => {
             let m = if typmod >= 4 { typmod - 4 } else { 0 };
             SqlType::Numeric((m >> 16) as u32, (m & 0xFFFF) as u32)
@@ -808,6 +810,8 @@ mod tests {
             assert_eq!(format_type(oid, -1), name, "oid {oid}");
         }
         assert_eq!(format_type(1043, 12), "character varying(8)");
+        // PostgreSQL 16 format_type(1042, 18): character(14) (bpchar, documentation 8.3).
+        assert_eq!(format_type(1042, 18), "character(14)");
         assert_eq!(format_type(1700, ((9 << 16) | 2) + 4), "numeric(9,2)");
     }
 }

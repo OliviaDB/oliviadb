@@ -21,10 +21,14 @@ cargo clippy --release --workspace --all-targets --locked -- -D warnings
 cargo clippy --release -p oliviadb-mcp --features models --all-targets --locked -- -D warnings
 step licences
 python3 tools/licenses.py --check
+step "elle workload"
+python3 tools/elle/workload_test.py
 step "citation lint"
 python3 tools/dli-citations.py --stale
 step "spec pin"
 sh tools/check-spec-pin.sh
+step "release smoke scripts"
+bash tools/release-smoke/selftest.sh
 step "open dependencies"
 sh tools/check-open-deps.sh
 if [ "${1:-}" = "--docker" ]; then

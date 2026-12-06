@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# The DL/I comparison's two servers (bench/dli-jdbc/README.md): PostgreSQL as in
+# bench/compose.yml and OliviaDB's DL/I server, the same CPU and memory limits, data on named
+# volumes, ports on 127.0.0.1 only, TLS on both.
+name: oliviadb-dli-jdbc
+services:
+  postgres:
+    image: postgres:16.6
+    container_name: oliviadb-dlijdbc-pg
+    environment: {POSTGRES_USER: bench, POSTGRES_PASSWORD: bench, POSTGRES_DB: bench}
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    volumes:
+      - ../postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - pg-data:/var/lib/postgresql/data
+    ports: ["127.0.0.1:55433:5432"]
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "bench"], interval: 2s}
+    cpus: 4
+    mem_limit: 2g
+    shm_size: 1g
+  oliviadb:
+    image: ${OLIVIADB_IMAGE:-oliviadb:bench}
+    container_name: oliviadb-dlijdbc-db
+    environment:
+      OLIVIADB_SCHEMA: /bench/bench.olv
+      OLIVIADB_API_KEY: bench-key
+      OLIVIADB_TENANT: bench
+      OLIVIADB_PRINCIPAL: bench
+      OLIVIADB_DEMO: "0"
+      OLIVIADB_SQL: "0"
+      OLIVIADB_CACHE_MB: "512"   # as PostgreSQL's shared_buffers
+      OLIVIADB_NATIVE: "1"       # DL/I programs connect over the native protocol (TLS)
+      OLIVIADB_DLI_STORE: /data/dli
+      OLIVIADB_DLI_LIBRARY: /bench/lib
+      OLIVIADB_DLI_PROGRAMS: BANKPSB
+      OLIVIADB_DLI_RUNTIME: ascii-le
+    volumes:
+      - ../bench.olv:/bench/bench.olv:ro
+      - ./lib:/bench/lib:ro
+      - olv-data:/data
+    ports: ["127.0.0.1:57656:7655"]
+    healthcheck: {test: ["CMD", "curl", "-fsk", "https://127.0.0.1:8443/readyz"], interval: 2s}
+    cpus: 4
+    mem_limit: 2g
+volumes:
+  pg-data:
+  olv-data:

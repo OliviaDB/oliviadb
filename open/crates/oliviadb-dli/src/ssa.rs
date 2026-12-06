@@ -632,6 +632,12 @@ impl Qual {
         })
     }
 
+    /// Whether the qualification gives the key a maximum: every alternative bounds it
+    /// from above (=, <, <=, or a range), so a search for it ends at a known key.
+    pub fn has_max(&self) -> bool {
+        !self.terms.is_empty() && self.terms.iter().all(|t| dnf_range(t).1.is_some())
+    }
+
     pub fn names_indexed(&self) -> bool {
         self.terms.iter().flatten().flatten().any(|c| c.indexed)
     }

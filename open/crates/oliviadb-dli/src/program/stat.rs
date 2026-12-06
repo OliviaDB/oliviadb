@@ -150,7 +150,8 @@ impl PoolCounters {
         }
         c.blocks_written = (flushed + compacted) / bs;
         c.new_blocks = flushed / bs;
-        for (k, n) in &sys.stats.rows {
+        let snapshot = sys.stats.snapshot();
+        for (k, n) in &snapshot.rows {
             let ok = n.statuses.get("  ").copied().unwrap_or(0);
             match k.func.as_str() {
                 "ISRT" => {

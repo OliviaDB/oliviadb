@@ -100,8 +100,10 @@ The last three lines are the `SCAN`: the next cursor (0: the listing is complete
 
 ## Reference
 
-OliviaDB already speaks DL/I (IMS programs), the Mem0 API, MCP and the PostgreSQL wire protocol
-(the read-only [SQL projection](sql.md)). This reference is about facades for the native mode:
+OliviaDB's own protocols come first: the native binary protocol (typed clients) and MCP (AI
+agents), then DL/I (IMS programs), then the PostgreSQL wire protocol (the
+[SQL projection](sql.md)) and HTTP ([protocols](protocols.md)). Facades such as this one and the
+Mem0-compatible routes come last: they let an existing client keep its protocol. This reference is about facades for the native mode:
 aggregates of the schema language (`spec/schema.md`) served by `oliviadb-server`
 ([network API](network-api.md#native-aggregates)).
 

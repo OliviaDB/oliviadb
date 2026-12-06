@@ -21,3 +21,4 @@ pub mod server;
 pub mod sql;
 pub mod value;
 pub mod wire;
+pub mod write;

@@ -4,8 +4,11 @@
 on an existing page (and anchor), and the install command names a published image.
 
     site.py                          # the live site
-    site.py --version 0.1.3          # also: every image tag on the page is 0.1.3
+    site.py --version 0.2.0          # also: every image tag on the page is 0.2.0
     site.py --base file:public/      # a local tree of the site before a deploy (links resolved on the live hosts)
+    site.py --base file:public/ --docs-local http://127.0.0.1:8000 --local-images --version 0.2.0
+                                     # before a release (smoke.sh --local): links into the docs resolve on the
+                                     # local docs build; an image tag is checked for the version, not on a registry
 
 Our own hosts (olivia-db.com, docs.olivia-db.com, github.com/OliviaDB, the image registries) must
 answer 2xx. Third-party pages that refuse automated clients (401/403/429) are reported as warnings,
@@ -103,6 +106,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="https://olivia-db.com/")
     ap.add_argument("--version", help="the release every image tag on the page must name")
+    ap.add_argument("--docs-local", metavar="URL", help="resolve https://docs.olivia-db.com/<latest|version>/... on this local docs server")
+    ap.add_argument("--local-images", action="store_true", help="do not ask the registries whether an image tag exists (it does not before the release)")
     args = ap.parse_args()
 
     errors, warnings, ok = [], [], 0
@@ -126,6 +131,8 @@ def main():
                 errors.append(f"in-page anchor {ref} has no target")
             continue
         url = urllib.parse.urljoin(base, ref)
+        if args.docs_local:
+            url = re.sub(r"^https://docs\.olivia-db\.com/(?:latest|[0-9][0-9.]*)/", args.docs_local.rstrip("/") + "/", url)
         if url in seen:
             continue
         seen.add(url)
@@ -150,7 +157,7 @@ def main():
     if not images:
         errors.append("no install command naming the oliviadb image on the page")
     for img in images:
-        good, why = image_exists(img)
+        good, why = (True, "") if args.local_images else image_exists(img)
         (ok := ok + 1) if good else errors.append(f"image {img}: {why}")
         if args.version and not img.endswith(":" + args.version):
             errors.append(f"image {img}: the page should name release {args.version}")

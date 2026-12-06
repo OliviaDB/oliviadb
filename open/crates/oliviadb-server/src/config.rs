@@ -58,6 +58,11 @@
 //! records and 4 MiB written by one transaction). `cross_txn` (optional, default true): false
 //! keeps the server from starting with a service or agent profile that says `txn scope cross`.
 //!
+//! `mcp_data` (optional, default true): false keeps the server's data (native aggregates, DL/I
+//! databases) out of MCP sessions: `POST /mcp` then offers memory and agent state only, while
+//! the REST routes and the native protocol still serve the data (docs/mcp.md, "Data of the
+//! server").
+//!
 //! `cdc_sinks` (optional): file sinks of the change stream (`crate::cdc`), each
 //! `{"tenant": T, "principal": P, "paths": [...], "file": F, "from": "start"|"now",
 //! "interval_ms": 500}`; the principal is one of `api_keys` (its profiles, attributes and
@@ -65,10 +70,10 @@
 //!
 //! `sql` (optional): the SQL projection over the PostgreSQL protocol, `{"listen", "users", ...}`;
 //! on while the section is there. The section is kept as it is written and read by the server
-//! that serves the projection: `oliviadb-server` reads it as [`crate::sql::SqlConfig`] (data
-//! described by an OliviaDB schema, docs/sql.md) when it starts, and refuses a section it
-//! cannot read there; a server that embeds this configuration and serves data described by a
-//! DBD/PSB reads its users (`psb`) itself.
+//! that serves the projection: `oliviadb-server` reads it as [`crate::sql::SqlConfig`] when it
+//! starts (users with `tenant` and `principal` read data described by an OliviaDB schema, users
+//! with `psb` data described by a DBD/PSB of the `dli` section; docs/sql.md), and refuses a
+//! section it cannot read there.
 //!
 //! `dli` (optional): DL/I databases served read only over `GET /v1/dli/...` and native route
 //! 0x07 (`crate::dli::DliConfig`): `{"store", "library", "databases", "runtime", "views"}`.
@@ -110,6 +115,8 @@ pub struct Config {
     /// Transactions (spec `server-limits.md` 7) and the kill switch of `txn scope cross`.
     pub txn_limits: crate::TxnLimits,
     pub cross_txn: bool,
+    /// The server's data offered to MCP sessions (`mcp_data`, default true).
+    pub mcp_data: bool,
     pub dir: PathBuf,
     pub tls: Option<(PathBuf, PathBuf)>,
     pub auth: AuthConfig,
@@ -405,6 +412,11 @@ impl Config {
             Value::Bool(b) => *b,
             _ => return Err("cross_txn: true or false".into()),
         };
+        let mcp_data = match &v["mcp_data"] {
+            Value::Null => true,
+            Value::Bool(b) => *b,
+            _ => return Err("mcp_data: true or false".into()),
+        };
         let dli = match &v["dli"] {
             Value::Null => None,
             d => Some(crate::dli::DliConfig::from_json(d, &|p| rel(p))?),
@@ -414,7 +426,7 @@ impl Config {
             q @ Value::Object(_) => Some(q.clone()),
             _ => return Err("sql: an object is required".into()),
         };
-        Ok(Config {
+        let c = Config {
             models: crate::models::ModelsConfig::parse(&v["models"], base)?,
             dli,
             sql,
@@ -427,6 +439,7 @@ impl Config {
             stream_limits,
             txn_limits,
             cross_txn,
+            mcp_data,
             cache_bytes,
             recall_index_bytes,
             cdc_sinks,
@@ -447,7 +460,9 @@ impl Config {
                 Some("staging") => true,
                 Some(o) => return Err(format!("environment {o:?}: production or staging")),
             },
-        })
+        };
+        refuse_unix_only(&c, cfg!(unix))?;
+        Ok(c)
     }
 }
 
@@ -460,9 +475,44 @@ fn default_public_url(listen: &str, tls: bool) -> String {
     if port.is_empty() { format!("{scheme}://{host}") } else { format!("{scheme}://{host}:{port}") }
 }
 
+/// Settings that need Unix sockets (`native_socket`, `dli.programs.unix`): refused where
+/// there are none (`unix` false: Windows), so a configuration never asks for a listener that
+/// silently is not there.
+fn refuse_unix_only(c: &Config, unix: bool) -> Result<(), String> {
+    if unix {
+        return Ok(());
+    }
+    let mut set = vec![];
+    if c.native_socket.is_some() {
+        set.push("native_socket");
+    }
+    if c.dli.as_ref().and_then(|d| d.programs.as_ref()).is_some_and(|p| p.unix.is_some()) {
+        set.push("dli.programs.unix");
+    }
+    if set.is_empty() {
+        return Ok(());
+    }
+    Err(format!("{}: Unix sockets, which this platform does not have; use native_listen (TCP) instead", set.join(", ")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unix_only_settings_are_refused_without_unix() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-unix-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        std::fs::write(&p, r#"{"dir": "x", "native_socket": "n.sock"}"#).unwrap();
+        let c = Config::load(&p).unwrap();
+        assert_eq!(refuse_unix_only(&c, true), Ok(()));
+        let e = refuse_unix_only(&c, false).unwrap_err();
+        assert!(e.starts_with("native_socket: Unix sockets"), "{e}");
+        std::fs::write(&p, r#"{"dir": "x"}"#).unwrap();
+        assert_eq!(refuse_unix_only(&Config::load(&p).unwrap(), false), Ok(()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn cache_mb() {
@@ -503,6 +553,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// `mcp_data`: on unless false; nothing but a boolean.
+    #[test]
+    fn mcp_data() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let load = |extra: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x"{extra}}}"#)).unwrap();
+            Config::load(&p).map(|c| c.mcp_data)
+        };
+        assert_eq!(load(""), Ok(true));
+        assert_eq!(load(r#", "mcp_data": false"#), Ok(false));
+        assert_eq!(load(r#", "mcp_data": "off""#), Err("mcp_data: true or false".into()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn public_url() {
         let d = std::env::temp_dir().join(format!("oliviadb-config-url-{}", std::process::id()));
@@ -519,9 +585,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// The `sql` section is read by the server that serves the projection: a section whose
-    /// users name PSBs (data described by a DBD/PSB, as a server embedding this configuration
-    /// serves it) loads, and `oliviadb-server`'s own reading refuses it when it starts.
+    /// The `sql` section is read by the server that serves the projection: a user naming a PSB
+    /// (data described by a DBD/PSB) reads its agent PSB relative to the configuration; one
+    /// naming both a PSB and a tenant is refused.
     #[test]
     fn sql_section_read_by_its_server() {
         let d = std::env::temp_dir().join(format!("oliviadb-config-sql-{}", std::process::id()));
@@ -534,8 +600,19 @@ mod tests {
         let psb = r#"{"listen": "127.0.0.1:5432", "users": [{"name": "teller", "password": "plain:demo", "psb": "psb/teller.psb"}]}"#;
         let got = load(&format!(r#", "sql": {psb}"#)).unwrap().unwrap();
         assert_eq!(got["users"][0]["psb"], "psb/teller.psb");
-        let e = crate::sql::SqlConfig::from_json(&got).err().unwrap();
-        assert!(e.contains("tenant missing"), "{e}");
+        let e = crate::sql::SqlConfig::from_json_at(&got, &d).err().unwrap();
+        assert!(e.contains("teller.psb"), "{e}");
+        std::fs::create_dir_all(d.join("psb")).unwrap();
+        std::fs::write(
+            d.join("psb/teller.psb"),
+            "         PCB   TYPE=DB,DBDNAME=ACCTDB,PROCOPT=G,KEYLEN=6\n         SENSEG NAME=ACCT,PARENT=0\n         PSBGEN LANG=COBOL,PSBNAME=TELLER\n         END\n",
+        )
+        .unwrap();
+        let q = crate::sql::SqlConfig::from_json_at(&got, &d).unwrap();
+        assert!(q.users.is_empty());
+        assert_eq!(q.dli_users["teller"].psb.psb.pcbs[0].dbd, "ACCTDB");
+        let both = serde_json::json!({"listen": "x", "users": [{"name": "t", "password": "plain:x", "psb": "psb/teller.psb", "tenant": "a"}]});
+        assert!(crate::sql::SqlConfig::from_json_at(&both, &d).err().unwrap().contains("not both"));
         assert_eq!(load(""), Ok(None));
         assert_eq!(load(r#", "sql": "on""#), Err("sql: an object is required".into()));
         let _ = std::fs::remove_dir_all(&d);

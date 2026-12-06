@@ -167,7 +167,7 @@ impl Program {
         let t0 = std::time::Instant::now();
         let r = self.inquire_once(sys, sfunc, pcb, io);
         let key = crate::stats::CallKey { program: self.psb.name.clone(), pcb: "IO".to_string(), func: "INQY".to_string() };
-        sys.stats.record(key, r.status, t0.elapsed());
+        sys.stats.record(self.id, &key, r.status, t0.elapsed());
         self.calls += 1;
         r
     }

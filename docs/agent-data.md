@@ -62,6 +62,14 @@ oliviadb-agent-mcp --replica DIR --library DIR --agent-psb FILE --dir DIR --tena
 Over the network, `oliviadb-agent-server` serves the same tools at `POST /mcp` with the user's
 attributes taken from the exchanged OAuth token.
 
+**Without a replica** (open `oliviadb-server`): DL/I databases the server serves read only
+under view PSBs (the `dli` section's `views`, with `ROWS` and `MASK`) are read over MCP with
+the tool `dli_read`, and the data an OliviaDB schema describes with `aggregate_read`,
+`aggregate_lookup`, `aggregate_search` and `aggregate_txn` under the caller's access profile:
+the same answers as `GET /v1/dli/...` and the native routes give that caller ([MCP server,
+"Data of the server"](mcp.md#data-of-the-server)). `"mcp_data": false` in the server's
+configuration turns these tools off; the routes stay.
+
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-migrate skill, write an agent PSB for a branch assistant over my CUSTDB

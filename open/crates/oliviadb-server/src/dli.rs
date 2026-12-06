@@ -421,6 +421,14 @@ impl Dli {
     }
 
     /// The served databases' names.
+    /// A source for the SQL projection of data described by a DBD/PSB (docs/sql.md, "Beside
+    /// DL/I programs"): the databases `dbds` read from the system the programs write, each
+    /// statement at one committed version, so it never sees a unit of work that has not
+    /// reached its sync point and never waits for a program's locks.
+    pub fn sql_source(&self, dbds: &[&str]) -> Result<ReplicaSource, String> {
+        ReplicaSource::new(self.engine.system().clone(), dbds, self.rt)
+    }
+
     pub fn databases(&self) -> Vec<String> {
         let mut v: Vec<String> = self.dbds.keys().cloned().collect();
         v.sort();

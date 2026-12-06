@@ -206,6 +206,11 @@ pub struct Db {
     opts: Options,
     clock: Arc<dyn Clock>,
     hlc: Hlc,
+    /// The commit in progress leaves its log sync to the caller (`commit_unsynced`).
+    defer_sync: bool,
+    /// A commit was left unsynced on a tree opened with `sync`: a log switch hands the old
+    /// log to later syncers, as for a tree opened without it.
+    left_unsynced: bool,
     mem: Memtable,
     /// Full memtables waiting for their flush, oldest first (background mode).
     imm: VecDeque<Imm>,
@@ -391,6 +396,8 @@ impl Db {
             opts,
             clock,
             hlc,
+            defer_sync: false,
+            left_unsynced: false,
             mem,
             imm: VecDeque::new(),
             flushing: None,
@@ -445,6 +452,8 @@ impl Db {
             opts,
             clock,
             hlc: Hlc::default(),
+            defer_sync: false,
+            left_unsynced: false,
             mem: Memtable::default(),
             imm: VecDeque::new(),
             flushing: None,
@@ -571,6 +580,19 @@ impl Db {
         self.commit_with(|_| ops.to_vec())
     }
 
+    /// Commit a batch without syncing the log, on a tree opened with `sync` as well: the
+    /// batch is visible at once and durable once a sync covers its version (`log_syncer`
+    /// without the tree's lock, or `sync_log`). Group commit: many such commits, one sync.
+    pub fn commit_unsynced(&mut self, ops: &[(Vec<u8>, Option<Vec<u8>>)]) -> Result<u64> {
+        self.defer_sync = true;
+        let r = self.commit(ops);
+        self.defer_sync = false;
+        if r.is_ok() {
+            self.left_unsynced = true;
+        }
+        r
+    }
+
     /// Commit a batch built knowing its version (records that carry their own
     /// transaction time without a second write). `build` must not be empty-handed: an
     /// empty batch still takes a version.
@@ -654,8 +676,11 @@ impl Db {
             self.poison(FreezeKind::Write, "log append", &e);
             return Err(e);
         }
+        // A synced commit after unsynced ones that a log switch left in older logs syncs
+        // those logs first: no synced commit may survive a crash that loses an older one.
         if self.opts.sync
-            && let Err(e) = self.wal.sync()
+            && !self.defer_sync
+            && let Err(e) = if self.left_unsynced && !self.unsynced.is_empty() { self.sync_log().map(|_| ()) } else { self.wal.sync() }
         {
             self.poison(FreezeKind::Sync, "log sync", &e);
             return Err(e);
@@ -1057,7 +1082,7 @@ impl Db {
         // Commits not yet synced (group commit) are in the log that goes with this
         // memtable: later log syncers sync it too (see `log_syncer`); where the file
         // system has no such handle, sync it now.
-        if !self.opts.sync {
+        if !self.opts.sync || self.left_unsynced {
             let done = self.old_synced.load(AtOrd::SeqCst);
             self.unsynced.retain(|(q, _)| *q > done);
             match self.wal.syncer() {

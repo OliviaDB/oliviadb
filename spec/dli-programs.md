@@ -142,6 +142,11 @@ request, one answer.
 | `0x38 DLI_MEMBERS` | server → client | `members: varint count, (kind: u8 (0 DBD, 1 PSB), name: str, hash: u64, source: lp)*`: every member, its source hash and its source |
 | `0x39 DLI_LAYOUT` | client → server | `program: u32`; `pcb: u16` (1 the PSB's first database PCB); `variant: i32` (-1 none); `layout: lp` (UTF-8 JSON, `schema.md` 4.1, with its `source`): a call site's layout, section 3.5 |
 | `0x3A DLI_LAYOUT_NUMBER` | server → client | `number: u32`: the layout's local number in the registry of the PCB's database |
+| `0x3B DLI_CALL_AHEAD` | client → server | the DLI_CALL fields, then `served: u16` (how many results of the program's last read-ahead the program was given; `0xFFFF` all, or none outstanding) and `ahead: u16` (the most calls to run ahead of this one, section 3.6; 0 none) |
+| `0x3C DLI_RESULTS` | server → client | `result: lp` (the call's DLI_RESULT body); `ahead: varint count, lp*` (the results run ahead, each a DLI_RESULT body) |
+| `0x3D DLI_SETTLE` | client → server | `program: u32`; `served: u16` (as in DLI_CALL_AHEAD); answered with DLI_DONE |
+| `0x3E DLI_WATCH` | client → server | empty: this connection is the control connection of its HELLO's `dli_session`; the stream stays open, and the server sends DLI_TAKE_BACK frames on it (section 3.6) |
+| `0x3F DLI_TAKE_BACK` | both | server → client, on the DLI_WATCH stream: `program: u32`, `read_ahead: u32` (the program's read-ahead to take back, numbered from 1 among its DLI_RESULTS that carried results ahead); client → server, on a new stream: the same two fields, then `given: u16` (how many of its results the program was given; `0xFFFF` for a read-ahead already settled); answered with DLI_DONE |
 
 INQY through the AIB (`pcb` `0xFFFF`): `areas` are the AIB (its 128-byte fixed part) and, when
 the program passed one, the I/O area; the server finds the PCB by the AIB's resource name and
@@ -210,6 +215,84 @@ different layouts registered by one scheduled program. A refusal leaves the prog
 scheduled; the next call records what it would have recorded without the call site's layout.
 The layout and its text must fit in one frame (`max_frame`, `native-protocol.md`).
 
+### 3.6 Read-ahead for GN and GNP
+
+A program that reads a database in sequence makes one call after another that differ only in
+what they return. Through a server each costs a round trip. The server may therefore run such
+a call again ahead of the program and send the results it will get, and the library gives them
+to the program's next identical calls without asking.
+
+Negotiation. HELLO's option `dli_read_ahead` (a number, the most calls the client wants run
+ahead; `0` or absent: none) asks for it; a server that runs calls ahead answers READY with
+`dli_read_ahead` set to the most it runs (64 here). Without it in READY the client uses
+DLI_CALL only. The library asks for 64 unless `OLIVIADB_DLI_READ_AHEAD` or the connect option
+`read_ahead` says otherwise (0: off).
+
+The server. For DLI_CALL_AHEAD it first settles the program's last read-ahead (below), then
+runs the call as DLI_CALL does. When the call is GN or GNP on a database PCB, carries no
+commit point's sequence number, ended with status blank, GA or GK and `ahead` is above 0, it
+runs the same call again, each time with the PCB mask the one before left, up to `ahead` times
+(at most 64) and while the answer stays within half of `max_frame`. It stops after a result
+with GB or GE (that result is sent), and before any other outcome: another status, an abnormal
+end, a call that sets statuses in other PCBs, a call that writes the I/O area beyond the bytes
+it returns, or a lock it cannot get at once. Such a call is not sent and leaves nothing behind.
+A result's written area is the I/O area's first `used` bytes only.
+
+Isolation. Under program isolation "when an application program retrieves a segment ... IMS
+locks the database record for that application", and "if no updates are performed, the lock is
+released when the application moves to another database record" (Application Programming,
+IMS 15.1, "Preventing a program from updating data: processing options",
+https://www.ibm.com/docs/en/SSEPH2_15.1.0/com.ibm.ims15.doc.apg/ims_processingoptions.htm;
+Database Administration, IMS 15, chapter 15, "Locking to provide program isolation"). A program
+holds a lock only on the record it has reached; a read-ahead must neither let a result be
+changed before the program is given it nor make another program wait for a record the program
+has not reached. So:
+
+* A call run ahead takes the locks the program's own call would take and keeps the ones the
+  PCB already held. It never waits: where it would wait (another program holds the record for
+  update or has an uncommitted insert where the call looks, or waits to have a read-ahead taken
+  back for that record or that place) or would be part of a deadlock, it stops, without having
+  changed the lock table.
+* Those locks are the read-ahead's, not the program's. When another program's request needs a
+  record only a read-ahead holds (one the program did not hold before it, through no other PCB,
+  not for update), or inserts a segment where a read-ahead's calls looked, the request does not
+  wait for the program and is no part of a deadlock: the server sends DLI_TAKE_BACK on the
+  session's control connection and runs the request again once answered. The client stops
+  giving that read-ahead's results and answers at once, whatever the program is doing, with how
+  many it gave; the server then puts the PCB's positional locks to the ones the program's own
+  calls hold after that many (the others go). A request that still meets the record the program
+  is on waits for the program, as without read-ahead.
+* So every result was given while the read-ahead still held its record: no other program could
+  change it, or have it uncommitted, before then, and each result is what the program's own call
+  would return when it makes it.
+
+The server runs calls ahead only for a program whose session has a control connection of the
+same caller: the client opens a second connection with the same `dli_session`, sends DLI_WATCH
+and keeps a thread reading it. When the control connection ends, nothing more is run ahead for
+the session, and a read-ahead in flight is settled by the program's next request (a request
+that needs one of its records waits until then); the library then gives no more results of it.
+PCBs without locks are not read ahead: PROCOPT=GO ("IMS does not lock the segment", same page),
+Fast Path, GSAM, POS=M, and programs whose profile is in observe mode.
+
+The library. It keeps the results of a read-ahead with the call they belong to: PCB, function,
+SSAs, the PCB mask the last result left and the I/O area's length. A call that matches is
+answered from the next result (mask, I/O area bytes, `used`, statuses, error text) with no
+frame sent. Any other call of the program (another PCB or function, other SSAs, a changed mask,
+any update, a commit point, a backout, a call-site layout, INQY) ends the read-ahead: the
+server learns how many results were given in that call's DLI_CALL_AHEAD `served`, or, for
+DLI_END, DLI_LAYOUT and an INQY through the AIB, in a DLI_SETTLE sent first. A read-ahead whose
+results were all given needs no settling. A read-ahead taken back gives no more results; the
+program's next call goes to the server and settles it with the number the client answered. The library asks for few calls first (4) and doubles
+the number each time the program takes every result, halving it when it leaves some.
+
+Settling. The server keeps, for the program's last read-ahead, where the program was before
+each result: the PCB's position and its positional locks as the program's own calls would have
+left them. When told that `n` results were given, it puts the program back to where it was
+after the `n`th (its later locks go) and counts those `n` calls in its call statistics; the
+others are not counted. A read-ahead taken back is settled with the number the client gave in
+its DLI_TAKE_BACK, whatever a later `served` says. Any request of the program other than DLI_CALL_AHEAD and DLI_SETTLE
+settles it as all given.
+
 ## 4. Server configuration
 
 The `dli` section of the server (`docs/network-api.md`, "DL/I databases") gains:
@@ -257,6 +340,14 @@ then visited in another order than IMS visits them, the data are the same.
 * The read-only view during writes: a reader sees a unit of work whole or not at all.
 * Call-site layouts (section 3.5), in process and in client mode with the same outcome: the
   number, the version headers of the writes, the source text by its digest, the refusals.
+* Read-ahead (section 3.6): results in hierarchic sequence (GB, GE last); settling part of
+  a read-ahead puts the position and locks back; another program's update or uncommitted
+  insert stops it, and the program then reads the committed data; another program's update of a
+  record read ahead beyond the program's position, or insert where its calls looked, does not
+  wait for the program (the read-ahead is taken back), while the record the program is on still
+  makes it wait; a new read-ahead does not take a record another program waits for; no
+  read-ahead without a control connection; the program's own updates through any PCB are seen by
+  its next GN; PROCOPT=GO is not read ahead; calls not given are not counted.
 
 ## 6. Open
 

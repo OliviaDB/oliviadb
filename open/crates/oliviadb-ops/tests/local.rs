@@ -5,6 +5,7 @@
 //! "DL/I status codes"), a lock wait that does not hold up other programs, a program that
 //! dies (backed out, its lock released), the server that dies (seen at once, the unit of
 //! work reported lost), and a slot a program corrupts (refused, the server goes on).
+#![cfg(unix)] // the local call path is Unix only (src/lib.rs)
 
 use oliviadb_dli::Runtime;
 use oliviadb_ops::client::{Client, ClientError, LocalMode, Lost};

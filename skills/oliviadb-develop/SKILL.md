@@ -10,6 +10,13 @@ OliviaDB stores data as **aggregates**: a root record (a customer) with child re
 aggregate is read in one call. Every client works under an **access profile** declared in
 the schema; the server enforces it. Docs: https://docs.olivia-db.com (pages named below).
 
+Protocols, in this order (docs page "Protocols"): (1) the **native protocol** through the
+client and its typed code, the default for services, and **MCP** for AI agents (agent memory and
+state through it); (2) **DL/I** for programs written for IMS; (3) **SQL** (PostgreSQL protocol)
+and the **HTTP API** (scripts, other languages, checks with curl); (4) the Redis facade and the
+Mem0-compatible routes. Write new service code on the native client; reach for HTTP only where no
+client exists.
+
 Work in this order, and verify each step by running it. Never invent API names: the calls
 below are the ones the clients have. If something is not here, read the docs page named, or
 the client's source, before writing code.
@@ -383,17 +390,11 @@ Every server has agent memory; no setting switches it on. Page: Agent memory.
     `export_subject(entity)`, `erase_subject(entity, request_state)`. MCP: the same members as
   tool arguments (`memory_remember`, `memory_recall`, ...) at `POST /mcp` or `oliviadb-mcp`.
 * Framework adapters: use one when the application already uses that framework (table on the
-  Agent memory page). How to install each today (0.1.3):
+  Agent memory page). How to install each (0.2.0):
   * PyPI: `pip install oliviadb-langgraph`, `oliviadb-llamaindex`, `oliviadb-crewai`,
-    `oliviadb-agent-framework`.
+    `oliviadb-agent-framework`, `oliviadb-google-adk`, `oliviadb-openai-agents`.
   * npm: `npm install @olivia-db/ai-sdk`, `@olivia-db/mastra`.
-  * GitHub Release only (not on the registry yet): Google ADK and OpenAI Agents SDK, the wheels
-    `oliviadb_google_adk-0.1.3-py3-none-any.whl` and `oliviadb_openai_agents-0.1.3-py3-none-any.whl`
-    of github.com/OliviaDB/oliviadb-python/releases (`pip install <wheel URL>`); on PyPI from the
-    next release. Spring AI and LangChain4j: the jars `oliviadb-spring-ai-0.1.3.jar` and
-    `oliviadb-langchain4j-0.1.3.jar` of github.com/OliviaDB/oliviadb-java/releases (install into
-    the local repository with `mvn install:install-file`); on Maven Central from the next release. Check
-    `SHA256SUMS` of the release.
+  * Maven Central: `com.olivia-db:oliviadb-spring-ai`, `com.olivia-db:oliviadb-langchain4j`.
 * Search by meaning needs the built-in models (`models` block, page Built-in models); after
   changing the embedder or masker, stop the server and run
   `oliviadb-server memory-index reindex --config FILE`.
@@ -435,8 +436,9 @@ caller and the request that got it (422 `invalid cursor` otherwise).
 
 ## 9. Other ways in
 
-* **SQL projection** (docs page "SQL projection"): read-only SQL over the PostgreSQL protocol
-  for psql, JDBC, ODBC and BI tools, for reports. One projection serves the store's data
+* **SQL projection** (docs page "SQL projection"): SQL over the PostgreSQL protocol (read-only;
+  writes as DL/I calls on data described by a DBD/PSB when the server's `sql` section says
+  `"writes": true`) for psql, JDBC, ODBC and BI tools, for reports. One projection serves the store's data
   whichever way it is described: node types are tables, fields columns, parents' keys foreign
   keys. **Data described by an OliviaDB schema (your aggregates)**: add `"sql": {"listen":
   "127.0.0.1:5433", "users": [{"name", "password", "tenant", "principal", "attrs"}]}` to the
@@ -450,7 +452,9 @@ caller and the request that got it (422 `invalid cursor` otherwise).
   as a SCRAM-SHA-256 verifier from `printf '%s\n' "$PW" | oliviadb-sql-server --scram`), or
   the image's port 5432 (user `OLIVIADB_SQL_USER`, default `oliviadb`; password in
   `/data/sql-password`; off with `OLIVIADB_SQL=0`). Connect: `psql "host=localhost
-  user=oliviadb dbname=oliviadb sslmode=require"`. Writes and DDL: SQLSTATE 25006. Per user:
+  user=oliviadb dbname=oliviadb sslmode=require"`. Writes and DDL: SQLSTATE 25006 (on data
+  described by a DBD/PSB, `"writes": true` turns INSERT/UPDATE/DELETE into DL/I calls: docs page
+  "SQL projection", "Writes as DL/I calls"; oliviadb-migrate and oliviadb-operate skills). Per user:
   `scan_rows` (100,000 rows without a key: 54000), `timeout_ms` (30 s: 57014); 100 sessions
   (53300). On an HA pair it runs on the standby (the primary answers 57P03).
 * **Redis facade** (docs page "Protocol facades"): `"resp_listen": "0.0.0.0:6380"` in the
@@ -465,7 +469,13 @@ caller and the request that got it (422 `invalid cursor` otherwise).
   listener, for applications written against the `mem0ai` client: change only `host=` and use
   an OliviaDB key. No LLM extraction (`infer`): each message is one memory.
 * **MCP**: `POST /mcp` (Streamable HTTP) or the `oliviadb-mcp` binary, for agents (docs page
-  "MCP server").
+  "MCP server"). On `oliviadb-server` an agent also gets the server's data under its access
+  profile: `aggregate_read` (`path`, `as_of`, `limit`, `after`, `tree`, ...), `aggregate_lookup`
+  (`index`, `key`), `aggregate_search` (`aggregate`, `query`, `budget`), `aggregate_txn` (`ops`,
+  memory profile) and `dli_read` (`path`; data described by a DBD/PSB under the view PSB), each
+  the same answer as its network API route; refusals are tool errors carrying the problem
+  document (403, 404, 429 retryable). `"mcp_data": false` in the configuration turns them off
+  (docs page "MCP server", heading "Data of the server").
 * **External models for agent memory** (docs page "Models", "Your own models"): the `models`
   block's `embedder` (`{"provider": "openai", "url", "model", "dims", "api_key_env"}`: OpenAI,
   Azure OpenAI, LiteLLM in front of Bedrock, Ollama, vLLM) and `reranker` (`{"provider":

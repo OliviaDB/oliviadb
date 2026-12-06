@@ -6,7 +6,8 @@ Python, a model per node type and typed paths, so a program reads and writes `Cu
 `Account` and `Entry` values instead of paths and JSON. With `--profile` the profile is the
 contract: an operation it does not grant, or a field it does not let change, does not
 compile (in Python, mypy rejects it). The code runs on the official client of its language,
-over HTTP or the native protocol, with the same calls on both.
+over the native binary protocol (the recommended way for services) or over HTTP, with the same
+calls on both.
 
 <figure class="olv-diagram" markdown>
 

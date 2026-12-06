@@ -6,15 +6,19 @@ does with OliviaDB, as JSON. Your records (the aggregates of your schema), agent
 state, the change stream, read access to DL/I databases and the operator's reports are all
 routes under `/v1/`.
 
-Use it when:
+It is not the first way in. Services use the **native client** of their language (typed code
+over the binary protocol, [typed clients](typed-clients.md)); AI agents use the **MCP server**
+([MCP](mcp.md)); DL/I programs keep their calls ([DL/I](dli-quickstart.md)). The
+[protocols](protocols.md) page compares them all. Use the network API when:
 
 * your language has an HTTP client and no OliviaDB library, or you want no library at all
   (a shell script, a serverless function, a browser behind your own backend);
 * you work with agent memory or agent state, which only the network API serves;
 * you want to try a call by hand with `curl` before writing code.
 
-For many reads and writes of records at a high rate, the native protocol is faster
-([client libraries](sdks.md#which-client)); it serves the same records under the same rules.
+For reads and writes of records from a service, the native protocol is the recommended way and
+faster ([client libraries](sdks.md#which-client)); it serves the same records under the same
+rules.
 
 <figure class="olv-diagram" markdown>
 
@@ -102,6 +106,7 @@ The network API is `oliviadb-server`'s HTTPS listener; the server always has it.
 | Who may call | `"api_keys"` (each stored as the SHA-256 of the key: `oliviadb-server --hash-key`), `"jwt"` for OAuth tokens; the image makes one key in `/data/api-key` and, with `OLIVIADB_ADMIN_KEY=1`, an operator key |
 | What each caller may do | the access profiles of `"schema"` (a `.olv` file); see [Access profiles](#access-profiles) |
 | Limits | `"http_limits"` (connections, request rate, work at a time): [limits](limits.md) |
+| The data over MCP | on: `POST /mcp` offers the data tools (`aggregate_read`, `dli_read`, ...) under the same profiles; `"mcp_data": false` turns them off ([MCP server](mcp.md#data-of-the-server)) |
 | Other front ends on the same server | `"native_listen"` (the native protocol), `"resp_listen"` (the [Redis facade](facades.md)); each is off unless configured |
 | Off | not available: to keep clients away, do not publish the port (`docker run` without `-p 8443:8443`) or listen on `127.0.0.1` |
 

@@ -127,12 +127,27 @@ impl AgentPsb {
         dbd_of: &dyn Fn(&str) -> Option<std::sync::Arc<Dbd>>,
         layout_of: &dyn Fn(&str, &str) -> Option<SegLayout>,
     ) -> Result<HashMap<String, Policy>, String> {
+        self.compile_for(dbd_of, layout_of, false)
+    }
+
+    /// [`AgentPsb::compile`] for a reader that may also write when `writes` (the SQL
+    /// projection's writes as DL/I calls, docs/sql.md): PROCOPT may then also hold I, R, D
+    /// and A (IMS 13 Application Programming, "Preventing a program from updating data:
+    /// processing options": I insert, R read and replace, D read and delete, A all of them,
+    /// <https://www.ibm.com/docs/SSEPH2_13.1.0/com.ibm.ims13.doc.apg/ims_processingoptions.htm>).
+    pub fn compile_for(
+        &self,
+        dbd_of: &dyn Fn(&str) -> Option<std::sync::Arc<Dbd>>,
+        layout_of: &dyn Fn(&str, &str) -> Option<SegLayout>,
+        writes: bool,
+    ) -> Result<HashMap<String, Policy>, String> {
+        let (pcb_ok, seg_ok) = if writes { ("GOPIRDA", "GOPKIRDA") } else { ("GOP", "GOPK") };
         let mut out: HashMap<String, Policy> = HashMap::new();
         for pcb in &self.psb.pcbs {
             if pcb.kind != PcbKind::Db {
                 return Err(format!("agent PSB {}: only database PCBs", self.psb.name));
             }
-            if let Some(bad) = pcb.procopt.chars().find(|c| !"GOP".contains(*c)) {
+            if let Some(bad) = pcb.procopt.chars().find(|c| !pcb_ok.contains(*c)) {
                 return Err(format!("agent PSB {}: PCB for {} has PROCOPT={} ({bad}: agents only read)", self.psb.name, pcb.dbd, pcb.procopt));
             }
             if pcb.procseq.is_some() {
@@ -158,7 +173,7 @@ impl AgentPsb {
                     return Err(format!("agent PSB {}: SENSEG {} without its parent", self.psb.name, ss.name));
                 }
                 if let Some(o) = &ss.procopt
-                    && let Some(bad) = o.chars().find(|c| !"GOPK".contains(*c))
+                    && let Some(bad) = o.chars().find(|c| !seg_ok.contains(*c))
                 {
                     return Err(format!("agent PSB {}: SENSEG {} PROCOPT={o} ({bad}: agents only read)", self.psb.name, ss.name));
                 }

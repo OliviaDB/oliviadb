@@ -17,6 +17,9 @@ pub enum SqlType {
     Numeric(u32, u32),
     /// character varying(n); 0: unconstrained.
     Varchar(usize),
+    /// character(n) (`bpchar`): a fixed-length character field, padded with blanks to n
+    /// (PostgreSQL documentation 8.3 "Character Types").
+    Bpchar(usize),
     Text,
     Bytea,
     /// date: `YYYY-MM-DD`
@@ -40,6 +43,7 @@ impl SqlType {
             SqlType::Int4 => 23,
             SqlType::Text => 25,
             SqlType::Varchar(_) => 1043,
+            SqlType::Bpchar(_) => 1042,
             SqlType::Numeric(..) => 1700,
         }
     }
@@ -47,7 +51,7 @@ impl SqlType {
     /// `pg_attribute.atttypmod`: varchar n+4, numeric ((p << 16) | s) + 4, else -1.
     pub fn typmod(self) -> i32 {
         match self {
-            SqlType::Varchar(n) if n > 0 => n as i32 + 4,
+            SqlType::Varchar(n) | SqlType::Bpchar(n) if n > 0 => n as i32 + 4,
             SqlType::Numeric(p, s) if p > 0 => (((p << 16) | s) + 4) as i32,
             _ => -1,
         }
@@ -75,6 +79,7 @@ impl SqlType {
             SqlType::Int8 => "int8",
             SqlType::Numeric(..) => "numeric",
             SqlType::Varchar(_) => "varchar",
+            SqlType::Bpchar(_) => "bpchar",
             SqlType::Text => "text",
             SqlType::Bytea => "bytea",
         }
@@ -95,6 +100,8 @@ impl SqlType {
             SqlType::Numeric(..) => "numeric".into(),
             SqlType::Varchar(n) if n > 0 => format!("character varying({n})"),
             SqlType::Varchar(_) => "character varying".into(),
+            SqlType::Bpchar(n) if n > 0 => format!("character({n})"),
+            SqlType::Bpchar(_) => "character".into(),
             SqlType::Text => "text".into(),
             SqlType::Bytea => "bytea".into(),
         }
@@ -111,6 +118,7 @@ impl SqlType {
             SqlType::Int8 => "bigint",
             SqlType::Numeric(..) => "numeric",
             SqlType::Varchar(_) => "character varying",
+            SqlType::Bpchar(_) => "character",
             SqlType::Text => "text",
             SqlType::Bytea => "bytea",
         }
@@ -214,6 +222,10 @@ pub enum Val {
     Int(i64),
     Num(Dec),
     Text(String),
+    /// A `character(n)` value, padded with blanks to n: shown so, while its trailing
+    /// blanks are disregarded in comparisons and removed when it is converted to text
+    /// (PostgreSQL documentation 8.3 "Character Types").
+    Char(String),
     Bytes(Vec<u8>),
     /// A double precision value.
     Float(f64),
@@ -271,6 +283,7 @@ impl Val {
             Val::Int(i) => Some(Dec { m: *i as i128, s: 0 }),
             Val::Num(d) => Some(*d),
             Val::Text(t) => Dec::parse(t),
+            Val::Char(t) => Dec::parse(t.trim_end_matches(' ')),
             Val::Float(f) => Dec::parse(&format!("{f}")),
             Val::Bool(_) | Val::Null | Val::Bytes(_) => None,
         }
@@ -284,6 +297,7 @@ impl Val {
             Val::Num(d) => Some(d.text()),
             Val::Float(f) => Some(float_text(*f)),
             Val::Text(t) => Some(t.clone()),
+            Val::Char(t) => Some(t.trim_end_matches(' ').to_string()),
             Val::Bytes(b) => Some(format!("\\x{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())),
         }
     }
@@ -292,7 +306,7 @@ impl Val {
     pub fn as_float(&self) -> Option<f64> {
         match self {
             Val::Float(f) => Some(*f),
-            Val::Text(t) => t.trim().parse().ok(),
+            Val::Text(t) | Val::Char(t) => t.trim().parse().ok(),
             v => v.as_dec().map(Dec::to_f64),
         }
     }
@@ -301,7 +315,7 @@ impl Val {
         match self {
             Val::Bool(b) => Some(*b),
             Val::Null => None,
-            Val::Text(t) => match t.to_ascii_lowercase().as_str() {
+            Val::Text(t) | Val::Char(t) => match t.trim_end_matches(' ').to_ascii_lowercase().as_str() {
                 "t" | "true" | "on" | "yes" | "1" => Some(true),
                 "f" | "false" | "off" | "no" | "0" => Some(false),
                 _ => None,
@@ -318,6 +332,9 @@ impl Val {
         match (self, o) {
             (Val::Null, _) | (_, Val::Null) => None,
             (Val::Text(a), Val::Text(b)) => Some(a.as_str().cmp(b.as_str())),
+            // character(n) against a character value: trailing blanks disregarded on both
+            // sides (a literal compared with it takes its type).
+            (Val::Char(a), Val::Text(b) | Val::Char(b)) | (Val::Text(a), Val::Char(b)) => Some(a.trim_end_matches(' ').cmp(b.trim_end_matches(' '))),
             (Val::Bool(a), Val::Bool(b)) => Some(a.cmp(b)),
             (Val::Bytes(a), Val::Bytes(b)) => Some(a.cmp(b)),
             (Val::Float(a), b) => a.partial_cmp(&b.as_float()?),
@@ -343,6 +360,9 @@ impl Val {
 
     /// The text format of the wire protocol.
     pub fn wire_text(&self) -> Option<Vec<u8>> {
+        if let Val::Char(t) = self {
+            return Some(t.clone().into_bytes());
+        }
         self.as_text().map(String::into_bytes)
     }
 
@@ -368,6 +388,7 @@ impl Val {
                 v => v.as_text().unwrap_or_default().into_bytes(),
             },
             SqlType::Varchar(_) | SqlType::Text => self.as_text().unwrap_or_default().into_bytes(),
+            SqlType::Bpchar(_) => self.wire_text().unwrap_or_default(),
         }))
     }
 }

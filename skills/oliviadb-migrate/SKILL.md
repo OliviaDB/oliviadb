@@ -13,10 +13,10 @@ Principles: migrate in steps that can each be checked; prove each step by compar
 OliviaDB's answers with the source system's (never with OliviaDB's own earlier output);
 anything the target does not support must fail loudly, not be emulated quietly.
 
-Versions: release 0.1.3 (archives, the `:0.1` image, clients 0.1.3) has everything below
-except transactions across records: its `oliviadb schema check` refuses `txn scope cross` in
-a profile for a service or an agent (imported PSBs keep it). Those need a server built from
-the main branch; with 0.1.x keep each transaction to one aggregate record.
+Versions: release 0.2.0 (archives, the `:0.2` image, clients 0.2.0) has everything below,
+transactions across records included. Release 0.1.x has no transactions across records: its
+`oliviadb schema check` refuses `txn scope cross` in a profile for a service or an agent
+(imported PSBs keep it); with 0.1.x keep each transaction to one aggregate record.
 
 ## A. From a relational database
 
@@ -90,7 +90,7 @@ for cid, name, email in src.execute("SELECT id, name, email FROM customer"):
 | Transaction over several records | one `POST /v1/txn` under a profile with `txn scope cross [max N records] [on (...)]`: all or none (413 over the bound, 403 for an aggregate not named) |
 | Work that leaves the database (a payment network, an email) | a saga: an operation record with a state, written in the same transaction as the local change; idempotent steps keyed by its id |
 | Full-text `LIKE` | `search <aggregate>` grant, `POST /v1/search/<agg>` |
-| Reporting across everything | the change stream into a warehouse; the read-only SQL projection: data described by an OliviaDB schema (the server's `sql` section) and data described by a DBD/PSB (`oliviadb-sql-server`) alike, each user under its profile (oliviadb-develop skill, "SQL projection") |
+| Reporting across everything | the change stream into a warehouse; the SQL projection (read-only unless writes are on): data described by an OliviaDB schema and data described by a DBD/PSB alike (the server's `sql` section, also beside running DL/I programs; `oliviadb-sql-server` for a store no server holds), each user under its profile (oliviadb-develop skill, "SQL projection") |
 | Triggers | the change stream consumer, or code in the same transaction |
 
 Prove each rewritten query with a test that runs the SQL on the source and the OliviaDB call
@@ -221,9 +221,14 @@ expected statuses against it before migrating it.
 
 ### 5. New access to the data
 
+New applications on migrated data, in order: native protocol (typed clients) for services and
+MCP for agents; DL/I for the programs that stay; SQL and the HTTP API for reports and scripts;
+the Redis facade and Mem0-compatible routes only for code already written against them.
+
 Read-only HTTP and native views under view PSBs with masks and row rules (`dli.views`; a view
 PSB needs `ROWS DBDNAME=..,ALL=YES` or row predicates), SQL for reports
-(the SQL projection, `oliviadb-sql-server` for data a DBD/PSB describes; the oliviadb-develop skill, "Other ways in"), agents through agent PSBs and MCP. Field meanings for agents and SQL
+(the SQL projection, `oliviadb-sql-server` for data a DBD/PSB describes; the oliviadb-develop skill, "Other ways in"), agents through agent PSBs and MCP (on `oliviadb-server`, the tool `dli_read` reads the
+databases under the caller's view PSB, the same answers as `GET /v1/dli/...`). Field meanings for agents and SQL
 come from the COBOL copybooks: `oliviadb-catalog --cobol DIR --copy DIR --dbd DIR` with
 `OLIVIADB_COBOL_PARSER` naming a COBOL parse service (OliviaDB Enterprise; docs page
 "Semantic catalog"). A host that compiles the programs passes each call site's copybook
@@ -232,3 +237,16 @@ keeps the copybook; `oliviadb layouts copybook` writes a copybook back from any 
 layout (docs page "Layouts and copybooks"). New write
 applications on the same data go through DL/I programs or, after remodelling, native
 aggregates.
+
+**SQL writes as DL/I calls** (docs/sql.md "Writes as DL/I calls"). On the server that holds the
+store for the programs, with `"writes": true` in its `sql` section, `INSERT` is an ISRT under
+the parent the ancestor key columns name, `UPDATE` a GHU and REPL, `DELETE` a GHU and DLET (the
+whole subtree), under the SQL user's profile PSB and program isolation; a statement or a
+`BEGIN`...`COMMIT` is one unit of work. Use them for test data, small corrections and migration
+checks (seed known records, run the programs, compare). Do not use them for routine business
+updates: they bypass the programs' validation and the other databases a program updates in the
+same unit of work. Keys cannot change (0A000), `DELETE` cascades, an `INSERT` gives every column
+(bytes outside the FIELDs become blanks), each statement reads committed data plus its own
+transaction's changes (inside BEGIN it sees its own inserts, updates and deletes; a row another
+unit of work changed since the statement read it: 40001, retry), deadlocks 40P01, lock wait limit 55P03, no parent 23503,
+duplicate 23505, PROCOPT missing 42501.

@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The SQL projection
 
-The SQL projection shows the data of an OliviaDB store as read-only SQL tables, served over the
-PostgreSQL protocol. `psql`, JDBC (pgJDBC), ODBC and BI tools connect to it as to a PostgreSQL
+The SQL projection shows the data of an OliviaDB store as SQL tables, served over the
+PostgreSQL protocol: read-only, unless the server turns on
+[writes as DL/I calls](#writes-as-dli-calls) for data described by a DBD/PSB. `psql`, JDBC (pgJDBC), ODBC and BI tools connect to it as to a PostgreSQL
 server, with no driver of OliviaDB's own. Each node type is a table, each field a column, and a
 child's table carries its parents' keys, so a report joins the hierarchy as it would join
 relational tables.
@@ -12,7 +13,7 @@ projection serves both kinds:
 
 | The data is described by | Tables show | The user's profile is | The projection runs in |
 |---|---|---|---|
-| a **DBD and PSB** (IMS segments, bytes as IMS wrote them) | segment types; columns from the layout (copybook, DBD fields) | an agent PSB (SENSEG, SENFLD, ROWS, MASK) | `oliviadb-sql-server` beside the store, or `oliviadb-ha-node --sql` |
+| a **DBD and PSB** (IMS segments, bytes as IMS wrote them) | segment types; columns from the layout (copybook, DBD fields) | an agent PSB (SENSEG, SENFLD, ROWS, MASK) | the network server that runs the DL/I programs, `oliviadb-server` with its `dli` and `sql` sections ([beside DL/I programs](#beside-dli-programs)); `oliviadb-sql-server` beside a store no program holds; or `oliviadb-ha-node --sql` |
 | an **OliviaDB schema** (DDL, the `.olv` language) | aggregate node types; typed columns from the schema | the schema's access profile for the user's principal (grants, `fields`, `except`, `rows`, `mask`, `pii masked`) | the network server, `oliviadb-server`, with its `sql` section |
 
 Use it when:
@@ -21,9 +22,11 @@ Use it when:
 * you check a migration: count and compare records with SQL instead of a program;
 * a team that knows SQL needs to read the data without learning DL/I calls or the network API.
 
-It does not write. Programs and applications change the data; `INSERT`, `UPDATE`, `DELETE` and
-DDL are refused. Each user sees only what its profile grants: node types, fields, rows, masked
-values.
+By default it does not write. Programs and applications change the data; `INSERT`, `UPDATE`,
+`DELETE` and DDL are refused. For data described by a DBD/PSB, a server can be switched to take
+`INSERT`, `UPDATE` and `DELETE` as DL/I calls, for test data, small corrections and migration
+checks ([writes as DL/I calls](#writes-as-dli-calls)). Each user sees only what its profile
+grants: node types, fields, rows, masked values.
 
 <figure class="olv-diagram" markdown>
 
@@ -34,14 +37,16 @@ values.
 
 ## Turn it on and off
 
-For data described by a DBD/PSB the projection is a server of its own, `oliviadb-sql-server
---config FILE`, beside the store it reads; it is on while that process runs. For data described
-by an OliviaDB schema it runs inside the network server: on while the server's configuration
-has an `sql` section ([below](#data-described-by-an-oliviadb-schema)), off without one.
+Inside the network server, `oliviadb-server`, the projection is on while the server's
+configuration has an `sql` section, off without one: for data described by an OliviaDB schema
+([below](#data-described-by-an-oliviadb-schema)) and for the databases of its `dli` section,
+which the DL/I programs use at the same time ([beside DL/I programs](#beside-dli-programs)).
+For a store that no server holds, the projection is a server of its own, `oliviadb-sql-server
+--config FILE`; it is on while that process runs.
 
 | Where | On | Off |
 |---|---|---|
-| The network server (schema-described data) | `"sql": {"listen": "127.0.0.1:5433", "users": [...]}` in `config.json` | leave out `sql` |
+| The network server (schema-described data, and DBD/PSB-described data beside DL/I programs) | `"sql": {"listen": "127.0.0.1:5433", "users": [...]}` in `config.json` | leave out `sql` |
 | One machine | run `oliviadb-sql-server --config sql.json` (the file below) | stop the process |
 | The container image | on by default: port 5432, the demo bank's databases (`OLIVIADB_REPLICA`, `OLIVIADB_LIBRARY` and `OLIVIADB_AGENT_PSB` choose others), user `OLIVIADB_SQL_USER` (default `oliviadb`) with the password `OLIVIADB_SQL_PASSWORD` or the generated `/data/sql-password` | `OLIVIADB_SQL=0` ([the container image](docker.md)) |
 | An HA pair (Enterprise) | `oliviadb-ha-node ... --sql sql.json` on each node: the standby serves, the primary refuses sessions while it has a standby | leave out `--sql` |
@@ -140,31 +145,33 @@ echo $! > oliviadb.pid
 until pg_isready -q -h 127.0.0.1 -p 5432; do sleep 0.2; done
 ```
 
-Connect with `psql` as `reports`, list the tables, and join the hierarchy:
+Connect with `psql` as `reports`, list the tables, and join the hierarchy. The tables are
+listed from `information_schema.tables` ([PostgreSQL: the `tables`
+view](https://www.postgresql.org/docs/current/infoschema-tables.html)), which prints the same
+in every psql; `\dt partdb.*` lists them too, under a title that depends on the psql version:
 
 <!-- test: guide-sql/03-query.sh -->
 ```sh
 export PGPASSWORD=$(cat reports-password)
 psql -X "host=127.0.0.1 port=5432 user=reports dbname=oliviadb" \
-  -c '\dt partdb.*' \
+  -c "SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_schema = 'partdb' ORDER BY 2" \
   -c 'SELECT p.partno, p.desc, s.loc, s.qty FROM partdb.part p JOIN partdb.stock s ON s.part_partno = p.partno ORDER BY 1, 3' \
   -c 'SELECT count(*) AS parts FROM partdb.part'
 ```
 
 <!-- test: guide-sql/03-query.out -->
 ```text
-          List of tables
- Schema | Name  | Type  |  Owner
---------+-------+-------+----------
- partdb | part  | table | oliviadb
- partdb | stock | table | oliviadb
+ table_schema | table_name | table_type
+--------------+------------+------------
+ partdb       | part       | BASE TABLE
+ partdb       | stock      | BASE TABLE
 (2 rows)
 
- partno |  desc   | loc  |  qty
---------+---------+------+--------
- P00001 | BOLT    | NRTH | 000120
- P00001 | BOLT    | SOUT | 000040
- P00002 | HEX NUT | NRTH | 000300
+ partno |      desc      | loc  |  qty
+--------+----------------+------+--------
+ P00001 | BOLT           | NRTH | 000120
+ P00001 | BOLT           | SOUT | 000040
+ P00002 | HEX NUT        | NRTH | 000300
 (3 rows)
 
  parts
@@ -269,7 +276,7 @@ schema:
 export PGPASSWORD=$(cat reports-password)
 psql -X "host=127.0.0.1 port=5433 user=north dbname=oliviadb" \
   -c 'SELECT c.id, c.name, c.tax_id, o.no, o.total, o.placed FROM customer.customer c JOIN customer."order" o ON o.customer_id = c.id' \
-  -c '\dt customer.*'
+  -c "SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_schema = 'customer' ORDER BY 2"
 ```
 
 <!-- test: guide-sql/06-native-query.out -->
@@ -279,11 +286,10 @@ psql -X "host=127.0.0.1 port=5433 user=north dbname=oliviadb" \
  C1 | Ada  | ********9012 |  1 | 19.90 | 2026-03-01 10:00:00+00
 (1 row)
 
-             List of tables
-  Schema  |   Name   | Type  |  Owner
-----------+----------+-------+----------
- customer | customer | table | oliviadb
- customer | order    | table | oliviadb
+ table_schema | table_name | table_type
+--------------+------------+------------
+ customer     | customer   | BASE TABLE
+ customer     | order      | BASE TABLE
 (2 rows)
 ```
 
@@ -309,7 +315,8 @@ The `sql` section of the network server's configuration:
 | Key | Meaning | Default |
 |---|---|---|
 | `listen` | the address of the PostgreSQL protocol | required |
-| `users` | each `{"name", "password", "tenant", "principal", "attrs", "scan_rows", "timeout_ms"}`: the password as a SCRAM-SHA-256 verifier (`oliviadb-sql-server --scram`), the tenant and principal the user reads as (the schema's profile for that principal applies), the attributes its `rows` rules read (`$user.<attribute>`), the user's [limits](#limits) | required |
+| `users` | each `{"name", "password", "tenant", "principal", "attrs", "scan_rows", "timeout_ms"}`: the password as a SCRAM-SHA-256 verifier (`oliviadb-sql-server --scram`), the tenant and principal the user reads as (the schema's profile for that principal applies), the attributes its `rows` rules read (`$user.<attribute>`), the user's [limits](#limits); or, for data described by a DBD/PSB, `"psb"` (the agent PSB's file) in place of `tenant` and `principal` ([beside DL/I programs](#beside-dli-programs)) | required |
+| `key_file` | 32 bytes: the key of TOKEN masks of users with a `psb` | a new random key at each start |
 | `max_connections`, `max_connections_per_address`, `auth_timeout_ms`, `idle_timeout_ms` | as for `oliviadb-sql-server` | as there |
 
 The server's `tls` certificate serves the projection too. `OLIVIADB_SQL_LOG=1` logs statements.
@@ -322,6 +329,243 @@ The server's `tls` certificate serves the projection too. `OLIVIADB_SQL_LOG=1` l
     and rows and that writes are refused. Run it against a local oliviadb-sql-server and show
     the output.
     ```
+
+## Beside DL/I programs
+
+DL/I programs that run through the network server ([the DL/I start page](dli-quickstart.md),
+step 4) hold their store in that server's process: no other process may open it while they
+run, so `oliviadb-sql-server` cannot serve it then. The server serves it to SQL itself. A user
+of its `sql` section with a `psb` (an agent PSB, as for `oliviadb-sql-server`) reads the
+databases of the `dli` section from the same DL/I system the programs write:
+
+* **Each statement reads one committed version.** A program's changes appear once its unit of
+  work reaches its sync point (`CHKP`, `SYNC`, the end of the program), all of them in the
+  same statement; a unit of work that is backed out never appears. This is the read a program
+  in another region gets under program isolation, without its locks.
+* **A statement never waits for a program**, and a program never waits for a statement: SQL
+  reads a version, it takes no locks on the records.
+* Tables, columns, types, rights and limits are those of the rest of this page for data
+  described by a DBD/PSB.
+
+This part continues in the same directory, on the parts database of the first session. It
+stops the network server of the previous part and starts one that holds the parts database
+for its programs (`dli`, with a PSB for the batch programs in the library) and serves it to the
+SQL user `reports` through its agent PSB:
+
+<!-- test: guide-sql/lib/PARTPSB.psb -->
+```text
+         PCB   TYPE=DB,DBDNAME=PARTDB,PROCOPT=A,KEYLEN=10
+         SENSEG NAME=PART,PARENT=0
+         SENSEG NAME=STOCK,PARENT=PART
+         PSBGEN LANG=COBOL,PSBNAME=PARTPSB
+         END
+```
+
+<!-- test: guide-sql/07-programs.sh -->
+```sh
+kill $(cat oliviadb.pid)
+while kill -0 $(cat oliviadb.pid) 2>/dev/null; do sleep 0.2; done
+cat > programs.json <<EOF2
+{"listen": "127.0.0.1:8444", "dir": "data-programs",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",
+               "principal": "batch", "profiles": ["read"]}],
+ "dli": {"store": "replica", "library": "lib",
+         "programs": {"unix": "dli.sock", "grants": {"batch": ["PARTPSB"]}}},
+ "sql": {"listen": "127.0.0.1:5434",
+         "users": [{"name": "reports", "psb": "reports.psb",
+                    "password": "$(oliviadb-sql-server --scram < reports-password)"}]}}
+EOF2
+oliviadb-server --config programs.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+until pg_isready -q -h 127.0.0.1 -p 5434; do sleep 0.2; done
+export PGPASSWORD=$(cat reports-password)
+psql -X "host=127.0.0.1 port=5434 user=reports dbname=oliviadb" \
+  -c 'SELECT p.partno, s.loc, s.qty FROM partdb.part p JOIN partdb.stock s ON s.part_partno = p.partno ORDER BY 1, 2'
+```
+
+<!-- test: guide-sql/07-programs.out -->
+```text
+ partno | loc  |  qty
+--------+------+--------
+ P00001 | NRTH | 000120
+ P00001 | SOUT | 000040
+ P00002 | NRTH | 000300
+(3 rows)
+```
+
+Programs schedule `PARTPSB` on the Unix socket `dli.sock` (or the native protocol over TLS)
+with the API key, as on the DL/I start page; the SQL session shows what their units of work
+committed. In the `sql` section, a user with `psb` reads data described by a DBD/PSB, a user
+with `tenant` and `principal` reads native aggregates; one server may have both. `key_file`
+(32 bytes, relative to the configuration) is the key of TOKEN masks, as for
+`oliviadb-sql-server`. A user with a `psb` needs the `dli` section; its PSB's databases are
+opened when the server starts.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-operate skill, add an sql section to the oliviadb-server that runs our
+    DL/I programs, with one reporting user per role under its own agent PSB (SENSEG, ROWS,
+    MASK), SCRAM verifiers made with oliviadb-sql-server --scram, and TLS. Show with psql that
+    a report sees what a batch program committed and nothing of a unit of work in progress.
+    ```
+
+## Writes as DL/I calls
+
+The server that runs the DL/I programs can also take `INSERT`, `UPDATE` and `DELETE` on data
+described by a DBD/PSB. Each statement becomes the DL/I calls a program would issue, under the
+SQL user's profile PSB, scheduled as one more program of the server's DL/I engine:
+
+| SQL | DL/I calls |
+|---|---|
+| `INSERT INTO db.seg (...) VALUES (...)` | `ISRT` under the parent the ancestor key columns name |
+| `UPDATE db.seg SET ... WHERE ...` | for each row read: `GHU` on its concatenated key, then `REPL` |
+| `DELETE FROM db.seg WHERE ...` | for each row read: `GHU`, then `DLET`, which removes the segment and every segment under it |
+| a statement, or `BEGIN` ... `COMMIT` | one unit of work: its sync point at the end, or its backout on `ROLLBACK` or an error |
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/sql-writes.svg"
+
+<figcaption>An SQL write becomes DL/I calls under the user's profile PSB, one more program of the server's DL/I engine, beside the batch programs and under the same program isolation</figcaption>
+</figure>
+
+What they are for:
+
+* **test data**: a few segments for a test case, without writing a load program;
+* **small corrections**: one field of one record, under a profile that allows exactly that;
+* **migration checks**: insert, change and delete known records and compare what the programs
+  and reports then show.
+
+What to know before you use them:
+
+* **They bypass the programs' validation.** A COBOL or PL/I program checks its input before it
+  writes (ranges, codes, cross-field rules, other databases it updates in the same unit of
+  work). An SQL write checks only what DL/I and the DBD check: the hierarchy, unique keys,
+  field encodings. Routine business updates belong in the programs.
+* **DELETE cascades.** `DLET` removes the segment with all its physical dependents, whether
+  the profile PSB is sensitive to them or not. `DELETE FROM partdb.part WHERE ...` deletes
+  each part's stock too.
+* **Keys cannot change.** DL/I does not change a segment's key field (status `DA`), so an
+  `UPDATE` that sets a key column, the segment's or an ancestor's, is refused with SQLSTATE
+  `0A000` before any call. Insert the new row and delete the old one.
+* **Encodings.** Values are encoded as the read path decodes them: character fields in the
+  data's code page, padded with blanks; packed, zoned and binary fields by their scale and
+  length. A value that does not fit is refused (`22001` too long, `22003` out of range). An
+  `UPDATE` writes back every byte it did not set exactly as it read it. An `INSERT` gives
+  every column (no defaults, no NULLs: `23502`); bytes of the segment that no field covers
+  are set to blanks of the data's code page.
+* **Rows are named by their keys.** `UPDATE` and `DELETE` need a unique sequence field at
+  every level of the segment's path; `INSERT` at every level above it (the insert rule of the
+  DBD places the new segment among its twins).
+* **Locking beside running programs.** The calls take program isolation's locks, as any
+  program's: a write waits for a record a program changed until that program's sync point,
+  and holds what it changed until its own commit. A deadlock whose last request is the SQL
+  statement ends the unit of work with `40P01`; the lock wait limit
+  (`dli.programs.lock_timeout_s`) with `55P03`. Each statement reads the committed data as
+  of its start together with its own transaction's changes, as PostgreSQL's [Read Committed](https://www.postgresql.org/docs/16/transaction-iso.html#XACT-READ-COMMITTED)
+  does: inside `BEGIN` a `SELECT` sees the rows earlier statements inserted, changed or
+  deleted, and a second `UPDATE` of a row applies to the first one's result (they are the
+  unit of work's uncommitted changes, which only this session reads). A statement that reads
+  an older version (`AS OF`) sees committed data only. A row that another unit of work
+  changed or deleted after the statement read it is refused with `40001`: run the statement
+  again. After an error in
+  `BEGIN` ... `COMMIT` the transaction is backed out and statements are refused (`25P02`)
+  until `ROLLBACK`; `COMMIT` then answers `ROLLBACK`.
+* **The switch and the rights.** Writes are off unless the `sql` section says `"writes":
+  true` (the container image: `OLIVIADB_SQL_WRITES=1`); off, every write is refused with
+  `25006` as before, and a profile PSB with an update `PROCOPT` is refused when the server
+  starts. On, the profile PSB's `PROCOPT` (of the segment's `SENSEG`, else of the PCB) decides:
+  `I` inserts, `R` replaces, `D` deletes, `A` all of them, `G` only reads; without the right
+  option a write is refused with `42501`. A writer's PCB has no field-level sensitivity
+  (`SENFLD`, `PROCOPT=K`) and reads every row (`ROWS ... ALL=YES`); masked columns cannot be
+  set. Writes run on the server that holds the store for its programs, not on
+  `oliviadb-sql-server`, and users of native aggregates stay read only.
+* **What DL/I maintains.** Secondary indexes and logical relationships are maintained by the
+  DL/I rules of the calls, as for a program's calls.
+
+This part continues in the same directory. A profile PSB for the user that corrects data,
+with `PROCOPT=A`:
+
+<!-- test: guide-sql/fixer.psb -->
+```text
+         PCB   TYPE=DB,DBDNAME=PARTDB,PROCOPT=A,KEYLEN=10
+         SENSEG NAME=PART,PARENT=0
+         SENSEG NAME=STOCK,PARENT=PART
+         PSBGEN LANG=COBOL,PSBNAME=FIXER
+         ROWS  DBDNAME=PARTDB,ALL=YES
+         END
+```
+
+The server of the previous part, restarted with `"writes": true` and the user `fixer`:
+
+<!-- test: guide-sql/08-writes.sh -->
+```sh
+kill $(cat oliviadb.pid)
+while kill -0 $(cat oliviadb.pid) 2>/dev/null; do sleep 0.2; done
+cat > writes.json <<EOF2
+{"listen": "127.0.0.1:8444", "dir": "data-programs",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",
+               "principal": "batch", "profiles": ["read"]}],
+ "dli": {"store": "replica", "library": "lib",
+         "programs": {"unix": "dli.sock", "grants": {"batch": ["PARTPSB"]}}},
+ "sql": {"listen": "127.0.0.1:5434", "writes": true,
+         "users": [{"name": "fixer", "psb": "fixer.psb",
+                    "password": "$(oliviadb-sql-server --scram < reports-password)"}]}}
+EOF2
+oliviadb-server --config writes.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+until pg_isready -q -h 127.0.0.1 -p 5434; do sleep 0.2; done
+export PGPASSWORD=$(cat reports-password)
+psql -X "host=127.0.0.1 port=5434 user=fixer dbname=oliviadb" \
+  -c 'BEGIN' \
+  -c "INSERT INTO partdb.stock (part_partno, loc, qty) VALUES ('P00002', 'SOUT', '000075')" \
+  -c "UPDATE partdb.stock SET qty = '000110' WHERE part_partno = 'P00001' AND loc = 'NRTH'" \
+  -c 'COMMIT' \
+  -c "DELETE FROM partdb.part WHERE partno = 'P00001'" \
+  -c 'SELECT p.partno, s.loc, s.qty FROM partdb.part p JOIN partdb.stock s ON s.part_partno = p.partno ORDER BY 1, 2'
+```
+
+<!-- test: guide-sql/08-writes.out -->
+```text
+BEGIN
+INSERT 0 1
+UPDATE 1
+COMMIT
+DELETE 1
+ partno | loc  |  qty
+--------+------+--------
+ P00002 | NRTH | 000300
+ P00002 | SOUT | 000075
+(2 rows)
+```
+
+The `DELETE` of part `P00001` removed its two stock segments with it. A key column cannot
+change, and a part that does not exist has no stock:
+
+<!-- test: guide-sql/09-refused.sh -->
+```sh
+export PGPASSWORD=$(cat reports-password)
+psql -X -v VERBOSITY=verbose "host=127.0.0.1 port=5434 user=fixer dbname=oliviadb" \
+  -c "UPDATE partdb.part SET partno = 'P00009' WHERE partno = 'P00002'" 2>&1 || true
+psql -X -v VERBOSITY=verbose "host=127.0.0.1 port=5434 user=fixer dbname=oliviadb" \
+  -c "INSERT INTO partdb.stock (part_partno, loc, qty) VALUES ('P00009', 'NRTH', '000001')" 2>&1 || true
+```
+
+<!-- test: guide-sql/09-refused.out -->
+```text
+ERROR:  0A000: cannot change key column partno of partdb.part: a segment's key field cannot change (DL/I status DA); insert a new row and delete the old one
+ERROR:  23503: insert into partdb.stock violates the hierarchy: its parent does not exist (DL/I status GE; the ancestor key columns name the parent)
+```
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-operate skill, turn on SQL writes ("writes": true) on our oliviadb-server
+    for one corrections user under a profile PSB that may only replace the STOCK segment
+    (SENSEG PROCOPT=R), and show with psql that its UPDATE works, that an INSERT and a DELETE
+    are refused with 42501, and that a key change is refused with 0A000.
+    ```
+
+Stop the server with `kill $(cat oliviadb.pid)`.
 
 ## Limits
 
@@ -378,11 +622,18 @@ The projection is the open crate `oliviadb-sql` (`open/crates/oliviadb-sql`): th
   header), else by the default valid at its version; values are matched to columns by
   field name, and a field the writer's layout lacks reads as NULL. As-of reads therefore
   show history in the layout it was written with.
-* **Types**: character fields `varchar(n)`; packed decimal `numeric(2n-1, scale)`;
+* **Types**: character fields `character(n)` (`bpchar`), n the field's length; packed decimal `numeric(2n-1, scale)`;
   zoned decimal `numeric(n, scale)`; binary `numeric(5|10|20, scale)`; other bytes
   `bytea`; occurrence numbers `integer`. Bytes that are not valid for a numeric field's
   encoding read as NULL; in a character field as the text `x:` followed by the bytes in
   hexadecimal.
+* **Character fields keep their blanks**, as PostgreSQL's `character(n)` does
+  ([PostgreSQL: Character Types](https://www.postgresql.org/docs/current/datatype-character.html)):
+  a value is shown padded with blanks to the field's length, as it is stored in the segment;
+  trailing blanks are disregarded when it is compared, so `desc = 'BOLT'` and
+  `desc = 'BOLT          '` find the same row; converted to text (`||`, `upper`,
+  `char_length`, a cast) it loses its trailing blanks, so `char_length(desc)` of `BOLT` is 4.
+  Leading blanks always count.
 * **REDEFINES**: the base table holds the fields every variant has. Each variant is a
   view with the base columns and that variant's fields, holding the rows of that
   variant: the variant the writer recorded in the version (Java `@When`, native clients),
@@ -473,7 +724,10 @@ refused (`22023`). A version beyond what the node holds is refused.
 ### SQL
 
 Read-only: `INSERT`, `UPDATE`, `DELETE`, DDL, `SELECT ... FOR UPDATE`, `READ WRITE`
-transactions are refused with `25006`. Supported:
+transactions are refused with `25006`; with [writes as DL/I calls](#writes-as-dli-calls) on,
+`INSERT INTO t [(cols)] VALUES (...), ...`, `UPDATE t [alias] SET col = expr, ... [WHERE ...]`,
+`DELETE FROM t [alias] [WHERE ...]` and `READ WRITE` are taken (not `RETURNING`, `ON CONFLICT`,
+`INSERT ... SELECT`, `DEFAULT`, `UPDATE ... FROM`, `DELETE ... USING`: `0A000`). Supported:
 
 * `SELECT [DISTINCT] ... FROM t [alias] {[INNER|LEFT|CROSS] JOIN t ON ...} | , t` with
   derived tables `(SELECT ...) alias`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` (columns,

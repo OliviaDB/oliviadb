@@ -14,6 +14,9 @@
 //! * a connection that ends backs its program out and releases its locks, also while one of
 //!   its calls waits;
 //! * the read-only view sees a unit of work only once it committed.
+// The client below speaks over TCP and the Unix socket alike and the server processes use the
+// socket: Unix only for now (Windows: TCP only, not yet covered here).
+#![cfg(unix)]
 
 use oliviadb_core::Options;
 use oliviadb_core::vfs::OsVfs;
@@ -147,18 +150,32 @@ impl Client {
     }
 
     fn start(s: Box<dyn Io>, key: &str, session: &str) -> Client {
+        Client::start_with(s, key, session, &[]).0
+    }
+
+    /// Connect with more HELLO options: the client and READY's options.
+    fn start_with(s: Box<dyn Io>, key: &str, session: &str, more: &[(&str, &str)]) -> (Client, BTreeMap<String, String>) {
         let mut c = Client { s, buf: vec![], stream: 1, unix: None };
         let mut b = 1u16.to_be_bytes().to_vec();
         b.extend_from_slice(&1u16.to_be_bytes());
         let mut o = BTreeMap::new();
         o.insert("dli_session".to_string(), session.to_string());
+        for (k, v) in more {
+            o.insert(k.to_string(), v.to_string());
+        }
         wire::put_map(&mut b, &o);
-        assert_eq!(c.ask(op::HELLO, &b).0, op::READY);
+        let (got, body) = c.ask(op::HELLO, &b);
+        assert_eq!(got, op::READY);
+        let mut r = wire::Rd::new(&body);
+        r.u16().unwrap();
+        r.str().unwrap();
+        r.u32().unwrap();
+        let ready = r.map().unwrap();
         let mut b = vec![];
         wire::put_lp(&mut b, b"token");
         wire::put_lp(&mut b, key.as_bytes());
         assert_eq!(c.ask(op::AUTH, &b).0, op::AUTH_OK);
-        c
+        (c, ready)
     }
 
     fn ask(&mut self, o: u8, body: &[u8]) -> (u8, Vec<u8>) {
@@ -216,6 +233,47 @@ impl Client {
         Res { rc, abend, mask, areas }
     }
 
+    /// DLI_CALL_AHEAD (spec 3.6): the call's result and the results run ahead of it, each
+    /// as (return code, I/O area).
+    #[allow(clippy::too_many_arguments)]
+    fn call_ahead(&mut self, prog: u32, pcb: u16, func: &[u8; 4], mask: &[u8], areas: &[&[u8]], served: u16, ahead: u16) -> Vec<(i32, Vec<u8>)> {
+        let mut b = prog.to_be_bytes().to_vec();
+        b.extend_from_slice(&pcb.to_be_bytes());
+        b.extend_from_slice(func);
+        b.extend_from_slice(&0u64.to_be_bytes());
+        wire::put_lp(&mut b, mask);
+        wire::put_varint(&mut b, areas.len() as u64);
+        for a in areas {
+            wire::put_lp(&mut b, a);
+        }
+        b.extend_from_slice(&served.to_be_bytes());
+        b.extend_from_slice(&ahead.to_be_bytes());
+        let (o, body) = self.ask(dop::DLI_CALL_AHEAD, &b);
+        assert_eq!(o, dop::DLI_RESULTS, "{}", String::from_utf8_lossy(&body));
+        let mut r = wire::Rd::new(&body);
+        let one = |x: &[u8]| {
+            let mut r = wire::Rd::new(x);
+            let rc = r.u32().unwrap() as i32;
+            r.lp().unwrap();
+            r.varint().unwrap();
+            r.lp().unwrap();
+            let io = if r.varint().unwrap() > 0 { (r.varint().unwrap(), r.lp().unwrap().to_vec()).1 } else { vec![] };
+            (rc, io)
+        };
+        let mut out = vec![one(r.lp().unwrap())];
+        for _ in 0..r.varint().unwrap() {
+            out.push(one(r.lp().unwrap()));
+        }
+        out
+    }
+
+    fn settle(&mut self, prog: u32, served: u16) {
+        let mut b = prog.to_be_bytes().to_vec();
+        b.extend_from_slice(&served.to_be_bytes());
+        let (o, body) = self.ask(dop::DLI_SETTLE, &b);
+        assert_eq!(o, dop::DLI_DONE, "{}", String::from_utf8_lossy(&body));
+    }
+
     fn end(&mut self, prog: u32, how: u8, seq: u64) -> u8 {
         let mut b = prog.to_be_bytes().to_vec();
         b.push(how);
@@ -237,6 +295,28 @@ impl Client {
         let (o, body) = self.ask(dop::DLI_LAYOUT, &Client::layout_body(prog, pcb, variant, json));
         assert_eq!(o, dop::DLI_LAYOUT_NUMBER, "{}", String::from_utf8_lossy(&body));
         u32::from_be_bytes(body[..4].try_into().unwrap())
+    }
+
+    /// DLI_WATCH: this connection is the session's control connection (spec 3.6); a PING
+    /// answered after it shows the server has it.
+    fn watch(&mut self) {
+        self.stream += 2;
+        self.s.write_all(&wire::frame(dop::DLI_WATCH, self.stream, &[])).unwrap();
+        assert_eq!(self.ask(op::PING, b"w").0, op::PONG);
+    }
+
+    /// The next frame the server sends: opcode, stream, body.
+    fn next(&mut self) -> (u8, u32, Vec<u8>) {
+        loop {
+            if let Some((f, n)) = wire::parse(&self.buf, 1 << 24).unwrap() {
+                self.buf.drain(..n);
+                return (f.op, f.stream, f.body);
+            }
+            let mut c = [0u8; 8192];
+            let n = self.s.read(&mut c).unwrap();
+            assert!(n > 0, "the server closed the connection");
+            self.buf.extend_from_slice(&c[..n]);
+        }
     }
 
     fn outcome(&mut self, seq: u64) -> u8 {
@@ -287,7 +367,7 @@ fn read(c: &mut Client, p: u32, mask: &[u8], k: &str) -> (i32, String) {
 }
 
 fn waits(app: &App) -> u64 {
-    app.dli.as_ref().unwrap().engine().read_system(|s| s.locks.waits_seen)
+    app.dli.as_ref().unwrap().engine().read_system(|s| s.locks().waits_seen())
 }
 
 fn until_waits(app: &App, n: u64) {
@@ -480,6 +560,13 @@ fn a_connection_that_ends_is_backed_out() {
     s.write_all(&wire::frame(dop::DLI_CALL, 99, &b)).unwrap();
     until_waits(&app, before + 1);
     drop(c2);
+    // Until program 2 is backed out: only program 3's A00003 is locked (else program 3's
+    // read of A00002 could meet program 2 still waiting for A00003, a deadlock).
+    let t0 = Instant::now();
+    while app.dli.as_ref().unwrap().engine().read_system(|s| s.locks().locked()) != 1 {
+        assert!(t0.elapsed() < Duration::from_secs(30), "program 2 was not backed out");
+        std::thread::yield_now();
+    }
     // A00002 is free again (program 3 gets it) and holds its committed value.
     let t = answer(move || {
         let r = read(&mut c3, p3, &m3[1], "A00002");
@@ -666,4 +753,259 @@ fn call_site_layouts_are_registered() {
         assert_eq!(digest, oliviadb_core::layout::text_digest(copybook));
         assert_eq!(sys.layout_source_text(all[0].0, &digest, u64::MAX).unwrap().as_deref(), Some(copybook));
     });
+}
+
+/// The `sql` section beside DL/I programs (docs/sql.md, "Beside DL/I programs"): a user with an
+/// agent PSB reads the databases the server holds for its programs. Each statement reads one
+/// committed version: a program's changes appear only once its unit of work reached its sync
+/// point (IMS 15 Database Administration, SC27-6784-00, chapter 15, program isolation: the
+/// changes of a program are not available to others until it commits, PDF p.191), all of them
+/// in one statement; a statement does not wait for the records the program holds.
+#[test]
+fn sql_reads_committed_versions_beside_programs() {
+    let d = tmp("sql");
+    let app = app(&d, None);
+    let a = serve(app.clone(), None);
+    let mut c = Client::tcp(a, "k-batch", "S-SQL");
+    load(&mut c, &[("A00001", "100"), ("A00002", "200")]);
+    let cfg = oliviadb_server::sql::SqlConfig::from_json_at(
+        &serde_json::json!({"listen": "127.0.0.1:0", "users": [{"name": "auditor", "password": "plain:change-me", "psb": "view.psb"}]}),
+        &d,
+    )
+    .unwrap();
+    let p = std::sync::Arc::new(oliviadb_server::sql::provider(&app, &cfg).unwrap());
+    let rows = {
+        let p = p.clone();
+        move || {
+            let p = p.clone();
+            // Answered within 30 seconds, while the program holds what it changed.
+            within(&answer(move || {
+                use oliviadb_sql::data::Provider;
+                let (limits, (tables, data)) = (p.user("auditor").unwrap().1, p.open("auditor", [0; 32], None).unwrap());
+                let mut s = oliviadb_sql::exec::Session::with_data(tables, data, limits);
+                let rs = s.query("SELECT acctno, bal FROM acctdb.acct ORDER BY acctno").unwrap();
+                oliviadb_sql::server::text_rows(&rs)
+                    .into_iter()
+                    .map(|r| format!("{}={}", r[0].clone().unwrap(), r[1].clone().unwrap().trim_end()))
+                    .collect::<Vec<_>>()
+            }))
+        }
+    };
+    assert_eq!(rows(), ["A00001=100", "A00002=200"]);
+    let (pp, m) = c.schedule("ACCTPSB");
+    update(&mut c, pp, &m[1], "A00001", "555");
+    assert_eq!(c.call(pp, 1, b"ISRT", 0, &m[1], &[b"A00003300       ", b"ACCT     "]).rc, 0);
+    assert_eq!(rows(), ["A00001=100", "A00002=200"], "the unit of work has not committed");
+    assert_eq!(c.end(pp, 0, 0), 0);
+    assert_eq!(rows(), ["A00001=555", "A00002=200", "A00003=300"]);
+    // The section's users must be known to the server: one with a PSB needs the dli section.
+    let bare = App::new(
+        Core::new(Arc::new(Memory::open(Config::new(d.join("mem2"), oliviadb_testkit::key("master-5"))).unwrap())),
+        AuthConfig { jwt: None, api_keys: vec![] },
+        Arc::new(MemoryOnly),
+    );
+    let e = oliviadb_server::sql::provider(&Arc::new(bare), &cfg).err().unwrap();
+    assert!(e.contains("dli section"), "{e}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// GN through DLI_CALL_AHEAD (spec/dli-programs.md 3.6). Offered in READY when HELLO asks
+/// for it; the results are the roots in key sequence and GB after the last (Application
+/// Programming APIs, SC19-3647-04, "GN/GHN call", PDF p.29; Messages and Codes, Volume 4,
+/// GC19-4243-03, "GB", PDF p.146); a read-ahead the program was given part of puts the
+/// program after the last result it was given, whether DLI_SETTLE or the next
+/// DLI_CALL_AHEAD says so.
+#[test]
+fn gn_read_ahead_frames() {
+    let d = tmp("ahead");
+    let app = app(&d, None);
+    let a = serve(app.clone(), None);
+    let (_, ready) = Client::start_with(Box::new(std::net::TcpStream::connect(a).unwrap()), "k-batch", "S-AHEAD0", &[]);
+    assert!(!ready.contains_key("dli_read_ahead"), "not offered unless asked for");
+    let (mut c, ready) = Client::start_with(Box::new(std::net::TcpStream::connect(a).unwrap()), "k-batch", "S-AHEAD", &[("dli_read_ahead", "8")]);
+    assert_eq!(ready.get("dli_read_ahead").map(String::as_str), Some("64"));
+    let keys = ["000001", "000003", "000005", "000007", "000009"];
+    load(&mut c, &keys.iter().map(|k| (*k, "1")).collect::<Vec<_>>());
+    let gb = rc(b"GB");
+    let (p, masks) = c.schedule("ACCTPSB");
+    // Without the session's control connection nothing is run ahead (the server could not
+    // ask for the results back).
+    let r = c.call_ahead(p, 1, b"GN  ", &masks[1], &[&[0u8; 16], b"ACCT     "], 0xFFFF, 8);
+    assert_eq!(r.len(), 1);
+    let r = c.call_ahead(p, 1, b"GU  ", &masks[1], &[&[0u8; 16], &q("000001")], 0xFFFF, 0);
+    assert_eq!(r[0].0, 0);
+    let mut w = Client::tcp(a, "k-batch", "S-AHEAD");
+    w.watch();
+    c.call_ahead(p, 1, b"GU  ", &masks[1], &[&[0u8; 16], &q("000000")], 0xFFFF, 0);
+    let ssa: &[u8] = b"ACCT     ";
+    let r = c.call_ahead(p, 1, b"GN  ", &masks[1], &[&[0u8; 16], ssa], 0xFFFF, 8);
+    let got: Vec<(i32, String)> =
+        r.iter().map(|(rc, io)| (*rc, if *rc == 0 { String::from_utf8_lossy(&io[..6]).to_string() } else { String::new() })).collect();
+    let mut want: Vec<(i32, String)> = keys.iter().map(|k| (0, k.to_string())).collect();
+    want.push((gb, String::new()));
+    assert_eq!(got, want);
+    // From 000001 the GN gets 000003 and four results ahead (000005, 000007, 000009, GB).
+    // Given two of them: DLI_SETTLE, then a DLI_CALL gets 000009.
+    let r = c.call_ahead(p, 1, b"GU  ", &masks[1], &[&[0u8; 16], &q("000001")], 0xFFFF, 8);
+    assert_eq!(r.len(), 1, "GU is not run ahead");
+    let r = c.call_ahead(p, 1, b"GN  ", &masks[1], &[&[0u8; 16], ssa], 0xFFFF, 8);
+    assert_eq!(r.len(), 5);
+    c.settle(p, 2);
+    let n = c.call(p, 1, b"GN  ", 0, &masks[1], &[&[0u8; 16], ssa]);
+    assert_eq!((n.rc, &n.areas[0].1[..6]), (0, &b"000009"[..]));
+    // The same, said in the next DLI_CALL_AHEAD: 000003 and two ahead (000005, 000007);
+    // given one, the next GN with another SSA (qualified, >= 000000, so not served ahead)
+    // gets 000007.
+    let r = c.call_ahead(p, 1, b"GU  ", &masks[1], &[&[0u8; 16], &q("000001")], 0xFFFF, 0);
+    assert_eq!(r[0].0, 0);
+    let r = c.call_ahead(p, 1, b"GN  ", &masks[1], &[&[0u8; 16], ssa], 0xFFFF, 2);
+    assert_eq!(r.len(), 3, "at most the read-ahead asked for");
+    let r = c.call_ahead(p, 1, b"GN  ", &masks[1], &[&[0u8; 16], b"ACCT    (ACCTNO  >=000000)"], 1, 0);
+    assert_eq!((r[0].0, &r[0].1[..6]), (0, &b"000007"[..]));
+    assert_eq!(c.end(p, 0, 0), 0);
+}
+
+/// Another program updates a record a read-ahead locked beyond the program's position: the
+/// server asks the program's client on its control connection to take the read-ahead back
+/// (DLI_TAKE_BACK, spec dli-programs.md 3.6) instead of making the other program wait for
+/// the program; the client answers how many results it gave, and the update goes on while
+/// the program makes no call. Under program isolation a program holds a lock only on the
+/// record it is on ("If no updates are performed, the lock is released when the application
+/// moves to another database record": Application Programming, IMS 15.1, "Preventing a
+/// program from updating data: processing options",
+/// https://www.ibm.com/docs/en/SSEPH2_15.1.0/com.ibm.ims15.doc.apg/ims_processingoptions.htm).
+#[test]
+fn a_read_ahead_is_taken_back_for_another_programs_update() {
+    let d = tmp("takeback");
+    let app = app(&d, None);
+    let a = serve(app.clone(), None);
+    let (mut c, _) = Client::start_with(Box::new(std::net::TcpStream::connect(a).unwrap()), "k-batch", "S-TB", &[("dli_read_ahead", "64")]);
+    let keys = ["000001", "000003", "000005", "000007", "000009"];
+    load(&mut c, &keys.iter().map(|k| (*k, "1")).collect::<Vec<_>>());
+    let mut ctl = Client::tcp(a, "k-batch", "S-TB");
+    ctl.watch();
+    let (p, masks) = c.schedule("ACCTPSB");
+    let ssa: &[u8] = b"ACCT     ";
+    // 000001, then 000003 ... 000009 and GB ahead.
+    let r = c.call_ahead(p, 1, b"GN  ", &masks[1], &[&[0u8; 16], ssa], 0xFFFF, 64);
+    assert_eq!(r.len(), 6);
+    // W, on its own connection, updates 000007 (ahead of the program, which was given 000003).
+    let t = std::thread::spawn(move || {
+        let mut w = Client::tcp(a, "k-batch", "S-TB-W");
+        let (pw, mw) = w.schedule("ACCTPSB");
+        update(&mut w, pw, &mw[1], "000007", "7");
+        assert_eq!(w.end(pw, 0, 0), 0);
+    });
+    let (o, _, b) = ctl.next();
+    assert_eq!(o, dop::DLI_TAKE_BACK);
+    assert_eq!(b, [p.to_be_bytes(), 1u32.to_be_bytes()].concat(), "program {p}, its first read-ahead");
+    let mut ans = b.clone();
+    ans.extend_from_slice(&1u16.to_be_bytes());
+    ctl.stream += 2;
+    ctl.s.write_all(&wire::frame(dop::DLI_TAKE_BACK, ctl.stream, &ans)).unwrap();
+    // W ends while the program has made no call.
+    t.join().unwrap();
+    // The program, given 000003 only, reads on with its own calls: W's committed 000007.
+    let r = c.call_ahead(p, 1, b"GN  ", &masks[1], &[&[0u8; 16], b"ACCT    (ACCTNO  >=000000)"], 1, 0);
+    assert_eq!((r[0].0, &r[0].1[..6]), (0, &b"000005"[..]));
+    let n = c.call(p, 1, b"GN  ", 0, &masks[1], &[&[0u8; 16], ssa]);
+    assert_eq!((n.rc, &n.areas[0].1[..7]), (0, &b"0000077"[..]));
+    assert_eq!(c.end(p, 0, 0), 0);
+}
+
+/// A call body as `Client::call` writes it.
+fn call_body(prog: u32, func: &[u8; 4], mask: &[u8], areas: &[&[u8]]) -> Vec<u8> {
+    let mut b = prog.to_be_bytes().to_vec();
+    b.extend_from_slice(&1u16.to_be_bytes());
+    b.extend_from_slice(func);
+    b.extend_from_slice(&0u64.to_be_bytes());
+    wire::put_lp(&mut b, mask);
+    wire::put_varint(&mut b, areas.len() as u64);
+    for a in areas {
+        wire::put_lp(&mut b, a);
+    }
+    b
+}
+
+/// Retrievals that need no lock wait are answered on the connection's task; one that must
+/// wait goes on on the blocking pool and stays the program's call in flight: a second call
+/// of the program meanwhile is refused (409), other programs are answered, and the waiting
+/// call ends as it did on the pool alone (the committed value, after the holder's commit
+/// point; spec/dli-programs.md 3.4).
+#[test]
+fn a_retrieval_that_waits_stays_in_flight_while_others_are_answered() {
+    retrieval_that_waits(false);
+}
+
+/// The same with DLI_CALL_AHEAD frames that ask for no read-ahead, as the library sends every
+/// call once the server offers read-ahead (spec/dli-programs.md 3.6): answered with
+/// DLI_RESULTS holding the call's result and none ahead.
+#[test]
+fn a_retrieval_ahead_frame_that_waits_stays_in_flight_while_others_are_answered() {
+    retrieval_that_waits(true);
+}
+
+fn retrieval_that_waits(ahead: bool) {
+    // A DLI_CALL, or a DLI_CALL_AHEAD with all of the last read-ahead given and none asked.
+    let (cop, rop) = if ahead { (dop::DLI_CALL_AHEAD, dop::DLI_RESULTS) } else { (dop::DLI_CALL, dop::DLI_RESULT) };
+    let body = |p: u32, f: &[u8; 4], m: &[u8], a: &[&[u8]]| {
+        let mut b = call_body(p, f, m, a);
+        if ahead {
+            b.extend_from_slice(&[0xFF, 0xFF, 0, 0]);
+        }
+        b
+    };
+    let d = tmp(if ahead { "inline-ahead" } else { "inline" });
+    let app = app(&d, None);
+    let a = serve(app.clone(), None);
+    let mut c1 = Client::tcp(a, "k-batch", "S1");
+    load(&mut c1, &[("A00001", "100"), ("A00002", "200")]);
+    let (p1, m1) = c1.schedule("ACCTPSB");
+    update(&mut c1, p1, &m1[1], "A00001", "111");
+    let mut c2 = Client::tcp(a, "k-batch", "S2");
+    let (p2, m2) = c2.schedule("ACCTPSB");
+    // Program 2: GU of A00001 (waits for program 1), then at once a second call of it.
+    let before = waits(&app);
+    c2.s.write_all(&wire::frame(cop, 101, &body(p2, b"GU  ", &m2[1], &[&[0u8; 16], &q("A00001")]))).unwrap();
+    until_waits(&app, before + 1);
+    c2.s.write_all(&wire::frame(cop, 103, &body(p2, b"GU  ", &m2[1], &[&[0u8; 16], &q("A00002")]))).unwrap();
+    let next = |c: &mut Client| loop {
+        if let Some((f, n)) = wire::parse(&c.buf, 1 << 24).unwrap() {
+            c.buf.drain(..n);
+            return (f.stream, f.op, f.body);
+        }
+        let mut b = [0u8; 8192];
+        let n = c.s.read(&mut b).unwrap();
+        assert!(n > 0, "the server closed the connection");
+        c.buf.extend_from_slice(&b[..n]);
+    };
+    let (s, o, b) = next(&mut c2);
+    assert_eq!((s, o), (103, op::ERROR), "{}", String::from_utf8_lossy(&b));
+    assert_eq!(u16::from_be_bytes([b[0], b[1]]), 409);
+    // Another connection's program is answered meanwhile, inline.
+    let mut c3 = Client::tcp(a, "k-batch", "S3");
+    let (p3, m3) = c3.schedule("ACCTPSB");
+    assert_eq!(read(&mut c3, p3, &m3[1], "A00002"), (0, "200".into()));
+    assert_eq!(c3.end(p3, 0, 0), 0);
+    // Program 1's commit point: program 2's call ends with the committed value.
+    assert_eq!(c1.end(p1, 0, 0), 0);
+    let (s, o, b) = next(&mut c2);
+    assert_eq!((s, o), (101, rop), "{}", String::from_utf8_lossy(&b));
+    let first;
+    let b = if ahead {
+        let mut r = wire::Rd::new(&b);
+        first = r.lp().unwrap().to_vec();
+        assert_eq!(r.varint().unwrap(), 0, "no results ahead");
+        &first[..]
+    } else {
+        &b[..]
+    };
+    let mut r = wire::Rd::new(b);
+    assert_eq!(r.u32().unwrap(), 0);
+    let _ = (r.lp().unwrap(), r.varint().unwrap(), r.lp().unwrap(), r.varint().unwrap(), r.varint().unwrap());
+    assert_eq!(String::from_utf8_lossy(&r.lp().unwrap()[6..]).trim_end(), "111");
+    // The program is free again.
+    assert_eq!(read(&mut c2, p2, &m2[1], "A00002"), (0, "200".into()));
+    assert_eq!(c2.end(p2, 0, 0), 0);
+    let _ = std::fs::remove_dir_all(&d);
 }

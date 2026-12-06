@@ -98,16 +98,14 @@ impl Txn {
     }
 
     pub fn iter<'a>(&'a self, db: &'a Db) -> TxnIter<'a> {
-        TxnIter {
-            base: db.iter(self.read_ts),
-            writes: &self.writes,
-            over: None,
-            over_it: None,
-            use_over: false,
-            valid: false,
-            codec: self.codec.as_deref(),
-            upper: None,
-        }
+        self.iter_at(db, self.read_ts)
+    }
+
+    /// A cursor over the committed state at version `ts` (instead of the transaction's read
+    /// version) merged with the transaction's own writes: a statement that reads at its own
+    /// snapshot and sees the unit of work's uncommitted changes on top of it.
+    pub fn iter_at<'a>(&'a self, db: &'a Db, ts: u64) -> TxnIter<'a> {
+        TxnIter { base: db.iter(ts), writes: &self.writes, over: None, over_it: None, use_over: false, valid: false, codec: self.codec.as_deref(), upper: None }
     }
 
     /// Commit the buffered writes as one batch; returns the commit version.
@@ -233,6 +231,12 @@ impl<'a> TxnIter<'a> {
             Some(c) if c.has_meta(self.key()) => crate::meta::data(v),
             _ => v,
         }
+    }
+
+    /// The version (commit timestamp) of the current value; `None` for the transaction's own,
+    /// uncommitted write.
+    pub fn version(&self) -> Option<u64> {
+        if self.use_over { None } else { Some(self.base.version()) }
     }
 
     /// The current value as stored.

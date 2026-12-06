@@ -110,7 +110,7 @@ fn within<T>(rx: &mpsc::Receiver<T>) -> T {
 }
 
 fn waits(e: &Engine) -> u64 {
-    e.read_system(|s| s.locks.waits_seen)
+    e.read_system(|s| s.locks().waits_seen())
 }
 
 /// Until the lock manager has seen `n` waits: a program blocked in a call (the wait is

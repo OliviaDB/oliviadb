@@ -243,9 +243,14 @@ fn dli_app() -> &'static Arc<oliviadb_server::App> {
 /// reaches the call path. At the end the connection ends as a dropped socket does.
 pub fn dli_frames(data: &[u8]) {
     use oliviadb_server::dli_programs::{ConnPrograms, end_connection, frame, op};
-    const OPS: [u8; 11] = [
+    const OPS: [u8; 16] = [
         op::DLI_SCHEDULE,
         op::DLI_CALL,
+        op::DLI_CALL_AHEAD,
+        op::DLI_SETTLE,
+        op::DLI_WATCH,
+        op::DLI_TAKE_BACK,
+        op::DLI_RESULTS,
         op::DLI_END,
         op::DLI_OUTCOME,
         op::DLI_LIBRARY,
@@ -271,7 +276,7 @@ pub fn dli_frames(data: &[u8]) {
         let n = (u16::from_be_bytes([rest[1], rest[2]]) as usize).min(rest.len() - 3);
         let body = &rest[3..3 + n];
         rest = &rest[3 + n..];
-        let _ = frame(app, &caller, "fuzz", &progs, opcode, body);
+        let _ = frame(app, &caller, "fuzz", &progs, opcode, body, 1 << 19);
     }
     end_connection(app.dli.as_ref().map(|d| d.engine()), &progs);
 }

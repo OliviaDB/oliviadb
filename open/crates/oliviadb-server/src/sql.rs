@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
-//! The SQL projection of native aggregates (docs/sql.md, "Native aggregates"): the aggregates
-//! of the server's schema as read-only SQL tables over the PostgreSQL protocol, served by the
-//! projection's engine (`oliviadb_sql`: statements, plans, limits, catalogs, the protocol,
-//! SCRAM) on a listener of the network server.
+//! The SQL projection of the network server (docs/sql.md): the aggregates of the server's
+//! schema (data described by an OliviaDB schema, "Native aggregates") and the databases of its
+//! `dli` section (data described by a DBD/PSB, "Beside DL/I programs") as read-only SQL tables
+//! over the PostgreSQL protocol, served by the projection's engine (`oliviadb_sql`: statements,
+//! plans, limits, catalogs, the protocol, SCRAM) on a listener of the network server. A user
+//! with a `psb` reads data described by a DBD/PSB through that agent PSB, exactly as a user of
+//! `oliviadb-sql-server` does, from the DL/I system the server holds for its programs; a user
+//! with a `tenant` and a `principal` reads the native aggregates as below.
 //!
 //! * Tables: a schema per aggregate, a table per node type (the root and each child type);
 //!   a child's table carries the key parts of its ancestors (`<type>_<part>`), then its own,
@@ -63,25 +67,57 @@ pub struct SqlUser {
 /// "sql": {"listen": "127.0.0.1:5433",
 ///         "users": [{"name": "analyst", "password": "SCRAM-SHA-256$...", "tenant": "acme",
 ///                    "principal": "teller-ui", "attrs": {"branch": "B1"},
-///                    "scan_rows": 100000, "timeout_ms": 30000}],
+///                    "scan_rows": 100000, "timeout_ms": 30000},
+///                   {"name": "auditor", "password": "SCRAM-SHA-256$...", "psb": "psb/audit.psb"}],
+///         "key_file": "keys/token.key",
 ///         "max_connections": 100, "max_connections_per_address": 0,
 ///         "auth_timeout_ms": 60000, "idle_timeout_ms": 0}
 /// ```
 ///
-/// The server's TLS certificate serves the projection too (clients that ask for TLS).
+/// A user with `psb` (an agent PSB's file, relative to the configuration) reads data described
+/// by a DBD/PSB, as `oliviadb_sql::server::users_from_json` reads it; `key_file` (optional, 32
+/// bytes) is the key of its TOKEN masks (default: a random key per start). The server's TLS
+/// certificate serves the projection too (clients that ask for TLS).
 #[derive(Clone)]
 pub struct SqlConfig {
     pub listen: String,
+    /// Users of the native aggregates.
     pub users: HashMap<String, SqlUser>,
+    /// Users of data described by a DBD/PSB (each under an agent PSB).
+    pub dli_users: HashMap<String, oliviadb_sql::server::User>,
+    /// The key of TOKEN masks for `dli_users`.
+    pub key: Option<[u8; 32]>,
+    /// `"writes": true`: `dli_users` whose profile PSB allows it write as DL/I calls
+    /// (docs/sql.md, "Writes as DL/I calls"); off by default (SQLSTATE 25006, update
+    /// PROCOPTs refused).
+    pub writes: bool,
     pub conn: oliviadb_sql::server::ConnLimits,
 }
 
 impl SqlConfig {
+    /// The section with paths relative to the working directory.
     pub fn from_json(v: &serde_json::Value) -> Result<SqlConfig, String> {
+        Self::from_json_at(v, std::path::Path::new("."))
+    }
+
+    /// The section of a configuration in `base` (its `psb` and `key_file` paths are relative to it).
+    pub fn from_json_at(v: &serde_json::Value, base: &std::path::Path) -> Result<SqlConfig, String> {
         let listen = v["listen"].as_str().ok_or("sql.listen: an address is required")?.to_string();
         let mut users = HashMap::new();
+        let mut dli = vec![];
+        let mut names = std::collections::HashSet::new();
         for u in v["users"].as_array().ok_or("sql.users: an array is required")? {
             let name = u["name"].as_str().ok_or("sql.users[].name missing")?.to_string();
+            if !names.insert(name.clone()) {
+                return Err(format!("sql user {name}: named twice"));
+            }
+            if !u["psb"].is_null() {
+                if !u["tenant"].is_null() || !u["principal"].is_null() {
+                    return Err(format!("sql user {name}: psb (data described by a DBD/PSB) or tenant and principal (native aggregates), not both"));
+                }
+                dli.push(u.clone());
+                continue;
+            }
             let pw = u["password"].as_str().ok_or_else(|| format!("sql user {name}: password missing"))?;
             let verifier = match pw.strip_prefix("plain:") {
                 Some(p) => Verifier::from_password(p, &salt(), 4096),
@@ -117,16 +153,30 @@ impl SqlConfig {
         if let Some(x) = n("idle_timeout_ms") {
             conn.idle_timeout = (x > 0).then(|| std::time::Duration::from_millis(x));
         }
-        Ok(SqlConfig { listen, users, conn })
+        let dli_users = oliviadb_sql::server::users_from_json(&serde_json::Value::Array(dli), base)?;
+        let key = match v["key_file"].as_str() {
+            Some(f) => {
+                let k = std::fs::read(base.join(f)).map_err(|e| format!("sql.key_file: {e}"))?;
+                let k: [u8; 32] = k.try_into().map_err(|_| "sql.key_file: 32 bytes expected")?;
+                Some(oliviadb_memory::crypto::hmac(&k, b"oliviadb-agent opaque names"))
+            }
+            None => None,
+        };
+        let writes = match &v["writes"] {
+            serde_json::Value::Null => false,
+            serde_json::Value::Bool(b) => *b,
+            _ => return Err("sql.writes: true or false".into()),
+        };
+        if writes && dli_users.is_empty() {
+            return Err("sql.writes: writes are DL/I calls of users with a psb, and there is none".into());
+        }
+        Ok(SqlConfig { listen, users, dli_users, key, writes, conn })
     }
 }
 
 /// A random salt for a `plain:` password (tests).
 fn salt() -> [u8; 16] {
-    use ring::rand::SecureRandom;
-    let mut s = [0u8; 16];
-    ring::rand::SystemRandom::new().fill(&mut s).expect("system random");
-    s
+    ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new()).expect("system random").expose()
 }
 
 /// The native aggregates of a server, for the projection's users.
@@ -162,6 +212,25 @@ impl Provider for NativeProvider {
         };
         let reads = tables.iter().map(|t| t.oid).zip(reads).collect();
         Ok((tables, Box::new(NativeData { app: self.app.clone(), native: n, caller, reads })))
+    }
+}
+
+/// The server's users: those of the native aggregates and those of data described by a DBD/PSB.
+pub struct SqlProvider {
+    pub native: Option<NativeProvider>,
+    pub dli: Option<oliviadb_sql::data::DliProvider>,
+}
+
+impl Provider for SqlProvider {
+    fn user(&self, name: &str) -> Option<(Verifier, Limits)> {
+        self.native.as_ref().and_then(|p| p.user(name)).or_else(|| self.dli.as_ref().and_then(|p| p.user(name)))
+    }
+
+    fn open(&self, name: &str, key: [u8; 32], masker: Option<Arc<dyn TextMasker>>) -> Result<(Vec<Table>, Box<dyn Data>), String> {
+        match &self.native {
+            Some(p) if p.users.contains_key(name) => p.open(name, key, masker),
+            _ => self.dli.as_ref().ok_or_else(|| format!("no user {name}"))?.open(name, key, masker),
+        }
     }
 }
 
@@ -579,11 +648,8 @@ impl Data for NativeData {
 /// Start the projection on its own threads (one per connection, as the DL/I projection's
 /// server runs): the listener's address. `tls`: the server's certificate and key (PEM).
 pub fn start(app: Arc<App>, cfg: &SqlConfig, tls: Option<(&[u8], &[u8])>) -> Result<std::net::SocketAddr, String> {
-    if app.native.is_none() {
-        return Err("sql: the server serves no native aggregates (configure a schema that declares some)".into());
-    }
-    let provider = Arc::new(NativeProvider { app, users: cfg.users.clone() });
-    let key = [0u8; 32];
+    let provider = Arc::new(provider(&app, cfg)?);
+    let key = cfg.key.unwrap_or_else(oliviadb_memory::crypto::random);
     let mut srv = oliviadb_sql::server::Server::with_provider(provider, oliviadb_sql::server::single(), key);
     srv.conn = cfg.conn.clone();
     srv.log = std::env::var_os("OLIVIADB_SQL_LOG").is_some();
@@ -595,4 +661,52 @@ pub fn start(app: Arc<App>, cfg: &SqlConfig, tls: Option<(&[u8], &[u8])>) -> Res
     let srv = Arc::new(srv);
     std::thread::Builder::new().name("oliviadb-sql".into()).spawn(move || srv.serve(l)).map_err(|e| e.to_string())?;
     Ok(at)
+}
+
+/// The users of `cfg` over the server's data: users of native aggregates need a schema that
+/// declares some, users with a PSB the `dli` section (the system its programs run on).
+pub fn provider(app: &Arc<App>, cfg: &SqlConfig) -> Result<SqlProvider, String> {
+    let native = if cfg.users.is_empty() {
+        None
+    } else if app.native.is_none() {
+        return Err(
+            "sql: users with a tenant and a principal read native aggregates, and the server serves none (configure a schema that declares some)".into()
+        );
+    } else {
+        Some(NativeProvider { app: app.clone(), users: cfg.users.clone() })
+    };
+    let dli = if cfg.dli_users.is_empty() {
+        None
+    } else {
+        let d = app.dli.as_ref().ok_or("sql: users with a psb read data described by a DBD/PSB, and the server has no dli section")?;
+        let mut dbds: Vec<&str> = cfg.dli_users.values().flat_map(|u| u.psb.psb.pcbs.iter().map(|p| p.dbd.as_str())).collect();
+        dbds.sort();
+        dbds.dedup();
+        let src = d.sql_source(&dbds).map_err(|e| format!("sql: {e}"))?;
+        // Each profile PSB is checked now: one with update PROCOPTs only when writes are on.
+        for (name, u) in &cfg.dli_users {
+            oliviadb_sql::model::build_for(&src, &u.psb, u.attrs.clone(), [0; 32], None, cfg.writes).map_err(|e| {
+                if cfg.writes || !e.contains("agents only read") {
+                    format!("sql user {name}: {e}")
+                } else {
+                    format!("sql user {name}: {e}; writes need \"writes\": true in the sql section")
+                }
+            })?;
+        }
+        Some(oliviadb_sql::data::DliProvider { src: Arc::new(src), users: cfg.dli_users.clone(), writes: cfg.writes.then(|| d.engine().clone()) })
+    };
+    if native.is_none() && dli.is_none() {
+        return Err("sql.users: at least one user".into());
+    }
+    Ok(SqlProvider { native, dli })
+}
+
+#[cfg(test)]
+mod tests {
+    /// The salt of a `plain:` password comes from the system's generator: two salts differ
+    /// (a constant would make every verifier of one password the same).
+    #[test]
+    fn salts_are_random() {
+        assert_ne!(super::salt(), super::salt());
+    }
 }

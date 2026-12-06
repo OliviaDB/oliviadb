@@ -32,9 +32,61 @@ EOF
 In a new shell: `. ./oliviadb.env`. A certificate from a public or company CA needs none of
 the CA variables.
 
-## Health, the key, a first call
+## A first call with the native client
+
+The native binary protocol is the way in for services: one TLS connection, typed answers,
+the key checked once at the handshake ([protocols](protocols.md)). Install the client of your
+language ([step 5](applications.md#install-the-client); here Python, `pip install oliviadb`)
+and make a first call:
+
+<!-- test: start/connect.py -->
+```python
+import os
+
+from oliviadb import OliviaDbError
+from oliviadb.native import NativeClient
+
+env = os.environ
+host, port, ca = env["OLIVIADB_NATIVE_HOST"], int(env["OLIVIADB_NATIVE_PORT"]), env["OLIVIADB_CA_FILE"]
+
+# A wrong key is refused at the handshake with 401 ...
+try:
+    NativeClient.connect_tls(host, port, "token", "wrong", ca_file=ca).close()
+    raise SystemExit("a wrong key was accepted")
+except OliviaDbError as e:
+    assert e.status == 401, e
+
+# ... the right one opens the connection. Until a schema is deployed (step 4) there is nothing to read:
+with NativeClient.connect_tls(host, port, "token", env["OLIVIADB_KEY"], ca_file=ca) as native:
+    try:
+        native.get("Customer")
+    except OliviaDbError as e:
+        print(e.status, e.type, e.retryable)
+```
 
 <!-- test: start/03-connect.sh -->
+```sh
+. ./oliviadb.env
+python3 connect.py
+```
+
+It prints the answer to the read, a problem with its status, type and whether it may be
+retried:
+
+<!-- test: start/03-connect.out -->
+```text
+404 https://olivia-db.com/problems/not-found False
+```
+
+Rust, Java and TypeScript connect the same way ([step 5](applications.md#the-program)). An
+AI agent connects through the [MCP server](mcp.md) instead.
+
+## Health checks and HTTP with curl
+
+The same server answers HTTP on `OLIVIADB_URL`: health checks for load balancers and
+orchestrators, and every route for tools that have no native client:
+
+<!-- test: start/03b-curl.sh -->
 ```sh
 . ./oliviadb.env
 curl -fsS "$OLIVIADB_URL/healthz"        # the process is up: {"status":"ok"}
@@ -56,6 +108,21 @@ The last call answers 404 with a problem document, the shape of every error:
 `outcome-unknown` means a write may or may not have happened: read before retrying
 ([errors](network-api.md#routes)).
 
+## Which way in
+
+The same address, key and certificate serve every protocol ([protocols](protocols.md)). In
+order of recommendation:
+
+1. **The native protocol** (port 7655, `OLIVIADB_NATIVE_HOST`, `OLIVIADB_NATIVE_PORT`) through
+   the client of your language and its typed code ([client libraries](sdks.md),
+   [typed clients](typed-clients.md)): the default for services. **MCP** (`/mcp` on the same
+   HTTPS port, or `oliviadb-mcp` over stdio) for AI agents, with agent memory and state through
+   it ([MCP server](mcp.md)).
+2. **DL/I** for programs written for IMS ([DL/I start](dli-quickstart.md)).
+3. **SQL** over the PostgreSQL protocol ([SQL projection](sql.md)) and the **HTTP API**
+   (`OLIVIADB_URL`; [HTTP API by example](http-examples.md)), which the checks above use.
+4. The Redis facade and the Mem0-compatible routes ([facades](facades.md)).
+
 ## The console and the tools
 
 * **Console**: open `https://localhost:8443/console` in a browser and enter the key. It is
@@ -63,9 +130,9 @@ The last call answers 404 with a problem document, the shape of every error:
   statistics and storage check ([the console](docker.md#the-console)).
 * **The command line**: `oliviadb` checks and plans schemas (step 4), generates typed
   clients, and works on DL/I stores (`oliviadb check`, `backup`, `restore`, `extract`,
-  `load`; [operations](operations.md)). Over the network you use the clients of step 5 or
-  `curl` ([HTTP API by example](http-examples.md)).
-* **SQL**: the container image also serves a read-only SQL projection on port 5432
+  `load`; [operations](operations.md)). Over the network you use the clients of step 5 (native
+  protocol) or, secondarily, `curl` ([HTTP API by example](http-examples.md)).
+* **SQL**: the container image also serves the SQL projection on port 5432, read only by default
   ([SQL projection](sql.md)).
 
 ## With your coding agent

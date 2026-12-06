@@ -64,6 +64,13 @@ pub enum SourceKind {
 /// been given (a PSB's databases, index databases, logically related databases).
 pub type Resolver = Box<dyn FnMut(SourceKind, &str) -> Option<String> + Send>;
 
+/// Retrieval calls of several programs share the system ([`crate::Program::call_shared`]):
+/// it must be `Sync`.
+const _: fn() = || {
+    fn shared<T: Sync + Send>() {}
+    shared::<System>();
+};
+
 pub struct System {
     /// The default store (the directory the system was opened on).
     pub db: Db,
@@ -82,13 +89,15 @@ pub struct System {
     /// their stores' tree schemas are built from them.
     aggregates: HashMap<String, Arc<oliviadb_schema::ir::Aggregate>>,
     pub(crate) stores: HashMap<String, Arc<Store>>,
-    resolver: Option<Resolver>,
+    resolver: Option<std::sync::Mutex<Resolver>>,
     /// DD name -> data set (`None`: dummy), for GSAM and HSAM databases.
     pub(crate) dds: HashMap<String, Option<String>>,
     /// How each data set's records were last given or written (see [`crate::dataset::Form`]).
     pub(crate) ds_form: HashMap<String, crate::dataset::Form>,
     /// Sequence for multi-store transaction ids.
     txn_seq: u64,
+    /// Group commit of sync points, per store (`crate::gsync`).
+    groups: HashMap<usize, Arc<crate::gsync::GroupSync>>,
     /// Tests: stop a multi-store commit after this many of its durable writes (a crash).
     #[cfg(test)]
     crash_after: Option<usize>,
@@ -100,7 +109,11 @@ pub struct System {
     /// program cannot tell from the routine's work. A routine not declared refuses its
     /// database (edit routines that change what programs see are not supported).
     pub compression_only: std::collections::HashSet<String>,
+    /// Program isolation's lock table: behind its own mutex, so that calls that only read
+    /// run under a shared hold of the system ([`System::locks`]).
     pub locks: crate::lock::LockManager,
+    /// The lock table's count of uncommitted inserts ([`System::any_pending`]).
+    pending_n: Arc<std::sync::atomic::AtomicUsize>,
     /// Lock granularity of program isolation (database record by default).
     pub lock_level: LockLevel,
     /// Online region (transactions): ROLB backs out and continues instead of AD.
@@ -127,7 +140,7 @@ pub struct System {
     /// The layout registry's own tree (an HA node), else the stores' catalogs.
     pub(crate) layout_tree: Option<crate::registry::LayoutTree>,
     /// Call statistics of the programs scheduled on this system.
-    pub stats: crate::stats::CallStats,
+    pub stats: crate::stats::SharedStats,
 }
 
 /// What a SNAP call asked for (see `Program`'s SNAP: the destination, the identification
@@ -147,6 +160,17 @@ pub struct Snap {
 pub const SNAPS_KEPT: usize = 1000;
 
 impl System {
+    /// The lock table (program isolation); it keeps its own locks.
+    /// Whether any program has an uncommitted insert (they are made with the system held
+    /// alone, so a call with the system shared sees an exact answer).
+    pub fn any_pending(&self) -> bool {
+        self.pending_n.load(std::sync::atomic::Ordering::Acquire) > 0
+    }
+
+    pub fn locks(&self) -> &crate::lock::LockManager {
+        &self.locks
+    }
+
     pub fn open(vfs: Arc<dyn Vfs>, dir: &str, opts: Options) -> Result<System> {
         System::open_with_clock(vfs, dir, opts, Arc::new(SystemClock))
     }
@@ -157,6 +181,8 @@ impl System {
             opts.node = Some(oliviadb_core::Node::new(opts.cache_bytes, 1024, usize::MAX));
         }
         let db = Db::open(vfs.clone(), dir, opts.clone(), clock.clone())?;
+        let locks = crate::lock::LockManager::default();
+        let pending_n = locks.pending_hint();
         let mut sys = System {
             db,
             dir: dir.to_string(),
@@ -175,7 +201,8 @@ impl System {
             randomizers: Registry::default(),
             index_exits: HashMap::new(),
             compression_only: Default::default(),
-            locks: Default::default(),
+            locks,
+            pending_n,
             lock_level: LockLevel::Record,
             online: false,
             dynamic_backout: false,
@@ -187,8 +214,9 @@ impl System {
             layout_registration: crate::registry::Registration::Allowed,
             meta_stores: Default::default(),
             layout_tree: None,
-            stats: crate::stats::CallStats::new(),
+            stats: crate::stats::SharedStats::new(),
             txn_seq: 0,
+            groups: HashMap::new(),
             #[cfg(test)]
             crash_after: None,
         };
@@ -236,6 +264,19 @@ impl System {
     /// then the decision is written to the system store (synced); markers and decision
     /// are removed afterwards. A crash before the decision rolls every store back from its
     /// marker when it is next opened; after it, the markers are just removed.
+    /// Commit one store's unit of work without syncing its log (group commit): the
+    /// pending sync the host waits on before the program's locks are released.
+    pub(crate) fn commit_unsynced(&mut self, ix: usize, ops: &Ops) -> Result<crate::gsync::PendingSync> {
+        let upto = self.db_mut(ix).commit_unsynced(ops)?;
+        let group = self.groups.entry(ix).or_default().clone();
+        Ok(crate::gsync::PendingSync { group, ix, upto })
+    }
+
+    /// Log syncs the group commit of store `ix` made so far.
+    pub fn group_syncs(&self, ix: usize) -> u64 {
+        self.groups.get(&ix).map_or(0, |g| g.syncs())
+    }
+
     pub(crate) fn commit_multi(&mut self, parts: Vec<(usize, Ops)>) -> Result<()> {
         if parts.len() == 1 {
             let (ix, ops) = parts.into_iter().next().unwrap();
@@ -399,7 +440,7 @@ impl System {
 
     /// Supply definitions by name on demand (see [`Resolver`]).
     pub fn set_resolver(&mut self, r: Resolver) {
-        self.resolver = Some(r);
+        self.resolver = Some(std::sync::Mutex::new(r));
     }
 
     /// Import a database description from DBDGEN source.
@@ -506,7 +547,7 @@ impl System {
         if let Some(d) = self.dbds.get(name) {
             return Ok(d.clone());
         }
-        if let Some(src) = self.resolver.as_mut().and_then(|r| r(SourceKind::Dbd, name)) {
+        if let Some(src) = self.resolver.as_mut().and_then(|r| (r.get_mut().unwrap_or_else(|e| e.into_inner()))(SourceKind::Dbd, name)) {
             let d = self.define_dbd(&src)?;
             if d.name == name {
                 return Ok(d);
@@ -521,7 +562,7 @@ impl System {
         if let Some(p) = self.psbs.get(name) {
             return Ok(p.clone());
         }
-        if let Some(src) = self.resolver.as_mut().and_then(|r| r(SourceKind::Psb, name)) {
+        if let Some(src) = self.resolver.as_mut().and_then(|r| (r.get_mut().unwrap_or_else(|e| e.into_inner()))(SourceKind::Psb, name)) {
             let p = self.define_psb(&src)?;
             if p.name == name {
                 return Ok(p);
@@ -734,7 +775,7 @@ impl System {
     /// Schedule a program with a PSB (the analogue of a batch DL/I region start).
     pub fn schedule(&mut self, psb: &str, rt: Runtime) -> Result<Program> {
         let p = self.need_psb(psb)?;
-        *self.stats.scheduled.entry(p.name.clone()).or_default() += 1;
+        self.stats.scheduled(&p.name);
         Program::new(self, p, rt)
     }
 
@@ -742,7 +783,7 @@ impl System {
     /// narrowed by the program's access profile, [`crate::enforce`]); counted under its
     /// name.
     pub fn schedule_psb(&mut self, psb: Arc<Psb>, rt: Runtime) -> Result<Program> {
-        *self.stats.scheduled.entry(psb.name.clone()).or_default() += 1;
+        self.stats.scheduled(&psb.name);
         Program::new(self, psb, rt)
     }
 

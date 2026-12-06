@@ -6,34 +6,16 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
-### Security
-- Server limits (`server-limits.md` 2): open event streams are woken by one notifier per
-  server when something they report may have changed, not each on its own timer.
-- Server limits (`server-limits.md` 8): request rates per client address (1000 a second,
-  bursts of 2000) and per caller (500, bursts of 1000), past them 429 `rate-limited` with
-  `Retry-After`; at most 256 requests worked on at a time, a request waiting more than 5 s for
-  a place answered 503 `busy`.
-- Models behind a network service (`server-limits.md` 11): the key only from an environment
-  variable, never logged or returned, never sent over plain `http` to another host without
-  `insecure_http`; `send_masked` masks personal data before text leaves the server.
-- Network API (`oliviadb-api.openapi.json`): `memory_remember` is idempotent per step of the
-  calling principal and private to it unless `visibility` is `tenant`; `memory_retract` is
-  for the fact's author, or an admin that can see the fact (anyone else: as a missing fact);
-  agent state's tenant items are changed and deleted by the principal that created them, or,
-  created with `shared`, changed by others with `expected_version` (403 otherwise).
-- API keys (`server-limits.md` 10): `id` (named in the audit log) and `expires` (refused with
-  401 from then on) per entry of `api_keys`.
-- Server limits (`server-limits.md` 9): context packs (24 hours, the newest 256 per principal,
-  16,384 per server) and agent state pages (`limit` 1 to 1000, `offset` at most 10,000, search
-  vectors of at most 4096 components; 422 beyond).
-- Network API (`oliviadb-api.openapi.json`): `memory_assert` takes `visibility` and is private
-  to the caller unless it is `tenant`.
-- Server limits (`server-limits.md` 8): connections and deadlines of the listeners. The HTTP
-  listener's `http_limits` (1 024 connections, 256 per client address, TLS handshake 10 s,
-  request head 10 s, body 60 s with 408 `request-timeout`, 60 s without a request in flight),
-  and `max_connections_per_address` (256) of the native protocol (`native-protocol.md` 3).
+## [0.2.0] - 2026-12-06
 
 ### Added
+- DL/I programs through a server (`dli-programs.md` 3.6): GN and GNP read-ahead. HELLO's
+  `dli_read_ahead` asks for it and READY says the most calls the server runs ahead;
+  `DLI_CALL_AHEAD` 0x3B answered with `DLI_RESULTS` 0x3C (the call's result and the results
+  run ahead of it), `DLI_SETTLE` 0x3D says how many were given to the program. A record read
+  ahead beyond the program's position is taken back, never waited for: the client's control
+  connection (`DLI_WATCH` 0x3E) receives `DLI_TAKE_BACK` 0x3F and answers how many results it
+  gave.
 - Layouts (`schema.md` 4.2): a registration's source may carry its text (the copybook, the
   class, the schema declaration); the registry keeps it once under its SHA-256 (`L/x/`), the
   source names it by digest; identity and numbers do not change.
@@ -87,6 +69,39 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
   whose length runs past the end of its file is not a record; a table's footer and index
   locations are checked (without overflow) to lie inside the file, else the table is corrupt;
   `CURRENT` over 4 KiB is corrupt.
+- Network API (`oliviadb-api.openapi.json`): `memory_remember` and `memory_assert` without
+  `visibility` are private to the caller (before: the tenant's); a client that relied on every
+  principal of a tenant seeing its facts passes `"visibility": "tenant"`.
+- C ABI versions 15 (`oliviadb_register_olvhash1`, a module's order chosen by the host; a
+  database whose `RMNAME=` module is registered neither way is refused) and 16
+  (`oliviadb_call_layout`), see `COMPATIBILITY.md`.
+
+### Security
+- Server limits (`server-limits.md` 2): open event streams are woken by one notifier per
+  server when something they report may have changed, not each on its own timer.
+- Server limits (`server-limits.md` 8): request rates per client address (1000 a second,
+  bursts of 2000) and per caller (500, bursts of 1000), past them 429 `rate-limited` with
+  `Retry-After`; at most 256 requests worked on at a time, a request waiting more than 5 s for
+  a place answered 503 `busy`.
+- Models behind a network service (`server-limits.md` 11): the key only from an environment
+  variable, never logged or returned, never sent over plain `http` to another host without
+  `insecure_http`; `send_masked` masks personal data before text leaves the server.
+- Network API (`oliviadb-api.openapi.json`): `memory_remember` is idempotent per step of the
+  calling principal and private to it unless `visibility` is `tenant`; `memory_retract` is
+  for the fact's author, or an admin that can see the fact (anyone else: as a missing fact);
+  agent state's tenant items are changed and deleted by the principal that created them, or,
+  created with `shared`, changed by others with `expected_version` (403 otherwise).
+- API keys (`server-limits.md` 10): `id` (named in the audit log) and `expires` (refused with
+  401 from then on) per entry of `api_keys`.
+- Server limits (`server-limits.md` 9): context packs (24 hours, the newest 256 per principal,
+  16,384 per server) and agent state pages (`limit` 1 to 1000, `offset` at most 10,000, search
+  vectors of at most 4096 components; 422 beyond).
+- Network API (`oliviadb-api.openapi.json`): `memory_assert` takes `visibility` and is private
+  to the caller unless it is `tenant`.
+- Server limits (`server-limits.md` 8): connections and deadlines of the listeners. The HTTP
+  listener's `http_limits` (1 024 connections, 256 per client address, TLS handshake 10 s,
+  request head 10 s, body 60 s with 408 `request-timeout`, 60 s without a request in flight),
+  and `max_connections_per_address` (256) of the native protocol (`native-protocol.md` 3).
 
 ## [0.1.3] - 2026-12-04
 

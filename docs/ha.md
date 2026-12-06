@@ -170,6 +170,83 @@ comes back as the standby.
   is idempotent per `step_id`, so its 504 is `retryable: true`.
 * **Reads** never show a write that a failover could lose.
 
+## Checked by Elle
+
+The guarantees above are checked from the outside: [Elle](https://github.com/jepsen-io/elle)
+(Kingsbury and Alvaro, "Elle: Inferring Isolation Anomalies from Experimental
+Observations", VLDB 2020), the checker of the Jepsen project, reads the history of a run and
+looks for the dependency cycles that a serializable database cannot produce (Adya's anomaly
+classes G0, G1a, G1b, G1c, G-single, G2, and lost updates). [Concepts](concepts.md) promises
+that every write is a serializable transaction; this is the check that a failover does not
+break the promise.
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/ha-elle.svg"
+
+<figcaption>The workload runs transactions against the pair while faults move the primary role; elle-cli checks the history</figcaption>
+</figure>
+
+How a run works:
+
+* **The workload** (`tools/elle/workload.py` of the core): 8 clients run 2 400 transactions
+  over 12 records, each reading and changing 1 to 4 of them in one `POST /v1/txn`, as
+  list-append and as rw-register histories.
+* **The faults**, one after every 300 transactions, in turn: kill -9 of the primary (a
+  supervisor starts it again as the standby), the link between the nodes cut, the primary
+  cut from both the standby and the witness (it loses its lease and stops).
+* **The outcomes** are what the API says: 200 done, 4xx not done, 504 or a lost connection
+  unknown. 429 and 503 mean "not done, send it again" ([What applications see](#what-applications-see)),
+  so the clients wait out a failover instead of counting it. A client that saw an unknown
+  outcome goes on as a new process, as Jepsen does with a crashed one: the unknown
+  transaction may still take effect later.
+* **elle-cli** (pinned release, checksum verified) checks each history for
+  `:serializable` and `:strict-serializable`.
+
+A failover that lost an acknowledged write, showed a write it then lost, or let two nodes
+take writes would show up as a cycle or as a read of a value no transaction committed.
+
+**The mutation proof.** The same run on a core built with `tools/elle/mutation.patch` (the
+records after the first in a transaction are not validated at commit) must be found invalid:
+it shows the setup can see anomalies, so a valid verdict means something.
+
+**Evidence** (2026-12-05, one machine, Apple M-series, elle-cli 0.1.11, default sizes):
+
+| Run | Transactions (ok / fail / unknown) | Faults | Failovers | `:serializable` | `:strict-serializable` |
+|---|---|---|---|---|---|
+| list-append | 798 / 1 567 / 35 | kill -9 2, link cuts 2, isolations 2 | 4 | valid | valid |
+| rw-register | 882 / 1 474 / 44 | kill -9 2, link cuts 2, isolations 2 | 4 | valid | valid |
+| list-append, mutated core | 1 020 / 1 311 / 69 | kill -9 3, link cuts 2, isolations 2 | 5 | **invalid**: G2-item, lost-update, incompatible-order | **invalid** |
+| rw-register, mutated core | 1 004 / 1 331 / 65 | kill -9 2, link cuts 3, isolations 2 | 4 | **invalid**: lost-update | **invalid** |
+
+Most of the failed transactions are refused preconditions (`412`: another client changed a
+record between the read and the commit), which is what 8 clients on 12 records produce.
+
+Run it yourself, in the enterprise repository, with Java 21 or later:
+
+```sh
+OLIVIADB_ELLE=1 ./check.sh                 # every check, then Elle and the mutation proof
+JAVA=/path/to/java21 sh tools/elle-ha.sh   # Elle on the pair alone
+sh tools/elle-ha.sh --mutation             # the mutation proof alone
+```
+
+| Switch | Default | Effect |
+|---|---|---|
+| `OLIVIADB_ELLE` | `0` | `1`: `check.sh` also runs Elle on the pair and the mutation proof |
+| `JAVA` | `java` | the JVM for elle-cli; it must be 21 or later |
+| `ELLE_TXNS`, `ELLE_CLIENTS`, `ELLE_KEYS` | 2400, 8, 12 | the size of each run |
+| `OLIVIADB_ELLE_KEEP` | unset | a directory that keeps the histories |
+
+The nightly workflow of the enterprise repository runs both against the core's main branch;
+the core's own nightly runs the same workload on one node (`tools/elle/run.sh`).
+
+!!! agent "Ask your agent"
+    ```text
+    Run Elle on an OliviaDB HA pair with tools/elle-ha.sh (Java 21), keep the histories in
+    ./elle, and tell me how many faults and failovers each run had and Elle's verdict. Then
+    run the mutation proof and confirm Elle found its histories invalid.
+    ```
+
 ## Timing
 
 `--timing SYNC,LEASE,FAIL,MARGIN`, in milliseconds:

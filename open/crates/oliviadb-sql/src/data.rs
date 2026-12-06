@@ -18,8 +18,54 @@ use oliviadb_memory::text::TextMasker;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// What a statement writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteOp {
+    Insert,
+    Update,
+    Delete,
+}
+
+fn read_only(op: WriteOp) -> String {
+    let w = match op {
+        WriteOp::Insert => "INSERT",
+        WriteOp::Update => "UPDATE",
+        WriteOp::Delete => "DELETE",
+    };
+    format!("25006:cannot execute {w} in a read-only transaction (the SQL projection is read-only)")
+}
+
 /// The rows of a session's tables.
 pub trait Data: Send {
+    /// Whether the session's statements may write (docs/sql.md, "Writes as DL/I calls").
+    fn writes(&self) -> bool {
+        false
+    }
+    /// Whether a statement may write `t`, setting the columns `cols`; checked before it reads.
+    fn check_write(&self, t: &Table, op: WriteOp, cols: &[usize]) -> Result<(), String> {
+        let _ = (t, cols);
+        Err(read_only(op))
+    }
+    /// Insert a row (`vals[i]`: the value of column `i`, `None` when not given).
+    fn insert(&self, t: &Table, vals: &[Option<Val>]) -> Result<(), String> {
+        let _ = (t, vals);
+        Err(read_only(WriteOp::Insert))
+    }
+    /// Change the row `old` (as the statement read it): `set` the new values of columns.
+    fn update(&self, t: &Table, old: &[Val], set: &[(usize, Val)]) -> Result<(), String> {
+        let _ = (t, old, set);
+        Err(read_only(WriteOp::Update))
+    }
+    /// Delete the row `old` (as the statement read it).
+    fn delete(&self, t: &Table, old: &[Val]) -> Result<(), String> {
+        let _ = (t, old);
+        Err(read_only(WriteOp::Delete))
+    }
+    /// End the unit of work of the writes so far: commit (`true`) or back out.
+    fn end_unit(&self, commit: bool) -> Result<(), String> {
+        let _ = commit;
+        Ok(())
+    }
     /// The newest version a statement reads by default.
     fn now_version(&self) -> u64;
     /// The source time of the newest change applied (0: none, or no source system).
@@ -54,9 +100,46 @@ pub trait Provider: Send + Sync {
 pub struct DliData {
     pub src: Arc<ReplicaSource>,
     pub rights: Rights,
+    /// The session's writes, when the server takes them.
+    pub writer: Option<crate::write::Writer>,
+    /// Whether the current statement reads an older version (AS OF): it does not see the
+    /// session's uncommitted writes.
+    pub as_of: std::cell::Cell<bool>,
 }
 
 impl Data for DliData {
+    fn writes(&self) -> bool {
+        self.writer.is_some()
+    }
+
+    fn check_write(&self, t: &Table, op: WriteOp, cols: &[usize]) -> Result<(), String> {
+        match &self.writer {
+            Some(w) => crate::write::check(&self.src, &self.rights, &w.psb, t, op, cols),
+            None => Err(read_only(op)),
+        }
+    }
+
+    fn insert(&self, t: &Table, vals: &[Option<Val>]) -> Result<(), String> {
+        crate::write::insert(&self.src, self.writer.as_ref().ok_or_else(|| read_only(WriteOp::Insert))?, t, vals)
+    }
+
+    fn update(&self, t: &Table, old: &[Val], set: &[(usize, Val)]) -> Result<(), String> {
+        crate::write::update(&self.src, self.writer.as_ref().ok_or_else(|| read_only(WriteOp::Update))?, t, old, set)
+    }
+
+    fn delete(&self, t: &Table, old: &[Val]) -> Result<(), String> {
+        crate::write::delete(&self.src, self.writer.as_ref().ok_or_else(|| read_only(WriteOp::Delete))?, t, old)
+    }
+
+    fn end_unit(&self, commit: bool) -> Result<(), String> {
+        self.writer.as_ref().map_or(Ok(()), |w| w.end(commit))
+    }
+
+    fn begin(&self, as_of: bool) -> Result<(), String> {
+        self.as_of.set(as_of);
+        Ok(())
+    }
+
     fn now_version(&self) -> u64 {
         self.src.system().lock().unwrap().last_version()
     }
@@ -99,7 +182,9 @@ impl Data for DliData {
     fn rows(&self, t: &Table, at: u64, fixed: &[Fixed], budget: &Budget, f: &mut dyn FnMut(&[Val]) -> Result<bool, String>) -> Result<(), String> {
         let ancestors = self.row_rule(t);
         let mut cand = vec![Val::Null; t.columns.len()];
-        scan(&self.src, &t.dbd, t.seg, at, fixed, ancestors, budget, &mut |lineage| {
+        // The session's own uncommitted writes, read on top of the statement's version.
+        let own = if self.as_of.get() { None } else { self.writer.as_ref().and_then(|w| w.own()) };
+        scan(&self.src, &t.dbd, t.seg, at, own.as_deref().map(|v| v.as_slice()), fixed, ancestors, budget, &mut |lineage| {
             if !self.rights.admits(t, lineage) {
                 return Ok(true);
             }
@@ -120,6 +205,8 @@ impl Data for DliData {
 pub struct DliProvider {
     pub src: Arc<ReplicaSource>,
     pub users: HashMap<String, crate::server::User>,
+    /// The engine SQL writes run on as DL/I calls (`None`: read only, SQLSTATE 25006).
+    pub writes: Option<Arc<oliviadb_dli_serve::Engine>>,
 }
 
 impl Provider for DliProvider {
@@ -129,8 +216,9 @@ impl Provider for DliProvider {
 
     fn open(&self, name: &str, key: [u8; 32], masker: Option<Arc<dyn TextMasker>>) -> Result<(Vec<Table>, Box<dyn Data>), String> {
         let u = self.users.get(name).ok_or_else(|| format!("no user {name}"))?;
-        let (tables, rights) = crate::model::build(&self.src, &u.psb, u.attrs.clone(), key, masker)?;
-        Ok((tables, Box::new(DliData { src: self.src.clone(), rights })))
+        let (tables, rights) = crate::model::build_for(&self.src, &u.psb, u.attrs.clone(), key, masker, self.writes.is_some())?;
+        let writer = self.writes.as_ref().map(|e| crate::write::Writer::new(e.clone(), Arc::new(u.psb.psb.clone())));
+        Ok((tables, Box::new(DliData { src: self.src.clone(), rights, writer, as_of: Default::default() })))
     }
 }
 
@@ -143,5 +231,5 @@ pub fn dli_session(
     masker: Option<Arc<dyn TextMasker>>,
 ) -> Result<(Vec<Table>, Box<dyn Data>), String> {
     let (tables, rights) = crate::model::build(&src, psb, attrs, key, masker)?;
-    Ok((tables, Box::new(DliData { src, rights })))
+    Ok((tables, Box::new(DliData { src, rights, writer: None, as_of: Default::default() })))
 }

@@ -23,7 +23,9 @@ FILE in GROUP's directory; each group is then run:
   name order with `sh -eu` in the group's directory, with `$OLIVIADB_TARGET/release` first on
   PATH (`oliviadb`, `oliviadb-server`). The scripts start their own server (on 127.0.0.1:8443
   and 7655) and write its process id to `oliviadb.pid`; the runner stops it after the group (for
-  `start`, after the app-* groups). A guide whose scripts run Python needs OLIVIADB_SDK_PYTHON
+  `start`, after the app-* groups). In `start`, a script that runs `python3` (the native client's
+  first call) needs OLIVIADB_SDK_PYTHON, else that script is SKIPPED, said loudly, and the
+  others run. A guide whose scripts run Python needs OLIVIADB_SDK_PYTHON
   (the Python client on PYTHONPATH), one with `*.ts` programs OLIVIADB_SDK_JS (the client as
   @olivia-db/client, the programs type-checked with `tsc --strict`, run by Node), else it is
   SKIPPED, said loudly. guide-dli (the DL/I start page) also gets OLIVIADB_HOME: a directory laid
@@ -244,6 +246,10 @@ class ScriptServer:
             sys.exit(f"docs-snippets: the server of {self.d.name} did not stop")
 
 
+# Scripts of a group that ran without them (see group_script), for the summary.
+SKIPPED_SCRIPTS = []
+
+
 def group_script(name, files, d, target):
     """Run a group's scripts as a reader would, in order; the server they start is left running
     (the caller stops it)."""
@@ -309,6 +315,12 @@ def group_script(name, files, d, target):
             "typeRoots": [str(sdk / "node_modules/@types")]}, "files": ts}))
         run([str(sdk / "node_modules/.bin/tsc"), "-p", "tsconfig.json"], cwd=d)
     for f in sorted(x for x in files if x.endswith(".sh")):
+        if name == "start" and not py and "python3 " in files[f]:
+            # The Get started path's native client steps run on the Python client's checkout;
+            # without it they are skipped (said loudly) and the rest of the path still runs.
+            print(f"docs-snippets: *** {name}/{f} SKIPPED: it runs the Python client, OLIVIADB_SDK_PYTHON is not set ***")
+            SKIPPED_SCRIPTS.append(f"{name}/{f}")
+            continue
         r = subprocess.run(["sh", "-eu", f], cwd=d, env=env, capture_output=True, text=True)
         if r.returncode != 0:
             log = (d / "server.log").read_text() if (d / "server.log").exists() else ""
@@ -546,6 +558,12 @@ def group_schema(name, files, d, target):
     env = dict(os.environ)
     env["PATH"] = f"{target / 'release'}{os.pathsep}{env['PATH']}"
     for f in sorted(x for x in files if x.endswith(".sh")):
+        if name == "start" and not py and "python3 " in files[f]:
+            # The Get started path's native client steps run on the Python client's checkout;
+            # without it they are skipped (said loudly) and the rest of the path still runs.
+            print(f"docs-snippets: *** {name}/{f} SKIPPED: it runs the Python client, OLIVIADB_SDK_PYTHON is not set ***")
+            SKIPPED_SCRIPTS.append(f"{name}/{f}")
+            continue
         r = subprocess.run(["sh", "-eu", f], cwd=d, env=env, capture_output=True, text=True)
         if r.returncode != 0:
             sys.exit(f"docs-snippets: {name}/{f} failed ({r.returncode}):\n{r.stdout}\n{r.stderr}")
@@ -676,6 +694,7 @@ def main():
         group_schema(g, groups[g], dirs[g], target)
     if only and only.startswith("schema-") and only not in groups:
         sys.exit(f"docs-snippets: no examples of group {only} in docs/")
+    skipped += SKIPPED_SCRIPTS
     if skipped:
         print(f"docs-snippets: passed, with the {', '.join(skipped)} examples SKIPPED (not run here)")
     else:

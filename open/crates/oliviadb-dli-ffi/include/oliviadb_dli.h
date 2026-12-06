@@ -337,7 +337,8 @@ int oliviadb_declare_compression_only(oliviadb_system *sys, const char *name);
  * programs' calls run in the server, isolated from the other programs there, and the entry
  * points, schedule, terminate, abort, sync and backout work as in process. The credential is
  * OLIVIADB_DLI_KEY or OLIVIADB_DLI_KEY_FILE; OLIVIADB_DLI_CA_FILE and OLIVIADB_DLI_SERVER_NAME
- * for TLS; OLIVIADB_DLI_STORE the store when the server serves several. oliviadb_define and
+ * for TLS; OLIVIADB_DLI_STORE the store when the server serves several; OLIVIADB_DLI_READ_AHEAD
+ * the most GN/GNP calls the server runs ahead (default 64, 0 off). oliviadb_define and
  * oliviadb_load_library check the sources against the server's library (the same source
  * hash; -1 naming the member otherwise). Functions that act on the local engine (randomizers,
  * exits, resolvers, data sets, mapping, layout registration other than oliviadb_call_layout,

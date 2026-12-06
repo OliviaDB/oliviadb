@@ -220,6 +220,27 @@ pub struct PcbState {
     two_readings: bool,
 }
 
+/// A PCB's position and positional locks before a read-ahead call
+/// ([`Program::read_ahead_mark`]).
+#[derive(Debug, Clone)]
+pub struct ReadAheadMark {
+    pcb: usize,
+    cur: Option<Vec<u8>>,
+    resume: Resume,
+    parent: Option<Vec<u8>>,
+    hold: Option<Vec<HeldSeg>>,
+    ix_at: Option<Vec<u8>>,
+    calls: u64,
+    locks: Vec<Vec<u8>>,
+}
+
+impl ReadAheadMark {
+    /// The PCB's positional locks at the mark.
+    pub fn locks(&self) -> &[Vec<u8>] {
+        &self.locks
+    }
+}
+
 /// A savepoint of the unit of work (SETS/SETU).
 struct Savepoint {
     token: Vec<u8>,
@@ -244,6 +265,11 @@ pub struct Program {
     /// A record written with the next commit of the unit of work (see
     /// [`Program::tag_next_commit`]).
     commit_tag: Option<(Vec<u8>, Vec<u8>)>,
+    /// Sync points leave the log sync to the host (`crate::gsync`).
+    group_commit: bool,
+    /// The last sync point's commit, written but not yet durable; the program's locks are
+    /// kept until [`Program::after_durable`].
+    unsynced: Option<crate::gsync::PendingSync>,
     comps: Vec<Comp>,
     abend: Option<String>,
     /// Why the last call failed with AO (engine or randomizing module), for the host.
@@ -285,6 +311,11 @@ pub struct Program {
     dlets: Vec<(usize, Vec<u8>)>,
     /// The PCB and type of an iterative STAT series whose next call returns the totals.
     stat_pos: Option<(usize, stat::Kind)>,
+    /// Calls run ahead of the program now ([`Program::speculate`]).
+    speculating: bool,
+    /// The statistics rows of the program's calls, by PCB (`usize::MAX` the I/O PCB) and
+    /// function code bytes, made once.
+    keys: HashMap<(usize, [u8; 4]), crate::stats::CallKey>,
     /// Per store tree: the codec of version headers (`crate::meta`), when the tree has
     /// stores that keep them.
     codecs: Vec<Option<Arc<crate::meta::MetaCodec>>>,
@@ -434,7 +465,7 @@ impl Program {
             st.sopt = st.vtypes.iter().map(|v| opts.by_name.iter().find(|(n, _)| *n == v.name).map_or(st.popt, |(_, o)| *o)).collect();
             pcbs.push(st);
         }
-        let (id, alive) = sys.locks.register();
+        let (id, alive) = sys.locks().register();
         let control = sys.haldb().map(|h| h.control()).unwrap_or_default();
         let mut prog = Program {
             psb,
@@ -448,6 +479,8 @@ impl Program {
             calls: 0,
             io_used: std::sync::atomic::AtomicUsize::new(0),
             commit_tag: None,
+            group_commit: false,
+            unsynced: None,
             comps: Vec::with_capacity(8),
             abend: None,
             last_error: None,
@@ -465,6 +498,8 @@ impl Program {
             mask_updates: vec![],
             sched_na: vec![],
             stat_pos: None,
+            speculating: false,
+            keys: HashMap::new(),
             dlets: vec![],
         };
         prog.sched_na = (0..prog.pcbs.len()).map(|i| prog.availability(sys, i) == Some(Status::NA)).collect();
@@ -892,6 +927,13 @@ impl Program {
         SsaSchema { segs }
     }
 
+    /// The unit of work's uncommitted changes to the system's database `dx` (by
+    /// the system's database index): what the program's own calls see on top of the committed
+    /// state. A reader in the same session merges them ([`Txn::iter_at`]).
+    pub fn txn(&self, dx: usize) -> Option<&Txn> {
+        self.txns.get(dx)
+    }
+
     pub fn pcb_count(&self) -> usize {
         self.pcbs.len()
     }
@@ -988,15 +1030,11 @@ impl Program {
     pub fn call(&mut self, sys: &mut System, func: &[u8], pcb: PcbRef, mem: &mut [u8], io: &mut [u8], ssas: &[&[u8]]) -> Status {
         let t0 = std::time::Instant::now();
         let st = self.call_once(sys, func, pcb, mem, io, ssas);
-        let key = crate::stats::CallKey {
-            program: self.psb.name.clone(),
-            pcb: match pcb {
-                PcbRef::Io => "IO".to_string(),
-                PcbRef::Db(i) => format!("{} {}", i + 1, self.pcbs.get(i).map_or("", |p| p.def.dbd.as_str())),
-            },
-            func: self.rt.charset.decode(&func[..func.len().min(4)]).iter().map(|&c| c as char).collect::<String>().trim_end().to_string(),
-        };
-        sys.stats.record(key, st, t0.elapsed());
+        if !self.speculating {
+            let id = self.id;
+            let key = self.call_key(func, pcb);
+            sys.stats.record(id, key, st, t0.elapsed());
+        }
         // A layout set for the next call is for this one (a call that waits is repeated).
         if st != Status::WAIT {
             for c in self.codecs.iter().flatten() {
@@ -1004,6 +1042,181 @@ impl Program {
             }
         }
         st
+    }
+
+    /// A retrieval call (GU, GN, GNP, and their get-hold forms) on a full-function database
+    /// PCB, made with the system shared: such a call changes nothing in the system but the
+    /// lock table and the call statistics, which have their own locks, so calls of several
+    /// programs run at once while commit points, updates and every other call hold the
+    /// system alone. Program isolation is the lock table's, as for [`Program::call`]: a call
+    /// reads the committed data, which changes only at a commit point (exclusive), and takes
+    /// its record's lock before it gives the segment, or returns [`Status::WAIT`] having
+    /// changed nothing.
+    ///
+    /// `None`: not such a call (the I/O PCB, an update, GSAM, Fast Path, a PCB read in two
+    /// ways or with multiple positioning, an unavailable database, a program that ended,
+    /// calls run ahead): make it with [`Program::call`]. The status is that call's.
+    pub fn call_shared(&mut self, sys: &System, func: &[u8], pcb: PcbRef, mem: &mut [u8], io: &mut [u8], ssas: &[&[u8]]) -> Option<Status> {
+        let PcbRef::Db(i) = pcb else { return None };
+        let decoded = self.rt.charset.decode(&func[..func.len().min(4)]);
+        let f = Func::parse(&decoded)?;
+        if !matches!(f, Func::Gu | Func::Gn | Func::Gnp | Func::Ghu | Func::Ghn | Func::Ghnp) || self.abend.is_some() {
+            return None;
+        }
+        let p = self.pcbs.get(i)?;
+        let full_function = p.space.as_ref().is_some_and(|sp| sp.store().is_none_or(|st| !matches!(st.dbd.access, Access::Dedb | Access::Msdb)));
+        if !full_function || p.gsam.is_some() || p.msdb.is_some() || p.two_readings || p.multi.is_some() || sys.unavailable.contains(&p.def.dbd) {
+            return None;
+        }
+        if self.speculating {
+            return None;
+        }
+        // As call_once does for these calls before it dispatches them.
+        let t0 = std::time::Instant::now();
+        self.io_used.store(0, std::sync::atomic::Ordering::Relaxed);
+        self.mask_updates.clear();
+        self.calls += 1;
+        self.stat_pos = None;
+        let keylen = self.pcbs[i].def.keylen;
+        let mut mask = DbMask { mem, rt: self.rt, keylen };
+        let st = match self.get(sys, f, i, &mut mask, io, ssas) {
+            Ok(s) => s,
+            Err(e) => {
+                self.last_error = Some(e.to_string());
+                Status::AO
+            }
+        };
+        let st = if st == Status::DEADLOCK {
+            self.deadlock_victim(sys, &mut mask)
+        } else {
+            if st != Status::WAIT {
+                mask.status(st);
+            }
+            st
+        };
+        // As call does after call_once.
+        let id = self.id;
+        let key = self.call_key(func, pcb);
+        sys.stats.record(id, key, st, t0.elapsed());
+        if st != Status::WAIT {
+            for c in self.codecs.iter().flatten() {
+                c.set_next(None);
+            }
+        }
+        Some(st)
+    }
+
+    // ---- read-ahead (a DL/I server running GN/GNP calls ahead of its client) ----------
+
+    /// Whether calls on DB PCB `i` may be run ahead of the program: a full-function
+    /// database read under program isolation (every segment a retrieval call returns is in
+    /// a database record the PCB then holds a lock on, "If no updates are performed, the
+    /// lock is released when the application moves to another database record", while with
+    /// PROCOPT=GO "IMS does not lock the segment": Application Programming, IMS 13,
+    /// "Preventing a program from updating data: processing options",
+    /// https://www.ibm.com/docs/SSEPH2_13.1.0/com.ibm.ims13.doc.apg/ims_processingoptions.htm;
+    /// so no other program can change it or have it uncommitted while the result waits for
+    /// the program), and a position
+    /// the read-ahead can put back ([`ReadAheadMark`]). Not for PROCOPT=GO (no locks), GSAM,
+    /// MSDBs, DEDBs, POS=M, a primary index read as a database, nor a program under a
+    /// version snapshot of another kind than the system's.
+    pub fn read_ahead_ok(&self, i: usize) -> bool {
+        let Some(p) = self.pcbs.get(i) else { return false };
+        let full_function = match p.space.as_deref() {
+            Some(Space::Phys(st)) => !matches!(st.dbd.access, Access::Dedb | Access::Msdb),
+            Some(Space::Sec(_)) | Some(Space::Log(_)) => true,
+            _ => false,
+        };
+        full_function
+            && self.abend.is_none()
+            && !p.popt.nolock
+            && p.gsam.is_none()
+            && p.msdb.is_none()
+            && p.multi.is_none()
+            && !p.two_readings
+            && !p.primary_index
+            && !p.msdb_view
+    }
+
+    /// What a read-ahead call on PCB `i` may change, to put it back when the program is not
+    /// given its result ([`Program::read_ahead_restore`]): its position, and as its
+    /// positional locks the ones the program would hold had it made the calls so far itself.
+    pub fn read_ahead_mark(&self, sys: &System, i: usize) -> ReadAheadMark {
+        let p = &self.pcbs[i];
+        ReadAheadMark {
+            pcb: i,
+            cur: p.cur.clone(),
+            resume: p.resume.clone(),
+            parent: p.parent.clone(),
+            hold: p.hold.clone(),
+            ix_at: self.ix_at.clone(),
+            calls: self.calls,
+            locks: {
+                let l = sys.locks();
+                l.ahead_own().unwrap_or_else(|| l.positional(self.id, i))
+            },
+        }
+    }
+
+    /// Put the program back where `m` was taken: the PCB's position and positional locks
+    /// (the read-ahead's extra share locks go).
+    pub fn read_ahead_restore(&mut self, sys: &mut System, m: &ReadAheadMark) {
+        let p = &mut self.pcbs[m.pcb];
+        p.cur = m.cur.clone();
+        p.resume = m.resume.clone();
+        p.parent = m.parent.clone();
+        p.hold = m.hold.clone();
+        self.ix_at = m.ix_at.clone();
+        self.calls = m.calls;
+        sys.locks().set_positional(self.id, m.pcb, m.locks.clone());
+        if self.speculating {
+            sys.locks().set_ahead_own(m.locks.clone());
+        }
+    }
+
+    /// Calls from now on run ahead of the program (`true`) or as its own (`false`): ahead,
+    /// a call that needs a lock it cannot get at once returns [`Status::WAIT`] having changed
+    /// nothing (no wait, no deadlock check), the share locks it gets are added to the PCB's,
+    /// and the call is not counted in the call statistics until the program is given its
+    /// result ([`Program::record_call`]).
+    pub fn speculate(&mut self, sys: &mut System, on: bool) {
+        self.speculating = on;
+        sys.locks().set_ahead(on.then_some(self.id));
+    }
+
+    /// The program's number in the lock table.
+    pub fn lock_id(&self) -> u64 {
+        self.id
+    }
+
+    /// Count a call in the system's call statistics (a read-ahead result the program was
+    /// given).
+    pub fn record_call(&mut self, sys: &System, func: &[u8], pcb: PcbRef, status: Status, took: std::time::Duration) {
+        let id = self.id;
+        let key = self.call_key(func, pcb);
+        sys.stats.record(id, key, status, took);
+    }
+
+    fn call_key(&mut self, func: &[u8], pcb: PcbRef) -> &crate::stats::CallKey {
+        let mut f = [b' '; 4];
+        let n = func.len().min(4);
+        f[..n].copy_from_slice(&func[..n]);
+        let slot = match pcb {
+            PcbRef::Io => usize::MAX,
+            PcbRef::Db(i) => i,
+        };
+        if !self.keys.contains_key(&(slot, f)) {
+            let key = crate::stats::CallKey {
+                program: self.psb.name.clone(),
+                pcb: match pcb {
+                    PcbRef::Io => "IO".to_string(),
+                    PcbRef::Db(i) => format!("{} {}", i + 1, self.pcbs.get(i).map_or("", |p| p.def.dbd.as_str())),
+                },
+                func: self.rt.charset.decode(&func[..n]).iter().map(|&c| c as char).collect::<String>().trim_end().to_string(),
+            };
+            self.keys.insert((slot, f), key);
+        }
+        &self.keys[&(slot, f)]
     }
 
     /// Bytes of the I/O area the last call returned data in (0 when it returned none).
@@ -1017,6 +1230,8 @@ impl Program {
 
     fn call_once(&mut self, sys: &mut System, func: &[u8], pcb: PcbRef, mem: &mut [u8], io: &mut [u8], ssas: &[&[u8]]) -> Status {
         self.io_used.store(0, std::sync::atomic::Ordering::Relaxed);
+        // `last_error` belongs to this call only; an earlier call's reason is not kept.
+        self.last_error = None;
         self.mask_updates.clear();
         if let PcbRef::Io = pcb {
             let mut own: Vec<Vec<u8>> = ssas.iter().map(|s| s.to_vec()).collect();
@@ -1060,7 +1275,7 @@ impl Program {
         // all database position information is lost"). Not on a GSAM PCB (above) or the
         // I/O PCB (the system service path).
         if f.is_none() && &decoded[..4.min(decoded.len())] == b"RLSE" && self.pcbs.get(i).is_some_and(|p| p.space.is_some()) {
-            sys.locks.release_pcb(self.id, i);
+            sys.locks().release_pcb(self.id, i);
             let p = &mut self.pcbs[i];
             p.cur = None;
             p.resume = Resume::Start;
@@ -1183,7 +1398,7 @@ impl Program {
     /// SC19-3646-04, "Current position after successful calls", PDF p.279).
     pub fn sync_point(&mut self, sys: &mut System) -> Result<()> {
         let r = self.commit_all(sys);
-        sys.locks.release_all(self.id);
+        self.release_after_commit(sys);
         self.savepoints.clear();
         self.reset_positions();
         r
@@ -1208,7 +1423,7 @@ impl Program {
         self.rollback_all();
         self.savepoints.clear();
         self.reset_positions();
-        sys.locks.release_all(self.id);
+        sys.locks().release_all(self.id);
     }
 
     /// A server's lock wait limit ran out while this program waited for a lock (an optional
@@ -1307,7 +1522,7 @@ impl Program {
             && let Some(code) = sys.fast_path().and_then(|fp| fp.bmp_end())
         {
             self.rollback_all();
-            sys.locks.release_all(self.id);
+            sys.locks().release_all(self.id);
             return Ok(Some(code));
         }
         self.terminate(sys)?;
@@ -1317,6 +1532,8 @@ impl Program {
     /// End the program normally: commit its unit of work (normal termination is a commit
     /// point: Application Programming, SC19-3646-04, "Where commit points occur", PDF p.63).
     pub fn terminate(mut self, sys: &mut System) -> Result<()> {
+        // The end of the program commits and syncs here: nothing waits for it afterwards.
+        self.group_commit = false;
         let mut r = self.commit_all(sys);
         if r.is_ok() {
             for p in &self.pcbs {
@@ -1327,7 +1544,7 @@ impl Program {
                 }
             }
         }
-        sys.locks.release_all(self.id);
+        sys.locks().release_all(self.id);
         r?;
         Ok(())
     }
@@ -1358,7 +1575,7 @@ impl Program {
                             // the sync point fails naming the segment: the host reprocesses.
                             crate::ext::SyncOutcome::Reprocess => {
                                 self.rollback_all();
-                                sys.locks.release_all(self.id);
+                                sys.locks().release_all(self.id);
                                 return Err(Error::Invalid(
                                     "a FLD VERIFY no longer holds at the sync point: the changes since the last sync point are backed out; reprocess the unit of work (IMS reprocesses it)".into(),
                                 ));
@@ -1386,10 +1603,44 @@ impl Program {
                 None => parts.insert(0, (0, vec![(k, Some(v))])),
             }
         }
-        // One store: an ordinary atomic commit; several: atomic across stores.
-        let r = if parts.is_empty() { Ok(()) } else { sys.commit_multi(parts) };
+        // One store: an ordinary atomic commit (with group commit, synced by the host
+        // after it releases the system: `crate::gsync`); several: atomic across stores.
+        let r = if parts.is_empty() {
+            Ok(())
+        } else if self.group_commit && parts.len() == 1 {
+            let (ix, ops) = parts.pop().unwrap();
+            sys.commit_unsynced(ix, &ops).map(|p| self.unsynced = Some(p))
+        } else {
+            sys.commit_multi(parts)
+        };
         self.rollback_all();
         r
+    }
+
+    /// Group commit for this program's sync points (off by default): a sync point writes
+    /// the unit of work to the log without syncing it and keeps the program's locks; the
+    /// host takes [`Program::take_pending_sync`] after the call, waits on it without the
+    /// system's lock, then calls [`Program::after_durable`]. A sync point that spans several
+    /// stores, and the end of the program, still sync before they return.
+    pub fn set_group_commit(&mut self, on: bool) {
+        self.group_commit = on;
+    }
+
+    /// The last call's commit when it is written but not yet durable (group commit).
+    pub fn take_pending_sync(&mut self) -> Option<crate::gsync::PendingSync> {
+        self.unsynced.take()
+    }
+
+    /// The commit the host waited on is durable (or failed): the program's locks go.
+    pub fn after_durable(&mut self, sys: &mut System) {
+        sys.locks().release_all(self.id);
+    }
+
+    /// Locks go at a sync point, unless its commit is still to be made durable.
+    fn release_after_commit(&mut self, sys: &mut System) {
+        if self.unsynced.is_none() {
+            sys.locks().release_all(self.id);
+        }
     }
 
     fn rollback_all(&mut self) {
@@ -1432,7 +1683,7 @@ impl Program {
     // ---- locks ----------------------------------------------------------------------
 
     /// Lock the database record of a physical key for this program.
-    fn lock(&mut self, sys: &mut System, i: usize, key: &[u8], mode: LockMode) -> std::result::Result<(), Status> {
+    fn lock(&mut self, sys: &System, i: usize, key: &[u8], mode: LockMode) -> std::result::Result<(), Status> {
         let dx = self.dx(i);
         let p = &self.pcbs[i];
         if mode == LockMode::Share && p.popt.nolock {
@@ -1475,7 +1726,7 @@ impl Program {
                 comps.iter().enumerate().map(|(j, c)| (name(&phys[..c.end]), if j + 1 == n { mode } else { LockMode::Share })).collect()
             }
         };
-        match sys.locks.acquire_set(self.id, &set, i) {
+        match sys.locks().acquire_set(self.id, &set, i) {
             LockOutcome::Granted => Ok(()),
             LockOutcome::Wait => Err(Status::WAIT),
             LockOutcome::Deadlock => Err(Status::DEADLOCK),
@@ -1487,7 +1738,7 @@ impl Program {
     /// destination parent's of each concatenated segment on its path, which may be in other
     /// databases and stores) is locked as a physical PCB of that database would lock it, so
     /// programs reaching the same record through different paths are kept apart.
-    fn lock_logical(&mut self, sys: &mut System, i: usize, l: &crate::logical::LogSpace, key: &[u8], mode: LockMode) -> std::result::Result<(), Status> {
+    fn lock_logical(&mut self, sys: &System, i: usize, l: &crate::logical::LogSpace, key: &[u8], mode: LockMode) -> std::result::Result<(), Status> {
         let Ok(segs) = l.path_segments(Rd::new(&self.txns, sys, self.dx(i)), key) else { return Ok(()) };
         let segs: Vec<(Arc<Store>, Vec<u8>)> = segs.into_iter().map(|(si, k)| (l.stores[si].clone(), k)).collect();
         self.lock_segments(sys, i, &segs, mode)
@@ -1497,7 +1748,7 @@ impl Program {
     /// its store) for PCB `i`, all or none: the record (its root) at record level; at
     /// segment level the segment, its ancestors shared. Lock names carry the store, as
     /// [`Self::lock`] names them, so a physical PCB of that database meets the same lock.
-    fn lock_segments(&mut self, sys: &mut System, i: usize, segs: &[(Arc<Store>, Vec<u8>)], mode: LockMode) -> std::result::Result<(), Status> {
+    fn lock_segments(&mut self, sys: &System, i: usize, segs: &[(Arc<Store>, Vec<u8>)], mode: LockMode) -> std::result::Result<(), Status> {
         let mut set: Vec<(Vec<u8>, LockMode)> = vec![];
         let mut add = |name: Vec<u8>, m: LockMode| match set.iter_mut().find(|(n, _)| *n == name) {
             Some(e) => {
@@ -1534,7 +1785,7 @@ impl Program {
         if set.is_empty() {
             return Ok(());
         }
-        match sys.locks.acquire_set(self.id, &set, i) {
+        match sys.locks().acquire_set(self.id, &set, i) {
             LockOutcome::Granted => Ok(()),
             LockOutcome::Wait => Err(Status::WAIT),
             LockOutcome::Deadlock => Err(Status::DEADLOCK),
@@ -1547,13 +1798,13 @@ impl Program {
     /// were made to the database, and a disklog does not exist or BKO=YES is not specified,
     /// a 777 pseudoabend occurs" (Application Programming APIs, SC19-3647-04, "INIT call",
     /// "Enabling deadlock occurrence status codes: INIT STATUS GROUPB", PDF p.65).
-    fn deadlock_victim(&mut self, sys: &mut System, mask: &mut DbMask) -> Status {
+    fn deadlock_victim(&mut self, sys: &System, mask: &mut DbMask) -> Status {
         let changed = self.txns.iter().any(|t| !t.writes().is_empty()) || !self.deferred.is_empty();
         let bc = self.status_groupb && (sys.online || !changed || self.dynamic_backout);
         self.rollback_all();
         self.savepoints.clear();
         self.reset_positions();
-        sys.locks.release_all(self.id);
+        sys.locks().release_all(self.id);
         if bc {
             // OliviaDB's behaviour (no manual states it): level 00, the segment name and key feedback length as
             // they were, the key feedback bytes set to binary zeros.
@@ -1770,6 +2021,50 @@ impl Program {
             }
         }
         Ok(lv)
+    }
+
+    /// Where a GN that ends GE goes on when its path down to the target's parent is fixed
+    /// by `sequence field = value` on unique keys and that parent was found: after the last
+    /// occurrence of the target type under it, the last segment IMS examined in trying to
+    /// satisfy the call (Application Programming, IMS 15.5, "Position after an unsuccessful
+    /// retrieval or ISRT call", p.247-248: GN A(=A1) B(=B11) C(=C113) ends GE, position
+    /// follows C112, and an unqualified GN returns D111). None when the rule does not apply
+    /// (the search position stays as the search left it).
+    fn after_last_twin(&self, i: usize, sys: &System, levels: &[Level], deepest: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
+        let (Some(Space::Phys(store)), Some(parent)) = (self.pcbs[i].space.as_deref(), deepest) else { return Ok(None) };
+        let k = levels.len();
+        if k < 2 || self.comps_of(i, parent).len() != k - 1 {
+            return Ok(None);
+        }
+        for lv in &levels[..k - 1] {
+            let seg = &store.dbd.segments[lv.vt];
+            if lv.first || lv.last || !seg.unique_key() || lv.qual.as_ref().and_then(|q| q.exact_key(seg.key_len())).is_none() {
+                return Ok(None);
+            }
+        }
+        let space = self.pcbs[i].space.clone().unwrap();
+        let mut it = space.cursor(Rd::new(&self.txns, sys, self.dx(i)));
+        it.seek(&key_successor(parent))?;
+        let (mut comps, mut last) = (vec![], None);
+        while it.valid() && it.key().starts_with(parent) {
+            let key = it.key().to_vec();
+            if !space.split(&key, &mut comps) || comps.len() < k {
+                break;
+            }
+            let c = comps[k - 1];
+            if c.ty != levels[k - 1].vt {
+                if last.is_some() {
+                    break;
+                }
+            } else {
+                last = Some(key[..c.end].to_vec());
+            }
+            match prefix_successor(&key[..c.end]) {
+                Some(n) => it.seek(&n)?,
+                None => break,
+            }
+        }
+        Ok(last.map(|l| key_successor(&l)))
     }
 
     /// The full key of the path when every level is qualified by `sequence field = value`
@@ -2121,7 +2416,7 @@ impl Program {
 
     // ---- retrieval ------------------------------------------------------------------
 
-    fn get(&mut self, sys: &mut System, f: Func, i: usize, mask: &mut DbMask, io: &mut [u8], ssas: &[&[u8]]) -> Result<Status> {
+    fn get(&mut self, sys: &System, f: Func, i: usize, mask: &mut DbMask, io: &mut [u8], ssas: &[&[u8]]) -> Result<Status> {
         let dx = self.dx(i);
         let space = self.pcbs[i].space.clone().unwrap();
         // A get hold ends with the next call on the same PCB (Application Programming
@@ -2184,8 +2479,11 @@ impl Program {
                 return Ok(Status::GP);
             };
             parent_comps = self.comps_of(i, &p);
-            if let Some(first) = parsed.first() {
-                if self.pcbs[i].vtypes[first.seg].level as usize <= parent_comps.len() {
+            // The last SSA must be for a segment below the established parent, else GP;
+            // SSAs at higher levels are checked against the current position below
+            // (Application Programming APIs, IMS 15.5, "GNP/GHNP call", Usage).
+            if let Some(last) = parsed.last() {
+                if self.pcbs[i].vtypes[last.seg].level as usize <= parent_comps.len() {
                     Self::report_none(mask);
                     return Ok(Status::GP);
                 }
@@ -2310,6 +2608,25 @@ impl Program {
                 return Ok(Status::GE);
             }
             fixed = parent_comps.iter().map(|c| p[..c.end].to_vec()).collect();
+            // SSAs for levels above the established parent (and at its own level, which
+            // the page does not single out: the parent is the current position there) must
+            // be satisfied by the current position at that level; else GE, position
+            // unchanged (Application Programming APIs, IMS 15.5, "GNP/GHNP call", Usage).
+            for (j, pre) in fixed.iter().enumerate() {
+                if levels[j].qual.is_none() {
+                    continue;
+                }
+                let held = space.get(Rd::new(&self.txns, sys, self.dx(i)), pre)?;
+                let ok = match held {
+                    Some(d) => self.qualifies(i, sys, &levels[j], pre, &d)?,
+                    None => false,
+                };
+                if !ok {
+                    self.pcbs[i].hold = prev_hold;
+                    self.report_key(i, mask, &p);
+                    return Ok(Status::GE);
+                }
+            }
             scope = p;
         }
         // GU with SSAs missing above the first one: those levels are taken from the
@@ -2412,17 +2729,31 @@ impl Program {
                 Outcome::Found(k, _) => Some(k.clone()),
                 _ => prefix_successor(&scope),
             };
-            if let Some(k) = sys.locks.pending_between(self.id, dx, &lo, hi.as_deref())
+            // Run ahead of the program: where the call looked, so that another program's
+            // insert there takes the read-ahead back first (`LockManager::insert_waits`).
+            let ahead_stop = self.speculating && !sys.locks().ahead_scan(self.id, dx, &lo, hi.as_deref());
+            if ahead_stop {
+                self.pcbs[i].hold = prev_hold;
+                return Ok(Status::WAIT);
+            }
+            // Uncommitted inserts are made with the system held alone: none at all is known
+            // without the lock table.
+            let pending = if sys.any_pending() { sys.locks().pending_between(self.id, dx, &lo, hi.as_deref()) } else { None };
+            if let Some(k) = pending
                 && let Err(st) = self.lock(sys, i, &k, LockMode::Share)
             {
                 self.pcbs[i].hold = prev_hold;
                 return Ok(st);
             }
         }
-        // A GN qualified with an upper bound on the root key that meets a higher key ends
-        // GE, not GB (Application Programming APIs, SC19-3647-04, "GN/GHN call", PDF p.29;
-        // Messages and Codes, Volume 4, GC19-4243-03, "GB", PDF p.146).
-        let root_bound = levels.first().and_then(|l| l.qual.as_ref()).is_some_and(|q| q.bounded());
+        // A GN that reaches the end of the database ends GB when it is unqualified or
+        // qualified without a maximum key; GE when the root key has a maximum (=, <, <=)
+        // (IMS 15.5 Messages and Codes, Volume 4, "DL/I status codes", GB, p.156: "a GN call
+        // was specified for a key greater than a particular value"; Application
+        // Programming APIs, "GN/GHN call"). A path call (D) whose satisfied levels' data is
+        // moved to the I/O area still ends GB there, as the reference runs show (GN with D
+        // on the root and its dependent, past the last root's last dependent).
+        let root_max = levels.first().and_then(|l| l.qual.as_ref()).is_some_and(|q| q.has_max());
         Ok(match outcome {
             Outcome::Found(key, data) => {
                 let mode = if f.hold() { LockMode::Hold } else { LockMode::Share };
@@ -2435,7 +2766,8 @@ impl Program {
                 Status::OK
             }
             Outcome::NotFound { deepest, eod, stop, examined } => {
-                let gb = base == Func::Gn && eod && !root_bound;
+                let twin_resume = if base == Func::Gn { self.after_last_twin(i, sys, &levels, deepest.as_deref())? } else { None };
+                let gb = base == Func::Gn && eod && !root_max;
                 if !gb {
                     match &deepest {
                         Some(d) => self.report_key(i, mask, d),
@@ -2474,6 +2806,8 @@ impl Program {
                         if let Some(e) = examined {
                             p.resume = Resume::From(key_successor(&e));
                         }
+                    } else if let Some(r) = twin_resume {
+                        p.resume = Resume::From(r);
                     } else {
                         p.resume = match stop {
                             Some(s) => Resume::From(s),
@@ -2900,6 +3234,7 @@ impl Program {
                     Err(crate::store::UserLen::Unsupported(m)) => return Err(Error::Invalid(m)),
                 };
                 if user.len() < len {
+                    self.last_error = Some(short_io_area("ISRT", &s.name, user.len(), len));
                     self.report_type(i, mask, seg);
                     return Ok(Err(Status::AO));
                 }
@@ -3055,6 +3390,11 @@ impl Program {
         // The inserted segment is locked exclusively until the sync point; other programs
         // that would reach it wait (see `pending_insert_wait`).
         if !load {
+            // A read-ahead of another program that looked past this key has not seen it: it
+            // is taken back first (the program's own calls, made later, would see it).
+            if sys.locks().insert_waits(self.id, dx, &full) {
+                return Ok(Err(Status::WAIT));
+            }
             if let Err(st) = self.lock(sys, i, &full, LockMode::Exclusive) {
                 return Ok(Err(st));
             }
@@ -3067,7 +3407,7 @@ impl Program {
             {
                 return Ok(Err(st));
             }
-            sys.locks.pending.insert((dx, full.clone()), self.id);
+            sys.locks().add_pending(dx, full.clone(), self.id);
         }
         self.txns[dx].put(&full, &data);
         self.maintain(sys, store, &full, None, Some(&data))?;
@@ -3241,6 +3581,7 @@ impl Program {
                         Err(crate::store::UserLen::Unsupported(m)) => return Err(Error::Invalid(m)),
                     };
                     if rest.len() < n {
+                        self.last_error = Some(short_io_area("REPL", &store.dbd.segments[v.phys].name, rest.len(), n));
                         self.pcbs[i].hold = Some(held);
                         return Ok(Status::AO);
                     }
@@ -3489,7 +3830,7 @@ impl Program {
                     self.txns[0].put(&key, &rec);
                 }
                 self.commit_all(sys)?;
-                sys.locks.release_all(self.id);
+                self.release_after_commit(sys);
                 self.savepoints.clear();
                 self.reset_positions();
                 self.fp_since_sync = false;
@@ -3536,7 +3877,7 @@ impl Program {
             "ROLL" => {
                 self.rollback_all();
                 self.savepoints.clear();
-                sys.locks.release_all(self.id);
+                sys.locks().release_all(self.id);
                 self.abend = Some("U0778".into());
                 Ok(Status::OK)
             }
@@ -3607,7 +3948,7 @@ impl Program {
             "SYNC" if !sys.online && !self.bmp => Ok(Status(*b"XD")),
             "SYNC" => {
                 self.commit_all(sys)?;
-                sys.locks.release_all(self.id);
+                self.release_after_commit(sys);
                 self.savepoints.clear();
                 self.reset_positions();
                 self.fp_since_sync = false;
@@ -3623,7 +3964,7 @@ impl Program {
                 if t.contains("GROUPB") {
                     self.status_groupb = true;
                     self.status_groupa = true;
-                    sys.locks.groupb.insert(self.id);
+                    sys.locks().set_groupb(self.id);
                 }
                 if t.contains("GROUPA") {
                     self.status_groupa = true;
@@ -4838,4 +5179,15 @@ impl Program {
     pub(crate) fn defer(&mut self, dx: usize, key: Vec<u8>, change: Box<dyn crate::ext::SyncChange>) {
         self.deferred.push(Deferred::Sync { dx, key, change });
     }
+}
+
+/// Why an ISRT or REPL got AO for an I/O area shorter than its segment: AO is "I/O error"
+/// (Messages and Codes, Volume 4, GC19-4243-03, "DL/I status codes", Table 14 "Database
+/// calls", AO, PDF p.118); IMS has no I/O area length and takes the segment's bytes from
+/// the I/O area, so OliviaDB, which knows the length, refuses the call instead and says so
+/// ([`Status::AO`]).
+fn short_io_area(func: &str, seg: &str, have: usize, need: usize) -> String {
+    format!(
+        "{func} {seg}: the I/O area has {have} bytes and the segment {need}: status AO (I/O error; OliviaDB gives it for an I/O area shorter than the segment, which IMS would read past)"
+    )
 }

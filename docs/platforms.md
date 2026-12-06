@@ -11,7 +11,7 @@ builds it there and it is not tested by CI; **–**: not provided.
 
 | | Linux x86_64 (glibc) | Linux arm64 (glibc) | Linux, musl (x86_64, arm64) | macOS arm64 | macOS x86_64 | Windows |
 |---|---|---|---|---|---|---|
-| Server and command-line tools | tested | tested | built (static) | built | tested | – (planned for 0.2) |
+| Server and command-line tools | tested | tested | built (static) | built | tested | from source, compiled in CI (no archive yet) |
 | Container image | `linux/amd64` | `linux/arm64` | – | through Docker's Linux VM | through Docker's Linux VM | through Docker's Linux VM |
 | DL/I library `liboliviadb_dli` | in the archive | in the archive | – | in the archive | in the archive | – |
 | Python wheels with the DL/I library | manylinux | manylinux | – | yes | yes | – |
@@ -44,10 +44,16 @@ COBOL compilers were used.
 | Linux | aarch64 | musl (static binaries) | `aarch64-unknown-linux-musl` | built |
 | macOS | arm64 (Apple silicon) | – | `aarch64-apple-darwin` | built (cross-compiled; tested on developers' machines) |
 | macOS | x86_64 | – | `x86_64-apple-darwin` | yes |
-| Windows | – | – | not yet (planned for 0.2) | – |
+| Windows | x86_64 | – | none yet: build from source | compiled and linted (cross, every change); tests once the repository is public |
 
 * **Container image** `ghcr.io/oliviadb/oliviadb` (also `docker.io/oliviadb/oliviadb`):
   `linux/amd64` and `linux/arm64`, Debian trixie slim, non-root ([the container image](docker.md)).
+* **Windows**: the workspace compiles (CI cross-compiles every crate and test for
+  `x86_64-pc-windows-gnu` and lints it). What needs Unix is refused there, naming it:
+  `native_socket` and `dli.programs.unix` in the server's configuration (use
+  `native_listen`), the DL/I library's local call path (shared memory and a Unix socket: use
+  the TCP client), and randomizing libraries (`--randomizer`, `randomizers`: loaded with
+  dlopen).
 * **From source**: Rust 1.99 or later (`rust-version` of the workspace; the release uses the
   version pinned in `rust-toolchain.toml`).
 * **High availability** (a primary and a standby) is part of OliviaDB Enterprise
@@ -89,5 +95,6 @@ work the same way; none other is tested yet.
 
 ## Protocols
 
-HTTP/JSON, the native binary protocol, DL/I, MCP, PostgreSQL wire (SQL projection) and a
-Redis-protocol facade: [protocols](protocols.md).
+The native binary protocol (typed clients, for services) and MCP (for AI agents) first; then
+DL/I; then the PostgreSQL wire protocol (SQL projection) and HTTP/JSON; then the Redis-protocol
+facade and the Mem0-compatible routes: [protocols](protocols.md).

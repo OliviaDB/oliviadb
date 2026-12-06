@@ -12,6 +12,9 @@ extend-ignore-re = [
 ]
 
 [default.extend-words]
+# EDN, the data format of Elle's histories (tools/elle)
+edn = "edn"
+EDN = "EDN"
 # DL/I status codes, call and macro names, PCB fields; STAT statistics labels
 RLSE = "RLSE"
 rlse = "rlse"
@@ -32,6 +35,8 @@ hald = "hald"
 registe = "registe"
 # PostgreSQL catalog (pg_namespace columns as clients query them)
 SCHEM = "SCHEM"
+# file extensions: .cpy is the usual COBOL copybook member extension
+cpy = "cpy"
 # short identifiers
 anc = "anc"
 nd = "nd"

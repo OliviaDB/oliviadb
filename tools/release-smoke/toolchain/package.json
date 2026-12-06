@@ -4,7 +4,10 @@
   "type": "module",
   "description": "The TypeScript toolchain of the release smoke test, installed with npm ci from package-lock.json (pinned with integrity hashes). The packages under test are added from the registry's tarballs (npm pack).",
   "devDependencies": {
+    "@mastra/core": "1.86.0",
+    "@mastra/memory": "1.41.3",
     "@types/node": "26.6.11",
+    "ai": "7.0.185",
     "typescript": "5.9.3"
   }
 }

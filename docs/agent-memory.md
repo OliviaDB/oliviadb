@@ -103,6 +103,13 @@ with the `request_state` it got, and the erasure runs. A data subject's export (
 
 ## Start: remember, recall, correct, ask the past, forget
 
+An agent reaches its memory through the [MCP server](mcp.md): give its MCP client the URL
+`https://<server>/mcp` and the header `Authorization: Token <key>`, and it calls the tools
+`memory_remember`, `memory_recall` and the others itself ([MCP: start](mcp.md#start) runs
+remember and recall that way). The steps below make the same calls over HTTP, one at a time,
+so you can see what each does and check your agent's work; step 7 makes them from Python and
+TypeScript.
+
 These steps run on your machine in a few minutes. You need `oliviadb-server` on your `PATH`
 ([Run the server](run.md)), `curl`, `openssl` and `python3`.
 
@@ -410,18 +417,18 @@ Stop the server with `kill $(cat oliviadb.pid)`; its memory stays in `data/`.
 | **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
 | **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
 
-| Framework | Package | What it stores in OliviaDB | Install (0.1.3) |
+| Framework | Package | What it stores in OliviaDB | Install (0.2.0) |
 |---|---|---|---|
 | LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) | PyPI |
 | LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) | PyPI |
 | CrewAI | `oliviadb-crewai` (Python) | memory storage (`OliviaDBStorage`) for CrewAI's unified `Memory` | PyPI |
 | Microsoft Agent Framework | `oliviadb-agent-framework` (Python) | session history (`OliviaDBHistoryProvider`) and long-term memory recalled before a run, remembered after it | PyPI |
-| Google ADK | `oliviadb-google-adk` (Python) | sessions with events and state (`OliviaDBSessionService`), long-term memory (`OliviaDBMemoryService`) | the wheel of the [GitHub Release](https://github.com/OliviaDB/oliviadb-python/releases) (PyPI from the next release) |
-| OpenAI Agents SDK | `oliviadb-openai-agents` (Python) | a session (`OliviaDBSession`): a conversation's items in order | the wheel of the [GitHub Release](https://github.com/OliviaDB/oliviadb-python/releases) (PyPI from the next release) |
+| Google ADK | `oliviadb-google-adk` (Python) | sessions with events and state (`OliviaDBSessionService`), long-term memory (`OliviaDBMemoryService`) | PyPI |
+| OpenAI Agents SDK | `oliviadb-openai-agents` (Python) | a session (`OliviaDBSession`): a conversation's items in order | PyPI |
 | Vercel AI SDK | `@olivia-db/ai-sdk` (TypeScript) | memory tools the model calls (`oliviaDbMemoryTools`) and a middleware that recalls into the system prompt and remembers each exchange (`withOliviaDbMemory`) | npm |
 | Mastra | `@olivia-db/mastra` (TypeScript) | Mastra's `MemoryStorage` (`OliviaDBMemoryStorage`): threads, messages, resources, working memory | npm |
-| Spring AI | `com.olivia-db:oliviadb-spring-ai` (Java) | a chat memory repository (`OliviaDbChatMemoryRepository`) and a vector store (`OliviaDbVectorStore`) | Maven Central, published with the next release; until then the jar of the [GitHub Release](https://github.com/OliviaDB/oliviadb-java/releases) |
-| LangChain4j | `com.olivia-db:oliviadb-langchain4j` (Java) | a chat memory store (`OliviaDbChatMemoryStore`) and an embedding store (`OliviaDbEmbeddingStore`) | Maven Central, published with the next release; until then the jar of the [GitHub Release](https://github.com/OliviaDB/oliviadb-java/releases) |
+| Spring AI | `com.olivia-db:oliviadb-spring-ai` (Java) | a chat memory repository (`OliviaDbChatMemoryRepository`) and a vector store (`OliviaDbVectorStore`) | Maven Central |
+| LangChain4j | `com.olivia-db:oliviadb-langchain4j` (Java) | a chat memory store (`OliviaDbChatMemoryStore`) and an embedding store (`OliviaDbEmbeddingStore`) | Maven Central |
 
 Each adapter's README, in the `adapters/` directory of its client repository, has a worked
 example. Adapters that keep histories, sessions and checkpoints use the **agent state** calls

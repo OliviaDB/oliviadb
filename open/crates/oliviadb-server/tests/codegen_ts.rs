@@ -71,7 +71,10 @@ fn typed_typescript_code_of_the_bank_example() {
     let b = start("ts");
     let dir = b.dir.join("ts");
     std::fs::create_dir_all(dir.join("node_modules/@olivia-db")).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&sdk, dir.join("node_modules/@olivia-db/client")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&sdk, dir.join("node_modules/@olivia-db/client")).unwrap();
     std::fs::write(dir.join("package.json"), "{\"type\": \"module\", \"private\": true}\n").unwrap();
     generate(&bank(), None, &dir, "bank.ts");
     generate(&bank(), Some("teller"), &dir, "bank_teller.ts");

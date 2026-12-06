@@ -704,10 +704,11 @@ calls to the server when told to.
 | `OLIVIADB_DLI_KEY`, `OLIVIADB_DLI_KEY_FILE` | the API key; the file form keeps it out of child processes' environments |
 | `OLIVIADB_DLI_CA_FILE`, `OLIVIADB_DLI_SERVER_NAME` | TLS: a CA file instead of the platform's roots; the name the certificate must carry |
 | `OLIVIADB_DLI_STORE` | the store, when the server serves several |
+| `OLIVIADB_DLI_READ_AHEAD` | the most GN/GNP calls the server may run ahead of a program (default 64; `0` off) |
 
 * `oliviadb_open(dir, sync)` returns a system bound to the server (`dir` and `sync` are not
   used); `oliviadb_connect(address, options)` does the same with an address and a JSON object
-  of the settings (`key`, `key_file`, `ca_file`, `server_name`, `store`; NULL: the
+  of the settings (`key`, `key_file`, `ca_file`, `server_name`, `store`, `read_ahead`; NULL: the
   environment's). `oliviadb_is_remote(sys)` says which kind a system is. A server that cannot
   be reached, or refuses the credential, fails the open (NULL, the reason in
   `oliviadb_last_error()`); the library never opens the store itself instead.
@@ -720,6 +721,20 @@ calls to the server when told to.
   another program holds waits in the server until it is granted (never -3); a deadlock gives
   BC (INIT STATUS GROUPB) or ends the program with U0777 (-2); the server's lock wait limit,
   when set, ends it with U3310 (-2).
+* GN and GNP read ahead (`spec/dli-programs.md` 3.6): after a GN or GNP that returned a
+  segment, the server runs the same call again, up to 64 times, and sends the results with
+  the answer; the program's next identical calls (same PCB, function, SSAs, PCB mask and I/O
+  area length) are answered from them without a round trip. Any other call of the program,
+  an update among them, ends the read-ahead first, and the server puts the program back to
+  the last result it was given. Isolation is as without it: the server takes the locks the
+  program's own calls would take and stops at a record another program holds for update or
+  an uncommitted insert instead of waiting, so a result is never older than the program's own
+  call would see. Another program never waits for a record the program has not reached: when
+  it needs one a read-ahead holds (or inserts where its calls looked), the server asks the
+  library on a second connection of the same session to take the read-ahead back; a thread of
+  the library answers at once with how many results the program was given, and the program
+  holds only the record it is on, as without read-ahead. Without that second connection
+  nothing is read ahead. PROCOPT=GO, Fast Path, GSAM and POS=M PCBs are not read ahead.
 * Functions that act on the local engine (randomizers, index exits, resolvers, data sets,
   `oliviadb_map_database`, layouts, export and import, replicas, HALDB control, reads at a
   version) return -1 naming the function: the server's configuration holds those.

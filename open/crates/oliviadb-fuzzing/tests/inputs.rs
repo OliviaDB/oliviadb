@@ -176,7 +176,7 @@ fn write_seeds() {
             "wal_read"
         } else if name.to_ascii_uppercase().contains("MANIFEST") {
             "manifest_read"
-        } else if name.contains(".olt") || name.contains(".sst") || name.contains("table") {
+        } else if name.contains(".sst") || name.contains("table") {
             "table_read"
         } else {
             eprintln!("store file {name}: not a seed");

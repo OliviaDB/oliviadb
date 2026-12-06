@@ -12,7 +12,14 @@
 //! `AND OR NOT`, `IS [NOT] NULL`, `[NOT] IN (...)`, `[NOT] [I]LIKE`, `BETWEEN`, `CASE`,
 //! casts (`::type`, `CAST(x AS type)`), functions (aggregates count, sum, min, max, avg;
 //! scalar upper, lower, trim, length, coalesce, substr, ...). Any other statement is
-//! refused; statements that write are refused as in a read-only transaction.
+//! refused; statements that write are refused as in a read-only transaction, unless the
+//! source takes writes ([`parse_writes`]):
+//!
+//! ```text
+//! INSERT INTO table [(col, ...)] VALUES (expr, ...), ...
+//! UPDATE table [[AS] alias] SET col = expr, ... [WHERE cond]
+//! DELETE FROM table [[AS] alias] [WHERE cond]
+//! ```
 
 use crate::value::{Dec, Val};
 
@@ -210,9 +217,40 @@ pub enum Stmt {
     Begin,
     Commit,
     Rollback,
+    Insert(Box<Insert>),
+    Update(Box<Update>),
+    Delete(Box<Delete>),
     /// Accepted and ignored (DISCARD, DEALLOCATE, CLOSE, LISTEN ...).
     Ignored(String),
     Empty,
+}
+
+/// `INSERT INTO schema.name (cols) VALUES (...), ...` (`cols` empty: every column in order).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Insert {
+    pub schema: Option<String>,
+    pub name: String,
+    pub cols: Vec<String>,
+    pub rows: Vec<Vec<Expr>>,
+}
+
+/// `UPDATE schema.name [alias] SET col = expr, ... [WHERE cond]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Update {
+    pub schema: Option<String>,
+    pub name: String,
+    pub alias: Option<String>,
+    pub sets: Vec<(String, Expr)>,
+    pub where_: Option<Expr>,
+}
+
+/// `DELETE FROM schema.name [alias] [WHERE cond]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Delete {
+    pub schema: Option<String>,
+    pub name: String,
+    pub alias: Option<String>,
+    pub where_: Option<Expr>,
 }
 
 const WRITES: &[&str] = &[
@@ -223,6 +261,8 @@ const WRITES: &[&str] = &[
 pub struct Parser {
     t: Vec<Tok>,
     i: usize,
+    /// INSERT, UPDATE, DELETE and READ WRITE are taken (the source takes writes).
+    pub writes: bool,
 }
 
 const RESERVED: &[&str] = &[
@@ -232,7 +272,7 @@ const RESERVED: &[&str] = &[
 
 impl Parser {
     pub fn new(t: Vec<Tok>) -> Parser {
-        Parser { t, i: 0 }
+        Parser { t, i: 0, writes: false }
     }
 
     fn peek(&self) -> Option<&Tok> {
@@ -349,7 +389,7 @@ impl Parser {
                 self.kw("local");
                 if self.peek_kw("transaction") {
                     let rest = self.rest_words();
-                    if rest.contains("read write") {
+                    if rest.contains("read write") && !self.writes {
                         return Err("25006:the SQL projection is read-only: READ WRITE is not available".into());
                     }
                     return Ok(Stmt::Ignored("SET".into()));
@@ -391,7 +431,7 @@ impl Parser {
             }
             "begin" | "start" => {
                 let rest = self.rest_words();
-                if rest.contains("read write") {
+                if rest.contains("read write") && !self.writes {
                     return Err("25006:the SQL projection is read-only: READ WRITE is not available".into());
                 }
                 return Ok(Stmt::Begin);
@@ -399,6 +439,9 @@ impl Parser {
             "commit" | "end" => return self.rest_ignored_as(Stmt::Commit),
             "rollback" | "abort" => return self.rest_ignored_as(Stmt::Rollback),
             "discard" | "deallocate" | "close" | "listen" | "unlisten" | "savepoint" | "release" => return self.rest_ignored(&first.to_uppercase()),
+            "insert" if self.writes => Stmt::Insert(Box::new(self.insert()?)),
+            "update" if self.writes => Stmt::Update(Box::new(self.update()?)),
+            "delete" if self.writes => Stmt::Delete(Box::new(self.delete()?)),
             w if WRITES.contains(&w) => {
                 return Err(format!("25006:cannot execute {} in a read-only transaction (the SQL projection is read-only)", w.to_uppercase()));
             }
@@ -409,6 +452,120 @@ impl Parser {
             return Err(self.syntax());
         }
         Ok(st)
+    }
+
+    /// A table name, `[schema.]name`.
+    fn table_name(&mut self) -> Result<(Option<String>, String), String> {
+        let a = self.ident()?;
+        if self.op(".") { Ok((Some(a), self.ident()?)) } else { Ok((None, a)) }
+    }
+
+    fn alias(&mut self) -> Result<Option<String>, String> {
+        if self.kw("as") {
+            return Ok(Some(self.ident()?));
+        }
+        Ok(match self.peek() {
+            Some(Tok::Ident(w)) if !RESERVED.contains(&w.as_str()) && w != "set" => Some(self.ident()?),
+            Some(Tok::QIdent(_)) => Some(self.ident()?),
+            _ => None,
+        })
+    }
+
+    /// What follows a write's last clause: RETURNING and ON CONFLICT are not taken.
+    fn no_more(&self, what: &str) -> Result<(), String> {
+        for k in ["returning", "on", "from", "using", "where"] {
+            if self.peek_kw(k) {
+                return Err(format!("0A000:{what} ... {} is not supported by the SQL projection", k.to_uppercase()));
+            }
+        }
+        Ok(())
+    }
+
+    fn insert(&mut self) -> Result<Insert, String> {
+        self.expect_kw("insert")?;
+        self.expect_kw("into")?;
+        let (schema, name) = self.table_name()?;
+        let mut cols = vec![];
+        if self.op("(") {
+            loop {
+                cols.push(self.ident()?);
+                if !self.op(",") {
+                    break;
+                }
+            }
+            self.expect_op(")")?;
+        }
+        if !self.kw("values") {
+            return Err(if self.peek_kw("select") || self.peek_kw("default") {
+                "0A000:INSERT takes VALUES (...) in the SQL projection".into()
+            } else {
+                self.syntax()
+            });
+        }
+        let mut rows = vec![];
+        loop {
+            self.expect_op("(")?;
+            let mut r = vec![];
+            loop {
+                if self.peek_kw("default") {
+                    return Err("0A000:DEFAULT is not supported: give every value (docs/sql.md, \"Writes as DL/I calls\")".into());
+                }
+                r.push(self.expr()?);
+                if !self.op(",") {
+                    break;
+                }
+            }
+            self.expect_op(")")?;
+            rows.push(r);
+            if !self.op(",") {
+                break;
+            }
+        }
+        self.no_more("INSERT")?;
+        Ok(Insert { schema, name, cols, rows })
+    }
+
+    fn update(&mut self) -> Result<Update, String> {
+        self.expect_kw("update")?;
+        self.kw("only");
+        let (schema, name) = self.table_name()?;
+        let alias = self.alias()?;
+        self.expect_kw("set")?;
+        let mut sets = vec![];
+        loop {
+            if self.op("(") {
+                return Err("0A000:UPDATE ... SET (a, b) = ... is not supported: one column per assignment".into());
+            }
+            let c = self.ident()?;
+            self.expect_op("=")?;
+            if self.peek_kw("default") {
+                return Err("0A000:DEFAULT is not supported: give every value (docs/sql.md, \"Writes as DL/I calls\")".into());
+            }
+            sets.push((c, self.expr()?));
+            if !self.op(",") {
+                break;
+            }
+        }
+        if self.peek_kw("from") {
+            return Err("0A000:UPDATE ... FROM is not supported by the SQL projection".into());
+        }
+        let where_ = if self.kw("where") { Some(self.expr()?) } else { None };
+        self.no_more("UPDATE")?;
+        Ok(Update { schema, name, alias, sets, where_ })
+    }
+
+    fn delete(&mut self) -> Result<Delete, String> {
+        self.expect_kw("delete")?;
+        self.expect_kw("from")?;
+        self.kw("only");
+        let (schema, name) = self.table_name()?;
+        let alias = self.alias()?;
+        if self.peek_kw("using") {
+            return Err("0A000:DELETE ... USING is not supported by the SQL projection".into());
+        }
+        let where_ = if self.kw("where") { Some(self.expr()?) } else { None };
+        self.no_more("DELETE")?;
+        Ok(Delete { schema, name, alias, where_ })
     }
 
     fn rest_words(&mut self) -> String {
@@ -1044,6 +1201,14 @@ pub fn parse(q: &str) -> Result<Stmt, String> {
     Parser::new(lex(q)?).statement()
 }
 
+/// [`parse`] for a session whose source takes writes when `writes`: INSERT, UPDATE and
+/// DELETE are statements then, and READ WRITE is accepted.
+pub fn parse_writes(q: &str, writes: bool) -> Result<Stmt, String> {
+    let mut p = Parser::new(lex(q)?);
+    p.writes = writes;
+    p.statement()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1059,5 +1224,20 @@ mod tests {
         assert!(parse("SELECT * FROM t FOR UPDATE").unwrap_err().starts_with("25006:"));
         assert_eq!(parse("SET extra_float_digits = 3").unwrap(), Stmt::Set("extra_float_digits".into(), Some("3".into())));
         assert_eq!(split("SET a = 1; SELECT ';' ; "), vec!["SET a = 1", " SELECT ';' "]);
+    }
+
+    /// Writes parse only for a source that takes them; refused otherwise exactly as before.
+    #[test]
+    fn parses_writes() {
+        assert!(parse_writes("insert into t values (1)", false).unwrap_err().starts_with("25006:"));
+        let Stmt::Insert(i) = parse_writes("INSERT INTO s.t (a, b) VALUES (1, 'x'), ($1, 'y')", true).unwrap() else { panic!() };
+        assert_eq!((i.schema.as_deref(), i.name.as_str(), i.cols.len(), i.rows.len()), (Some("s"), "t", 2, 2));
+        let Stmt::Update(u) = parse_writes("UPDATE s.t x SET b = b || 'z', c = 2 WHERE a = 1", true).unwrap() else { panic!() };
+        assert_eq!((u.alias.as_deref(), u.sets.len(), u.where_.is_some()), (Some("x"), 2, true));
+        let Stmt::Delete(d) = parse_writes("DELETE FROM t", true).unwrap() else { panic!() };
+        assert!(d.where_.is_none());
+        assert!(parse_writes("INSERT INTO t VALUES (1) RETURNING a", true).unwrap_err().starts_with("0A000:"));
+        assert!(parse_writes("INSERT INTO t SELECT 1", true).unwrap_err().starts_with("0A000:"));
+        assert_eq!(parse_writes("BEGIN READ WRITE", true).unwrap(), Stmt::Begin);
     }
 }

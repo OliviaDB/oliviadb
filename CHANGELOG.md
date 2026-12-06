@@ -7,190 +7,263 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
-### Changed
-- DL/I: a PSB whose DB PCB asks for multiple positioning (`POS=M` or `POS=MULTIPLE`) is
-  refused when it is loaded, naming it, and so is a profile carrying it: multiple positioning
-  is not built, and running such a program with single positioning (as before) answered its
-  calls differently without an error (`docs/dli-coverage.md`, "What is refused").
+## [0.2.0] - 2026-12-06
+
+OliviaDB 0.2.0 raises the DL/I library's C ABI to 16 and adds transactions across records, MCP tools
+for the server's data, cursors for agent state, models behind a network service, faster DL/I through
+the server (read-ahead, retrievals without a global lock, group commit), SQL beside and writes to
+DL/I data, a SQL projection of native aggregates, and a large security hardening of every listener.
+Read the Security section before upgrading a deployment that is reachable from a network: some
+defaults changed (memory is private to its writer, the container image's API key has no admin
+profile, the listeners limit connections and request rates).
 
 ### Added
-- Docs: the Spring Boot page (`docs/spring.md`): the starter's typed client and DL/I in process,
-  `@Transactional`, `@AsOf`, `AggregateRepository`, layouts registered on first write, health
-  and metrics, and every on/off switch by its property name; its application runs in
-  `tools/docs-snippets.py` (group `guide-spring`, with `OLIVIADB_SDK_JAVA`) and in the release
-  smoke test against Maven Central (step `spring`).
-- Java DL/I binding (`liboliviadb_dli_jni`): `Native.callLayout(prog, pcb, json, variant)`, the
-  call site's layout of C ABI 16 (`oliviadb_call_layout`, spec `dli-programs.md` 3.5), in
-  process and in client mode (`docs/layouts.md`, "A host's call sites").
-- Agent state pages with cursors (spec `server-limits.md` 9; `docs/agent-memory.md`, "Reading
-  everything: cursors"): `state_list`, `state_namespaces` and `state_search` (MCP and
-  `/v1/state/...`) answer with `next`, an opaque cursor; passed back as `after` it reads the
-  next page, with no depth bound, each item that stays in place exactly once while others
-  write. Cursors are sealed under the tenant's key with the operation, principal and request:
-  any other is refused with 422. A namespaces page skips whole subtrees cut at `max_depth`; an
-  unranked search reads only as far as its page. `StateStore::list_page`, `namespaces_page`,
-  `search_page` in `oliviadb-memory`. The Mem0-compatible routes follow the cursors.
-- Models behind a network service (`docs/models.md`, "Your own models"; spec
-  `server-limits.md` 11): the `models` block's `embedder` and `reranker` may be an object with
-  a `provider`: `openai` (any OpenAI-compatible embeddings API: OpenAI, a LiteLLM proxy in
-  front of Bedrock, Ollama ...) and `cohere` (a Cohere-compatible rerank API), with timeouts,
-  retries with backoff on 429 and 5xx, batches, a cap on requests at a time, the vectors'
-  dimensions checked (and probed at start), `ca_file` for a private CA. The embedder and
-  reranker interfaces of `oliviadb-memory` have fallible forms (`try_embed`,
-  `try_embed_batch`, `try_score`): a model that fails refuses the request with 503,
-  retryable, nothing written; a write's vectors are asked for in one batch, outside the
-  index's lock for a re-index. The recall index records `<provider>:<model>[+masked]` and the
-  dimensions, so another model needs `memory-index reindex`. Agent state keeps each item's
-  vector of a stored embedder, so opening the store asks a service for none. The image takes
-  the block in `OLIVIADB_MODELS_BLOCK`.
-- `oliviadb backup --server-dir DIR --out DIR` and `oliviadb restore --backup DIR
-  --server-dir NEWDIR`: a server's whole data directory in one command, taken while the
-  server writes: its three trees at one version, then the keys and the master key (0600 in
-  0700 directories whatever the umask), each key checked to open with that master key; the
-  restore refuses any other backup and removes its directory again when a step fails.
-- Storage engine (`oliviadb-core`): a tree's stored versions read in pages of bounded size
-  (`VersionCursor`, `Db::next_versions`: key order, each key's versions newest first, up to
-  the version the reading started at, while the tree goes on committing and compacting), and
-  a bulk load of such a reading into an empty tree (`Db::bulk_load`, `BulkLoad::add`,
-  `Db::finish_bulk_load`) that writes last-level tables as they fill and installs them in one
-  manifest edit, with the source's newest version and garbage collection watermark: a
-  tree's history copied in memory bounded by one page and one table, not the history.
-- Transactions across records (spec `schema.md` 6.2): a transaction is all or none and
-  serialisable over any records of the database its profile may write; a transfer between
-  two customers is one transaction. `txn scope cross` is allowed for services (`max N
-  records`, `on (A, B)`), for agents only through `propose` (`schema check` names it);
-  `Guard::txn` enforces the scope (403), the bound (413 `txn-too-large`) and `on` (403). The
-  server's `txn_limits` (16 records by default, at most 256, 4 MiB written; 413) and the
-  `cross_txn` kill switch (spec `server-limits.md` 7), an audit entry per committed
-  several-record transaction, and the `oliviadb_txn_*` metrics. The banking guide makes the
-  transfer between customers one transaction (the saga stays for transfers to other banks).
-- Elle (`tools/elle`): a workload of list-append and rw-register transactions over 1 to 4
-  records through `POST /v1/txn`, checked by elle-cli at a pinned, checksummed release for
-  serializable and strict serializable, with the mutation proof; nightly.
 
-### Security
-- Network API request rates (security review SEC-04; spec `server-limits.md` 8): token
-  buckets per client address (1 000 requests a second, bursts of 2 000; an IPv6 client by its
-  /64) and per caller (500, bursts of 1 000), past them 429 `rate-limited` with `Retry-After`;
-  `http_limits` keys `requests_per_second_per_address`, `burst_per_address`,
-  `requests_per_second_per_caller`, `burst_per_caller` (0: none). The blocking pool is bounded:
-  256 requests in work at a time (`max_blocking`), a request waiting more than 5 s
-  (`blocking_wait_ms`) for a place gets 503 `busy`, retryable.
-- Event streams (security review SEC-06; spec `server-limits.md` 2): one notifier per server
-  wakes the open streams when the memory (or operational data whose version the provider
-  gives, `Provider::change_mark`) changed, instead of each stream polling every 250 ms;
-  `oliviadb_stream_polls_total` in `/metrics`. Agent state listings read about one page per
-  scope instead of the whole namespace (`StateStore::records_read`).
-- Models behind a service: the key only from the environment variable `api_key_env` names,
-  never in the log, an error or a `Debug` form (an answer repeating it is redacted); no key
-  over plain `http` to another host without `insecure_http`; `send_masked` masks personal
-  data before text leaves the server.
-- Agent memory: a step (`step_id`) is idempotent per principal: another principal sending the
-  same step id writes its own step and is no longer answered with the first step's episode
-  and decisions (steps recorded before count only for the principal whose episode they made).
-  A fact is retracted by its author, or by an `admin` that can see it; anyone else, and any
-  other tenant, gets the answer of a missing fact. `memory_remember` without `visibility` is
-  private to its writer (was: the whole tenant). Regression tests with two principals of one
-  tenant and a third in another (`oliviadb-mcp` tests `object_auth.rs`).
-- Agent state: an item of the tenant (`"visibility": "tenant"`) records the principal that
-  created it; only that principal changes or deletes it. Created with `"shared": true` (state
-  put, append, update), any principal of the tenant changes it with `expected_version`
-  (`state_update` is that compare-and-set), and none deletes it but its creator; 403
-  `forbidden` otherwise. Items written before have no creator and count as shared.
-- Container image: the generated API key has the profiles read and memory, no longer admin;
-  an operator key (read and admin) is a second key, opt in with `OLIVIADB_ADMIN_KEY=1`
-  (generated into `/data/admin-key`) or a key of your own in `OLIVIADB_ADMIN_KEY`, principal
-  `OLIVIADB_ADMIN_PRINCIPAL` (default `admin`).
-- Mem0-compatible API: Memory History of an id the caller has no history of (never added, or
-  another principal's) is 404 `Memory not found`, as Get Memory, instead of `200 []`; Get
-  Memories, delete-by-filter and entities read the caller's memories in pages of 1000 (the
-  state page bound) instead of one search of up to 1 000 000. Test `oliviadb-server`
-  `tests/mem0.rs`.
-- Sealed handles (context packs, the erasure's request state) carry the tenant as well as the
-  principal, and are refused in another tenant: a principal of the same name in another
-  tenant could use them before (one server's sealing key serves every tenant). Test
-  `oliviadb-mcp` `object_auth.rs` `a_handle_is_bound_to_its_tenant`.
-- DL/I C ABI and JNI binding: the C ABI checks the lengths callers give before it makes a
-  slice of them (`reclen * count` of `oliviadb_dataset_write` with `checked_mul`, every length
-  against `isize::MAX`; -1 with a message instead of a wrapped length). The JNI binding hands
-  Java opaque handle numbers instead of pointers: forged, stale, wrong-kind and closed handles
-  are refused with `lastError` set, a second close does nothing, and a close waits for calls in
-  progress on the handle (no use after free). Tests `oliviadb-dli-ffi` `tests/sizes.rs`,
-  `oliviadb-dli-jni` `tests/handles.rs`.
-- Container image: OCI labels name the source repository and the commit built
-  (`org.opencontainers.image.revision`, `-dirty` for a changed tree, also
-  `/etc/oliviadb-revision`), set by the release workflow beside its provenance and SBOM
-  attestations; no file keeps a setuid or setgid bit; `docs/docker.md` gives a hardened run
-  line and compose file (read-only root file system, `/tmp` as tmpfs, `--cap-drop ALL`,
-  no-new-privileges) and how to verify an image, and `tools/docker-test.sh` checks the labels
-  and the bits and runs every check under those flags.
-- API keys: an entry of `api_keys` may have an `id` (the audit log names the key by it, as
-  `"key"`) and an `expires` (RFC 3339; the key is refused with 401 from then on, without a
-  restart): a rotation with an overlap ends by itself. One id for two keys, or an expiry that
-  is not a timestamp, stops the server from starting (spec `server-limits.md` 10). Test
-  `oliviadb-server` `tests/api_keys.rs`.
-- Agent memory and state: context packs kept for `memory_expand` are bounded (the newest 256
-  per principal, 16 384 in all, 24 hours; they were kept for ever) and agent state pages
-  (`limit` 1 to 1000, `offset` at most 10 000) and search vectors (4096 components) have
-  upper bounds, refused with 422 naming the bound (spec `server-limits.md` 9). Tests
-  `oliviadb-mcp` `tests/bounds.rs`.
-- Agent memory: `memory_assert` (`POST /v1/memory/facts`) without `visibility` is private to
-  its writer, as `memory_remember` is; `"visibility": "tenant"` shares the fact (it was always
-  the tenant's). `Memory::assert_fact_as` takes the visibility; `Memory::assert_fact` stays the
-  tenant's (system feeds). Test `oliviadb-mcp` `object_auth.rs`.
-- Network API listener (`oliviadb-server`): at most 1 024 connections, 256 from one client
-  address; a connection over either is closed at once, before TLS. The TLS handshake must end
-  within 10 s, a request's head within 10 s of its first byte, its body within 60 s (else 408
-  `request-timeout`), and a connection with no request in flight is closed after 60 s,
-  whatever bytes trickle in. Configured with `http_limits` (spec `server-limits.md` 8). The
-  native protocol's listener adds `max_connections_per_address` (256; ERROR 503 beyond), and
-  the Redis facade takes the connection limits and the handshake deadline. Before, a TCP
-  connection that never started TLS was held for as long as the client wished. Regression
-  tests `oliviadb-server` `tests/listener_limits.rs`, `tests/wire.rs`.
-- Keys: the master key, the key files and their directories are created 0600 and 0700
-  whatever the umask (a direct start under umask 0022 made `master.key` 0644), never over an
-  existing file or through a symbolic link; a master key that others than its owner can read
-  or write is refused at start (chmod 600 it and rotate it if others could read it). The
-  server's data directory is created 0700.
-- SQL projection (`oliviadb-sql-server`): at most `max_connections` connections (default 100;
-  one more is refused with SQLSTATE 53300 without a thread), optionally
-  `max_connections_per_address`; a client that has not authenticated within
-  `auth_timeout_ms` (default 60 s) is disconnected however slowly it sends; messages before
-  authentication are at most 10,000 bytes; a message's buffer grows with the bytes that
-  arrive instead of being allocated at its declared length; `idle_timeout_ms` closes idle
-  sessions (default off).
-- Watches and event streams (`oliviadb-server`, `oliviadb-mcp`): a watch keeps its latest
-  1000 events (`first` in its answer is the position of the oldest kept, and stream ids are
-  positions among every event); a watch not read for an hour is deleted; a principal holds at
-  most 16 watches and the server 1024 (one more is 429), each naming at most 64 entities or
-  paths; at most 8 event streams per principal and 256 in all (one more is 429). The
-  server's `watch_limits` and `stream_limits` set them (spec `server-limits.md`).
-- Local DL/I call path (`oliviadb serve --local`): the socket, the slot directory and the
-  slot files are created 0600/0700/0600 whatever the umask (the socket is bound inside the
-  private directory and moved into place), and each connection's peer credentials are
-  checked: the server's own user, `--local-allow-uid` users and `--local-group` members only.
-- OAuth: the issuer's JWKS file (`jwt.jwks_file`) is read again when a second has passed since
-  it was last read, so a key removed from it is refused and a new key accepted without a
-  restart; a file that cannot be read or parsed leaves the keys as they were.
-- Restore (`oliviadb restore`): a store directory named in `BACKUP.json` must be one plain
-  name inside the backup (no `..`, separators or absolute paths), must be a real directory
-  there (not a symbolic link), and may hold regular files only; anything else refuses the
-  backup before anything is written.
-- `GET /metrics` needs a credential with the admin profile (401 without one, 403 without the
-  profile): request counts by route show which APIs are used and when. `/healthz`, `/readyz`
-  and `/v1/openapi.json` stay unauthenticated.
-- Opening a store: the write-ahead logs and the manifest are read record by record, never
-  whole; a record that claims more bytes than its file has left is not a record (a torn tail,
-  or corruption when a valid record follows), and a long record's checksum is computed before
-  its buffer is allocated. `CURRENT` longer than 4 KiB is corruption. A table whose footer or
-  index places the index, a block or a filter partition outside the file (sums checked for
-  overflow) is corruption, not a read of that size. A sparse multi-gigabyte file or a crafted
-  length no longer makes the server allocate the size it claims.
+Native binary protocol and MCP (the recommended protocols for applications and agents):
+- Transactions across records: a transaction is all or none and serialisable over any records of
+  the database its profile may write; a transfer between two customers is one transaction
+  (spec `schema.md` 6.2). `txn scope cross` is allowed for services (`max N records`, `on (A, B)`)
+  and, for agents, only through `propose`. The server's `txn_limits` (16 records by default, at
+  most 256, 4 MiB written; 413 `txn-too-large`) and the `cross_txn` kill switch, an audit entry per
+  committed several-record transaction and the `oliviadb_txn_*` metrics. The typed clients send it
+  through `Db.txn` / `txn`; the banking guide makes the transfer between customers one transaction.
+- Native clients keep a quiet connection open with PING every 60 s, close an unreachable
+  connection and tell a request on a closed connection at once (Rust, Java, JavaScript, Python;
+  spec `native-protocol.md` section 3). The listener adds `max_connections_per_address` (see
+  Security).
+- Agent state read whole through cursors on every protocol that serves it (native, HTTP, MCP):
+  `state_list`, `state_namespaces` and `state_search` answer with `next`, an opaque cursor; passed
+  back as `after` it reads the next page with no depth bound, each item that stays in place exactly
+  once while others write (spec `server-limits.md` 9). The Mem0-compatible routes follow the
+  cursors. All four clients and their framework adapters read through them.
+- Typed code and layouts: a layout registration may carry its source text (the copybook, the class,
+  the schema declaration), kept once under its SHA-256; `GET /v1/admin/layouts` and
+  `/v1/admin/layouts/{id}` read the registries (spec `schema.md` 4.2).
+
+- MCP on `oliviadb-server` reaches the server's data: `aggregate_read`, `aggregate_lookup`,
+  `aggregate_search`, `aggregate_txn` (data described by an OliviaDB schema) and `dli_read`
+  (data described by a DBD/PSB, under the caller's view PSB), each run by its network API
+  route's handler under the caller's access profile (rights, rows, masks, `pii masked`, as-of
+  reads, quotas). Before, an MCP session reached memory and agent state only.
+  `"mcp_data": false` turns the tools off (`docs/mcp.md`, "Data of the server").
+DL/I:
+- DL/I programs through a server: GN and GNP read-ahead (spec `dli-programs.md` 3.6). The
+  library asks for it in HELLO (`OLIVIADB_DLI_READ_AHEAD`, default 64 calls, 0 turns it off)
+  and the server runs a program's next GN or GNP calls ahead of it in one answer
+  (`DLI_CALL_AHEAD`, `DLI_RESULTS`, `DLI_SETTLE`). A result run ahead is what the program's own
+  call returns when it makes it. Another program never waits for a record read ahead beyond the
+  program's position: the server asks the client on its control connection (`DLI_WATCH`) to
+  take the read-ahead back (`DLI_TAKE_BACK`) and the other program goes on.
+- C ABI 16: `oliviadb_call_layout` gives the layout of the next call's I/O area with the program's
+  copybook text, in process and in client mode (frames `DLI_LAYOUT` 0x39 and `DLI_LAYOUT_NUMBER`
+  0x3A; spec `dli-programs.md` 2.2 and 3.5). Bindings: Java `callLayout`, Python `call_layout`,
+  Rust `call_layout`. Spring Data records its layouts through a DL/I server this way.
+- `oliviadb layouts list|show|copybook`: reads a store's layout registry and writes a COBOL record
+  from a layout (refusing, naming the field, what COBOL cannot say); never registers. Docs page
+  "Layouts".
+- C ABI 15: `oliviadb_register_olvhash1` (JNI: `registerOlvhash1`; Python `register_olvhash1`; Rust
+  `register_olvhash1`): OliviaDB's own randomizing module chosen by the host. A database whose
+  `RMNAME=` module is registered neither that way nor by the installation is refused, naming the
+  module, when it is first used (before: opened with OLVHASH1 silently).
+- Randomizers for the network server: the `dli` section's `randomizers` (module name or `*` to a
+  shared library, or `OLVHASH1`), `oliviadb serve --randomizer`, and `OLIVIADB_DLI_RANDOMIZERS` in
+  the container image.
+- Multiple positioning (`POS=M`) on physical databases, from the manual's rules: a position per
+  hierarchic path of the PCB; the cases the manual calls unpredictable are refused naming them.
+  Still refused at schedule: HSAM, DEDB, logical databases, secondary processing sequences and index
+  databases. Enterprise adds DEDB positioning (`POS=` disregarded on DEDB PCBs).
+- Program isolation through logical databases and physically paired children: a call through a
+  logical database locks every physical record on the reached segment's path, and ISRT, REPL and DLET
+  lock the pair they change in another record.
+- Java DL/I binding: opaque handles (see Security); the Spring Boot starter's typed client with
+  `@Transactional`, `@AsOf`, repositories, health and metrics (client repository, release 0.2.0).
+
+SQL and HTTP:
+- SQL beside DL/I programs: `oliviadb-server`'s `sql` section has users with an agent PSB
+  (`psb`) beside users with a tenant and a principal; they read the databases of the `dli`
+  section from the DL/I system the server holds for its programs, each statement at one
+  committed version (a program's unit of work appears once it reached its sync point), never
+  waiting for the programs' locks (issue #4; `docs/sql.md`, "Beside DL/I programs").
+- SQL writes on data described by a DBD/PSB, behind `"writes": true` (image:
+  `OLIVIADB_SQL_WRITES=1`): INSERT, UPDATE and DELETE run as the DL/I calls a program issues
+  (ISRT; GHU and REPL; GHU and DLET of the whole subtree) under the SQL user's profile PSB, beside
+  the programs and under program isolation. A statement, or BEGIN ... COMMIT, is one unit of
+  work; ROLLBACK backs it out; a transaction reads its own changes (PostgreSQL's Read Committed).
+  Off by default: writes are refused with SQLSTATE 25006 as before (issue #5; `docs/sql.md`).
+- SQL projection of native aggregates: one projection serves the store's data whichever way it is
+  described. Aggregates are schemas, node types are tables with their ancestors' key parts and
+  typed columns; rights as on the network API (list or get grants, `fields`/`except`, rows, masks,
+  erased subjects); read only. Enabled by the `sql` section of `oliviadb-server`'s configuration.
+  psql 19's describe queries and `\d` column types are right (`format_type`).
+- Models behind a network service: the `models` block's `embedder` and `reranker` may be an object
+  with a `provider`: `openai` (any OpenAI-compatible embeddings API: OpenAI, a LiteLLM proxy in front
+  of Bedrock, Ollama ...) and `cohere` (a Cohere-compatible rerank API), with timeouts, retries with
+  backoff on 429 and 5xx, batches, a cap on requests at a time, the vectors' dimensions checked
+  (and probed at start), `ca_file` for a private CA. A model that fails refuses the request with 503,
+  retryable, nothing written. The recall index records `<provider>:<model>[+masked]` and the
+  dimensions, so another model needs `memory-index reindex`. The image takes the block in
+  `OLIVIADB_MODELS_BLOCK`.
+- Agent memory: valid time and transaction time of claims (spec `memory-index.md`): a claim holds
+  until the next claim's `valid_from` in its attribute's timeline; a fact told late about the past
+  closes only the claim that held then; `known_at` answers from the claims recorded by then. Subject
+  erasure is confirmed at the server's own route, `/v1/admin/confirmations/{nonce}`, by another
+  principal with the admin profile.
+- Watches and event streams: 429 when a principal or the server holds the most it may, `first` in a
+  watch's answer (the position of the oldest kept event), 404 for a watch that is gone.
+
+Operations:
+- `oliviadb backup --server-dir DIR --out DIR` and `oliviadb restore --backup DIR --server-dir NEWDIR`:
+  a server's whole data directory in one command, taken while the server writes: its three trees at
+  one version, then the keys and the master key; each key is checked to open with that master key.
+- Storage engine: a tree's versions read in pages of bounded size and bulk-loaded into an empty tree
+  (`Db::next_versions`, `Db::bulk_load`): a tree's history is copied in memory bounded by one page
+  and one table (used by Enterprise's streamed resynchronisation).
+- Windows: the workspace compiles for Windows; what needs Unix (the local call path, randomizing
+  libraries, the Unix-socket listeners) fails there saying so instead of being missing, and a
+  configuration that asks for it is refused. (Unverified until the public `test-windows` job has
+  run: see Part 3.)
+- Checks: an Elle workload (list-append and rw-register over one to four records through
+  `POST /v1/txn`, checked by elle-cli for serializable and strict serializable, with the mutation
+  proof; nightly); DL/I benchmarks on every call path checked call by call against a PostgreSQL
+  mapping, and against a DL/I-to-JDBC adapter (`bench/dli-jdbc`).
+
+Documentation:
+- New pages: Spring Boot (the starter's typed client and DL/I in process, every switch by property
+  name; its application is run by the docs checks), Layouts, OliviaDB Enterprise, Fast Path and
+  HALDB, Models ("Your own models"), the limits an application meets (concepts), a platforms
+  matrix, and a PostgreSQL comparison with a chart and the method in plain words. Every page gives
+  its purpose first. Skills: `oliviadb-operate` (new) and updated `oliviadb-develop`,
+  `oliviadb-migrate`.
 
 ### Changed
-- `spec/` re-pinned: `server-limits.md` states the limits above (their defaults, settings and
-  answers); the OpenAPI document gives 429 on `POST /v1/watches` and on event streams, and
-  `first` and 404 on `GET /v1/watches/{id}`.
+
+- DL/I performance: retrieval calls (GU, GN, GNP and their hold forms through full-function
+  PCBs) run with the DL/I system shared instead of under one global lock, on a lock table
+  sharded by record; through the server, retrievals that need no lock wait are answered on the
+  connection's task instead of the blocking pool (less server CPU per call). Group commit of sync
+  points, in process (`liboliviadb_dli`) and through the DL/I server: a sync point writes its
+  unit of work to the log without syncing it, the program keeps its locks, and one log sync, made
+  without the system's lock, makes every commit written before it durable; the call returns (and
+  the locks go) only once its commit is durable. A sync point across several stores and the end
+  of a program still sync before they return.
+- DL/I: a PSB whose DB PCB asks for multiple positioning on a database where it is not built
+  (HSAM, DEDB, logical, index) is refused when it is loaded, naming it, and so is a profile carrying
+  it. Before, such a program ran with single positioning and its calls answered differently without
+  an error (`docs/dli-coverage.md`, "What is refused").
+- DL/I: a FLD VERIFY that no longer holds at the sync point backs out the unit of work and fails the
+  sync point (AO, naming it) for the program to reprocess, instead of dropping that change and
+  committing the rest; a changed LPCK on REPL of a logical child is ignored (documented); Fast Path
+  databases are used by BMPs and a DB batch program that opens one is refused.
+- Agent memory: `memory_remember` and `memory_assert` without `visibility` are private to their
+  writer (before: the whole tenant). Pass `"visibility": "tenant"` to share.
+- Container image: the generated API key has the profiles `read` and `memory`; an operator key
+  (profiles `read` and `admin`) is a second key, opt in with `OLIVIADB_ADMIN_KEY=1` or a key of your
+  own. Images up to 0.1.3 made one key with all three profiles; an operator script that used the
+  application key for `/v1/admin/...` or `/metrics` needs the operator key now.
+- `GET /metrics` needs a credential with the admin profile.
+- `spec/` re-pinned to oliviadb-spec 0.2.0 (its changelog and compatibility row: C ABI 16, DL/I
+  programs 3.6 read-ahead).
+- Docs and skills present the protocols in one order: the native binary protocol and MCP first,
+  then DL/I, then SQL and HTTP, then the compatible facades.
+
+### Fixed
+
+- DL/I: a GNP with SSAs above the established parent checks them against the current position
+  (GE, position unchanged, when they are not satisfied) instead of ending GP; GP stays for a last
+  SSA that is not below the parent (IMS 15.5 Application Programming APIs, "GNP/GHNP call";
+  issue #1).
+- DL/I: a qualified GN without a maximum key (`>`, `>=`) that reaches the end of the database ends
+  GB, not GE (IMS 15.5 Messages and Codes, Volume 4, GB; issue #2).
+- DL/I: after a GN that ends GE on a path fixed by unique keys, the position follows the last
+  occurrence of the target type under the parent it found, so an unqualified GN returns the next
+  segment there (IMS 15.5 Application Programming, "Position after an unsuccessful retrieval or
+  ISRT call"; issue #3).
+- DL/I: ISRT or REPL with an I/O area shorter than the segment, refused with AO, now says why
+  (the call, the segment and both lengths), and each call clears the reason of an earlier one.
+- SQL projection: character fields of data described by a DBD/PSB are `character(n)` (`bpchar`)
+  instead of `varchar(n)`: shown padded with blanks to the field's length, trailing blanks
+  disregarded in comparisons (PostgreSQL documentation 8.3; issue #6).
+- Server backup: the cut holds every commit acknowledged in the millisecond the backup began;
+  before, such a commit could be missing after the restore.
+- DL/I statistics: the last latency bucket's upper bound was computed with an overflow.
+- DL/I client mode: the library's copy in the client refused to schedule a PSB over an HDAM database
+  whose randomizing module only the server registers; it now places no roots and serves every module
+  with OLVHASH1.
+- SQL projection: psql 19 starts every describe query with a comment, which made the catalog queries
+  answered with no rows unrecognised; `\d` showed `???` for `smallint`, `double precision`, `date` and
+  `timestamp with time zone`.
+- Mem0-compatible API: Memory History of an id the caller has no history of answers 404 `Memory not
+  found`, as Get Memory does, instead of `200 []` (see Security for the paging).
+- DL/I C ABI: lengths given by callers are checked before a slice is made of them (see Security).
+
+### Security
+
+Sorted by exposure. Findings from the security review of 2026-12-04 carry their review numbers.
+
+- **SQL listener exhaustion.**
+  Up to 0.1.3 `oliviadb-sql-server` started a thread for every connection with no limit, never
+  closed a connection that did not authenticate, and allocated a message's declared length (up to
+  64 MiB) before reading it, so a client without credentials could exhaust threads and memory. Now at
+  most `max_connections` connections (default 100; one more is refused with SQLSTATE 53300 without a
+  thread), optionally `max_connections_per_address`; a client that has not authenticated within
+  `auth_timeout_ms` (default 60 s) is disconnected however slowly it sends; messages before
+  authentication are at most 10,000 bytes; a message's buffer grows with the bytes that arrive;
+  `idle_timeout_ms` closes idle sessions (default off). The container image starts the projection on
+  `0.0.0.0:5432` unless `OLIVIADB_SQL=0`: upgrade, or publish no port 5432.
+- Network API listener (SEC-04): at most 1 024 connections, 256 from one client address; a connection
+  over either is closed at once, before TLS; the TLS handshake must end within 10 s, a request's head
+  within 10 s, its body within 60 s (else 408), and a connection with no request in flight is closed
+  after 60 s. The native protocol adds `max_connections_per_address` (256) and the Redis facade takes
+  the same limits. Configured with `http_limits`.
+- Request rates (SEC-04): token buckets per client address (1 000 a second, bursts of 2 000; IPv6 by
+  its /64) and per caller (500, bursts of 1 000): 429 `rate-limited` with `Retry-After`; 256 requests
+  in work at a time, a request waiting more than 5 s for a place gets 503 `busy`.
+- Object authorisation in agent memory and state (review P0: SEC-01, SEC-02, SEC-08, SEC-09): a fact
+  is retracted by its author or by an admin that can see it, anyone else (and any other tenant) gets
+  the answer of a missing fact; a step (`step_id`) is idempotent per principal, so another principal
+  sending the same step id no longer gets the first principal's episode and decisions; a tenant state
+  item records its creator and only the creator changes or deletes it (created with `"shared": true`
+  it is changed by others with `expected_version`; 403 otherwise).
+- Sealed handles (context packs, the erasure's request state) carry the tenant as well as the
+  principal (SEC-14): a principal of the same name in another tenant could use them before.
+- Mem0-compatible API (SEC-17): reads are paged, and history is the caller's.
+- Keys (SEC-03): the master key, the key files and the data directory are created 0600/0700 whatever
+  the umask, never over an existing file or through a symbolic link; a master key others can read is
+  refused at start (chmod 600 it, and rotate it if others could read it).
+- API keys: an `id` (named in the audit log) and an `expires` (refused with 401 from then on)
+  per entry of `api_keys` (SEC-13): a rotation with an overlap ends by itself.
+- Models behind a service: the key only from the environment variable `api_key_env` names, never in
+  the log, an error or a `Debug` form; no key over plain `http` to another host without
+  `insecure_http`; `send_masked` masks personal data before text leaves the server.
+- DL/I C ABI and JNI binding (SEC-10): the C ABI checks the lengths callers give before it makes a
+  slice of them; the JNI binding hands Java opaque handle numbers instead of pointers (forged, stale,
+  wrong-kind and closed handles are refused; a close waits for calls in progress).
+- Resource bounds (SEC-06): event streams are woken by one notifier per server, not each on a 250 ms
+  timer; context packs for `memory_expand` are bounded (the newest 256 per principal, 16 384 in all, 24
+  hours); agent state pages (`limit` 1 to 1000, `offset` at most 10 000) and search vectors (4096
+  components) have upper bounds, refused with 422; a watch keeps its latest 1000 events, is deleted
+  after an hour unread, a principal holds 16 and the server 1024, at most 8 event streams per principal
+  and 256 in all (429).
+- Local DL/I call path (`oliviadb serve --local`): the socket, the slot directory and the slot files
+  are 0600/0700/0600 whatever the umask, and each connection's peer credentials are checked (the
+  server's own user, `--local-allow-uid` users, `--local-group` members).
+- OAuth: the issuer's JWKS file is read again when a second has passed, so a removed key is refused
+  and a new one accepted without a restart.
+- Restore: a store directory named in `BACKUP.json` must be one plain name inside the backup, a real
+  directory (not a symbolic link) holding regular files only; anything else refuses the backup before
+  anything is written.
+- Opening a store: write-ahead logs and the manifest are read record by record; a record that claims
+  more bytes than its file has left is not a record, a table whose footer or index lies outside the
+  file is corrupt, `CURRENT` over 4 KiB is corrupt. A crafted length no longer makes the server
+  allocate the size it claims.
+- Container image (SEC-11, SEC-12): OCI labels name the source repository and the commit built (also
+  in `/etc/oliviadb-revision`); no file keeps a setuid or setgid bit; `docs/docker.md` has a hardened
+  run line and compose file (read-only root file system, `--cap-drop ALL`, no-new-privileges).
+- Clients: the decoders of the native protocol's frames are fuzzed in all four clients and every
+  malformed frame found (a node deeper than its parent allows, lengths that overflow, overlapping
+  fixed strings, a date beyond the language's range) is a protocol error now, not a panic, an
+  out-of-bounds read or a wrong value; the Python client's TLS context has a TLS 1.2 floor; the JS
+  client trims base URLs in linear time (a ReDoS finding); dependency upgrades in the Java client.
 
 ## [0.1.3] - 2026-12-04
 

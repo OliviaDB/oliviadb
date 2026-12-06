@@ -50,6 +50,59 @@ What the numbers say:
 * **Pages, ranges and lookups are level.** These are what PostgreSQL's indexes are built
   for; OliviaDB matches them, using less server CPU per page (43–46 µs against 71–73 µs).
 
+## DL/I programs: OliviaDB and a DL/I-to-JDBC adapter on PostgreSQL
+
+The usual way to move an IMS application to a relational database is to turn each segment
+type into a table and to emulate the DL/I calls with SQL. We wrote such an adapter as a
+migration team would (prepared statements, keyset reads in batches of 64 for GN and GNP, a
+connection pool) and ran the same Java program, on the same bank database described by a DBD
+(50,000 customers, 1.15 million segments), against it and against OliviaDB: in the
+program's own process, and through OliviaDB's DL/I server in a container with the same
+limits as PostgreSQL's. Every call returned the same status code and the same data on all
+three.
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/dli-jdbc.svg"
+
+<figcaption>Operations per second, round 1, 16 programs (the batch run: one program),
+logarithmic axis</figcaption>
+</figure>
+
+**In short:** in the program's own process OliviaDB's key reads are 24 times as fast as the
+adapter's with one program and its batch update 13 times as fast; with 16 programs, sweeps
+and dossiers, and everything through the DL/I server, the adapter on PostgreSQL is faster.
+
+| Workload (operations a second) | OliviaDB in process, 1 / 16 programs | OliviaDB DL/I server, 1 / 16 | Adapter on PostgreSQL, 1 / 16 |
+|---|---:|---:|---:|
+| GU of a customer by key | **111,516** / **70,219** | 3,442 / 18,994 | 4,584 / 28,128 |
+| A customer's dossier: GU and 23 GNP | **8,460** / 4,760 | 151 / 828 | 1,934 / **12,539** |
+| GN through the whole database (per call) | **219,620** / 120,672 | 3,634 / 19,926 | 148,165 / **991,559** |
+| Online mix (60 % GU, 20 % dossier, 20 % update with commit) | 1,113 / 1,042 | 878 / 2,960 | **2,796** / **17,175** |
+| Batch update, commit every 1,000 (one program) | **56,480** | 1,790 | 4,155 |
+
+What the numbers say:
+
+* **In process, one program reads 24 times as fast** (8 µs a GU against 214 µs): no network
+  hop and no SQL. The owner's estimate of "about 8 times" holds there, and only there.
+* **Through the DL/I server OliviaDB is slower than the adapter.** Each DL/I call is one
+  round trip, while the adapter fetches 64 rows per round trip for GN and GNP, and the
+  server spends about 60 µs of CPU per call against PostgreSQL's 31 µs per statement.
+* **With 16 programs in one process the engine's lock limits OliviaDB**: dossiers and
+  sweeps fall below the adapter's.
+* **Commits per unit of work favour PostgreSQL**: OliviaDB flushes each sync point on its own
+  with the drive's cache (4 ms here), PostgreSQL groups commits and flushes inside Docker's VM.
+
+The exact mapping of every call, the CPU per operation and both rounds are in
+[the lab notes](benchmarks.md#dli-programs-and-a-dli-to-jdbc-adapter-on-postgresql).
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-operate skill, run bench/dli-jdbc/run.sh with a short trial
+    (BENCH_CUSTOMERS=400 BENCH_OPS=800 BENCH_PROGRAMS="1 4"), check that compare.py found no
+    difference, and tell me which target was fastest for each workload.
+    ```
+
 ## How it was measured
 
 * **Machine.** Apple M3 Max; each database in its own Docker container with 4 CPUs and

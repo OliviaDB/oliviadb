@@ -7,6 +7,9 @@
 //! not run here: in client mode those functions fail by design. client.c tests what client
 //! mode adds. Skipped (with a message) without a C compiler.
 
+// The server listens on a Unix socket: Unix only.
+#![cfg(unix)]
+
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -237,6 +240,14 @@ fn fixed_c_in_client_mode() {
     unchanged("fixed.c", "fixed");
 }
 
+/// GN calls the server runs ahead of the program (spec/dli-programs.md 3.6): a sweep, the
+/// program's own updates between its GNs, another program's update read only once
+/// committed (read_ahead.c says where each expectation comes from).
+#[test]
+fn read_ahead_c_in_client_mode() {
+    unchanged("read_ahead.c", "read_ahead");
+}
+
 /// What client mode adds: oliviadb_connect, the library check, refused local functions,
 /// OLIVIADB_LOST when the server goes away, oliviadb_outcome after it is back.
 #[test]
@@ -341,7 +352,7 @@ fn a_killed_client_is_backed_out() {
     let env = |c: &mut Command| {
         c.env("OLIVIADB_DLI_SERVER", format!("unix:{}", srv.sock().display())).env("OLIVIADB_DLI_KEY", KEY);
     };
-    let waits = || srv.app.as_ref().unwrap().dli.as_ref().unwrap().engine().read_system(|s| s.locks.waits_seen);
+    let waits = || srv.app.as_ref().unwrap().dli.as_ref().unwrap().engine().read_system(|s| s.locks().waits_seen());
     // K001 committed as AAAAAAAA.
     load_k001(&d, &srv);
     // A holder changes K001 and is killed before its commit point.

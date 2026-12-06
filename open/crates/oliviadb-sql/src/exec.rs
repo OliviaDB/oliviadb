@@ -4,7 +4,7 @@
 //! joins (the inner side planned again for every outer row, so a join on the foreign key
 //! is a key lookup per row), filters, grouping and aggregates, ordering, limits, EXPLAIN.
 
-use crate::data::Data;
+use crate::data::{Data, WriteOp};
 use crate::model::{Table, TableKind};
 use crate::scan::{Budget, Fixed};
 use crate::sql::{AsOf, Expr, FromItem, Item, JoinKind, Select, Stmt};
@@ -62,6 +62,9 @@ pub struct Session {
     pub cancel: Arc<AtomicBool>,
     pub pid: i32,
     pub in_txn: bool,
+    /// A statement of the transaction block failed: statements are refused until its end
+    /// (SQLSTATE 25P02, as PostgreSQL does).
+    pub failed: bool,
 }
 
 /// An error with its SQLSTATE: `CODE:message`.
@@ -735,12 +738,35 @@ impl Session {
             cancel: Arc::new(AtomicBool::new(false)),
             pid: 1,
             in_txn: false,
+            failed: false,
+        }
+    }
+
+    /// Whether the session's statements may write (docs/sql.md, "Writes as DL/I calls").
+    pub fn writes(&self) -> bool {
+        self.data.writes()
+    }
+
+    /// Parse a statement as this session takes it (writes when its source takes them).
+    pub fn parse(&self, q: &str) -> Result<Stmt, String> {
+        crate::sql::parse_writes(q, self.writes())
+    }
+
+    /// The transaction status of ReadyForQuery: idle, in a block, or in a failed block.
+    pub fn txn_status(&self) -> u8 {
+        if self.failed {
+            b'E'
+        } else if self.in_txn {
+            b'T'
+        } else {
+            b'I'
         }
     }
 
     /// Parse and run one statement; its rows (a command gives none).
     pub fn query(&mut self, q: &str) -> Result<ResultSet, String> {
-        match self.run(&crate::sql::parse(q)?, &[])? {
+        let st = self.parse(q)?;
+        match self.run(&st, &[])? {
             Outcome::Rows(rs) => Ok(rs),
             Outcome::Command(tag) => Ok(ResultSet { cols: vec![], rows: vec![], tag }),
         }
@@ -776,7 +802,7 @@ impl Session {
             "server_version_num" => "160000".into(),
             "server_encoding" | "client_encoding" => "UTF8".into(),
             "standard_conforming_strings" | "integer_datetimes" => "on".into(),
-            "transaction_read_only" | "default_transaction_read_only" => "on".into(),
+            "transaction_read_only" | "default_transaction_read_only" => (if self.writes() { "off" } else { "on" }).into(),
             "transaction_isolation" | "default_transaction_isolation" => "read committed".into(),
             "datestyle" => "ISO, MDY".into(),
             "timezone" => "UTC".into(),
@@ -802,8 +828,31 @@ impl Session {
         })
     }
 
-    /// Run one parsed statement with its parameters.
+    /// Run one parsed statement with its parameters. A write outside a transaction block is
+    /// its own unit of work; in a block (BEGIN ... COMMIT) the block is one, and an error
+    /// backs it out and fails the block until ROLLBACK or COMMIT (PostgreSQL 16 documentation,
+    /// 3.4 "Transactions"; SQLSTATE 25P02 in_failed_sql_transaction, Appendix A).
     pub fn run(&mut self, st: &Stmt, params: &[Val]) -> Result<Outcome, String> {
+        if self.failed && !matches!(st, Stmt::Commit | Stmt::Rollback | Stmt::Empty) {
+            return Err("25P02:current transaction is aborted, commands ignored until end of transaction block".into());
+        }
+        let write = matches!(st, Stmt::Insert(_) | Stmt::Update(_) | Stmt::Delete(_));
+        let r = self.run_one(st, params);
+        match (&r, self.in_txn) {
+            (Err(_), true) => {
+                self.failed = true;
+                let _ = self.data.end_unit(false);
+            }
+            (Err(_), false) if write => {
+                let _ = self.data.end_unit(false);
+            }
+            (Ok(_), false) if write => self.data.end_unit(true)?,
+            _ => {}
+        }
+        r
+    }
+
+    fn run_one(&mut self, st: &Stmt, params: &[Val]) -> Result<Outcome, String> {
         match st {
             Stmt::Empty => Ok(Outcome::Command(String::new())),
             Stmt::Begin => {
@@ -811,13 +860,25 @@ impl Session {
                 Ok(Outcome::Command("BEGIN".into()))
             }
             Stmt::Commit => {
+                let failed = std::mem::take(&mut self.failed);
                 self.in_txn = false;
+                if failed {
+                    // PostgreSQL answers COMMIT of a failed block with ROLLBACK.
+                    self.data.end_unit(false)?;
+                    return Ok(Outcome::Command("ROLLBACK".into()));
+                }
+                self.data.end_unit(true)?;
                 Ok(Outcome::Command("COMMIT".into()))
             }
             Stmt::Rollback => {
+                self.failed = false;
                 self.in_txn = false;
+                self.data.end_unit(false)?;
                 Ok(Outcome::Command("ROLLBACK".into()))
             }
+            Stmt::Insert(i) => self.insert(i, params),
+            Stmt::Update(u) => self.update(u, params),
+            Stmt::Delete(d) => self.delete(d, params),
             Stmt::Ignored(t) => Ok(Outcome::Command(t.clone())),
             Stmt::Set(name, v) => {
                 let n = name.to_ascii_lowercase();
@@ -827,7 +888,9 @@ impl Session {
                         self.version_of(&a, None)?;
                         self.vars.insert(n, v.clone());
                     }
-                    ("transaction_read_only" | "default_transaction_read_only", Some(v)) if !matches!(v.to_ascii_lowercase().as_str(), "on" | "true" | "1") => {
+                    ("transaction_read_only" | "default_transaction_read_only", Some(v))
+                        if !self.writes() && !matches!(v.to_ascii_lowercase().as_str(), "on" | "true" | "1") =>
+                    {
                         return Err("25006:the SQL projection is read-only".into());
                     }
                     ("statement_timeout", Some(v)) => {
@@ -867,6 +930,106 @@ impl Session {
                 Ok(Outcome::Rows(rs))
             }
         }
+    }
+
+    /// The base table a write names.
+    fn write_table(&self, schema: &Option<String>, name: &str) -> Result<Table, String> {
+        let fi = FromItem { schema: schema.clone(), name: name.to_string(), alias: None, join: None, sub: None };
+        match self.find_table(&fi)? {
+            Some(i) => Ok(self.tables[i].clone()),
+            None => Err(format!("42P01:relation \"{}{name}\" does not exist", schema.as_ref().map(|s| format!("{s}.")).unwrap_or_default())),
+        }
+    }
+
+    fn column_ix(t: &Table, c: &str) -> Result<usize, String> {
+        t.columns.iter().position(|x| x.name == *c).ok_or_else(|| format!("42703:column \"{c}\" of relation \"{}\" does not exist", t.name))
+    }
+
+    fn plain_select(items: Vec<Item>, from: Vec<FromItem>, where_: Option<Expr>) -> Select {
+        Select { distinct: false, items, from, where_, group_by: vec![], having: None, order: vec![], limit: None, offset: None, as_of: None }
+    }
+
+    /// INSERT ... VALUES: each row an ISRT (docs/sql.md, "Writes as DL/I calls").
+    fn insert(&mut self, i: &crate::sql::Insert, params: &[Val]) -> Result<Outcome, String> {
+        let t = self.write_table(&i.schema, &i.name)?;
+        let cols: Vec<usize> = if i.cols.is_empty() {
+            (0..t.columns.len()).filter(|&c| !matches!(t.columns[c].src, crate::model::ColSrc::Seq(_))).collect()
+        } else {
+            i.cols.iter().map(|c| Self::column_ix(&t, c)).collect::<Result<_, _>>()?
+        };
+        for (k, c) in cols.iter().enumerate() {
+            if cols[..k].contains(c) {
+                return Err(format!("42701:column \"{}\" specified more than once", t.columns[*c].name));
+            }
+        }
+        self.data.check_write(&t, WriteOp::Insert, &cols)?;
+        let mut n = 0u64;
+        for r in &i.rows {
+            if r.len() != cols.len() {
+                return Err(format!("42601:INSERT has {} expressions than target columns", if r.len() > cols.len() { "more" } else { "fewer" }));
+            }
+            let rs = self.select(&Self::plain_select(r.iter().map(|e| Item::Expr(e.clone(), None)).collect(), vec![], None), params)?;
+            let got = rs.rows.into_iter().next().ok_or("XX000:no values")?;
+            let mut vals = vec![None; t.columns.len()];
+            for (k, &c) in cols.iter().enumerate() {
+                vals[c] = Some(got[k].clone());
+            }
+            self.data.insert(&t, &vals)?;
+            n += 1;
+        }
+        Ok(Outcome::Command(format!("INSERT 0 {n}")))
+    }
+
+    /// The rows a write reads: every column of `t`, then `extra` expressions, under `where_`.
+    fn targets(
+        &self,
+        t: &Table,
+        schema: &Option<String>,
+        alias: &Option<String>,
+        extra: Vec<Expr>,
+        where_: &Option<Expr>,
+        params: &[Val],
+    ) -> Result<Vec<Vec<Val>>, String> {
+        let a = alias.clone().unwrap_or_else(|| t.name.clone());
+        let mut items: Vec<Item> = t.columns.iter().map(|c| Item::Expr(Expr::Col(Some(a.clone()), c.name.clone()), None)).collect();
+        items.extend(extra.into_iter().map(|e| Item::Expr(e, None)));
+        let from = vec![FromItem { schema: schema.clone().or_else(|| Some(t.schema.clone())), name: t.name.clone(), alias: Some(a), join: None, sub: None }];
+        let sel = Self::plain_select(items, from, where_.clone());
+        // Checks per statement, as for a SELECT; whether it reads an older version.
+        self.data.begin(self.as_of(&sel)?.is_some())?;
+        Ok(self.select(&sel, params)?.rows)
+    }
+
+    /// UPDATE: each row read a GHU and a REPL.
+    fn update(&mut self, u: &crate::sql::Update, params: &[Val]) -> Result<Outcome, String> {
+        let t = self.write_table(&u.schema, &u.name)?;
+        let cols: Vec<usize> = u.sets.iter().map(|(c, _)| Self::column_ix(&t, c)).collect::<Result<_, _>>()?;
+        for (k, c) in cols.iter().enumerate() {
+            if cols[..k].contains(c) {
+                return Err(format!("42601:multiple assignments to same column \"{}\"", t.columns[*c].name));
+            }
+        }
+        self.data.check_write(&t, WriteOp::Update, &cols)?;
+        let n = t.columns.len();
+        let rows = self.targets(&t, &u.schema, &u.alias, u.sets.iter().map(|(_, e)| e.clone()).collect(), &u.where_, params)?;
+        for r in &rows {
+            let set: Vec<(usize, Val)> = cols.iter().enumerate().map(|(k, &c)| (c, r[n + k].clone())).collect();
+            self.data.update(&t, &r[..n], &set)?;
+        }
+        Ok(Outcome::Command(format!("UPDATE {}", rows.len())))
+    }
+
+    /// DELETE: each row read a GHU and a DLET (its dependents go with it).
+    fn delete(&mut self, d: &crate::sql::Delete, params: &[Val]) -> Result<Outcome, String> {
+        let t = self.write_table(&d.schema, &d.name)?;
+        self.data.check_write(&t, WriteOp::Delete, &[])?;
+        let rows = self.targets(&t, &d.schema, &d.alias, vec![], &d.where_, params)?;
+        let mut n = 0;
+        for r in &rows {
+            self.data.delete(&t, r)?;
+            n += 1;
+        }
+        Ok(Outcome::Command(format!("DELETE {n}")))
     }
 
     /// The version a read as of `a` uses (for the database `dbd` when it is a source
@@ -1336,6 +1499,7 @@ impl Session {
                         Val::Bool(_) => SqlType::Bool,
                         Val::Bytes(_) => SqlType::Bytea,
                         Val::Text(_) => SqlType::Text,
+                        Val::Char(t) => SqlType::Bpchar(t.chars().count()),
                     };
                     ty = Some(match ty {
                         None => t,

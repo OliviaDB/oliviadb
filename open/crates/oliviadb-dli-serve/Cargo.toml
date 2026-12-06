@@ -12,4 +12,7 @@ publish = false
 oliviadb-core = { path = "../oliviadb-core" }
 oliviadb-dli = { path = "../oliviadb-dli" }
 oliviadb-schema = { path = "../oliviadb-schema" }
+
+# mmap/dlopen: Unix only (elsewhere the functions fail saying so).
+[target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

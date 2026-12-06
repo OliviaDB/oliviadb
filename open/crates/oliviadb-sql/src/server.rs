@@ -35,6 +35,7 @@ pub fn single() -> Serving {
     Arc::new(|| Ok(NodeInfo { role: "single".into() }))
 }
 
+#[derive(Clone)]
 pub struct User {
     pub verifier: Verifier,
     pub psb: AgentPsb,
@@ -138,7 +139,7 @@ fn param_count(q: &str) -> usize {
 impl Server {
     /// The DL/I projection of a replica for these users.
     pub fn new(src: Arc<ReplicaSource>, users: HashMap<String, User>, serving: Serving, key: [u8; 32]) -> Server {
-        Server::with_provider(Arc::new(crate::data::DliProvider { src, users }), serving, key)
+        Server::with_provider(Arc::new(crate::data::DliProvider { src, users, writes: None }), serving, key)
     }
 
     /// A server over any source of tables (the network server's native aggregates).
@@ -332,6 +333,7 @@ impl Server {
             cancel,
             pid,
             in_txn: false,
+            failed: false,
         };
         if let Some(a) = get("application_name") {
             sess.vars.insert("application_name".into(), a);
@@ -346,7 +348,7 @@ impl Server {
             ("standard_conforming_strings", "on"),
             ("IntervalStyle", "postgres"),
             ("is_superuser", "off"),
-            ("default_transaction_read_only", "on"),
+            ("default_transaction_read_only", if sess.writes() { "off" } else { "on" }),
             ("in_hot_standby", if node.role == "primary" { "off" } else { "on" }),
         ] {
             out.param_status(k, v);
@@ -390,7 +392,7 @@ impl Server {
                 b'Q' => {
                     let q = b.cstr()?;
                     self.simple(out, sess, &q);
-                    out.ready(if sess.in_txn { b'T' } else { b'I' });
+                    out.ready(sess.txn_status());
                     out.flush(s).map_err(|e| e.to_string())?;
                     Ok(())
                 }
@@ -407,7 +409,7 @@ impl Server {
                     }
                     let count = param_count(&q).max(types.len());
                     types.resize(count, 0);
-                    let stmt = sql::parse(&crate::pgcat::normalize(&q))?;
+                    let stmt = sess.parse(&crate::pgcat::normalize(&q))?;
                     prepared.insert(name, Prepared { stmt, params: types });
                     out.msg(b'1', &[]);
                     Ok(())
@@ -520,7 +522,7 @@ impl Server {
                 b'S' => {
                     skipping = false;
                     portals.remove("");
-                    out.ready(if sess.in_txn { b'T' } else { b'I' });
+                    out.ready(sess.txn_status());
                     out.flush(s).map_err(|e| e.to_string())?;
                     Ok(())
                 }
@@ -570,7 +572,7 @@ impl Server {
             return;
         }
         for p in parts {
-            let r = self.check_serving().and_then(|_| sql::parse(&crate::pgcat::normalize(&p))).and_then(|st| {
+            let r = self.check_serving().and_then(|_| sess.parse(&crate::pgcat::normalize(&p))).and_then(|st| {
                 sess.cancel.store(false, Ordering::Relaxed);
                 sess.run(&st, &[])
             });
@@ -653,9 +655,10 @@ pub fn data_row(out: &mut Out, r: &[Val], cols: &[(String, SqlType)], formats: &
     Ok(())
 }
 
-/// Results of a statement as text rows (tests and tools).
+/// Results of a statement as text rows, as the wire's text format sends them (tests and
+/// tools).
 pub fn text_rows(rs: &ResultSet) -> Vec<Vec<Option<String>>> {
-    rs.rows.iter().map(|r| r.iter().map(|v| v.as_text()).collect()).collect()
+    rs.rows.iter().map(|r| r.iter().map(|v| v.wire_text().map(|b| String::from_utf8_lossy(&b).into_owned())).collect()).collect()
 }
 
 /// Default limits of a profile that names none: a scan without a key reads at most

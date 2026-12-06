@@ -334,7 +334,7 @@ fn a_client_that_dies_releases_its_unit_of_work() {
         // The server notices the closed connection and backs the unit of work out.
         let s = gu(&mut b, "D1").unwrap();
         assert_eq!(s, "GE");
-        if srv.with_system(|s| s.stats.scheduled.get("SRVPSB").copied()) == Some(2) {
+        if srv.with_system(|s| s.stats.snapshot().scheduled.get("SRVPSB").copied()) == Some(2) {
             break;
         }
         assert!(t0.elapsed() < Duration::from_secs(5));

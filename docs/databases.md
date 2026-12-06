@@ -55,7 +55,7 @@ until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2;
 
 The container image configures one identity from its variables. For several keys or
 tenants, mount a configuration of your own and start the server with it
-([the container image](docker.md#environment)).
+([the container image](docker.md#your-own-configuration)).
 
 **Several nodes.** A database can have a standby on another machine that takes over when
 the primary fails ([high availability](ha.md), OliviaDB Enterprise). Spreading one database over many machines

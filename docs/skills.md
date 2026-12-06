@@ -33,6 +33,7 @@ than its skill says, these are the pages to read:
 | Agent memory, agent state, security defaults | develop | [agent memory](agent-memory.md), [MCP server](mcp.md), [network API](network-api.md#authentication) |
 | External and built-in models, reindex | develop, operate | [models](models.md) |
 | SQL over the store (DBD/PSB-described or schema-described data) | develop, operate | [SQL projection](sql.md) |
+| SQL writes as DL/I calls (test data, corrections, migration checks): when to use them, the switch and the rights | migrate, operate | [writes as DL/I calls](sql.md#writes-as-dli-calls) |
 | Redis and Mem0-compatible interfaces | develop | [protocol facades](facades.md), [network API](network-api.md) |
 | Editor support (`.olv`) | develop | [editor support](editors.md) |
 | From a relational database | migrate | [migrate from a relational database](guide-relational.md) |
@@ -104,6 +105,9 @@ you can see:
   a restore test that reads a known record back, and alert on /readyz and write freezes.*
 * *Using the oliviadb-migrate skill, propose aggregates for the tables in db/schema.sql and
   explain each boundary by the transactions in src/.*
+* *Using the oliviadb-migrate skill, seed the test cases of our migration check with SQL
+  INSERTs on the IMS data (writes as DL/I calls, on a test server only), run the batch
+  programs, and compare their reports with the expected ones.*
 * *Using the oliviadb-migrate skill, run the COBOL batch program PAYROLL against OliviaDB with
   the DBDs in ims/lib and the unload in ims/unload, and compare its report with the
   mainframe's.*

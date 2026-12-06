@@ -19,12 +19,21 @@ oliviadb-dli-serve = { path = "../oliviadb-dli-serve" }
 oliviadb-schema = { path = "../oliviadb-schema" }
 oliviadb-shm = { path = "../oliviadb-shm" }
 oliviadb-memory = { path = "../oliviadb-memory" }
+
+# The local call path (peer credentials, file modes): Unix only.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
 [dev-dependencies]
 oliviadb-dli-view = { path = "../oliviadb-dli-view" }
 serde_json = "1.0.128"
+tokio = { version = "1.54", features = ["rt", "net", "macros", "time"] }
+tokio-postgres = "0.7.18"
 
 [[bench]]
 name = "call_paths"
+harness = false
+
+[[bench]]
+name = "dli_workloads"
 harness = false

@@ -53,7 +53,7 @@ against it unchanged.
 
     ---
 
-    What runs where, which clients exist, and which protocol to use for what.
+    What runs where, which clients exist, and which protocol to use: native protocol and MCP first, then DL/I, SQL and HTTP.
 
     [:octicons-arrow-right-24: Protocols](protocols.md)
 
@@ -85,7 +85,7 @@ against it unchanged.
 
     ---
 
-    Rust, Java, TypeScript and Python clients over HTTP or the native binary protocol.
+    Rust, Java, TypeScript and Python clients over the native binary protocol (typed code), and HTTP.
 
     [:octicons-arrow-right-24: Client libraries](sdks.md)
 
@@ -124,7 +124,7 @@ against it unchanged.
 </div>
 
 <div class="olv-band" markdown>
-**Try it now:** `docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.1`,
+**Try it now:** `docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.2`,
 then follow [Get started](get-started.md). What changed lately is in the
 [release notes](release-notes.md).
 </div>

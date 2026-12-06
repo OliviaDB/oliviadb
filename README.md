@@ -63,8 +63,13 @@ mkdir -p ~/.claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/arc
 
 From source: `cargo build --release` (the `oliviadb` command, `oliviadb-server`,
 `liboliviadb_dli`). Supported platforms and languages:
-[platforms](https://docs.olivia-db.com/latest/platforms/); which protocol to use:
-[protocols](https://docs.olivia-db.com/latest/protocols/).
+[platforms](https://docs.olivia-db.com/latest/platforms/).
+
+Ways in ([protocols](https://docs.olivia-db.com/latest/protocols/)), in this order: the
+**native protocol** through the typed clients, for services, and **MCP**, for AI agents (agent
+memory and state through it), both recommended by default; **DL/I** for programs written for
+IMS; **SQL** (the PostgreSQL protocol) and the **HTTP API**; the Redis facade and the
+Mem0-compatible routes.
 
 ## Layout and licences
 

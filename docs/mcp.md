@@ -13,7 +13,11 @@ person. Nothing to write in the agent: the tools describe themselves.
   preferences across sessions and recalls them by question.
 * **Agents in your services** that share one memory: each with its own key or OAuth token,
   each limited by its profiles.
-* **Agents over operational data** (Enterprise): the same tools read IMS databases replicated
+* **Agents over the server's data**: on `oliviadb-server`, an agent reads (and, where its
+  profile grants writes, changes) the data described by an OliviaDB schema (DDL) and reads the
+  data described by a DBD/PSB, under its access profile or view PSB, exactly as the network
+  API and the native protocol serve them to it ([Data of the server](#data-of-the-server)).
+* **Agents over replicated IMS data** (Enterprise): the same tools read IMS databases replicated
   into OliviaDB through an agent PSB ([Agent data access](agent-data.md)).
 
 ## How it works
@@ -35,9 +39,12 @@ Two servers offer the same tools:
   callers, each identified by its API key or OAuth token, beside the REST routes that do the
   same.
 
-Tools are grouped by profile: `read` (recall, expand, path), `memory` (remember, assert,
-feedback, retract, watch, agent state) and `admin` (export, erase, purge, consolidate). A caller
-is offered, and may call, only the tools of its profiles. The protocol revision is
+Tools are grouped by profile: `read` (recall, expand, path, agent state reads, and on
+`oliviadb-server` the data reads `aggregate_read`, `aggregate_lookup`, `aggregate_search`,
+`dli_read`), `memory` (remember, assert, feedback, retract, watch, agent state writes,
+`aggregate_txn`) and `admin` (export, erase, purge, consolidate). A caller is offered, and may
+call, only the tools of its profiles; what a data tool returns is then decided by the caller's
+access profile or view PSB. The protocol revision is
 **2026-07-28**.
 
 ## Start
@@ -126,6 +133,49 @@ default is true). Resources: `oliviadb://<tenant>/ENTITY`, `…/ENTITY=<name>[/A
 `…/PRINCIPAL=<id>[/THREAD=<t>]`, `…/watch/<id>` (templates listed); prompt `dossier`;
 completion offers only catalogue names (path types), never values.
 
+### Data of the server
+
+On `oliviadb-server` an MCP session reads the server's data through tools named after the
+network API's operations (`spec/oliviadb-api.openapi.json`: the arguments of a tool are the
+route's path parameter and its query parameters or body). Each call runs the route's own
+handler for the caller, so rights, `rows`, `fields(...)`, `except`, masks, `pii masked`,
+consistency, as-of reads, quotas and observe mode are exactly those of the network API and the
+native protocol, and the result (`structuredContent`, and the same JSON as text) is the route's
+JSON answer.
+
+| profile | tool | route | arguments |
+|---|---|---|---|
+| read | `aggregate_read` | `GET /v1/aggregates/{path}` | `path`, `as_of`, `limit`, `after`, `prefix`, `to`, `tree`, `each` |
+| read | `aggregate_lookup` | `GET /v1/lookup/{index}` | `index`, `key`, `limit` |
+| read | `aggregate_search` | `POST /v1/search/{aggregate}` | `aggregate`, `query`, `budget`, `limit` |
+| memory | `aggregate_txn` | `POST /v1/txn` | `ops` (insert, update, put, delete, unchanged) |
+| read | `dli_read` | `GET /v1/dli/{path}` | `path`, `tree`, `limit`, `after` |
+
+* **What a session can read.** The aggregates of the server's `schema` (data described by an
+  OliviaDB schema) under the caller's access profile: a path the profile does not grant, or an
+  aggregate it names nothing of, is refused; nodes its `rows` exclude are not found (404). The
+  DL/I databases of the `dli` section (data described by a DBD/PSB) under the caller's view
+  PSB: only its sensitive segments and fields, its `ROWS`, its `MASK`s. A caller without a
+  profile (or view PSB) reads nothing. Writes: `aggregate_txn` with the profile's `insert`,
+  `update` and `delete` grants and its `txn scope`; `propose` grants are not writes; DL/I
+  databases are read only.
+* **Errors.** A refused or failed call is a tool error (`isError`) whose text is
+  `<status> <kind>: <detail>` and whose `structuredContent` is the route's problem document
+  (`status`, `type`, `detail`, `retryable`): 403 refused by the profile, 404 not found, 429
+  quota used (retryable), 503 consistency the node cannot give (retryable), 400 an argument the
+  tool does not have.
+* **Turn it on and off.** On whenever the server serves data (a `schema` that declares
+  aggregates, or a `dli` section); `"mcp_data": false` in the server's configuration keeps the
+  data out of MCP sessions (they offer memory and agent state only) while the routes and the
+  native protocol go on serving it. Per caller: the `read` profile (and `memory` for
+  `aggregate_txn`) offers the tools; the access profile or view PSB decides what they return.
+* **Not offered over MCP**: the change stream (`/v1/changes`, an event stream), the erasure of
+  a data subject (`/v1/admin/aggregates/erase`) and the admin layouts.
+
+Tests: `oliviadb-server/tests/mcp_data.rs` (the schema language's bank example and its
+profiles: fields, rows, masks, tokens, `pii masked`, as-of reads, lookups, search, writes,
+refusals, the quota, the switch) and `tests/dli.rs` (`dli_read` under view PSBs).
+
 ### Operational data (layer 1)
 
 `Server::with_data(AgentView)` adds a system of record, read-only, through an agent view
@@ -200,4 +250,5 @@ their server-sent events at `/v1/watches/{id}/events`). Test:
 `oliviadb-server/tests/mcp_http.rs` (results equal the stdio server's for the same identity).
 
 Not built: OAuth on stdio, tasks extension, `oliviadb_translate`, per-tool output
-schemas beyond `memory_recall`, pagination (lists are small).
+schemas beyond `memory_recall`, pagination (lists are small), the server's data on the stdio
+server (`oliviadb-mcp` opens a memory directory only).

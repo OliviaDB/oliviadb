@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+oliviadb-dli-ffi = { path = "../oliviadb-dli-ffi" }
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "macros", "time", "sync"] }
 tokio-postgres = "0.7.18"
 hyper = { version = "1", features = ["client", "http1"] }

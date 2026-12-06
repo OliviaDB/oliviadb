@@ -7,7 +7,8 @@ commit (`spec.pin` in the core; the core's check fails when the copy differs fro
 
 | spec | core (server, C ABI) | network API | C ABI | oliviadb-java | oliviadb-python | oliviadb-js | oliviadb-rust |
 |---|---|---|---|---|---|---|---|
-| 0.1.3 (this commit) | 0.1.3 | v1 (`oliviadb-api.openapi.json`) | 14 | 0.1.3 | 0.1.3 | 0.1.3 | 0.1.3 |
+| 0.2.0 (this commit) | 0.2.0 | v1 (`oliviadb-api.openapi.json`) | 16 | 0.2.0 | 0.2.0 | 0.2.0 | 0.2.0 |
+| 0.1.3 | 0.1.3 | v1 (`oliviadb-api.openapi.json`) | 14 | 0.1.3 | 0.1.3 | 0.1.3 | 0.1.3 |
 | 0.1.2 | 0.1.2 | v1 | 14 | 0.1.2 | 0.1.2 | 0.1.2 | 0.1.2 |
 | 0.1.1 | 0.1.1 | v1 | 14 | 0.1.1 | 0.1.1 | 0.1.1 | 0.1.1 |
 | 0.1.0 | 0.1.0 | v1 | 13 | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.0 |
@@ -30,6 +31,19 @@ Rules:
 * `oliviadb-java` 0.1.2 can send the key parts of an insert of a node whose key has several
   parts out of their declared order (`path-keys.md`, "Composite keys"), and the server refuses
   the insert with 422; typed Java code whose types have such keys needs 0.1.3 or later.
+* C ABI 15 and 16 (core 0.2.0): 15 adds `oliviadb_register_olvhash1` (OliviaDB's own randomizing
+  module, chosen by the host; a database whose `RMNAME=` module is not registered is refused
+  naming it), 16 adds `oliviadb_call_layout` and the frames `DLI_LAYOUT` and
+  `DLI_LAYOUT_NUMBER` (`dli-programs.md`, 2.2 and 3.5). Every function of version 14 keeps its
+  behaviour; a binding refuses a call that needs a newer library, naming the version.
+* The `oliviadb-java`, `oliviadb-python` and `oliviadb-js` adapters of 0.2.0 read agent state
+  through the cursors of `server-limits.md` 9 and need a 0.2.0 server (a server without them
+  answers a full page without `next`, which the clients refuse naming the missing cursors).
+* Behaviour of the 0.2.0 server that a client may meet: agent memory is private to the caller
+  unless `visibility` is `tenant`; the container image's generated API key has the profiles
+  `read` and `memory` only, and subject export and erasure take the operator key
+  (`OLIVIADB_ADMIN_KEY`); the listeners limit connections and request rates
+  (`server-limits.md` 8).
 * C ABI 14 (core 0.1.1) adds the client mode of `liboliviadb_dli` (`dli-programs.md`, section 2):
   `oliviadb_connect`, `oliviadb_is_remote`, `oliviadb_outcome`, `OLIVIADB_LOST`; every function of
   version 13 keeps its behaviour when no server is named. The DL/I bindings of 0.1.1 load

@@ -1,0 +1,103 @@
+OliviaDB load: 5000 roots, 50000 segments, 0.3 s
+PostgreSQL load: 0.3 s
+
+| target | workload | calls/op | p50 µs | p99 µs | p99.9 µs | ops/s |
+|---|---|---|---|---|---|---|
+| PostgreSQL, 1 | GU root (HIDAM) | 1.0 | 284.5 | 7698.0 | 25639.7 | 1921 |
+| PostgreSQL, 1 | GU root (HDAM) | 1.0 | 296.8 | 14720.6 | 32695.0 | 1007 |
+| PostgreSQL, 1 | GU path *D (3 levels) | 1.0 | 1154.0 | 28350.0 | 42155.6 | 285 |
+| PostgreSQL, 1 | GU root + GNP to GE | 10.0 | 2083.0 | 53602.0 | 143678.9 | 286 |
+| PostgreSQL, 1 | GN pass, GU to GB | 1.0 | 208.2 | 303.8 | 471.2 | 4927 |
+| PostgreSQL, 1 | GU via XDFLD | 1.0 | 199.4 | 369.9 | 795.5 | 4965 |
+| PostgreSQL, 1 | GHU+REPL+sync | 2.0 | 673.6 | 7034.9 | 10941.5 | 807 |
+| PostgreSQL, 1 | ISRT+sync | 1.0 | 476.7 | 713.6 | 1489.2 | 2027 |
+| PostgreSQL, 1 | GHU+DLET+sync | 2.0 | 773.3 | 1090.9 | 6701.7 | 1250 |
+in process, 1 programs: 335001 calls as the PostgreSQL mapping
+| in process, 1 | GU root (HIDAM) | 1.0 | 1.9 | 6.6 | 10.4 | 393885 |
+| in process, 1 | GU root (HDAM) | 1.0 | 1.7 | 2.4 | 6.3 | 557013 |
+| in process, 1 | GU path *D (3 levels) | 1.0 | 3.2 | 7.9 | 9.6 | 273978 |
+| in process, 1 | GU root + GNP to GE | 10.0 | 14.2 | 21.2 | 28.7 | 66247 |
+| in process, 1 | GN pass, GU to GB | 1.0 | 1.4 | 2.1 | 5.9 | 677004 |
+| in process, 1 | GU via XDFLD | 1.0 | 5.3 | 7.2 | 11.0 | 180913 |
+| in process, 1 | GHU+REPL+sync | 2.0 | 16963.3 | 35034.9 | 42139.6 | 59 |
+| in process, 1 | ISRT+sync | 1.0 | 18947.3 | 69569.4 | 95789.9 | 46 |
+| in process, 1 | GHU+DLET+sync | 2.0 | 17035.5 | 35899.8 | 45947.1 | 56 |
+TCP, 1 programs: 335001 calls as the PostgreSQL mapping
+| TCP, 1 | GU root (HIDAM) | 1.0 | 32.8 | 69.0 | 102.4 | 28518 |
+| TCP, 1 | GU root (HDAM) | 1.0 | 31.9 | 63.5 | 93.1 | 29907 |
+| TCP, 1 | GU path *D (3 levels) | 1.0 | 37.1 | 78.3 | 134.8 | 25634 |
+| TCP, 1 | GU root + GNP to GE | 10.0 | 316.7 | 476.7 | 578.0 | 3053 |
+| TCP, 1 | GN pass, GU to GB | 1.0 | 30.2 | 49.8 | 112.2 | 31822 |
+| TCP, 1 | GU via XDFLD | 1.0 | 36.4 | 58.8 | 129.2 | 26473 |
+| TCP, 1 | GHU+REPL+sync | 2.0 | 11940.7 | 29841.7 | 37247.7 | 84 |
+| TCP, 1 | ISRT+sync | 1.0 | 12189.1 | 24992.9 | 35850.5 | 78 |
+| TCP, 1 | GHU+DLET+sync | 2.0 | 7999.1 | 22195.8 | 28955.4 | 118 |
+local, wake, 1 programs: 335001 calls as the PostgreSQL mapping
+| local, wake, 1 | GU root (HIDAM) | 1.0 | 7.1 | 12.8 | 25.3 | 134463 |
+| local, wake, 1 | GU root (HDAM) | 1.0 | 6.9 | 12.7 | 30.0 | 137987 |
+| local, wake, 1 | GU path *D (3 levels) | 1.0 | 9.0 | 18.2 | 37.9 | 101280 |
+| local, wake, 1 | GU root + GNP to GE | 10.0 | 73.8 | 118.2 | 193.5 | 13375 |
+| local, wake, 1 | GN pass, GU to GB | 1.0 | 7.4 | 15.5 | 29.1 | 132606 |
+| local, wake, 1 | GU via XDFLD | 1.0 | 11.9 | 21.5 | 36.8 | 80865 |
+| local, wake, 1 | GHU+REPL+sync | 2.0 | 7946.2 | 28374.0 | 42136.3 | 133 |
+| local, wake, 1 | ISRT+sync | 1.0 | 7927.4 | 9984.0 | 12035.4 | 155 |
+| local, wake, 1 | GHU+DLET+sync | 2.0 | 7923.2 | 9989.9 | 11804.4 | 155 |
+local, poll, 1 programs: 335001 calls as the PostgreSQL mapping
+| local, poll, 1 | GU root (HIDAM) | 1.0 | 2.5 | 3.7 | 8.5 | 383847 |
+| local, poll, 1 | GU root (HDAM) | 1.0 | 2.2 | 3.4 | 7.2 | 423030 |
+| local, poll, 1 | GU path *D (3 levels) | 1.0 | 3.7 | 5.0 | 8.3 | 262956 |
+| local, poll, 1 | GU root + GNP to GE | 10.0 | 18.6 | 26.8 | 36.0 | 50519 |
+| local, poll, 1 | GN pass, GU to GB | 1.0 | 1.8 | 3.3 | 5.9 | 522424 |
+| local, poll, 1 | GU via XDFLD | 1.0 | 5.9 | 9.4 | 11.0 | 163623 |
+| local, poll, 1 | GHU+REPL+sync | 2.0 | 3997.1 | 5066.0 | 7256.4 | 248 |
+| local, poll, 1 | ISRT+sync | 1.0 | 4002.0 | 4583.8 | 9729.9 | 248 |
+| local, poll, 1 | GHU+DLET+sync | 2.0 | 4121.8 | 8663.4 | 13757.0 | 172 |
+| PostgreSQL, 16 | GU root (HIDAM) | 1.0 | 539.6 | 948.8 | 1611.8 | 28681 |
+| PostgreSQL, 16 | GU root (HDAM) | 1.0 | 536.4 | 964.8 | 1640.9 | 28845 |
+| PostgreSQL, 16 | GU path *D (3 levels) | 1.0 | 539.3 | 955.6 | 1360.7 | 28772 |
+| PostgreSQL, 16 | GU root + GNP to GE | 10.0 | 5419.8 | 7613.9 | 8996.8 | 2907 |
+| PostgreSQL, 16 | GN pass, GU to GB | 1.0 | 577.2 | 1029.0 | 1616.0 | 26905 |
+| PostgreSQL, 16 | GU via XDFLD | 1.0 | 586.4 | 1090.8 | 1695.8 | 26291 |
+| PostgreSQL, 16 | GHU+REPL+sync | 2.0 | 2027.0 | 2847.0 | 3344.9 | 7745 |
+| PostgreSQL, 16 | ISRT+sync | 1.0 | 1496.2 | 2769.6 | 4354.5 | 10373 |
+| PostgreSQL, 16 | GHU+DLET+sync | 2.0 | 1985.3 | 2676.0 | 3001.2 | 7944 |
+in process, 16 programs: 1010016 calls as the PostgreSQL mapping
+| in process, 16 | GU root (HIDAM) | 1.0 | 4.7 | 1586.4 | 3712.9 | 200986 |
+| in process, 16 | GU root (HDAM) | 1.0 | 4.9 | 1281.5 | 2701.5 | 184365 |
+| in process, 16 | GU path *D (3 levels) | 1.0 | 7.5 | 3389.7 | 7599.8 | 128509 |
+| in process, 16 | GU root + GNP to GE | 10.0 | 557.0 | 2339.2 | 3328.8 | 23382 |
+| in process, 16 | GN pass, GU to GB | 1.0 | 3.7 | 808.1 | 1441.5 | 250989 |
+| in process, 16 | GU via XDFLD | 1.0 | 11.4 | 17.1 | 39836.5 | 88781 |
+| in process, 16 | GHU+REPL+sync | 2.0 | 4025.6 | 1084892.4 | 2966932.2 | 248 |
+| in process, 16 | ISRT+sync | 1.0 | 4083.7 | 632031.8 | 1159061.9 | 246 |
+| in process, 16 | GHU+DLET+sync | 2.0 | 4090.3 | 849097.8 | 1527871.4 | 238 |
+TCP, 16 programs: 1010016 calls as the PostgreSQL mapping
+| TCP, 16 | GU root (HIDAM) | 1.0 | 177.0 | 666.4 | 980.3 | 83225 |
+| TCP, 16 | GU root (HDAM) | 1.0 | 158.7 | 663.9 | 1008.6 | 87128 |
+| TCP, 16 | GU path *D (3 levels) | 1.0 | 208.0 | 791.0 | 1111.4 | 73338 |
+| TCP, 16 | GU root + GNP to GE | 10.0 | 1168.8 | 8040.9 | 32241.9 | 9884 |
+| TCP, 16 | GN pass, GU to GB | 1.0 | 122.5 | 602.4 | 1379.5 | 100422 |
+| TCP, 16 | GU via XDFLD | 1.0 | 244.8 | 1109.6 | 1887.0 | 55312 |
+| TCP, 16 | GHU+REPL+sync | 2.0 | 64028.1 | 96023.8 | 116020.0 | 247 |
+| TCP, 16 | ISRT+sync | 1.0 | 64012.6 | 92797.0 | 108935.2 | 247 |
+| TCP, 16 | GHU+DLET+sync | 2.0 | 64978.6 | 174069.2 | 234073.2 | 227 |
+local, wake, 16 programs: 1010016 calls as the PostgreSQL mapping
+| local, wake, 16 | GU root (HIDAM) | 1.0 | 13.5 | 891.8 | 1466.4 | 149851 |
+| local, wake, 16 | GU root (HDAM) | 1.0 | 13.0 | 799.3 | 1330.8 | 158287 |
+| local, wake, 16 | GU path *D (3 levels) | 1.0 | 164.3 | 424.6 | 611.2 | 93081 |
+| local, wake, 16 | GU root + GNP to GE | 10.0 | 782.6 | 2206.4 | 3299.6 | 18599 |
+| local, wake, 16 | GN pass, GU to GB | 1.0 | 58.8 | 643.9 | 1145.4 | 149590 |
+| local, wake, 16 | GU via XDFLD | 1.0 | 308.1 | 611.4 | 747.1 | 52316 |
+| local, wake, 16 | GHU+REPL+sync | 2.0 | 98114.2 | 615547.4 | 872258.8 | 94 |
+| local, wake, 16 | ISRT+sync | 1.0 | 280977.2 | 609811.8 | 744910.1 | 55 |
+| local, wake, 16 | GHU+DLET+sync | 2.0 | 273046.6 | 662110.8 | 944265.4 | 55 |
+local, poll, 16 programs: 1010016 calls as the PostgreSQL mapping
+| local, poll, 16 | GU root (HIDAM) | 1.0 | 29.4 | 377.0 | 1573.9 | 376015 |
+| local, poll, 16 | GU root (HDAM) | 1.0 | 28.5 | 284.0 | 1627.4 | 404562 |
+| local, poll, 16 | GU path *D (3 levels) | 1.0 | 58.6 | 600.5 | 2202.7 | 200273 |
+| local, poll, 16 | GU root + GNP to GE | 10.0 | 291.4 | 2140.2 | 3321.3 | 36064 |
+| local, poll, 16 | GN pass, GU to GB | 1.0 | 25.0 | 186.5 | 2894.4 | 417228 |
+| local, poll, 16 | GU via XDFLD | 1.0 | 151.3 | 361.8 | 538.2 | 99982 |
+| local, poll, 16 | GHU+REPL+sync | 2.0 | 224024.6 | 297111.6 | 320873.8 | 73 |
+| local, poll, 16 | ISRT+sync | 1.0 | 164015.4 | 304941.1 | 352021.4 | 89 |
+| local, poll, 16 | GHU+DLET+sync | 2.0 | 208969.3 | 587003.8 | 849228.7 | 67 |

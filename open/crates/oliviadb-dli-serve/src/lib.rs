@@ -21,14 +21,15 @@
 //! * A [`Scheduled`] program that is dropped (its client went away) is backed out and its
 //!   locks released.
 //!
-//! [`Engine::try_call`] is the call without waiting, for front ends that keep their own
+//! [`Engine::call_now`] is the call without waiting, for front ends that keep their own
 //! wait (the line protocol and the local call path of `oliviadb serve`).
 
 pub mod rmlib;
 
 use oliviadb_core::json::Json;
 use oliviadb_dli::enforce::{self, Narrowed};
-use oliviadb_dli::{PcbRef, Program, Runtime, Status, System};
+use oliviadb_dli::lock::AheadBatch;
+use oliviadb_dli::{PcbRef, Program, ReadAheadMark, Runtime, Status, System};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,7 +130,22 @@ pub struct Engine {
     abort_at: Option<String>,
     announced: AtomicBool,
     members: Mutex<Vec<Member>>,
+    /// How to ask a program's client to take back its read-ahead, by the program's number
+    /// in the lock table ([`Engine::set_revoker`]).
+    revokers: Mutex<HashMap<u64, Revoker>>,
 }
+
+/// A read-ahead to take back: the program's number in the lock table and the read-ahead's
+/// number among the program's (1 for its first that gave results).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Revocation {
+    pub prog: u64,
+    pub batch: u32,
+}
+
+/// Asks a program's client to stop giving results of a read-ahead; the client's answer comes
+/// back through [`Engine::revoked`]. Called with the system locked: it must not block.
+pub type Revoker = Arc<dyn Fn(Revocation) + Send + Sync>;
 
 /// A program scheduled on the engine. Dropping it backs its unit of work out and releases
 /// its locks (a client that went away).
@@ -148,7 +164,42 @@ pub struct Scheduled {
     cancelled: Arc<AtomicBool>,
     /// The layouts the program's call sites registered ([`Engine::call_layout`]).
     layouts: Vec<u32>,
+    /// The calls run ahead of the program and not yet settled ([`Engine::read_ahead`]).
+    ahead: Option<Ahead>,
+    /// How to reach the program's client while it holds results of a read-ahead; without
+    /// one nothing is run ahead ([`Engine::set_revoker`]).
+    revoker: bool,
+    /// Read-aheads that gave results so far (the last one's number).
+    batches: u32,
 }
+
+/// Calls run ahead of a program: `marks[k]` is where the program was before result `k`,
+/// `took[k]` that call's status and time (counted when the program is given it).
+struct Ahead {
+    pcb: usize,
+    func: Vec<u8>,
+    marks: Vec<(ReadAheadMark, Vec<u8>)>,
+    /// Where the program is after the last result (its positional locks as its own calls
+    /// would have left them).
+    end: ReadAheadMark,
+    took: Vec<(Status, Duration)>,
+}
+
+/// A call run ahead of the program ([`Engine::read_ahead`]): what the same call would give
+/// next, with the PCB mask it leaves and the bytes it returns in the I/O area (the first
+/// `called.io_used`; the call writes no others).
+#[derive(Debug, Clone)]
+pub struct AheadResult {
+    pub called: Called,
+    pub mask: Vec<u8>,
+    pub io: Vec<u8>,
+}
+
+/// What a call run ahead finds in its I/O area beyond the bytes it returns.
+const FILLER: u8 = 0xA5;
+
+/// The most calls one read-ahead runs ([`Engine::read_ahead`]; spec/dli-programs.md 3.6).
+pub const MAX_READ_AHEAD: usize = 64;
 
 /// The different layouts one scheduled program may register through its call sites
 /// (`spec/dli-programs.md` 3.5).
@@ -186,6 +237,7 @@ impl Engine {
             abort_at: opts.abort_at,
             announced: AtomicBool::new(false),
             members: Mutex::new(members),
+            revokers: Mutex::default(),
         }))
     }
 
@@ -292,18 +344,75 @@ impl Engine {
             masks.push(m);
         }
         drop(sys);
-        Ok(Scheduled { engine: self.clone(), prog: Some(p), observing, profile, masks, cancelled: Arc::default(), layouts: vec![] })
+        // Sync points share log syncs with other programs' (group commit): `settle`.
+        let mut p = p;
+        p.set_group_commit(true);
+        Ok(Scheduled {
+            engine: self.clone(),
+            prog: Some(p),
+            observing,
+            profile,
+            masks,
+            cancelled: Arc::default(),
+            layouts: vec![],
+            ahead: None,
+            revoker: false,
+            batches: 0,
+        })
+    }
+
+    /// Schedule a PSB that is not a member of the library (the SQL projection's profile PSB,
+    /// docs/sql.md "Writes as DL/I calls"): its calls run under program isolation as any
+    /// program's do. The server's access profiles name library PSBs and do not apply. Its
+    /// commit points are durable when [`Engine::commit`] returns (no group commit).
+    pub fn schedule_psb(self: &Arc<Self>, psb: Arc<oliviadb_dli::psb::Psb>, rt: Runtime) -> Result<Scheduled, Refusal> {
+        let mut sys = self.sys.lock().unwrap();
+        let p = sys.schedule_psb(psb, rt).map_err(|e| Refusal::new(e.to_string()))?;
+        let mut masks = vec![vec![0u8; p.mask_len(PcbRef::Io).max(1)]];
+        p.init_mask(PcbRef::Io, &mut masks[0]);
+        for i in 0..p.pcb_count() {
+            let mut m = vec![0u8; p.mask_len(PcbRef::Db(i)).max(oliviadb_dli::pcb::DB_MASK_FIXED)];
+            p.init_mask(PcbRef::Db(i), &mut m);
+            masks.push(m);
+        }
+        drop(sys);
+        Ok(Scheduled {
+            engine: self.clone(),
+            prog: Some(p),
+            observing: None,
+            profile: None,
+            masks,
+            cancelled: Arc::default(),
+            layouts: vec![],
+            ahead: None,
+            revoker: false,
+            batches: 0,
+        })
     }
 
     /// One attempt of a DL/I call of `s` on PCB `pcb_no` (0: the I/O PCB) with the mask kept
     /// in `s.masks`: `Ok(None)` when it has to wait for a lock (nothing changed; try again).
     /// `func` is the function code as the program has it (its runtime's character set).
     pub fn try_call(&self, s: &mut Scheduled, func: &[u8], pcb_no: usize, io: &mut [u8], ssas: &[&[u8]]) -> Result<Option<Called>, Refusal> {
+        self.settle_ahead(s, None);
         let mut sys = self.sys.lock().unwrap();
         let r = self.attempt(&mut sys, s, func, pcb_no, &mut |p, sys, mask| p.call(sys, func, pcb_ref(pcb_no), mask, io, ssas), ssas);
         drop(sys);
         self.changed.notify_all();
+        self.settle(s)?;
         r
+    }
+
+    /// A commit point the last call wrote without syncing (group commit): wait until it is
+    /// durable, without the system's lock, then release the program's locks. The call is
+    /// answered only after this, so an answered commit point is durable.
+    fn settle(&self, s: &mut Scheduled) -> Result<(), Refusal> {
+        let Some(p) = s.prog.as_mut() else { return Ok(()) };
+        let Some(pending) = p.take_pending_sync() else { return Ok(()) };
+        let r = pending.wait(&*self.sys);
+        p.after_durable(&mut self.sys.lock().unwrap());
+        self.changed.notify_all();
+        r.map_err(|e| Refusal { error: format!("the commit point was written but its log sync failed: {e}"), retryable: false, frozen: true })
     }
 
     /// A DL/I call of `s` on PCB `pcb_no` (0: the I/O PCB), waiting for the locks it needs.
@@ -321,9 +430,73 @@ impl Engine {
         areas: &mut [Vec<u8>],
         tag: Option<(&str, u64)>,
     ) -> Result<Called, Refusal> {
+        self.run_call(s, func, pcb_no, mask, areas, tag, false).map(|c| c.expect("a call that waits answers"))
+    }
+
+    /// Whether [`Engine::call_now`] may run a call on the caller's thread: a retrieval (GU,
+    /// GN, GNP and their hold forms) through a full-function database PCB of a program that
+    /// is not in observe mode (whose findings are written to the record). Never the I/O PCB
+    /// (sync points, CHKP, the end of the program), never ISRT, REPL or DLET, never a GSAM
+    /// PCB (its records are a file), never a commit point.
+    pub fn may_try(&self, s: &Scheduled, func: &[u8], pcb_no: usize) -> bool {
+        let Some(p) = s.prog.as_ref() else { return false };
+        // The function code in the program's character set.
+        let f = p.rt.charset.decode(&func[..func.len().min(4)]);
+        let f = std::str::from_utf8(&f).unwrap_or("").trim_end();
+        let retrieval = matches!(f, "GU" | "GN" | "GNP" | "GHU" | "GHN" | "GHNP");
+        let full_function = match pcb_ref(pcb_no) {
+            PcbRef::Db(i) => p.pcb_def(i).is_some_and(|d| d.kind == oliviadb_dli::psb::PcbKind::Db),
+            PcbRef::Io => false,
+        };
+        retrieval && full_function && s.observing.is_none() && pcb_no < s.masks.len()
+    }
+
+    /// The first attempt of [`Engine::call`] without waiting, for a caller that must not
+    /// block (the network server runs it on the task that received the call): `Ok(None)`
+    /// when the call is not one [`Engine::may_try`] accepts, when the system's lock is held
+    /// by another call, or when the call needs a lock another program holds. The caller then
+    /// runs [`Engine::call`] with the same `areas` and no `mask` (this attempt applied it),
+    /// on a thread that may wait.
+    ///
+    /// The `None` of a lock wait leaves exactly the state of the first attempt of
+    /// [`Engine::call`] that goes on to wait, not "no state": that attempt registers its
+    /// wait-for edge, may choose a deadlock victim and may give up its PCB's positional locks
+    /// (`Program::call` and the lock manager). [`Engine::call`] then attempts again at once,
+    /// as after a wake-up of its condition variable (which may come without a change of the
+    /// lock table); an attempt that finds the same lock table refused finds it so again,
+    /// registers no second edge and chooses no other victim. So try then call is the
+    /// sequence of attempts one `call` makes, with one more attempt that changes nothing,
+    /// and the order in which waiters get locks is the lock manager's, as for a call that
+    /// arrives on the pool (tests/try_call.rs).
+    ///
+    /// What runs here is CPU work on the system's in-memory state, and a pread of a block
+    /// the block cache does not hold: the network server already runs its native reads so
+    /// (oliviadb-server `native::small_read`, `native::inline`), by the rule of thumb of
+    /// "no more than 10 to 100 microseconds" between two awaits (Alice Ryhl, "Async: What
+    /// is blocking?", https://ryhl.io/blog/async-what-is-blocking/). No sync, no group
+    /// commit wait, no condition variable.
+    pub fn call_now(&self, s: &mut Scheduled, func: &[u8], pcb_no: usize, mask: Option<&[u8]>, areas: &mut [Vec<u8>]) -> Result<Option<Called>, Refusal> {
+        if !self.may_try(s, func, pcb_no) {
+            return Ok(None);
+        }
+        self.run_call(s, func, pcb_no, mask, areas, None, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_call(
+        &self,
+        s: &mut Scheduled,
+        func: &[u8],
+        pcb_no: usize,
+        mask: Option<&[u8]>,
+        areas: &mut [Vec<u8>],
+        tag: Option<(&str, u64)>,
+        no_wait: bool,
+    ) -> Result<Option<Called>, Refusal> {
         if pcb_no >= s.masks.len() {
             return Err(Refusal::new(format!("no PCB {pcb_no}")));
         }
+        self.settle_ahead(s, None);
         if let Some(m) = mask {
             let own = &mut s.masks[pcb_no];
             let n = m.len().min(own.len());
@@ -339,7 +512,14 @@ impl Engine {
             }
         }
         let deadline = self.lock_timeout.map(|t| Instant::now() + t);
-        let mut sys = self.sys.lock().unwrap();
+        let mut sys = if no_wait {
+            match self.sys.try_lock() {
+                Ok(g) => g,
+                Err(_) => return Ok(None),
+            }
+        } else {
+            self.sys.lock().unwrap()
+        };
         let ssa_copy: Vec<Vec<u8>> = if pcb_no == 0 { vec![] } else { areas.iter().skip(1).cloned().collect() };
         let ssa_refs: Vec<&[u8]> = ssa_copy.iter().map(|v| v.as_slice()).collect();
         let result = loop {
@@ -362,6 +542,9 @@ impl Engine {
             );
             match r {
                 Ok(None) if s.cancelled.load(Ordering::Acquire) => break Err(Refusal::new("the program's client went away while its call waited for a lock")),
+                // The caller waits elsewhere ([`Engine::call_now`]): the attempt's lock-table
+                // changes stand, as before a wait here.
+                Ok(None) if no_wait => return Ok(None),
                 Ok(None) => {
                     // Wait for a change of the lock table, then run the call again.
                     match deadline {
@@ -372,7 +555,7 @@ impl Engine {
                                 let limit = self.lock_timeout.unwrap_or_default();
                                 let p = s.prog.as_mut().expect("a scheduled program");
                                 p.lock_wait_expired(&mut sys);
-                                break Ok(Called {
+                                break Ok(Some(Called {
                                     status: Status::OK,
                                     abend: p.abend_code().map(String::from),
                                     frozen: sys.frozen().is_some(),
@@ -380,13 +563,13 @@ impl Engine {
                                     observed: None,
                                     io_used: 0,
                                     updates: vec![],
-                                });
+                                }));
                             }
                             sys = self.changed.wait_timeout(sys, d - now).unwrap().0;
                         }
                     }
                 }
-                other => break other.map(|c| c.expect("a call that did not wait")),
+                other => break other.map(|c| Some(c.expect("a call that did not wait"))),
             }
         };
         if tagged && let Some(p) = s.prog.as_mut() {
@@ -394,7 +577,8 @@ impl Engine {
         }
         drop(sys);
         self.changed.notify_all();
-        if tagged && self.abort_at.as_deref() == Some("after-commit") && result.as_ref().is_ok_and(|c| c.abend.is_none()) {
+        self.settle(s)?;
+        if tagged && self.abort_at.as_deref() == Some("after-commit") && result.as_ref().is_ok_and(|c| c.as_ref().is_some_and(|c| c.abend.is_none())) {
             std::process::abort();
         }
         result
@@ -414,12 +598,13 @@ impl Engine {
         if pcb_no >= s.masks.len() {
             return Err(Refusal::new(format!("no PCB {pcb_no}")));
         }
-        let generation = sys.locks.generation;
+        let generation = sys.locks().generation();
         let st = run(p, sys, &mut s.masks[pcb_no]);
+        self.ask_revokes(sys);
         if st == Status::WAIT {
             // A request that waits may still have changed the lock table (a deadlock victim
             // chosen, its PCB's positional locks given up): wake the waiting calls then.
-            if sys.locks.generation != generation {
+            if sys.locks().generation() != generation {
                 self.changed.notify_all();
             }
             return Ok(None);
@@ -475,6 +660,7 @@ impl Engine {
     /// list has one. Returns the C ABI's return value (-1: no call), the error text, and the
     /// statuses written into PCB masks (kept in `s.masks` too).
     pub fn inquire_aib(&self, s: &mut Scheduled, aib: &mut [u8], io: Option<&mut [u8]>) -> Result<(i32, Option<String>, Vec<MaskUpdate>), Refusal> {
+        self.settle_ahead(s, None);
         let Some(p) = s.prog.as_mut() else { return Err(Refusal::new("no program scheduled")) };
         let mut sys = self.sys.lock().unwrap();
         let (rc, error) = p.inquire_aib(&mut sys, aib, io);
@@ -495,6 +681,7 @@ impl Engine {
     /// sequence number) is recorded with the commit ([`Engine::outcome`]). A commit that fails
     /// is backed out.
     pub fn commit(&self, s: &mut Scheduled, end: bool, tag: Option<(&str, u64)>) -> Result<(), Refusal> {
+        self.settle_ahead(s, None);
         let Some(p) = s.prog.as_mut() else { return Err(Refusal::new("no program scheduled")) };
         if let Some((session, seq)) = tag
             && seq > 0
@@ -506,7 +693,13 @@ impl Engine {
             std::process::abort();
         }
         let mut sys = self.sys.lock().unwrap();
-        let r = if end { s.prog.take().unwrap().terminate(&mut sys) } else { p.sync_point(&mut sys) };
+        let r = if end {
+            let p = s.prog.take().unwrap();
+            self.revokers.lock().unwrap().remove(&p.lock_id());
+            p.terminate(&mut sys)
+        } else {
+            p.sync_point(&mut sys)
+        };
         if self.abort_at.as_deref() == Some("after-commit") && r.is_ok() {
             std::process::abort();
         }
@@ -518,6 +711,7 @@ impl Engine {
         self.announce(&sys);
         drop(sys);
         self.changed.notify_all();
+        self.settle(s)?;
         out
     }
 
@@ -529,6 +723,7 @@ impl Engine {
         if pcb_no == 0 || pcb_no >= s.masks.len() {
             return Err(Refusal::new(format!("no database PCB {pcb_no}")));
         }
+        self.settle_ahead(s, None);
         let Some(p) = s.prog.as_mut() else { return Err(Refusal::new("no program scheduled")) };
         let mut sys = self.sys.lock().unwrap();
         let n = p.call_layout(&mut sys, pcb_no - 1, json, variant).map_err(|e| Refusal::new(format!("layout: {e}")))?;
@@ -543,10 +738,192 @@ impl Engine {
 
     /// Back `s` out to its last commit point; it stays scheduled.
     pub fn backout(&self, s: &mut Scheduled) -> Result<(), Refusal> {
+        self.settle_ahead(s, None);
         let Some(p) = s.prog.as_mut() else { return Err(Refusal::new("no program scheduled")) };
         p.backout(&mut self.sys.lock().unwrap());
         self.changed.notify_all();
         Ok(())
+    }
+
+    /// Run the program's last call, GN or GNP on database PCB `pcb_no`, again up to `max`
+    /// times ahead of the program ([`MAX_READ_AHEAD`] at most), each with the PCB mask the
+    /// one before left, while the results fit in `budget` bytes: the results the program's
+    /// next identical calls get, unless it does anything else first. `io` is the program's
+    /// I/O area (its length is what counts: a retrieval call only writes it), `ssas` the
+    /// call's SSAs.
+    ///
+    /// Isolation: program isolation gives a retrieval call a lock on the database record of
+    /// the segment it returns, held while the PCB is positioned there ("If no updates are
+    /// performed, the lock is released when the application moves to another database
+    /// record": Application Programming, IMS 13, "Preventing a program from updating data:
+    /// processing options",
+    /// https://www.ibm.com/docs/SSEPH2_13.1.0/com.ibm.ims13.doc.apg/ims_processingoptions.htm;
+    /// IMS 15 Database Administration, SC27-6784-00, chapter 15, "Locking to provide program
+    /// isolation", PDF p.191; module comment of `oliviadb_dli::lock`), and makes a call wait while another program
+    /// holds the record for update or has an uncommitted insert where the call looks. A call
+    /// run ahead takes the same locks, keeps the ones the PCB held before (so every record a
+    /// result came from stays locked until the program has moved past it) and stops at the
+    /// first lock it cannot get at once, never waiting. So no result held for the program
+    /// can be changed by another program before the program is given it: it is what the call
+    /// would return then. Runs nothing for PROCOPT=GO PCBs, Fast Path, GSAM, POS=M and other
+    /// PCBs [`oliviadb_dli::Program::read_ahead_ok`] refuses, nor for a program in observe
+    /// mode. It stops after a status other than blank, GA and GK (GB and GE are the last
+    /// result given; anything else is not given and leaves no trace).
+    ///
+    /// The program's next call settles the read-ahead ([`Engine::settle_ahead`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn read_ahead(&self, s: &mut Scheduled, func: &[u8], pcb_no: usize, io: &[u8], ssas: &[Vec<u8>], max: usize, budget: usize) -> Vec<AheadResult> {
+        self.settle_ahead(s, None);
+        let max = max.min(MAX_READ_AHEAD);
+        if max == 0 || pcb_no == 0 || pcb_no >= s.masks.len() || s.observing.is_some() || !s.revoker {
+            return vec![];
+        }
+        let Some(p) = s.prog.as_mut() else { return vec![] };
+        let f = p.rt.charset.decode(&func[..func.len().min(4)]);
+        if !matches!(&f[..], b"GN  " | b"GNP " | b"GN" | b"GNP") || !p.read_ahead_ok(pcb_no - 1) {
+            return vec![];
+        }
+        let ssa_refs: Vec<&[u8]> = ssas.iter().map(|v| v.as_slice()).collect();
+        let mut sys = self.sys.lock().unwrap();
+        if sys.frozen().is_some() {
+            return vec![];
+        }
+        let mut io = vec![0u8; io.len()];
+        let mut out = vec![];
+        let mut marks = vec![];
+        let mut took = vec![];
+        let mut bytes = 0usize;
+        s.prog.as_mut().unwrap().speculate(&mut sys, true);
+        while out.len() < max && bytes < budget {
+            let p = s.prog.as_mut().unwrap();
+            let mark = (p.read_ahead_mark(&sys, pcb_no - 1), s.masks[pcb_no].clone());
+            // The I/O area is the call's output: a result carries the bytes the call returned
+            // (its first `io_used`), and the program's other bytes stay its own. A call that
+            // wrote beyond those (seen against this filler) is not given.
+            io.fill(FILLER);
+            let t0 = Instant::now();
+            let r = self.attempt(&mut sys, s, func, pcb_no, &mut |p, sys, mask| p.call(sys, func, pcb_ref(pcb_no), mask, &mut io, &ssa_refs), &ssa_refs);
+            let elapsed = t0.elapsed();
+            let given = match r {
+                Ok(Some(c))
+                    if c.abend.is_none()
+                        && c.updates.is_empty()
+                        && matches!(c.status, Status::OK | Status::GA | Status::GK | Status::GB | Status::GE)
+                        && io[c.io_used.min(io.len())..].iter().all(|&b| b == FILLER) =>
+                {
+                    Some(c)
+                }
+                _ => None,
+            };
+            let Some(c) = given else {
+                // Not given: the program and the lock table as they were.
+                let p = s.prog.as_mut().unwrap();
+                p.read_ahead_restore(&mut sys, &mark.0);
+                s.masks[pcb_no] = mark.1;
+                break;
+            };
+            let last = matches!(c.status, Status::GB | Status::GE);
+            bytes += io.len() + s.masks[pcb_no].len() + 64;
+            took.push((c.status, elapsed));
+            marks.push(mark);
+            let used = c.io_used.min(io.len());
+            out.push(AheadResult { mask: s.masks[pcb_no].clone(), io: io[..used].to_vec(), called: c });
+            if last {
+                break;
+            }
+        }
+        let p = s.prog.as_mut().unwrap();
+        let end = p.read_ahead_mark(&sys, pcb_no - 1);
+        p.speculate(&mut sys, false);
+        if !out.is_empty() {
+            // The locks the program holds once given each number of results, for taking the
+            // read-ahead back when another program needs a record beyond its position.
+            s.batches += 1;
+            let sets = marks.iter().map(|(m, _)| m.locks().to_vec()).chain(std::iter::once(end.locks().to_vec())).collect();
+            let ranges = sys.locks().take_ahead_ranges();
+            sys.locks().begin_batch(p.lock_id(), AheadBatch::new(s.batches, pcb_no - 1, sets, ranges));
+            s.ahead = Some(Ahead { pcb: pcb_no, func: func.to_vec(), marks, end, took });
+        }
+        drop(sys);
+        self.changed.notify_all();
+        out
+    }
+
+    /// The program was given the first `served` results of its read-ahead (`None`: all):
+    /// those are counted as its calls, and the program is put back to where it was after the
+    /// last of them (the locks the others took go). Every other call of the program settles
+    /// a read-ahead as all given first.
+    pub fn settle_ahead(&self, s: &mut Scheduled, served: Option<usize>) {
+        if s.ahead.is_none() || s.prog.is_none() {
+            return;
+        }
+        let sys = self.sys.lock().unwrap();
+        self.settle_ahead_with(sys, s, served);
+    }
+
+    /// [`Engine::settle_ahead`] for a caller that must not block ([`Engine::call_now`]'s):
+    /// false, with nothing changed, when there is a read-ahead to settle and another call
+    /// holds the system's lock.
+    pub fn try_settle_ahead(&self, s: &mut Scheduled, served: Option<usize>) -> bool {
+        if s.ahead.is_none() || s.prog.is_none() {
+            return true;
+        }
+        let Ok(sys) = self.sys.try_lock() else { return false };
+        self.settle_ahead_with(sys, s, served);
+        true
+    }
+
+    fn settle_ahead_with(&self, mut sys: MutexGuard<'_, System>, s: &mut Scheduled, served: Option<usize>) {
+        let Some(a) = s.ahead.take() else { return };
+        let Some(p) = s.prog.as_mut() else { return };
+        // Taken back before: the client gave what it said then, and no more.
+        let taken = sys.locks().end_batch(p.lock_id());
+        let n = taken.or(served).unwrap_or(a.marks.len()).min(a.marks.len());
+        for (st, t) in &a.took[..n] {
+            p.record_call(&sys, &a.func, pcb_ref(a.pcb), *st, *t);
+        }
+        if n < a.marks.len() {
+            let (mark, mask) = &a.marks[n];
+            p.read_ahead_restore(&mut sys, mark);
+            s.masks[a.pcb] = mask.clone();
+        } else {
+            p.read_ahead_restore(&mut sys, &a.end);
+        }
+        drop(sys);
+        self.changed.notify_all();
+    }
+
+    /// How to reach the client of `s` to take back a read-ahead (the server's control
+    /// connection of the client's session, spec dli-programs.md 3.6). Only a program with one
+    /// is run ahead of.
+    pub fn set_revoker(&self, s: &mut Scheduled, r: Revoker) {
+        let Some(p) = s.prog.as_ref() else { return };
+        self.revokers.lock().unwrap().insert(p.lock_id(), r);
+        s.revoker = true;
+    }
+
+    /// The client stopped giving results of read-ahead `r` after `given`: the program now
+    /// holds the locks its own calls would hold there; requests waiting for the read-ahead's
+    /// records run again. An answer for a read-ahead already settled changes nothing.
+    pub fn revoked(&self, r: Revocation, given: usize) {
+        let sys = self.sys.lock().unwrap();
+        sys.locks().revoked(r.prog, r.batch, given);
+        drop(sys);
+        self.changed.notify_all();
+    }
+
+    /// Ask the clients of read-aheads other programs' requests need taken back.
+    fn ask_revokes(&self, sys: &mut System) {
+        let revokes = sys.locks().take_revokes();
+        if revokes.is_empty() {
+            return;
+        }
+        let rs = self.revokers.lock().unwrap();
+        for (prog, batch) in revokes {
+            if let Some(f) = rs.get(&prog) {
+                f(Revocation { prog, batch });
+            }
+        }
     }
 
     /// The client of a program went away while one of its calls may be waiting for a lock:
@@ -579,6 +956,12 @@ impl Scheduled {
         self.cancelled.clone()
     }
 
+    /// Whether the program's client can be asked to take back a read-ahead
+    /// ([`Engine::set_revoker`]).
+    pub fn has_revoker(&self) -> bool {
+        self.revoker
+    }
+
     /// Whether the program is still scheduled (a normal end takes it).
     pub fn is_scheduled(&self) -> bool {
         self.prog.is_some()
@@ -588,6 +971,7 @@ impl Scheduled {
 impl Drop for Scheduled {
     fn drop(&mut self) {
         if let Some(mut p) = self.prog.take() {
+            self.engine.revokers.lock().unwrap().remove(&p.lock_id());
             p.backout(&mut self.engine.sys.lock().unwrap());
             self.engine.changed.notify_all();
         }

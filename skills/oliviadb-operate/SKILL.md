@@ -15,14 +15,14 @@ key, the master key and the backups apart from the application.
 
 ## 1. Deploy
 
-**The image** (`ghcr.io/oliviadb/oliviadb:<version>`, Linux amd64/arm64; pin `0.1.3`, the tag
-`0.1` moves), hardened:
+**The image** (`ghcr.io/oliviadb/oliviadb:<version>`, Linux amd64/arm64; pin `0.2.0`, the tag
+`0.2` moves), hardened:
 
 ```sh
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 -p 5432:5432 \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --cap-drop ALL --security-opt no-new-privileges \
-  -e OLIVIADB_NATIVE=1 -e OLIVIADB_DEMO=0 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.1.3
+  -e OLIVIADB_NATIVE=1 -e OLIVIADB_DEMO=0 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.2.0
 ```
 
 It runs as uid 10001 and writes only `/data`. Ports: 8443 HTTPS (API, `/console`, `/mcp`,
@@ -140,14 +140,31 @@ at least twice the data (history, write-ahead logs, compaction), watch the trees
 
 ## 7. The SQL projection
 
-One read-only SQL projection over the PostgreSQL protocol serves the store's data, by the kind of
+Protocols, in order: native protocol (typed clients) and MCP first, then DL/I, then SQL and the
+HTTP API, then the Redis facade and Mem0-compatible routes; open the ports in that order of need.
+MCP (`/mcp`) serves the server's data (aggregates and DL/I databases) under the same profiles as
+the routes; `"mcp_data": false` in the configuration keeps it to memory and agent state.
+
+One SQL projection over the PostgreSQL protocol (read only by default) serves the store's data, by the kind of
 schema that describes it. **OliviaDB schema (DDL)**: the `sql` section of the server's
 configuration turns it on (`listen`, `users`: `name`, `password` verifier from
 `oliviadb-sql-server --scram`, `tenant`, `principal`, `attrs`, `scan_rows`, `timeout_ms`;
 `max_connections`, `max_connections_per_address`, `auth_timeout_ms`, `idle_timeout_ms`; the
 server's `tls`); rights are the schema's access profile of each user's principal (give an
 analyst principal its own profile with `list` grants, `fields`/`except`, `rows`, `mask`; `as_of
-allowed` for `AS OF`). Remove the section to turn it off. **DBD/PSB**:
+allowed` for `AS OF`). Remove the section to turn it off. **DBD/PSB beside DL/I programs**: in the
+same `sql` section of the server that holds the store for its programs (`dli` section), a user
+with `"psb": FILE` (agent PSB) in place of `tenant`/`principal`, plus optional `key_file` (TOKEN
+masks); each statement reads one committed version, never waits for a program's locks
+(docs/sql.md "Beside DL/I programs"). **SQL writes** (off by default): `"writes": true` in that
+`sql` section (image: `OLIVIADB_SQL_WRITES=1`, which moves the projection into `oliviadb-server`
+with a `dli` section); without it writes are 25006 and a profile PSB with an update PROCOPT
+stops the server at start. Rights per profile PSB PROCOPT (SENSEG's, else the PCB's): I insert,
+R replace, D delete, A all, G read only (42501 otherwise); a writer's PCB has no SENFLD or K and
+`ROWS ... ALL=YES`. Give each writer its own narrow PSB (e.g. SENSEG PROCOPT=R on one segment),
+keep writes off in production unless a correction procedure needs them, and set
+`dli.programs.lock_timeout_s` so an SQL session never holds records indefinitely (55P03).
+**DBD/PSB, a store no server holds**:
 `oliviadb-sql-server --config sql.json` (the image starts it unless `OLIVIADB_SQL=0`). Keys: `listen` (127.0.0.1:5432),
 `replica`, `library`, `databases`, `users` (`name`, `password` verifier, `psb` agent PSB,
 `attrs`, `scan_rows` 100,000, `timeout_ms` 30,000), `tls`, `key_file` (TOKEN masks as the agent

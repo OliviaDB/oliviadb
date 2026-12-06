@@ -29,8 +29,10 @@
 //! `docker stats` during a run (CPU, memory, bytes written). Results are appended as JSON
 //! lines to `--out` (default `bench-results.jsonl`).
 
+mod dli;
 mod native;
 mod pgtext;
+mod proto;
 mod wire;
 
 use bytes::Bytes;
@@ -110,6 +112,15 @@ struct Args {
     olivia: String,
     /// The native protocol's address (`--native`).
     native: String,
+    /// The DL/I server's address (`--dli host:port` over TLS, or `unix:/path`) and the CA file
+    /// of its certificate (`--ca`).
+    dli: String,
+    ca: Option<String>,
+    /// The Redis facade's address (`--redis`).
+    redis: String,
+    /// A server running as a process on this host (`--server-pid`): its CPU time per
+    /// operation is reported (`server_cpu_us_per_op`).
+    server_pid: Option<u32>,
     key: String,
     customers: u64,
     accounts: u64,
@@ -127,8 +138,9 @@ fn args() -> (String, Args) {
     let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
     let num = |k: &str, d: u64| get(k).map(|v| v.parse().unwrap_or_else(|_| die(format!("{k}: a number")))).unwrap_or(d);
     let target = get("--target").unwrap_or_else(|| die("--target pg|olivia|olivia-native"));
-    if !["pg", "olivia", "olivia-native"].contains(&target.as_str()) {
-        die("--target pg|olivia|olivia-native");
+    const TARGETS: [&str; 6] = ["pg", "olivia", "olivia-native", "olivia-dli", "olivia-mcp", "olivia-redis"];
+    if !TARGETS.contains(&target.as_str()) {
+        die(format!("--target {}", TARGETS.join("|")));
     }
     let args = Args {
         workload: get("--workload").unwrap_or_default(),
@@ -138,6 +150,10 @@ fn args() -> (String, Args) {
         pg: get("--pg").unwrap_or_else(|| "host=127.0.0.1 port=55432 user=bench password=bench dbname=bench sslmode=require".into()),
         olivia: get("--olivia").unwrap_or_else(|| "127.0.0.1:58443".into()),
         native: get("--native").unwrap_or_else(|| "127.0.0.1:57655".into()),
+        dli: get("--dli").unwrap_or_else(|| "127.0.0.1:57656".into()),
+        ca: get("--ca"),
+        redis: get("--redis").unwrap_or_else(|| "127.0.0.1:6380".into()),
+        server_pid: get("--server-pid").map(|p| p.parse().unwrap_or_else(|_| die("--server-pid: a process id"))),
         key: get("--key").unwrap_or_else(|| "bench-key".into()),
         customers: num("--customers", 10_000),
         accounts: num("--accounts", 2),
@@ -255,6 +271,20 @@ impl Http {
     }
 
     async fn call(&mut self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String> {
+        self.call_h(method, path, body, &[]).await
+    }
+
+    /// An MCP `tools/call` on `POST /mcp`: the tool's result.
+    async fn mcp(&mut self, id: u64, name: &str, args: Value) -> Result<Value, String> {
+        let (body, headers) = proto::mcp_call(id, name, args);
+        let (s, v) = self.call_h("POST", "/mcp", Some(&body), &headers).await?;
+        if s != 200 {
+            return Err(format!("MCP {name}: {s} {v}"));
+        }
+        proto::mcp_result(v)
+    }
+
+    async fn call_h(&mut self, method: &str, path: &str, body: Option<&Value>, headers: &[(&'static str, String)]) -> Result<(u16, Value), String> {
         for attempt in 0..2 {
             if self.send.is_none() {
                 let s = tokio::net::TcpStream::connect(&self.addr).await.map_err(|e| format!("connect {}: {e}", self.addr))?;
@@ -274,14 +304,16 @@ impl Http {
                 self.send = Some(send);
             }
             let b = body.map(|v| Bytes::from(v.to_string())).unwrap_or_default();
-            let req = hyper::Request::builder()
+            let mut req = hyper::Request::builder()
                 .method(method)
                 .uri(path)
                 .header("host", &self.addr)
                 .header("authorization", &self.auth)
-                .header("content-type", "application/json")
-                .body(Full::new(b))
-                .map_err(|e| e.to_string())?;
+                .header("content-type", "application/json");
+            for (k, v) in headers {
+                req = req.header(*k, v);
+            }
+            let req = req.body(Full::new(b)).map_err(|e| e.to_string())?;
             let send = self.send.as_mut().unwrap();
             if send.ready().await.is_err() {
                 self.send = None;
@@ -404,6 +436,12 @@ enum Conn {
     Olv(Http),
     /// The native protocol (`--target olivia-native`, `--native ADDR`).
     Nat(native::Conn),
+    /// DL/I programs through the DL/I server (`--target olivia-dli`, `--dli ADDR`).
+    Dli(Box<dli::Dli>),
+    /// MCP tool calls on `POST /mcp` (`--target olivia-mcp`, the HTTP address).
+    Mcp(Http),
+    /// The Redis facade (`--target olivia-redis`, `--redis ADDR`).
+    Redis(proto::Resp),
 }
 
 async fn connect(a: &Args) -> Result<Conn, String> {
@@ -411,6 +449,13 @@ async fn connect(a: &Args) -> Result<Conn, String> {
         "pg" => Ok(Conn::Pg(Pg::connect(&a.pg).await?)),
         // TLS as the PostgreSQL client and the HTTP client use it.
         "olivia-native" => Ok(Conn::Nat(native::Conn::connect(&a.native, &a.key, Some(tls())).await?)),
+        "olivia-mcp" => Ok(Conn::Mcp(Http::new(&a.olivia, &a.key))),
+        "olivia-redis" => Ok(Conn::Redis(proto::Resp::connect(&a.redis, &a.key, tls()).await?)),
+        "olivia-dli" => {
+            let (addr, key, ca) = (a.dli.clone(), a.key.clone(), a.ca.clone());
+            let d = tokio::task::spawn_blocking(move || dli::Dli::connect(&addr, &key, ca.as_deref())).await.map_err(|e| e.to_string())??;
+            Ok(Conn::Dli(Box::new(d)))
+        }
         _ => Ok(Conn::Olv(Http::new(&a.olivia, &a.key))),
     }
 }
@@ -441,6 +486,96 @@ async fn op(a: &Args, c: &mut Conn, w: &str, r: &mut Rng, x: &mut Ctx) -> Result
     let i = r.below(a.customers);
     let j = r.below(a.accounts);
     match (c, w) {
+        (Conn::Dli(d), w) => return tokio::task::block_in_place(|| dli_op(d, w, i, j, r)),
+        // ---- the protocol benchmark's operations (bench/protocols) ----
+        // A customer by key.
+        (Conn::Nat(n), "get") => {
+            if n.rows(1, &format!("Customer/{}", cust(i)), &[], b"").await?.is_empty() {
+                return Err(format!("no customer {}", cust(i)));
+            }
+        }
+        (Conn::Olv(h), "get") => {
+            h.ok("GET", &format!("/v1/aggregates/Customer/{}", cust(i)), None).await?;
+        }
+        (Conn::Redis(c), "get") => match c.cmd(&[b"GET", format!("Customer/{}", cust(i)).as_bytes()]).await? {
+            proto::Reply::Bulk(Some(_)) => {}
+            o => return Err(format!("GET: {o:?}")),
+        },
+        // One account's balance changed, committed (a write of one node).
+        (Conn::Nat(n), "write") => {
+            let body = json!({"ops": [{"op": "update", "path": format!("Customer/{}/Account/{}", cust(i), acct(i, j)), "add": {"balance": "-1.25"}}]});
+            let st = n.write(4, "", &[], body.to_string().as_bytes()).await?;
+            if st != 200 {
+                return Err(format!("write: {st}"));
+            }
+        }
+        (Conn::Olv(h), "write") => {
+            let body = json!({"ops": [{"op": "update", "path": format!("Customer/{}/Account/{}", cust(i), acct(i, j)), "add": {"balance": "-1.25"}}]});
+            h.ok("POST", "/v1/txn", Some(&body)).await?;
+        }
+        (Conn::Redis(c), "write") => {
+            let k = format!("Customer/{}/Account/{}", cust(i), acct(i, j));
+            match c.cmd(&[b"SET", k.as_bytes(), br#"{"balance": "100.00"}"#, b"XX"]).await? {
+                proto::Reply::Ok(_) => {}
+                o => return Err(format!("SET: {o:?}")),
+            }
+        }
+        // The payment as a Redis transaction: the account's fields and a new transaction.
+        (Conn::Redis(c), "payment") => {
+            x.seq += 1;
+            let p = format!("Customer/{}/Account/{}", cust(i), acct(i, j));
+            let posted = ts(T0 + a.days as i64 * DAY + now_us());
+            let seq = (x.worker * 1_000_000 + x.seq % 1_000_000) as i32;
+            c.cmd(&[b"MULTI"]).await?;
+            c.cmd(&[b"SET", p.as_bytes(), br#"{"balance": "100.00"}"#, b"XX"]).await?;
+            let t = format!("{p}/Txn/{posted},{seq}");
+            c.cmd(&[b"SET", t.as_bytes(), br#"{"amount": "1.25", "merchant": "M000001", "note": "bench payment"}"#, b"NX"]).await?;
+            match c.cmd(&[b"EXEC"]).await? {
+                proto::Reply::Array(Some(v)) if v.iter().all(|r| matches!(r, proto::Reply::Ok(_))) => {}
+                o => return Err(format!("EXEC: {o:?}")),
+            }
+        }
+        // Agent state: one document written, one read (keys s0..s99 of the worker's
+        // principal; `state-put` runs before `state-get` and writes each of them in its first
+        // thousand operations).
+        (Conn::Olv(h), "state-put") => {
+            h.ok("POST", "/v1/state/put", Some(&json!({"namespace": ["bench"], "key": format!("s{}", i % 100), "value": {"step": i, "note": "bench state"}})))
+                .await?;
+        }
+        (Conn::Mcp(h), "state-put") => {
+            x.seq += 1;
+            h.mcp(x.seq, "state_put", json!({"namespace": ["bench"], "key": format!("s{}", i % 100), "value": {"step": i, "note": "bench state"}})).await?;
+        }
+        (Conn::Olv(h), "state-get") => {
+            h.ok("POST", "/v1/state/get", Some(&json!({"namespace": ["bench"], "key": format!("s{}", i % 100)}))).await?;
+        }
+        (Conn::Mcp(h), "state-get") => {
+            x.seq += 1;
+            h.mcp(x.seq, "state_get", json!({"namespace": ["bench"], "key": format!("s{}", i % 100)})).await?;
+        }
+        (Conn::Mcp(h), "counter") => {
+            x.seq += 1;
+            h.mcp(
+                x.seq,
+                "state_update",
+                json!({"namespace": ["counters"], "key": format!("c{}", i % 16), "ops": [{"op": "inc", "path": "/n", "by": 1}], "create": true}),
+            )
+            .await?;
+        }
+        (Conn::Mcp(h), "recall") => {
+            x.seq += 1;
+            let q = format!("{} {}", WORDS[r.below(WORDS.len() as u64) as usize], WORDS[r.below(WORDS.len() as u64) as usize]);
+            h.mcp(x.seq, "memory_recall", json!({"query": q, "budget": 500})).await?;
+        }
+        // Mem0-compatible routes: an add (one memory, no extraction) and a search.
+        (Conn::Olv(h), "mem0-add") => {
+            let (_, text, _) = episode(i);
+            h.ok("POST", "/v3/memories/add/", Some(&json!({"messages": [{"role": "user", "content": text}], "user_id": format!("u{}", i % 100)}))).await?;
+        }
+        (Conn::Olv(h), "mem0-search") => {
+            let q = format!("{} {}", WORDS[r.below(WORDS.len() as u64) as usize], WORDS[r.below(WORDS.len() as u64) as usize]);
+            h.ok("POST", "/v3/memories/search/", Some(&json!({"query": q, "filters": {"user_id": format!("u{}", i % 100)}}))).await?;
+        }
         (Conn::Pg(p), "dossier") => {
             let s = p.stmt("dossier_full").await?;
             let rows = pgtext::nodes(&p.c.query(&s, &[&cust(i)]).await.map_err(|e| e.to_string())?, "dossier")?;
@@ -678,7 +813,14 @@ async fn remember(c: &mut Conn, n: u64) -> Result<(), String> {
     let (ent, text, topic) = episode(n);
     let step = format!("s{n}");
     match c {
-        Conn::Nat(_) => return Err("remember: agent memory is served over HTTP, not the native protocol (use --target olivia)".into()),
+        Conn::Nat(_) | Conn::Dli(_) | Conn::Redis(_) => {
+            return Err("remember: agent memory is served over HTTP and MCP, not this protocol (use --target olivia)".into());
+        }
+        Conn::Mcp(h) => {
+            let args = json!({"step_id": step, "thread": format!("t{}", n % 100), "text": text, "entities": [ent],
+                              "facts": [{"entity": ent, "attr": "topic", "value": topic}]});
+            h.mcp(n, "memory_remember", args).await?;
+        }
         Conn::Pg(p) => {
             let (s1, s2) = (p.stmt("episode").await?, p.stmt("fact").await?);
             let tx = p.c.transaction().await.map_err(|e| e.to_string())?;
@@ -729,10 +871,46 @@ async fn load(a: &Args) -> Result<(), String> {
     Ok(())
 }
 
+/// One DL/I operation: `get` (GU of a customer by key), `page` (50 customers from a random one:
+/// GU then GN), `write` (GHU and REPL of an account's balance, committed), `txn` (the balance
+/// and a new transaction under it, committed).
+fn dli_op(d: &mut dli::Dli, w: &str, i: u64, j: u64, r: &mut Rng) -> Result<u64, String> {
+    let mut io = vec![0u8; 200];
+    let cs = dli::ssa("CUSTOMER", "CUSTNO", &dli::cust(i));
+    match w {
+        "get" => d.ok("GU", &mut io, &[&cs])?,
+        "page" => {
+            d.ok("GU", &mut io, &[&format!("CUSTOMER(CUSTNO  >={})", dli::cust(i))])?;
+            for _ in 1..50 {
+                if d.call("GN", &mut io, &["CUSTOMER "])? != *b"  " {
+                    break;
+                }
+            }
+        }
+        "write" | "txn" => {
+            let a = dli::ssa("ACCOUNT", "ACCTNO", &dli::acct(i, j));
+            d.ok("GHU", &mut io, &[&cs, &a])?;
+            let bal: u64 = std::str::from_utf8(&io[12..27]).ok().and_then(|t| t.parse().ok()).ok_or("balance")?;
+            io[12..27].copy_from_slice(format!("{:015}", bal + 1).as_bytes());
+            d.ok("REPL", &mut io, &[])?;
+            if w == "txn" {
+                // A new transaction under the account, its number beyond the loaded ones.
+                let k = dli::TXNS + 1 + r.below(1 << 40);
+                let mut t = dli::txn_data(i, j, k);
+                d.ok("ISRT", &mut t, &[&cs, &a, "TXN      "])?;
+            }
+            d.sync()?;
+        }
+        o => return Err(format!("workload {o}: not one of DL/I's (get, page, write, txn)")),
+    }
+    Ok(1)
+}
+
 async fn load_customer(a: &Args, c: &mut Conn, i: u64) -> Result<(), String> {
     let (cu, name, branch) = (cust(i), format!("Customer {i}"), format!("B{:03}", i % 200));
     match c {
-        Conn::Nat(_) => return Err("load with --target olivia (the same data serves both front ends)".into()),
+        Conn::Nat(_) | Conn::Mcp(_) | Conn::Redis(_) => return Err("load with --target olivia (the same data serves every front end)".into()),
+        Conn::Dli(d) => return tokio::task::block_in_place(|| d.load(i, i + 1)),
         Conn::Pg(p) => {
             let tx = p.c.transaction().await.map_err(|e| e.to_string())?;
             tx.execute("INSERT INTO customer (id, name, branch) VALUES ($1, $2, $3)", &[&cu, &name, &branch]).await.map_err(|e| e.to_string())?;
@@ -962,10 +1140,39 @@ fn save(a: &Args, v: &Value) {
 async fn measured(a: &Args, workload: &str, rate: Option<f64>) -> Result<Value, String> {
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let smp = a.container.clone().map(|c| sampler(c, stop.clone()));
+    let cpu0 = a.server_pid.and_then(process_cpu_secs);
     let o = run(a, workload, rate).await?;
+    let cpu1 = a.server_pid.and_then(process_cpu_secs);
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     let s = smp.map(|h| h.join().unwrap());
-    Ok(report(a, workload, rate, &o, s))
+    let mut v = report(a, workload, rate, &o, s);
+    if let (Some(c0), Some(c1)) = (cpu0, cpu1)
+        && o.ops > 0
+    {
+        v["server_cpu_us_per_op"] = json!((c1 - c0) * 1e6 / o.ops as f64);
+    }
+    Ok(v)
+}
+
+/// User plus system CPU seconds of process `pid` (`ps -o cputime`, [[dd-]hh:]mm:ss[.ss]).
+fn process_cpu_secs(pid: u32) -> Option<f64> {
+    // Linux: utime and stime of /proc/PID/stat (fields 14 and 15, after the command's
+    // parenthesis), in clock ticks of 1/100 s (proc(5); USER_HZ is 100 on Linux).
+    if let Ok(st) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        let f: Vec<&str> = st.rsplit_once(')')?.1.split_whitespace().collect();
+        return Some((f.get(11)?.parse::<f64>().ok()? + f.get(12)?.parse::<f64>().ok()?) / 100.0);
+    }
+    let out = std::process::Command::new("ps").args(["-o", "cputime=", "-p", &pid.to_string()]).output().ok()?;
+    let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let (days, t) = match t.split_once('-') {
+        Some((d, r)) => (d.parse::<f64>().ok()?, r.to_string()),
+        None => (0.0, t),
+    };
+    let mut secs = 0.0;
+    for part in t.split(':') {
+        secs = secs * 60.0 + part.parse::<f64>().ok()?;
+    }
+    Some(days * 86400.0 + secs)
 }
 
 #[tokio::main(flavor = "multi_thread")]

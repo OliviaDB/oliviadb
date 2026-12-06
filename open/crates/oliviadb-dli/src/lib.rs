@@ -22,6 +22,7 @@ pub mod ebcdic;
 pub mod enforce;
 pub mod export;
 pub mod ext;
+pub mod gsync;
 pub mod index;
 pub mod ingest;
 pub mod inqy;
@@ -43,6 +44,6 @@ pub mod unload;
 pub mod view;
 
 pub use pcb::Runtime;
-pub use program::{Func, PcbRef, Program};
+pub use program::{Func, PcbRef, Program, ReadAheadMark};
 pub use status::Status;
 pub use system::{Error, System};

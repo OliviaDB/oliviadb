@@ -231,18 +231,22 @@ fn a_backup_that_points_outside_itself_is_refused() {
         assert!(e.contains("not a name inside the backup"), "{bad}: {e}");
         assert!(!root.join("r").exists(), "{bad}");
     }
-    // The store directory is a symbolic link out of the backup.
-    rewrite("evil");
-    std::os::unix::fs::symlink(&secret, out.join("evil")).unwrap();
-    let e = backup::restore(&out, &[root.join("r")], None).unwrap_err();
-    assert!(e.contains("not a directory"), "{e}");
-    assert!(!root.join("r").exists());
-    // A symbolic link inside the store.
-    rewrite(&store);
-    std::os::unix::fs::symlink(secret.join("private.key"), out.join(&store).join("MANIFEST-evil")).unwrap();
-    let e = backup::restore(&out, &[root.join("r")], None).unwrap_err();
-    assert!(e.contains("not a regular file"), "{e}");
-    assert!(!root.join("r").exists());
+    // Symbolic links (creating one needs a privilege on Windows): Unix only.
+    #[cfg(unix)]
+    {
+        // The store directory is a symbolic link out of the backup.
+        rewrite("evil");
+        std::os::unix::fs::symlink(&secret, out.join("evil")).unwrap();
+        let e = backup::restore(&out, &[root.join("r")], None).unwrap_err();
+        assert!(e.contains("not a directory"), "{e}");
+        assert!(!root.join("r").exists());
+        // A symbolic link inside the store.
+        rewrite(&store);
+        std::os::unix::fs::symlink(secret.join("private.key"), out.join(&store).join("MANIFEST-evil")).unwrap();
+        let e = backup::restore(&out, &[root.join("r")], None).unwrap_err();
+        assert!(e.contains("not a regular file"), "{e}");
+        assert!(!root.join("r").exists());
+    }
     // Without it the backup restores.
     std::fs::remove_file(out.join(&store).join("MANIFEST-evil")).unwrap();
     backup::restore(&out, &[root.join("r")], None).unwrap();

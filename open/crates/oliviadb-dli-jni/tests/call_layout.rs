@@ -7,6 +7,10 @@
 //! copybook's text (4.2). javac and java come from JAVA_HOME or PATH; without them the test
 //! says so and is skipped, unless OLIVIADB_REQUIRE_CLIENTS=1.
 
+// Client mode here listens on a Unix socket and loads the .so/.dylib: Unix only (on Windows
+// the JNI library is not built or tested yet; docs/platforms.md).
+#![cfg(unix)]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

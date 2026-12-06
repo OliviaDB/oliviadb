@@ -20,10 +20,21 @@
 //! server-sent events at `/v1/watches/{id}/events`), answered -32601 with that reason.
 //! No tool of OliviaDB marks parameters with `x-mcp-header`, so no `Mcp-Param-*` header is
 //! expected or checked.
+//!
+//! The server's data (native aggregates described by an OliviaDB schema, DL/I databases
+//! described by a DBD/PSB) is offered as tools named after the routes' operations in
+//! `spec/oliviadb-api.openapi.json` ("request bodies are the arguments of the MCP tools of
+//! the same name"): `aggregate_read`, `aggregate_lookup`, `aggregate_search`,
+//! `aggregate_txn`, `dli_read`. Each call runs the route's own handler for the caller
+//! ([`DataTools`]), so rights, rows, masks, `pii masked`, consistency, as-of reads and quotas
+//! are the network API's, and the result is its JSON answer.
 
-use crate::{App, Body, auth::Caller, json_response};
+use crate::{App, Body, Problem, auth::Caller, json_response};
 use hyper::Response;
+use oliviadb_mcp::{HostTools, Profile};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// The protocol revision served (the stdio server's).
 pub const PROTOCOL: &str = oliviadb_mcp::PROTOCOL;
@@ -70,8 +81,145 @@ pub fn origin_ok(origin: Option<&str>, host: Option<&str>) -> bool {
     o == format!("https://{h}") || o == format!("http://{h}")
 }
 
+/// The server's data as MCP tools for one caller: each tool is one route of the network API,
+/// served by that route's handler under the caller's identity and access profile.
+pub struct DataTools {
+    app: Arc<App>,
+    caller: Caller,
+}
+
+/// One tool: its name, the profile that offers it, the route's method and its path prefix,
+/// the argument that completes the path (or none), whether the other arguments are the
+/// request body (else query parameters), and whether it reads the DL/I databases (else the
+/// native aggregates).
+struct Tool {
+    name: &'static str,
+    profile: Profile,
+    method: &'static str,
+    route: &'static str,
+    path_arg: Option<&'static str>,
+    body: bool,
+    dli: bool,
+}
+
+const TOOLS: [Tool; 5] = [
+    Tool { name: "aggregate_read", profile: Profile::Read, method: "GET", route: "/v1/aggregates/", path_arg: Some("path"), body: false, dli: false },
+    Tool { name: "aggregate_lookup", profile: Profile::Read, method: "GET", route: "/v1/lookup/", path_arg: Some("index"), body: false, dli: false },
+    Tool { name: "aggregate_search", profile: Profile::Read, method: "POST", route: "/v1/search/", path_arg: Some("aggregate"), body: true, dli: false },
+    Tool { name: "aggregate_txn", profile: Profile::Memory, method: "POST", route: "/v1/txn", path_arg: None, body: true, dli: false },
+    Tool { name: "dli_read", profile: Profile::Read, method: "GET", route: "/v1/dli/", path_arg: Some("path"), body: false, dli: true },
+];
+
+fn definition(t: &Tool) -> Value {
+    let s = |d: &str| json!({"type": "string", "description": d});
+    let int = |d: &str| json!({"type": ["integer", "string"], "description": d});
+    let flag = |d: &str| json!({"type": "boolean", "description": d});
+    let (title, description, props, required): (&str, &str, Value, Vec<&str>) = match t.name {
+        "aggregate_read" => (
+            "Read aggregates",
+            "Read a node of a native aggregate (a path ending with a key) or list the nodes of a type (a path ending with the aggregate or a type), as your access profile grants: GET /v1/aggregates/{path} of the network API.",
+            json!({"path": s("Agg[/key[/Type/key...]][/Type], keys percent-encoded"), "as_of": int("read as of a version (the profile must allow it)"),
+                   "limit": int("listing: at most this many nodes (1 to 1000, default 100; within the grant's limit)"), "after": s("listing: after this key"),
+                   "prefix": s("listing: the first key parts equal to these"), "to": s("listing: through these first key parts"),
+                   "tree": flag("the node with its subtree as the profile grants it"), "each": int("with tree: at most this many children in each listing")}),
+            vec!["path"],
+        ),
+        "aggregate_lookup" => (
+            "Look up through an index",
+            "Enter a native aggregate through a declared index (lookup <index> -> <aggregate>): the nodes whose index parts start with key, each with its record's root as your profile's get shows it: GET /v1/lookup/{index}.",
+            json!({"index": s("the index's name"), "key": s("the first index parts, separated by commas, each percent-encoded"), "limit": int("at most this many results")}),
+            vec!["index"],
+        ),
+        "aggregate_search" => (
+            "Search aggregates",
+            "Rank the text of a native aggregate that you may read (search <aggregate> ... budget n tokens): POST /v1/search/{aggregate}.",
+            json!({"aggregate": s("the aggregate's name"), "query": s("the text to rank by"), "budget": {"type": "integer"}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
+            vec!["aggregate", "query"],
+        ),
+        "aggregate_txn" => (
+            "Write aggregates",
+            "Several writes to native aggregates as one serializable transaction (all or none), within what your profile may write and its txn scope: POST /v1/txn.",
+            json!({"ops": {"type": "array", "items": {"type": "object", "properties": {"op": {"enum": ["insert", "update", "put", "delete", "unchanged"]}, "path": {"type": "string"},
+                   "fields": {"type": "object"}, "add": {"type": "object"}, "if_exists": {"type": "boolean"}, "position": {}, "since": {"type": ["integer", "string"]}}, "required": ["op", "path"]}}}),
+            vec!["ops"],
+        ),
+        _ => (
+            "Read DL/I databases",
+            "Read a segment of a DL/I database described by a DBD/PSB (DBD/SEG/key/...; tree: it and every segment under it in hierarchic sequence) or list a segment type under its parent, as your view PSB is sensitive to them: GET /v1/dli/{path}.",
+            json!({"path": s("DBD/SEGMENT/key[/SEGMENT/key...][/SEGMENT]"), "tree": flag("the segment and every segment under it"), "limit": int("listing: at most this many segments"), "after": s("listing: after this key")}),
+            vec!["path"],
+        ),
+    };
+    let write = t.name == "aggregate_txn";
+    json!({"name": t.name, "title": title, "description": description,
+           "inputSchema": {"type": "object", "properties": props, "required": required, "additionalProperties": false},
+           "annotations": {"readOnlyHint": !write, "destructiveHint": write, "idempotentHint": !write, "openWorldHint": false}})
+}
+
+impl DataTools {
+    /// The tools of the data `app` serves for `caller`; `None` when it serves none or its
+    /// configuration keeps the data out of MCP (`mcp_data` false).
+    pub fn new(app: &Arc<App>, caller: &Caller) -> Option<DataTools> {
+        (app.mcp_data && (app.native.is_some() || app.dli.is_some())).then(|| DataTools { app: app.clone(), caller: caller.clone() })
+    }
+
+    fn served(&self, t: &Tool) -> bool {
+        if t.dli { self.app.dli.is_some() } else { self.app.native.is_some() }
+    }
+
+    fn run(&self, t: &Tool, args: &Value) -> Result<Value, Problem> {
+        let bad = |m: String| Problem::new(400, "invalid-request", m);
+        let Some(a) = args.as_object() else { return Err(bad(format!("{}: the arguments must be an object", t.name))) };
+        let def = definition(t);
+        let props = def["inputSchema"]["properties"].as_object().cloned().unwrap_or_default();
+        if let Some(k) = a.keys().find(|k| !props.contains_key(*k)) {
+            return Err(bad(format!("{}: unknown argument {k}", t.name)));
+        }
+        let mut path = t.route.to_string();
+        if let Some(p) = t.path_arg {
+            match a.get(p).and_then(|v| v.as_str()) {
+                Some(v) if !v.is_empty() => path.push_str(v.trim_start_matches('/')),
+                _ => return Err(bad(format!("{}: argument {p} (a string) is required", t.name))),
+            }
+        }
+        let rest = a.iter().filter(|(k, _)| Some(k.as_str()) != t.path_arg);
+        let mut q = BTreeMap::new();
+        let mut body = vec![];
+        if t.body {
+            body = serde_json::to_vec(&Value::Object(rest.map(|(k, v)| (k.clone(), v.clone())).collect())).map_err(|e| bad(e.to_string()))?;
+        } else {
+            for (k, v) in rest {
+                let text = match v {
+                    Value::String(s) => s.clone(),
+                    Value::Number(n) => n.to_string(),
+                    Value::Bool(b) => b.to_string(),
+                    _ => return Err(bad(format!("{}: argument {k}: a string, number or boolean", t.name))),
+                };
+                q.insert(k.clone(), text);
+            }
+        }
+        let r = if t.dli {
+            crate::dli::handle(&self.app, &self.caller, t.method, &path, &q)
+        } else {
+            crate::native::handle(&self.app, &self.caller, t.method, &path, &q, &body)
+        };
+        r.unwrap_or_else(|| Err(Problem::new(404, "not-found", format!("{} is not served", t.name)))).map(|(_, v)| v)
+    }
+}
+
+impl HostTools for DataTools {
+    fn catalogue(&self) -> Vec<(Profile, Value)> {
+        TOOLS.iter().filter(|t| self.served(t)).map(|t| (t.profile, definition(t))).collect()
+    }
+
+    fn call(&self, name: &str, args: &Value) -> Option<Result<Value, (String, Value)>> {
+        let t = TOOLS.iter().find(|t| t.name == name && self.served(t))?;
+        Some(self.run(t, args).map_err(|p| (format!("{} {}: {}", p.status, p.kind, p.detail), p.json())))
+    }
+}
+
 /// Serve one POST to the MCP endpoint (blocking: the tools run here).
-pub fn post(app: &App, caller: &Caller, headers: &hyper::HeaderMap, body: &[u8]) -> Response<Body> {
+pub fn post(app: &Arc<App>, caller: &Caller, headers: &hyper::HeaderMap, body: &[u8]) -> Response<Body> {
     let msg: Value = match serde_json::from_slice(body) {
         Ok(v @ Value::Object(_)) => v,
         _ => return reply(400, &json!({"jsonrpc": "2.0", "error": {"code": -32700, "message": "Parse error: one JSON-RPC object expected"}})),
@@ -120,7 +268,10 @@ pub fn post(app: &App, caller: &Caller, headers: &hyper::HeaderMap, body: &[u8])
         }
     }
     let srv = match app.session(caller) {
-        Ok(s) => s,
+        Ok(s) => match DataTools::new(app, caller) {
+            Some(d) => s.with_host_tools(Arc::new(d)),
+            None => s,
+        },
         Err(e) => return reply(403, &rpc_error(&rid, -32603, &format!("forbidden: {e}"))),
     };
     let out = srv.handle(&msg);

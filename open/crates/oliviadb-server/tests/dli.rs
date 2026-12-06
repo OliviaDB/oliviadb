@@ -473,6 +473,70 @@ fn the_server_holds_its_stores() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The same databases over MCP (`POST /mcp`, tool `dli_read`, docs/mcp.md "Data of the
+/// server"): the view PSB decides what each caller reads, as for `GET /v1/dli/...`. The
+/// expectations are those of `a_view_shows_what_its_psb_grants` (from the DBD, the view
+/// PSBs and the parts written by `sample`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dli_read_over_mcp_as_the_view_psb_grants() {
+    use http_body_util::BodyExt;
+    let d = tmp("mcp");
+    load(&d, &sample());
+    let app = app(&d, Dli::open(&config(&d)).unwrap());
+    let proto = oliviadb_server::mcp::PROTOCOL;
+    let rpc = |c: Caller, method: &'static str, mut params: Value| {
+        let app = app.clone();
+        async move {
+            params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion": proto});
+            let mut h = hyper::HeaderMap::new();
+            h.insert("mcp-protocol-version", proto.parse().unwrap());
+            h.insert("mcp-method", method.parse().unwrap());
+            if let Some(n) = params["name"].as_str() {
+                h.insert("mcp-name", n.parse().unwrap());
+            }
+            let msg = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+            let r = oliviadb_server::mcp::post(&app, &c, &h, msg.to_string().as_bytes());
+            serde_json::from_slice::<Value>(&r.into_body().collect().await.unwrap().to_bytes()).unwrap()
+        }
+    };
+    let read = |c: Caller, args: Value| {
+        let rpc = &rpc;
+        async move {
+            let r = rpc(c, "tools/call", json!({"name": "dli_read", "arguments": args})).await;
+            assert!(r.get("error").is_none(), "{r}");
+            let sc = r["result"]["structuredContent"].clone();
+            if r["result"]["isError"] == true { Err(sc["status"].as_u64().unwrap()) } else { Ok(sc) }
+        }
+    };
+    let north = caller("teller", &[("branch", "N")]);
+    let list = rpc(north.clone(), "tools/list", json!({})).await;
+    let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"dli_read"), "{names:?}");
+    assert!(!names.contains(&"aggregate_read"), "no native aggregates served here: {names:?}");
+    // ROWS: branch N only; SENFLD: no QTY or FLAGS; MASK (PARTIAL,2) of the description.
+    let l = read(north.clone(), json!({"path": "PARTDB/PART"})).await.unwrap();
+    let nodes = l["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2, "{l}");
+    assert_eq!(nodes[0]["fields"], json!({"PARTNO": "P001", "DESC": "****ET", "PRICE": "1250", "BRANCH": "N"}));
+    assert_eq!(read(north.clone(), json!({"path": "PARTDB/PART/P002"})).await.unwrap_err(), 404, "another branch");
+    assert_eq!(read(north.clone(), json!({"path": "PARTDB/PART/P001/NOTE/~01"})).await.unwrap_err(), 404, "NOTE is not sensitive");
+    let t = read(north.clone(), json!({"path": "PARTDB/PART/P001", "tree": true})).await.unwrap();
+    let kids: Vec<&String> = t["children"].as_object().unwrap().keys().collect();
+    assert_eq!(kids, ["STOCK"]);
+    // A listing page: limit and after.
+    let full = caller("full", &[]);
+    let p = read(full.clone(), json!({"path": "PARTDB/PART", "limit": 2})).await.unwrap();
+    assert_eq!((p["nodes"].as_array().unwrap().len(), &p["next"]), (2, &json!("P002")), "{p}");
+    let p = read(full.clone(), json!({"path": "PARTDB/PART", "after": "P002"})).await.unwrap();
+    assert_eq!(p["nodes"][0]["path"], "PARTDB/PART/P003", "{p}");
+    // The full view: every field, H as an integer.
+    let p2 = read(full, json!({"path": "PARTDB/PART/P002"})).await.unwrap();
+    assert_eq!(p2["fields"]["QTY"], -1, "{p2}");
+    // No view PSB: nothing.
+    assert_eq!(read(caller("nobody", &[]), json!({"path": "PARTDB/PART/P001"})).await.unwrap_err(), 403);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Route 0x07 over a real connection: the row form of the HTTP answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn route_0x07_over_the_native_protocol() {

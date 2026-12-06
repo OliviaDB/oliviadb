@@ -85,6 +85,16 @@ impl Histogram {
         self.max_ns
     }
 
+    /// Add another histogram's values.
+    pub fn merge(&mut self, o: &Histogram) {
+        for (a, b) in self.counts.iter_mut().zip(o.counts.iter()) {
+            *a += *b;
+        }
+        self.n += o.n;
+        self.sum_ns += o.sum_ns;
+        self.max_ns = self.max_ns.max(o.max_ns);
+    }
+
     pub fn mean_ns(&self) -> u64 {
         if self.n == 0 { 0 } else { (self.sum_ns / self.n as u128) as u64 }
     }
@@ -125,12 +135,35 @@ impl CallStats {
         CallStats { since_millis: now_millis(), ..Default::default() }
     }
 
-    pub fn record(&mut self, key: CallKey, status: Status, took: Duration) {
-        let c = self.rows.entry(key).or_default();
+    pub fn record(&mut self, key: &CallKey, status: Status, took: Duration) {
+        if !self.rows.contains_key(key) {
+            self.rows.insert(key.clone(), Counter::default());
+        }
+        let c = self.rows.get_mut(key).expect("the row");
         c.calls += 1;
-        let s = if status == Status::WAIT { "WAIT".to_string() } else { status.as_str().to_string() };
-        *c.statuses.entry(s).or_default() += 1;
+        let s = if status == Status::WAIT { "WAIT" } else { status.as_str() };
+        match c.statuses.get_mut(s) {
+            Some(n) => *n += 1,
+            None => {
+                c.statuses.insert(s.to_string(), 1);
+            }
+        }
         c.latency.record(took.as_nanos().min(u64::MAX as u128) as u64);
+    }
+
+    /// Add another's rows and scheduled programs (a shard of [`SharedStats`]).
+    pub fn merge(&mut self, o: &CallStats) {
+        for (k, c) in &o.rows {
+            let m = self.rows.entry(k.clone()).or_default();
+            m.calls += c.calls;
+            for (st, n) in &c.statuses {
+                *m.statuses.entry(st.clone()).or_default() += n;
+            }
+            m.latency.merge(&c.latency);
+        }
+        for (p, n) in &o.scheduled {
+            *self.scheduled.entry(p.clone()).or_default() += n;
+        }
     }
 
     pub fn reset(&mut self) {
@@ -210,6 +243,56 @@ impl CallStats {
             );
         }
         s
+    }
+}
+
+/// The call statistics of a system, kept in shards (by program) so that programs whose calls
+/// run at once ([`crate::Program::call_shared`]) do not all wait for one lock to count them.
+pub struct SharedStats {
+    shards: Box<[parking_lot::Mutex<CallStats>]>,
+}
+
+const STAT_SHARDS: usize = 16;
+
+impl Default for SharedStats {
+    fn default() -> SharedStats {
+        SharedStats::new()
+    }
+}
+
+impl SharedStats {
+    pub fn new() -> SharedStats {
+        SharedStats { shards: (0..STAT_SHARDS).map(|_| parking_lot::Mutex::new(CallStats::new())).collect() }
+    }
+
+    /// Count a call of program `prog` (its number in the lock table).
+    pub fn record(&self, prog: u64, key: &CallKey, status: Status, took: Duration) {
+        self.shards[prog as usize % STAT_SHARDS].lock().record(key, status, took);
+    }
+
+    /// Count a program scheduled with PSB `psb`.
+    pub fn scheduled(&self, psb: &str) {
+        *self.shards[0].lock().scheduled.entry(psb.to_string()).or_default() += 1;
+    }
+
+    /// The statistics so far, every shard's together.
+    pub fn snapshot(&self) -> CallStats {
+        let mut all = CallStats { since_millis: self.shards[0].lock().since_millis, ..Default::default() };
+        for sh in self.shards.iter() {
+            all.merge(&sh.lock());
+        }
+        all
+    }
+
+    /// [`CallStats::to_json`] of the [`SharedStats::snapshot`].
+    pub fn to_json(&self) -> Json {
+        self.snapshot().to_json()
+    }
+
+    pub fn reset(&self) {
+        for sh in self.shards.iter() {
+            sh.lock().reset();
+        }
     }
 }
 

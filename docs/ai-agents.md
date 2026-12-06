@@ -15,10 +15,13 @@ OliviaDB gives an AI agent two things, through one server and one set of keys:
   ([schema language](schema-language.md)). Agent PSBs over IMS data are part of OliviaDB
   Enterprise ([Agent data access](agent-data.md)).
 
-The agent comes in one way: the **MCP server** (Claude, ChatGPT and IDE agents), a
-**framework adapter** (LangGraph, LlamaIndex, CrewAI, the AI SDK, Spring AI and others), or
-the plain **API** from your own code. Its key's profile is checked on every call, for memory
-and for data alike. The **built-in models** are optional: an embedder and a reranker for
+The agent comes in through the **MCP server**, the way in for AI agents and the one to use
+first: Claude, ChatGPT, IDE agents and agent runtimes list its tools and call them, with the
+URL `https://<server>/mcp` and a key ([MCP server](mcp.md)). An agent framework you already
+use keeps its memory in OliviaDB through a **framework adapter** (LangGraph, LlamaIndex,
+CrewAI, the AI SDK, Spring AI and others); your own services use the **native client**
+(typed, over the binary protocol) or the HTTP API. Its key's profile is checked on every
+call, for memory and for data alike. The **built-in models** are optional: an embedder and a reranker for
 better recall, a detector that masks personal data and one that flags prompt injection.
 
 <figure class="olv-diagram" markdown>
@@ -32,9 +35,9 @@ better recall, a detector that masks personal data and one that flags prompt inj
 
 | I want to | Page |
 |---|---|
+| Connect Claude, ChatGPT, an IDE agent or an agent runtime | [MCP server](mcp.md) |
 | Have an agent remember things about users and recall them later | [Agent memory](agent-memory.md) |
 | Let an agent look up a customer safely (grants, masks, row rules) | [Agent data access](agent-data.md), and profiles `for agent` in the [schema language](schema-language.md) |
-| Connect Claude, ChatGPT or an IDE agent | [MCP server](mcp.md) |
 | Use LangGraph, LlamaIndex, CrewAI, the AI SDK, Spring AI | [Agent memory: the ways in](agent-memory.md#the-ways-in) |
 | Better recall, or personal data masked | [Models](models.md): built-in, or your own behind a service |
 

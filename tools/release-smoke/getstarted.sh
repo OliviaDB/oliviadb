@@ -6,6 +6,10 @@
 #
 # usage: getstarted.sh VERSION WORKDIR [DOCS_URL]
 #   DOCS_URL: default https://docs.olivia-db.com/latest
+# OLIVIADB_SMOKE_LOCAL=STAGE (smoke.sh --local): the artifacts come from that directory, as
+# local-stage.sh stages them, instead of the registries: the release archive by a file:// URL in
+# the page's curl line, the Rust crate by `cargo add --path`, the npm package by its tarball,
+# Maven from a copy of the staged repository; PyPI's wheel is found through PIP_FIND_LINKS.
 # Needs ports 8443 and 7655 free (the pages' configuration). The only change made to a block
 # is the release archive's target triple, for this host (the page shows Linux x86_64).
 set -euo pipefail
@@ -28,7 +32,14 @@ rm -rf "$WORK" && mkdir -p "$WORK" && cd "$WORK"
 
 # Steps 1 to 4, as scripts in the order of the pages.
 B run "releases/download" | sed "s/x86_64-unknown-linux-gnu/$TARGET/g" > 01-install.sh
-grep -q "v$VERSION" 01-install.sh || { echo "FAIL docs: the run page does not install v$VERSION"; exit 1; }
+LOCAL=${OLIVIADB_SMOKE_LOCAL:-}
+if [ -n "$LOCAL" ]; then
+  sed -i.bak "s|https://github.com/OliviaDB/oliviadb/releases/download/v$VERSION|file://$LOCAL/release|g" 01-install.sh && rm 01-install.sh.bak
+  grep -q "file://$LOCAL/release" 01-install.sh || { echo "FAIL docs: the run page's download line is not the release URL of v$VERSION"; exit 1; }
+  [ -d "$LOCAL/m2" ] && cp -R "$LOCAL/m2" "$WORK/m2"
+else
+  grep -q "v$VERSION" 01-install.sh || { echo "FAIL docs: the run page does not install v$VERSION"; exit 1; }
+fi
 B run "openssl req -x509" > 02-start.sh
 B connect "cat > oliviadb.env" > 03-env.sh
 B connect "/healthz" > 04-connect.sh
@@ -56,6 +67,14 @@ B applications "cargo add oliviadb" > rust-install.sh
 B applications "<artifactId>oliviadb-client</artifactId>" > java-dep.xml
 B applications "npm install @olivia-db/client" > js-install.sh
 B applications "pip install oliviadb" > py-install.sh
+if [ -n "$LOCAL" ]; then
+  # The page's commands name the package; the version is on no registry before the release.
+  grep -q "^cargo add oliviadb\$" rust-install.sh || { echo "FAIL docs: the Rust install line is not 'cargo add oliviadb'"; exit 1; }
+  sed -i.bak "s|^cargo add oliviadb\$|cargo add oliviadb --path $LOCAL/crates/oliviadb-$VERSION|" rust-install.sh
+  grep -q "^npm install @olivia-db/client\$" js-install.sh || { echo "FAIL docs: the npm install line is not 'npm install @olivia-db/client'"; exit 1; }
+  sed -i.bak "s|^npm install @olivia-db/client\$|npm install $LOCAL/npm/olivia-db-client-$VERSION.tgz|" js-install.sh
+  rm -f ./*.bak
+fi
 try() { # label, dir, script run in dir
   if (cd "$2" && . "$WORK/oliviadb.env" && eval "$3") > "$2.log" 2>&1; then echo "ok   docs: $1"
   else tail -15 "$2.log"; echo "FAIL docs: $1 ($2.log)"; fail=1; fi
