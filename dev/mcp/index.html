@@ -3491,6 +3491,9 @@ default is true). Resources: <code>oliviadb://&lt;tenant&gt;/ENTITY</code>, <cod
 <code>…/PRINCIPAL=&lt;id&gt;[/THREAD=&lt;t&gt;]</code>, <code>…/watch/&lt;id&gt;</code> (templates listed); prompt <code>dossier</code>;
 completion offers only catalogue names (path types), never values.</p>
 <h3 id="data-of-the-server">Data of the server<a class="headerlink" href="#data-of-the-server" title="Permanent link">&para;</a></h3>
+<p>For MCP over HTTP, a request with an <code>Origin</code> header must match the scheme, host and
+port of the server's <code>public_url</code>. Set <code>public_url</code> to the browser-facing URL when using
+a reverse proxy. Non-browser clients can omit <code>Origin</code>; authentication still applies.</p>
 <p>On <code>oliviadb-server</code> an MCP session reads the server's data through tools named after the
 network API's operations (<code>spec/oliviadb-api.openapi.json</code>: the arguments of a tool are the
 route's path parameter and its query parameters or body). Each call runs the route's own

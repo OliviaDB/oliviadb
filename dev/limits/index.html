@@ -3132,7 +3132,7 @@ can be changed in the server's configuration.</p>
 <tr>
 <td>Connections over the native protocol</td>
 <td>1,024 in all, 256 from one client address</td>
-<td><code>ERROR 503</code></td>
+<td>TLS socket closed before handshake; plaintext <code>ERROR 503</code> if the refusal slot is free</td>
 <td><code>native_limits</code></td>
 </tr>
 <tr>
@@ -3336,7 +3336,7 @@ A value that would silently wrap is refused with an error naming it.</p>
 </tr>
 <tr>
 <td>Native protocol connections</td>
-<td>1 024 connections, 256 from one client address (0: none), ERROR 503 beyond; handshake (TLS through AUTH_OK) 10 s, idle 300 s. Server configuration <code>native_limits</code></td>
+<td>1 024 connections, 256 from one client address (0: none). TLS sockets over limit close before handshake; plaintext uses one slot per listener to answer READY then ERROR 503, closing other excess sockets immediately. Handshake 10 s, idle 300 s. Server configuration <code>native_limits</code></td>
 <td><code>open/crates/oliviadb-server/src/wire.rs</code>, spec <code>native-protocol.md</code> 3</td>
 <td></td>
 </tr>

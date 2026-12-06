@@ -3300,7 +3300,7 @@ protocol, MCP for agents and the web console (<code>oliviadb-server</code>), and
 (<code>oliviadb-sql-server</code>), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: <code>ghcr.io/oliviadb/oliviadb</code> and Docker Hub, Linux <code>amd64</code> and
-<code>arm64</code>, tagged by release (<code>0.2</code>, <code>0.2.1</code>).</p>
+<code>arm64</code>, tagged by release (<code>0.2</code>, <code>0.2.2</code>).</p>
 <figure class="olv-diagram">
 <p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="The container: tini starts the entrypoint, which writes the configurations from the environment and starts oliviadb-sql-server and oliviadb-server; ports 8443, 7655 and 5432; everything kept in the /data volume"><title>The container: tini starts the entrypoint, which writes the configurations from the environment and starts oliviadb-sql-server and oliviadb-server; ports 8443, 7655 and 5432; everything kept in the /data volume</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
 <rect class="d-l d-dash" x="200" y="20" width="440" height="262" rx="10"/>
@@ -3746,7 +3746,7 @@ docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </sp
 <p>Check: <code>/readyz</code> answers, and <code>GET /v1/admin/check</code> reports <code>"result":"clean"</code>.</p>
 </li>
 </ol>
-<p>A tag such as <code>0.2</code> moves to the newest 0.2 release; pin <code>0.2.1</code> to choose when you move.
+<p>A tag such as <code>0.2</code> moves to the newest 0.2 release; pin <code>0.2.2</code> to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: <code>docker run --rm --entrypoint oliviadb-server -v
