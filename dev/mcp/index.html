@@ -1743,6 +1743,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#data-of-the-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data of the server
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#operational-data-layer-1" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3160,6 +3171,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#data-of-the-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data of the server
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#operational-data-layer-1" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3252,7 +3274,11 @@ person. Nothing to write in the agent: the tools describe themselves.</p>
   preferences across sessions and recalls them by question.</li>
 <li><strong>Agents in your services</strong> that share one memory: each with its own key or OAuth token,
   each limited by its profiles.</li>
-<li><strong>Agents over operational data</strong> (Enterprise): the same tools read IMS databases replicated
+<li><strong>Agents over the server's data</strong>: on <code>oliviadb-server</code>, an agent reads (and, where its
+  profile grants writes, changes) the data described by an OliviaDB schema (DDL) and reads the
+  data described by a DBD/PSB, under its access profile or view PSB, exactly as the network
+  API and the native protocol serve them to it (<a href="#data-of-the-server">Data of the server</a>).</li>
+<li><strong>Agents over replicated IMS data</strong> (Enterprise): the same tools read IMS databases replicated
   into OliviaDB through an agent PSB (<a href="../agent-data/">Agent data access</a>).</li>
 </ul>
 <h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
@@ -3306,9 +3332,12 @@ offered.</figcaption>
   callers, each identified by its API key or OAuth token, beside the REST routes that do the
   same.</li>
 </ul>
-<p>Tools are grouped by profile: <code>read</code> (recall, expand, path), <code>memory</code> (remember, assert,
-feedback, retract, watch, agent state) and <code>admin</code> (export, erase, purge, consolidate). A caller
-is offered, and may call, only the tools of its profiles. The protocol revision is
+<p>Tools are grouped by profile: <code>read</code> (recall, expand, path, agent state reads, and on
+<code>oliviadb-server</code> the data reads <code>aggregate_read</code>, <code>aggregate_lookup</code>, <code>aggregate_search</code>,
+<code>dli_read</code>), <code>memory</code> (remember, assert, feedback, retract, watch, agent state writes,
+<code>aggregate_txn</code>) and <code>admin</code> (export, erase, purge, consolidate). A caller is offered, and may
+call, only the tools of its profiles; what a data tool returns is then decided by the caller's
+access profile or view PSB. The protocol revision is
 <strong>2026-07-28</strong>.</p>
 <h2 id="start">Start<a class="headerlink" href="#start" title="Permanent link">&para;</a></h2>
 <p><strong>Over the network.</strong> With the server of the <a href="../agent-memory/#start-remember-recall-correct-ask-the-past-forget">agent memory start</a>
@@ -3461,6 +3490,81 @@ recalls it with memory_recall.
 default is true). Resources: <code>oliviadb://&lt;tenant&gt;/ENTITY</code>, <code>…/ENTITY=&lt;name&gt;[/ATTR=&lt;attr&gt;][?history=true]</code>,
 <code>…/PRINCIPAL=&lt;id&gt;[/THREAD=&lt;t&gt;]</code>, <code>…/watch/&lt;id&gt;</code> (templates listed); prompt <code>dossier</code>;
 completion offers only catalogue names (path types), never values.</p>
+<h3 id="data-of-the-server">Data of the server<a class="headerlink" href="#data-of-the-server" title="Permanent link">&para;</a></h3>
+<p>On <code>oliviadb-server</code> an MCP session reads the server's data through tools named after the
+network API's operations (<code>spec/oliviadb-api.openapi.json</code>: the arguments of a tool are the
+route's path parameter and its query parameters or body). Each call runs the route's own
+handler for the caller, so rights, <code>rows</code>, <code>fields(...)</code>, <code>except</code>, masks, <code>pii masked</code>,
+consistency, as-of reads, quotas and observe mode are exactly those of the network API and the
+native protocol, and the result (<code>structuredContent</code>, and the same JSON as text) is the route's
+JSON answer.</p>
+<table>
+<thead>
+<tr>
+<th>profile</th>
+<th>tool</th>
+<th>route</th>
+<th>arguments</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>read</td>
+<td><code>aggregate_read</code></td>
+<td><code>GET /v1/aggregates/{path}</code></td>
+<td><code>path</code>, <code>as_of</code>, <code>limit</code>, <code>after</code>, <code>prefix</code>, <code>to</code>, <code>tree</code>, <code>each</code></td>
+</tr>
+<tr>
+<td>read</td>
+<td><code>aggregate_lookup</code></td>
+<td><code>GET /v1/lookup/{index}</code></td>
+<td><code>index</code>, <code>key</code>, <code>limit</code></td>
+</tr>
+<tr>
+<td>read</td>
+<td><code>aggregate_search</code></td>
+<td><code>POST /v1/search/{aggregate}</code></td>
+<td><code>aggregate</code>, <code>query</code>, <code>budget</code>, <code>limit</code></td>
+</tr>
+<tr>
+<td>memory</td>
+<td><code>aggregate_txn</code></td>
+<td><code>POST /v1/txn</code></td>
+<td><code>ops</code> (insert, update, put, delete, unchanged)</td>
+</tr>
+<tr>
+<td>read</td>
+<td><code>dli_read</code></td>
+<td><code>GET /v1/dli/{path}</code></td>
+<td><code>path</code>, <code>tree</code>, <code>limit</code>, <code>after</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>What a session can read.</strong> The aggregates of the server's <code>schema</code> (data described by an
+  OliviaDB schema) under the caller's access profile: a path the profile does not grant, or an
+  aggregate it names nothing of, is refused; nodes its <code>rows</code> exclude are not found (404). The
+  DL/I databases of the <code>dli</code> section (data described by a DBD/PSB) under the caller's view
+  PSB: only its sensitive segments and fields, its <code>ROWS</code>, its <code>MASK</code>s. A caller without a
+  profile (or view PSB) reads nothing. Writes: <code>aggregate_txn</code> with the profile's <code>insert</code>,
+  <code>update</code> and <code>delete</code> grants and its <code>txn scope</code>; <code>propose</code> grants are not writes; DL/I
+  databases are read only.</li>
+<li><strong>Errors.</strong> A refused or failed call is a tool error (<code>isError</code>) whose text is
+  <code>&lt;status&gt; &lt;kind&gt;: &lt;detail&gt;</code> and whose <code>structuredContent</code> is the route's problem document
+  (<code>status</code>, <code>type</code>, <code>detail</code>, <code>retryable</code>): 403 refused by the profile, 404 not found, 429
+  quota used (retryable), 503 consistency the node cannot give (retryable), 400 an argument the
+  tool does not have.</li>
+<li><strong>Turn it on and off.</strong> On whenever the server serves data (a <code>schema</code> that declares
+  aggregates, or a <code>dli</code> section); <code>"mcp_data": false</code> in the server's configuration keeps the
+  data out of MCP sessions (they offer memory and agent state only) while the routes and the
+  native protocol go on serving it. Per caller: the <code>read</code> profile (and <code>memory</code> for
+  <code>aggregate_txn</code>) offers the tools; the access profile or view PSB decides what they return.</li>
+<li><strong>Not offered over MCP</strong>: the change stream (<code>/v1/changes</code>, an event stream), the erasure of
+  a data subject (<code>/v1/admin/aggregates/erase</code>) and the admin layouts.</li>
+</ul>
+<p>Tests: <code>oliviadb-server/tests/mcp_data.rs</code> (the schema language's bank example and its
+profiles: fields, rows, masks, tokens, <code>pii masked</code>, as-of reads, lookups, search, writes,
+refusals, the quota, the switch) and <code>tests/dli.rs</code> (<code>dli_read</code> under view PSBs).</p>
 <h3 id="operational-data-layer-1">Operational data (layer 1)<a class="headerlink" href="#operational-data-layer-1" title="Permanent link">&para;</a></h3>
 <p><code>Server::with_data(AgentView)</code> adds a system of record, read-only, through an agent view
 (<code>oliviadb_memory::operational</code>): an <code>OperationalSource</code> (collections of hierarchical records:
@@ -3527,7 +3631,8 @@ not name the server 403. <code>subscriptions/listen</code> is not served over HT
 their server-sent events at <code>/v1/watches/{id}/events</code>). Test:
 <code>oliviadb-server/tests/mcp_http.rs</code> (results equal the stdio server's for the same identity).</p>
 <p>Not built: OAuth on stdio, tasks extension, <code>oliviadb_translate</code>, per-tool output
-schemas beyond <code>memory_recall</code>, pagination (lists are small).</p>
+schemas beyond <code>memory_recall</code>, pagination (lists are small), the server's data on the stdio
+server (<code>oliviadb-mcp</code> opens a memory directory only).</p>
 
 
 

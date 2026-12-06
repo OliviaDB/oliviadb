@@ -3193,9 +3193,9 @@ by task: when you need it, the exact command, what it prints, and what to do whe
 <li><strong>DL/I stores</strong> (directories of DL/I databases), when you migrated IMS data: held by the
   server that serves them, or opened by one batch program at a time
   (<a href="../guide-mainframe/">migrate from the mainframe</a>).</li>
-<li><strong>The SQL projection</strong>, optional, for reports: <code>oliviadb-sql-server</code> beside a store whose data
-  a DBD/PSB describes, or the <code>sql</code> section of <code>oliviadb-server</code> for data an OliviaDB schema
-  describes.</li>
+<li><strong>The SQL projection</strong>, optional, for reports: the <code>sql</code> section of <code>oliviadb-server</code>, for
+  data an OliviaDB schema describes and for the DL/I databases its programs use (data a DBD/PSB
+  describes), or <code>oliviadb-sql-server</code> beside a store no server holds.</li>
 <li><strong>High availability</strong> (OliviaDB Enterprise): two data nodes and a witness, one primary at a
   time (<a href="../ha/">high availability</a>). What else the commercial edition adds, and how it is
   licensed: <a href="../enterprise/">OliviaDB Enterprise</a>.</li>

@@ -3322,6 +3322,13 @@ each agent reads it through its own agent PSB.</figcaption>
 </table>
 <p>Over the network, <code>oliviadb-agent-server</code> serves the same tools at <code>POST /mcp</code> with the user's
 attributes taken from the exchanged OAuth token.</p>
+<p><strong>Without a replica</strong> (open <code>oliviadb-server</code>): DL/I databases the server serves read only
+under view PSBs (the <code>dli</code> section's <code>views</code>, with <code>ROWS</code> and <code>MASK</code>) are read over MCP with
+the tool <code>dli_read</code>, and the data an OliviaDB schema describes with <code>aggregate_read</code>,
+<code>aggregate_lookup</code>, <code>aggregate_search</code> and <code>aggregate_txn</code> under the caller's access profile:
+the same answers as <code>GET /v1/dli/...</code> and the native routes give that caller (<a href="../mcp/#data-of-the-server">MCP server,
+"Data of the server"</a>). <code>"mcp_data": false</code> in the server's
+configuration turns these tools off; the routes stay.</p>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
 <div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, write an agent PSB for a branch assistant over my CUSTDB

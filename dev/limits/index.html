@@ -3365,6 +3365,12 @@ A value that would silently wrap is refused with an error naming it.</p>
 <td>a streaming load</td>
 </tr>
 <tr>
+<td>Order of DL/I lock waiters</td>
+<td>waiters for a record lock are not served in arrival order: when a lock is released every waiting call attempts again, and the first to run gets it; a later compatible request (a share lock while share is held) is granted even when an earlier incompatible one waits</td>
+<td><code>open/crates/oliviadb-dli/src/lock.rs</code> (<code>LockManager::acquire_set</code>), <code>open/crates/oliviadb-dli-serve/src/lib.rs</code> (<code>Engine::call</code>)</td>
+<td>a queue in arrival order. No IMS manual page found that states the order in which program isolation or IRLM grants waiting requests; IRLM's order is stated in a Db2 Redbook: "all requests by a process for a lock on a new resource are responded to on a first come first served basis", with lock promotions and holders of a lock on the same object first (IBM Redbook on DB2 9 "Resource Serialization and Concurrency Control", 3.3.1 "IRLM principles of operation", p.45, https://www.redbooks.ibm.com/redbooks/pdfs/sg244725.pdf)</td>
+</tr>
+<tr>
 <td>Lock wait of a DL/I server call</td>
 <td>30 s (<code>oliviadb serve --lock-wait</code>), then a retryable refusal</td>
 <td><code>open/crates/oliviadb-ops/src/server.rs</code> (<code>Config::lock_wait</code>)</td>

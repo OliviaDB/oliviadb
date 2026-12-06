@@ -740,10 +740,32 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#health-the-key-a-first-call" class="md-nav__link">
+  <a href="#a-first-call-with-the-native-client" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Health, the key, a first call
+        A first call with the native client
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#health-checks-and-http-with-curl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Health checks and HTTP with curl
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#which-way-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which way in
       
     </span>
   </a>
@@ -3043,10 +3065,32 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#health-the-key-a-first-call" class="md-nav__link">
+  <a href="#a-first-call-with-the-native-client" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Health, the key, a first call
+        A first call with the native client
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#health-checks-and-http-with-curl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Health checks and HTTP with curl
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#which-way-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which way in
       
     </span>
   </a>
@@ -3152,8 +3196,49 @@ for the container and for the binary alike.</p>
 </code></pre></div>
 <p>In a new shell: <code>. ./oliviadb.env</code>. A certificate from a public or company CA needs none of
 the CA variables.</p>
-<h2 id="health-the-key-a-first-call">Health, the key, a first call<a class="headerlink" href="#health-the-key-a-first-call" title="Permanent link">&para;</a></h2>
+<h2 id="a-first-call-with-the-native-client">A first call with the native client<a class="headerlink" href="#a-first-call-with-the-native-client" title="Permanent link">&para;</a></h2>
+<p>The native binary protocol is the way in for services: one TLS connection, typed answers,
+the key checked once at the handshake (<a href="../protocols/">protocols</a>). Install the client of your
+language (<a href="../applications/#install-the-client">step 5</a>; here Python, <code>pip install oliviadb</code>)
+and make a first call:</p>
+<!-- test: start/connect.py -->
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb</span><span class="w"> </span><span class="kn">import</span> <span class="n">OliviaDbError</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.native</span><span class="w"> </span><span class="kn">import</span> <span class="n">NativeClient</span>
+
+<span class="n">env</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">environ</span>
+<span class="n">host</span><span class="p">,</span> <span class="n">port</span><span class="p">,</span> <span class="n">ca</span> <span class="o">=</span> <span class="n">env</span><span class="p">[</span><span class="s2">"OLIVIADB_NATIVE_HOST"</span><span class="p">],</span> <span class="nb">int</span><span class="p">(</span><span class="n">env</span><span class="p">[</span><span class="s2">"OLIVIADB_NATIVE_PORT"</span><span class="p">]),</span> <span class="n">env</span><span class="p">[</span><span class="s2">"OLIVIADB_CA_FILE"</span><span class="p">]</span>
+
+<span class="c1"># A wrong key is refused at the handshake with 401 ...</span>
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">NativeClient</span><span class="o">.</span><span class="n">connect_tls</span><span class="p">(</span><span class="n">host</span><span class="p">,</span> <span class="n">port</span><span class="p">,</span> <span class="s2">"token"</span><span class="p">,</span> <span class="s2">"wrong"</span><span class="p">,</span> <span class="n">ca_file</span><span class="o">=</span><span class="n">ca</span><span class="p">)</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+    <span class="k">raise</span> <span class="ne">SystemExit</span><span class="p">(</span><span class="s2">"a wrong key was accepted"</span><span class="p">)</span>
+<span class="k">except</span> <span class="n">OliviaDbError</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+    <span class="k">assert</span> <span class="n">e</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="mi">401</span><span class="p">,</span> <span class="n">e</span>
+
+<span class="c1"># ... the right one opens the connection. Until a schema is deployed (step 4) there is nothing to read:</span>
+<span class="k">with</span> <span class="n">NativeClient</span><span class="o">.</span><span class="n">connect_tls</span><span class="p">(</span><span class="n">host</span><span class="p">,</span> <span class="n">port</span><span class="p">,</span> <span class="s2">"token"</span><span class="p">,</span> <span class="n">env</span><span class="p">[</span><span class="s2">"OLIVIADB_KEY"</span><span class="p">],</span> <span class="n">ca_file</span><span class="o">=</span><span class="n">ca</span><span class="p">)</span> <span class="k">as</span> <span class="n">native</span><span class="p">:</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">native</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"Customer"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">OliviaDbError</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="n">e</span><span class="o">.</span><span class="n">status</span><span class="p">,</span> <span class="n">e</span><span class="o">.</span><span class="n">type</span><span class="p">,</span> <span class="n">e</span><span class="o">.</span><span class="n">retryable</span><span class="p">)</span>
+</code></pre></div>
 <!-- test: start/03-connect.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./oliviadb.env
+python3<span class="w"> </span>connect.py
+</code></pre></div>
+<p>It prints the answer to the read, a problem with its status, type and whether it may be
+retried:</p>
+<!-- test: start/03-connect.out -->
+<div class="highlight"><pre><span></span><code>404 https://olivia-db.com/problems/not-found False
+</code></pre></div>
+<p>Rust, Java and TypeScript connect the same way (<a href="../applications/#the-program">step 5</a>). An
+AI agent connects through the <a href="../mcp/">MCP server</a> instead.</p>
+<h2 id="health-checks-and-http-with-curl">Health checks and HTTP with curl<a class="headerlink" href="#health-checks-and-http-with-curl" title="Permanent link">&para;</a></h2>
+<p>The same server answers HTTP on <code>OLIVIADB_URL</code>: health checks for load balancers and
+orchestrators, and every route for tools that have no native client:</p>
+<!-- test: start/03b-curl.sh -->
 <div class="highlight"><pre><span></span><code>.<span class="w"> </span>./oliviadb.env
 curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/healthz"</span><span class="w">        </span><span class="c1"># the process is up: {"status":"ok"}</span>
 curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/readyz"</span><span class="w">         </span><span class="c1"># it serves (on a high-availability pair: the primary)</span>
@@ -3169,6 +3254,20 @@ curl<span class="w"> </span>-sS<span class="w"> </span>-H<span class="w"> </span
 <p><code>retryable: true</code> (429, 503) means the request was not done and may be sent again; a 504
 <code>outcome-unknown</code> means a write may or may not have happened: read before retrying
 (<a href="../network-api/#routes">errors</a>).</p>
+<h2 id="which-way-in">Which way in<a class="headerlink" href="#which-way-in" title="Permanent link">&para;</a></h2>
+<p>The same address, key and certificate serve every protocol (<a href="../protocols/">protocols</a>). In
+order of recommendation:</p>
+<ol>
+<li><strong>The native protocol</strong> (port 7655, <code>OLIVIADB_NATIVE_HOST</code>, <code>OLIVIADB_NATIVE_PORT</code>) through
+   the client of your language and its typed code (<a href="../sdks/">client libraries</a>,
+   <a href="../typed-clients/">typed clients</a>): the default for services. <strong>MCP</strong> (<code>/mcp</code> on the same
+   HTTPS port, or <code>oliviadb-mcp</code> over stdio) for AI agents, with agent memory and state through
+   it (<a href="../mcp/">MCP server</a>).</li>
+<li><strong>DL/I</strong> for programs written for IMS (<a href="../dli-quickstart/">DL/I start</a>).</li>
+<li><strong>SQL</strong> over the PostgreSQL protocol (<a href="../sql/">SQL projection</a>) and the <strong>HTTP API</strong>
+   (<code>OLIVIADB_URL</code>; <a href="../http-examples/">HTTP API by example</a>), which the checks above use.</li>
+<li>The Redis facade and the Mem0-compatible routes (<a href="../facades/">facades</a>).</li>
+</ol>
 <h2 id="the-console-and-the-tools">The console and the tools<a class="headerlink" href="#the-console-and-the-tools" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Console</strong>: open <code>https://localhost:8443/console</code> in a browser and enter the key. It is
@@ -3176,9 +3275,9 @@ curl<span class="w"> </span>-sS<span class="w"> </span>-H<span class="w"> </span
   statistics and storage check (<a href="../docker/#the-console">the console</a>).</li>
 <li><strong>The command line</strong>: <code>oliviadb</code> checks and plans schemas (step 4), generates typed
   clients, and works on DL/I stores (<code>oliviadb check</code>, <code>backup</code>, <code>restore</code>, <code>extract</code>,
-  <code>load</code>; <a href="../operations/">operations</a>). Over the network you use the clients of step 5 or
-  <code>curl</code> (<a href="../http-examples/">HTTP API by example</a>).</li>
-<li><strong>SQL</strong>: the container image also serves a read-only SQL projection on port 5432
+  <code>load</code>; <a href="../operations/">operations</a>). Over the network you use the clients of step 5 (native
+  protocol) or, secondarily, <code>curl</code> (<a href="../http-examples/">HTTP API by example</a>).</li>
+<li><strong>SQL</strong>: the container image also serves the SQL projection on port 5432, read only by default
   (<a href="../sql/">SQL projection</a>).</li>
 </ul>
 <h2 id="with-your-coding-agent">With your coding agent<a class="headerlink" href="#with-your-coding-agent" title="Permanent link">&para;</a></h2>

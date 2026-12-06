@@ -3406,8 +3406,10 @@ refuses. Then run its tests against a local oliviadb-server with resp_listen set
 </code></pre></div>
 </div>
 <h2 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link">&para;</a></h2>
-<p>OliviaDB already speaks DL/I (IMS programs), the Mem0 API, MCP and the PostgreSQL wire protocol
-(the read-only <a href="../sql/">SQL projection</a>). This reference is about facades for the native mode:
+<p>OliviaDB's own protocols come first: the native binary protocol (typed clients) and MCP (AI
+agents), then DL/I (IMS programs), then the PostgreSQL wire protocol (the
+<a href="../sql/">SQL projection</a>) and HTTP (<a href="../protocols/">protocols</a>). Facades such as this one and the
+Mem0-compatible routes come last: they let an existing client keep its protocol. This reference is about facades for the native mode:
 aggregates of the schema language (<code>spec/schema.md</code>) served by <code>oliviadb-server</code>
 (<a href="../network-api/#native-aggregates">network API</a>).</p>
 <h3 id="principles">Principles<a class="headerlink" href="#principles" title="Permanent link">&para;</a></h3>

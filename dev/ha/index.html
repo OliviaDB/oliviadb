@@ -2222,6 +2222,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#checked-by-elle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checked by Elle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#timing" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3142,6 +3153,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#checked-by-elle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checked by Elle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#timing" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3461,6 +3483,155 @@ comes back as the standby.</p>
   is idempotent per <code>step_id</code>, so its 504 is <code>retryable: true</code>.</li>
 <li><strong>Reads</strong> never show a write that a failover could lose.</li>
 </ul>
+<h2 id="checked-by-elle">Checked by Elle<a class="headerlink" href="#checked-by-elle" title="Permanent link">&para;</a></h2>
+<p>The guarantees above are checked from the outside: <a href="https://github.com/jepsen-io/elle">Elle</a>
+(Kingsbury and Alvaro, "Elle: Inferring Isolation Anomalies from Experimental
+Observations", VLDB 2020), the checker of the Jepsen project, reads the history of a run and
+looks for the dependency cycles that a serializable database cannot produce (Adya's anomaly
+classes G0, G1a, G1b, G1c, G-single, G2, and lost updates). <a href="../concepts/">Concepts</a> promises
+that every write is a serializable transaction; this is the check that a failover does not
+break the promise.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 230" role="img" aria-label="Elle on an HA pair: the workload's clients run transactions against the pair while faults move the primary role; the history of every transaction goes to elle-cli, which looks for cycles of dependencies that a serializable database cannot produce"><title>Elle on an HA pair: the workload's clients run transactions against the pair while faults move the primary role; the history of every transaction goes to elle-cli, which looks for cycles of dependencies that a serializable database cannot produce</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="70" width="195" height="64" rx="6"/>
+<text x="117.5" y="98.2" font-size="12" text-anchor="middle">workload</text>
+<text x="117.5" y="114.2" font-size="12" text-anchor="middle">8 clients, txns over 1-4 records</text>
+</g>
+<g class="d-g"><rect x="235" y="70" width="195" height="64" rx="6"/>
+<text x="332.5" y="98.2" font-size="12" text-anchor="middle">HA pair</text>
+<text x="332.5" y="114.2" font-size="12" text-anchor="middle">faults: kill -9, link cut, isolation</text>
+</g>
+<g class="d-g"><rect x="450" y="70" width="195" height="64" rx="6"/>
+<text x="547.5" y="98.2" font-size="12" text-anchor="middle">history</text>
+<text x="547.5" y="114.2" font-size="12" text-anchor="middle">ok / fail / info per txn</text>
+</g>
+<g class="d-s"><rect x="665" y="70" width="195" height="64" rx="6"/>
+<text x="762.5" y="98.2" font-size="12" text-anchor="middle">elle-cli</text>
+<text x="762.5" y="114.2" font-size="12" text-anchor="middle">serializable? anomalies</text>
+</g>
+<path class="d-l" d="M215,102.0 L235,102.0" marker-end="url(#a)"/>
+<path class="d-l" d="M430,102.0 L450,102.0" marker-end="url(#a)"/>
+<path class="d-l" d="M645,102.0 L665,102.0" marker-end="url(#a)"/>
+<text class="d-n" x="20" y="40" font-size="12" text-anchor="start">429 and 503 are sent again (not done); a client that saw an unknown outcome goes on as a new process</text>
+<text class="d-n" x="20" y="175" font-size="12" text-anchor="start">the mutation proof: the same run on a core that skips read validation must be found invalid</text>
+</svg></p>
+<figcaption>The workload runs transactions against the pair while faults move the primary role; elle-cli checks the history</figcaption>
+</figure>
+<p>How a run works:</p>
+<ul>
+<li><strong>The workload</strong> (<code>tools/elle/workload.py</code> of the core): 8 clients run 2 400 transactions
+  over 12 records, each reading and changing 1 to 4 of them in one <code>POST /v1/txn</code>, as
+  list-append and as rw-register histories.</li>
+<li><strong>The faults</strong>, one after every 300 transactions, in turn: kill -9 of the primary (a
+  supervisor starts it again as the standby), the link between the nodes cut, the primary
+  cut from both the standby and the witness (it loses its lease and stops).</li>
+<li><strong>The outcomes</strong> are what the API says: 200 done, 4xx not done, 504 or a lost connection
+  unknown. 429 and 503 mean "not done, send it again" (<a href="#what-applications-see">What applications see</a>),
+  so the clients wait out a failover instead of counting it. A client that saw an unknown
+  outcome goes on as a new process, as Jepsen does with a crashed one: the unknown
+  transaction may still take effect later.</li>
+<li><strong>elle-cli</strong> (pinned release, checksum verified) checks each history for
+  <code>:serializable</code> and <code>:strict-serializable</code>.</li>
+</ul>
+<p>A failover that lost an acknowledged write, showed a write it then lost, or let two nodes
+take writes would show up as a cycle or as a read of a value no transaction committed.</p>
+<p><strong>The mutation proof.</strong> The same run on a core built with <code>tools/elle/mutation.patch</code> (the
+records after the first in a transaction are not validated at commit) must be found invalid:
+it shows the setup can see anomalies, so a valid verdict means something.</p>
+<p><strong>Evidence</strong> (2026-12-05, one machine, Apple M-series, elle-cli 0.1.11, default sizes):</p>
+<table>
+<thead>
+<tr>
+<th>Run</th>
+<th>Transactions (ok / fail / unknown)</th>
+<th>Faults</th>
+<th>Failovers</th>
+<th><code>:serializable</code></th>
+<th><code>:strict-serializable</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>list-append</td>
+<td>798 / 1 567 / 35</td>
+<td>kill -9 2, link cuts 2, isolations 2</td>
+<td>4</td>
+<td>valid</td>
+<td>valid</td>
+</tr>
+<tr>
+<td>rw-register</td>
+<td>882 / 1 474 / 44</td>
+<td>kill -9 2, link cuts 2, isolations 2</td>
+<td>4</td>
+<td>valid</td>
+<td>valid</td>
+</tr>
+<tr>
+<td>list-append, mutated core</td>
+<td>1 020 / 1 311 / 69</td>
+<td>kill -9 3, link cuts 2, isolations 2</td>
+<td>5</td>
+<td><strong>invalid</strong>: G2-item, lost-update, incompatible-order</td>
+<td><strong>invalid</strong></td>
+</tr>
+<tr>
+<td>rw-register, mutated core</td>
+<td>1 004 / 1 331 / 65</td>
+<td>kill -9 2, link cuts 3, isolations 2</td>
+<td>4</td>
+<td><strong>invalid</strong>: lost-update</td>
+<td><strong>invalid</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Most of the failed transactions are refused preconditions (<code>412</code>: another client changed a
+record between the read and the commit), which is what 8 clients on 12 records produce.</p>
+<p>Run it yourself, in the enterprise repository, with Java 21 or later:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">OLIVIADB_ELLE</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>./check.sh<span class="w">                 </span><span class="c1"># every check, then Elle and the mutation proof</span>
+<span class="nv">JAVA</span><span class="o">=</span>/path/to/java21<span class="w"> </span>sh<span class="w"> </span>tools/elle-ha.sh<span class="w">   </span><span class="c1"># Elle on the pair alone</span>
+sh<span class="w"> </span>tools/elle-ha.sh<span class="w"> </span>--mutation<span class="w">             </span><span class="c1"># the mutation proof alone</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Switch</th>
+<th>Default</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OLIVIADB_ELLE</code></td>
+<td><code>0</code></td>
+<td><code>1</code>: <code>check.sh</code> also runs Elle on the pair and the mutation proof</td>
+</tr>
+<tr>
+<td><code>JAVA</code></td>
+<td><code>java</code></td>
+<td>the JVM for elle-cli; it must be 21 or later</td>
+</tr>
+<tr>
+<td><code>ELLE_TXNS</code>, <code>ELLE_CLIENTS</code>, <code>ELLE_KEYS</code></td>
+<td>2400, 8, 12</td>
+<td>the size of each run</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_ELLE_KEEP</code></td>
+<td>unset</td>
+<td>a directory that keeps the histories</td>
+</tr>
+</tbody>
+</table>
+<p>The nightly workflow of the enterprise repository runs both against the core's main branch;
+the core's own nightly runs the same workload on one node (<code>tools/elle/run.sh</code>).</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Run Elle on an OliviaDB HA pair with tools/elle-ha.sh (Java 21), keep the histories in
+./elle, and tell me how many faults and failovers each run had and Elle's verdict. Then
+run the mutation proof and confirm Elle found its histories invalid.
+</code></pre></div>
+</div>
 <h2 id="timing">Timing<a class="headerlink" href="#timing" title="Permanent link">&para;</a></h2>
 <p><code>--timing SYNC,LEASE,FAIL,MARGIN</code>, in milliseconds:</p>
 <table>

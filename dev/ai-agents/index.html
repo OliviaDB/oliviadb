@@ -3045,10 +3045,13 @@
   (<a href="../schema-language/">schema language</a>). Agent PSBs over IMS data are part of OliviaDB
   Enterprise (<a href="../agent-data/">Agent data access</a>).</li>
 </ul>
-<p>The agent comes in one way: the <strong>MCP server</strong> (Claude, ChatGPT and IDE agents), a
-<strong>framework adapter</strong> (LangGraph, LlamaIndex, CrewAI, the AI SDK, Spring AI and others), or
-the plain <strong>API</strong> from your own code. Its key's profile is checked on every call, for memory
-and for data alike. The <strong>built-in models</strong> are optional: an embedder and a reranker for
+<p>The agent comes in through the <strong>MCP server</strong>, the way in for AI agents and the one to use
+first: Claude, ChatGPT, IDE agents and agent runtimes list its tools and call them, with the
+URL <code>https://&lt;server&gt;/mcp</code> and a key (<a href="../mcp/">MCP server</a>). An agent framework you already
+use keeps its memory in OliviaDB through a <strong>framework adapter</strong> (LangGraph, LlamaIndex,
+CrewAI, the AI SDK, Spring AI and others); your own services use the <strong>native client</strong>
+(typed, over the binary protocol) or the HTTP API. Its key's profile is checked on every
+call, for memory and for data alike. The <strong>built-in models</strong> are optional: an embedder and a reranker for
 better recall, a detector that masks personal data and one that flags prompt injection.</p>
 <figure class="olv-diagram">
 <p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="An AI agent reaches OliviaDB through MCP, a framework adapter or the API; its key&#x27;s profile is checked, then it uses its memory (facts, episodes, recall) or the business&#x27;s records (grants, masks, row rules); built-in models optionally improve recall and mask personal data"><title>An AI agent reaches OliviaDB through MCP, a framework adapter or the API; its key&#x27;s profile is checked, then it uses its memory (facts, episodes, recall) or the business&#x27;s records (grants, masks, row rules); built-in models optionally improve recall and mask personal data</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
@@ -3099,16 +3102,16 @@ better recall, a detector that masks personal data and one that flags prompt inj
 </thead>
 <tbody>
 <tr>
+<td>Connect Claude, ChatGPT, an IDE agent or an agent runtime</td>
+<td><a href="../mcp/">MCP server</a></td>
+</tr>
+<tr>
 <td>Have an agent remember things about users and recall them later</td>
 <td><a href="../agent-memory/">Agent memory</a></td>
 </tr>
 <tr>
 <td>Let an agent look up a customer safely (grants, masks, row rules)</td>
 <td><a href="../agent-data/">Agent data access</a>, and profiles <code>for agent</code> in the <a href="../schema-language/">schema language</a></td>
-</tr>
-<tr>
-<td>Connect Claude, ChatGPT or an IDE agent</td>
-<td><a href="../mcp/">MCP server</a></td>
 </tr>
 <tr>
 <td>Use LangGraph, LlamaIndex, CrewAI, the AI SDK, Spring AI</td>

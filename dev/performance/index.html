@@ -2745,6 +2745,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#dli-programs-oliviadb-and-a-dli-to-jdbc-adapter-on-postgresql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DL/I programs: OliviaDB and a DL/I-to-JDBC adapter on PostgreSQL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-it-was-measured" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3043,6 +3054,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#dli-programs-oliviadb-and-a-dli-to-jdbc-adapter-on-postgresql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DL/I programs: OliviaDB and a DL/I-to-JDBC adapter on PostgreSQL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-it-was-measured" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3194,6 +3216,132 @@ throughput divided by PostgreSQL's; p99 latencies are in milliseconds.</p>
 <li><strong>Pages, ranges and lookups are level.</strong> These are what PostgreSQL's indexes are built
   for; OliviaDB matches them, using less server CPU per page (43–46 µs against 71–73 µs).</li>
 </ul>
+<h2 id="dli-programs-oliviadb-and-a-dli-to-jdbc-adapter-on-postgresql">DL/I programs: OliviaDB and a DL/I-to-JDBC adapter on PostgreSQL<a class="headerlink" href="#dli-programs-oliviadb-and-a-dli-to-jdbc-adapter-on-postgresql" title="Permanent link">&para;</a></h2>
+<p>The usual way to move an IMS application to a relational database is to turn each segment
+type into a table and to emulate the DL/I calls with SQL. We wrote such an adapter as a
+migration team would (prepared statements, keyset reads in batches of 64 for GN and GNP, a
+connection pool) and ran the same Java program, on the same bank database described by a DBD
+(50,000 customers, 1.15 million segments), against it and against OliviaDB: in the
+program's own process, and through OliviaDB's DL/I server in a container with the same
+limits as PostgreSQL's. Every call returned the same status code and the same data on all
+three.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 460" role="img" aria-label="DL/I programs: operations per second by target"><title>DL/I programs: operations per second by target, round 1</title>
+<rect class="d-c-o" x="270" y="14" width="14" height="14" rx="3"/><text class="d-h" x="290" y="26" font-size="14">OliviaDB in process</text>
+<rect class="d-c-s" x="452" y="14" width="14" height="14" rx="3"/><text class="d-h" x="472" y="26" font-size="14">OliviaDB DL/I server</text>
+<rect class="d-c-p" x="642" y="14" width="14" height="14" rx="3"/><text class="d-h" x="662" y="26" font-size="14">JDBC adapter on PostgreSQL 16</text>
+<line class="d-grid" x1="270.0" y1="44" x2="270.0" y2="424"/><text class="d-n" x="270.0" y="440" font-size="12" text-anchor="middle">100</text>
+<line class="d-grid" x1="388.0" y1="44" x2="388.0" y2="424"/><text class="d-n" x="388.0" y="440" font-size="12" text-anchor="middle">1k</text>
+<line class="d-grid" x1="506.0" y1="44" x2="506.0" y2="424"/><text class="d-n" x="506.0" y="440" font-size="12" text-anchor="middle">10k</text>
+<line class="d-grid" x1="624.0" y1="44" x2="624.0" y2="424"/><text class="d-n" x="624.0" y="440" font-size="12" text-anchor="middle">100k</text>
+<line class="d-grid" x1="742.0" y1="44" x2="742.0" y2="424"/><text class="d-n" x="742.0" y="440" font-size="12" text-anchor="middle">1M</text>
+<line class="d-grid" x1="860.0" y1="44" x2="860.0" y2="424"/><text class="d-n" x="860.0" y="440" font-size="12" text-anchor="middle">10M</text>
+<text class="d-n" x="860" y="456" font-size="12" text-anchor="end">operations per second (log scale)</text>
+<text class="d-h" x="258" y="80" font-size="14" text-anchor="end">GU by key</text>
+<rect class="d-c-o" x="270" y="56" width="335.9" height="14" rx="3"><title>GU by key, olivia-local: 70,219/s</title></rect>
+<text class="d-n" x="611.9" y="68" font-size="12">70,219</text>
+<rect class="d-c-s" x="270" y="74" width="268.9" height="14" rx="3"><title>GU by key, olivia-server: 18,994/s</title></rect>
+<text class="d-n" x="544.9" y="86" font-size="12">18,994</text>
+<rect class="d-c-p" x="270" y="92" width="289.0" height="14" rx="3"><title>GU by key, pg: 28,128/s</title></rect>
+<text class="d-n" x="565.0" y="104" font-size="12">28,128</text>
+<text class="d-h" x="258" y="152" font-size="14" text-anchor="end">Dossier: GU + GNP</text>
+<rect class="d-c-o" x="270" y="128" width="198.0" height="14" rx="3"><title>Dossier: GU + GNP, olivia-local: 4,760/s</title></rect>
+<text class="d-n" x="474.0" y="140" font-size="12">4,760</text>
+<rect class="d-c-s" x="270" y="146" width="108.3" height="14" rx="3"><title>Dossier: GU + GNP, olivia-server: 828/s</title></rect>
+<text class="d-n" x="384.3" y="158" font-size="12">828</text>
+<rect class="d-c-p" x="270" y="164" width="247.6" height="14" rx="3"><title>Dossier: GU + GNP, pg: 12,539/s</title></rect>
+<text class="d-n" x="523.6" y="176" font-size="12">12,539</text>
+<text class="d-h" x="258" y="224" font-size="14" text-anchor="end">GN sweep (per call)</text>
+<rect class="d-c-o" x="270" y="200" width="363.6" height="14" rx="3"><title>GN sweep (per call), olivia-local: 120,672/s</title></rect>
+<text class="d-n" x="639.6" y="212" font-size="12">120,672</text>
+<rect class="d-c-s" x="270" y="218" width="271.3" height="14" rx="3"><title>GN sweep (per call), olivia-server: 19,926/s</title></rect>
+<text class="d-n" x="547.3" y="230" font-size="12">19,926</text>
+<rect class="d-c-p" x="270" y="236" width="471.6" height="14" rx="3"><title>GN sweep (per call), pg: 991,559/s</title></rect>
+<text class="d-n" x="747.6" y="248" font-size="12">991,559</text>
+<text class="d-h" x="258" y="296" font-size="14" text-anchor="end">Online mix</text>
+<rect class="d-c-o" x="270" y="272" width="120.1" height="14" rx="3"><title>Online mix, olivia-local: 1,042/s</title></rect>
+<text class="d-n" x="396.1" y="284" font-size="12">1,042</text>
+<rect class="d-c-s" x="270" y="290" width="173.6" height="14" rx="3"><title>Online mix, olivia-server: 2,960/s</title></rect>
+<text class="d-n" x="449.6" y="302" font-size="12">2,960</text>
+<rect class="d-c-p" x="270" y="308" width="263.7" height="14" rx="3"><title>Online mix, pg: 17,175/s</title></rect>
+<text class="d-n" x="539.7" y="320" font-size="12">17,175</text>
+<text class="d-h" x="258" y="368" font-size="14" text-anchor="end">Batch update (1 program)</text>
+<rect class="d-c-o" x="270" y="344" width="324.7" height="14" rx="3"><title>Batch update (1 program), olivia-local: 56,480/s</title></rect>
+<text class="d-n" x="600.7" y="356" font-size="12">56,480</text>
+<rect class="d-c-s" x="270" y="362" width="147.8" height="14" rx="3"><title>Batch update (1 program), olivia-server: 1,790/s</title></rect>
+<text class="d-n" x="423.8" y="374" font-size="12">1,790</text>
+<rect class="d-c-p" x="270" y="380" width="191.0" height="14" rx="3"><title>Batch update (1 program), pg: 4,155/s</title></rect>
+<text class="d-n" x="467.0" y="392" font-size="12">4,155</text>
+</svg></p>
+<figcaption>Operations per second, round 1, 16 programs (the batch run: one program),
+logarithmic axis</figcaption>
+</figure>
+<p><strong>In short:</strong> in the program's own process OliviaDB's key reads are 24 times as fast as the
+adapter's with one program and its batch update 13 times as fast; with 16 programs, sweeps
+and dossiers, and everything through the DL/I server, the adapter on PostgreSQL is faster.</p>
+<table>
+<thead>
+<tr>
+<th>Workload (operations a second)</th>
+<th style="text-align: right;">OliviaDB in process, 1 / 16 programs</th>
+<th style="text-align: right;">OliviaDB DL/I server, 1 / 16</th>
+<th style="text-align: right;">Adapter on PostgreSQL, 1 / 16</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GU of a customer by key</td>
+<td style="text-align: right;"><strong>111,516</strong> / <strong>70,219</strong></td>
+<td style="text-align: right;">3,442 / 18,994</td>
+<td style="text-align: right;">4,584 / 28,128</td>
+</tr>
+<tr>
+<td>A customer's dossier: GU and 23 GNP</td>
+<td style="text-align: right;"><strong>8,460</strong> / 4,760</td>
+<td style="text-align: right;">151 / 828</td>
+<td style="text-align: right;">1,934 / <strong>12,539</strong></td>
+</tr>
+<tr>
+<td>GN through the whole database (per call)</td>
+<td style="text-align: right;"><strong>219,620</strong> / 120,672</td>
+<td style="text-align: right;">3,634 / 19,926</td>
+<td style="text-align: right;">148,165 / <strong>991,559</strong></td>
+</tr>
+<tr>
+<td>Online mix (60 % GU, 20 % dossier, 20 % update with commit)</td>
+<td style="text-align: right;">1,113 / 1,042</td>
+<td style="text-align: right;">878 / 2,960</td>
+<td style="text-align: right;"><strong>2,796</strong> / <strong>17,175</strong></td>
+</tr>
+<tr>
+<td>Batch update, commit every 1,000 (one program)</td>
+<td style="text-align: right;"><strong>56,480</strong></td>
+<td style="text-align: right;">1,790</td>
+<td style="text-align: right;">4,155</td>
+</tr>
+</tbody>
+</table>
+<p>What the numbers say:</p>
+<ul>
+<li><strong>In process, one program reads 24 times as fast</strong> (8 µs a GU against 214 µs): no network
+  hop and no SQL. The owner's estimate of "about 8 times" holds there, and only there.</li>
+<li><strong>Through the DL/I server OliviaDB is slower than the adapter.</strong> Each DL/I call is one
+  round trip, while the adapter fetches 64 rows per round trip for GN and GNP, and the
+  server spends about 60 µs of CPU per call against PostgreSQL's 31 µs per statement.</li>
+<li><strong>With 16 programs in one process the engine's lock limits OliviaDB</strong>: dossiers and
+  sweeps fall below the adapter's.</li>
+<li><strong>Commits per unit of work favour PostgreSQL</strong>: OliviaDB flushes each sync point on its own
+  with the drive's cache (4 ms here), PostgreSQL groups commits and flushes inside Docker's VM.</li>
+</ul>
+<p>The exact mapping of every call, the CPU per operation and both rounds are in
+<a href="../benchmarks/#dli-programs-and-a-dli-to-jdbc-adapter-on-postgresql">the lab notes</a>.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, run bench/dli-jdbc/run.sh with a short trial
+(BENCH_CUSTOMERS=400 BENCH_OPS=800 BENCH_PROGRAMS="1 4"), check that compare.py found no
+difference, and tell me which target was fastest for each workload.
+</code></pre></div>
+</div>
 <h2 id="how-it-was-measured">How it was measured<a class="headerlink" href="#how-it-was-measured" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Machine.</strong> Apple M3 Max; each database in its own Docker container with 4 CPUs and

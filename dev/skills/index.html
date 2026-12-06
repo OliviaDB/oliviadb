@@ -3207,6 +3207,11 @@ than its skill says, these are the pages to read:</p>
 <td><a href="../sql/">SQL projection</a></td>
 </tr>
 <tr>
+<td>SQL writes as DL/I calls (test data, corrections, migration checks): when to use them, the switch and the rights</td>
+<td>migrate, operate</td>
+<td><a href="../sql/#writes-as-dli-calls">writes as DL/I calls</a></td>
+</tr>
+<tr>
 <td>Redis and Mem0-compatible interfaces</td>
 <td>develop</td>
 <td><a href="../facades/">protocol facades</a>, <a href="../network-api/">network API</a></td>
@@ -3290,6 +3295,9 @@ and read back with curl.
   a restore test that reads a known record back, and alert on /readyz and write freezes.</em></li>
 <li><em>Using the oliviadb-migrate skill, propose aggregates for the tables in db/schema.sql and
   explain each boundary by the transactions in src/.</em></li>
+<li><em>Using the oliviadb-migrate skill, seed the test cases of our migration check with SQL
+  INSERTs on the IMS data (writes as DL/I calls, on a test server only), run the batch
+  programs, and compare their reports with the expected ones.</em></li>
 <li><em>Using the oliviadb-migrate skill, run the COBOL batch program PAYROLL against OliviaDB with
   the DBDs in ims/lib and the unload in ims/unload, and compare its report with the
   mainframe's.</em></li>

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 460" role="img" aria-label="DL/I programs: operations per second by target"><title>DL/I programs: operations per second by target, round 1</title>
+<rect class="d-c-o" x="270" y="14" width="14" height="14" rx="3"/><text class="d-h" x="290" y="26" font-size="14">OliviaDB in process</text>
+<rect class="d-c-s" x="452" y="14" width="14" height="14" rx="3"/><text class="d-h" x="472" y="26" font-size="14">OliviaDB DL/I server</text>
+<rect class="d-c-p" x="642" y="14" width="14" height="14" rx="3"/><text class="d-h" x="662" y="26" font-size="14">JDBC adapter on PostgreSQL 16</text>
+<line class="d-grid" x1="270.0" y1="44" x2="270.0" y2="424"/><text class="d-n" x="270.0" y="440" font-size="12" text-anchor="middle">100</text>
+<line class="d-grid" x1="388.0" y1="44" x2="388.0" y2="424"/><text class="d-n" x="388.0" y="440" font-size="12" text-anchor="middle">1k</text>
+<line class="d-grid" x1="506.0" y1="44" x2="506.0" y2="424"/><text class="d-n" x="506.0" y="440" font-size="12" text-anchor="middle">10k</text>
+<line class="d-grid" x1="624.0" y1="44" x2="624.0" y2="424"/><text class="d-n" x="624.0" y="440" font-size="12" text-anchor="middle">100k</text>
+<line class="d-grid" x1="742.0" y1="44" x2="742.0" y2="424"/><text class="d-n" x="742.0" y="440" font-size="12" text-anchor="middle">1M</text>
+<line class="d-grid" x1="860.0" y1="44" x2="860.0" y2="424"/><text class="d-n" x="860.0" y="440" font-size="12" text-anchor="middle">10M</text>
+<text class="d-n" x="860" y="456" font-size="12" text-anchor="end">operations per second (log scale)</text>
+<text class="d-h" x="258" y="80" font-size="14" text-anchor="end">GU by key</text>
+<rect class="d-c-o" x="270" y="56" width="335.9" height="14" rx="3"><title>GU by key, olivia-local: 70,219/s</title></rect>
+<text class="d-n" x="611.9" y="68" font-size="12">70,219</text>
+<rect class="d-c-s" x="270" y="74" width="268.9" height="14" rx="3"><title>GU by key, olivia-server: 18,994/s</title></rect>
+<text class="d-n" x="544.9" y="86" font-size="12">18,994</text>
+<rect class="d-c-p" x="270" y="92" width="289.0" height="14" rx="3"><title>GU by key, pg: 28,128/s</title></rect>
+<text class="d-n" x="565.0" y="104" font-size="12">28,128</text>
+<text class="d-h" x="258" y="152" font-size="14" text-anchor="end">Dossier: GU + GNP</text>
+<rect class="d-c-o" x="270" y="128" width="198.0" height="14" rx="3"><title>Dossier: GU + GNP, olivia-local: 4,760/s</title></rect>
+<text class="d-n" x="474.0" y="140" font-size="12">4,760</text>
+<rect class="d-c-s" x="270" y="146" width="108.3" height="14" rx="3"><title>Dossier: GU + GNP, olivia-server: 828/s</title></rect>
+<text class="d-n" x="384.3" y="158" font-size="12">828</text>
+<rect class="d-c-p" x="270" y="164" width="247.6" height="14" rx="3"><title>Dossier: GU + GNP, pg: 12,539/s</title></rect>
+<text class="d-n" x="523.6" y="176" font-size="12">12,539</text>
+<text class="d-h" x="258" y="224" font-size="14" text-anchor="end">GN sweep (per call)</text>
+<rect class="d-c-o" x="270" y="200" width="363.6" height="14" rx="3"><title>GN sweep (per call), olivia-local: 120,672/s</title></rect>
+<text class="d-n" x="639.6" y="212" font-size="12">120,672</text>
+<rect class="d-c-s" x="270" y="218" width="271.3" height="14" rx="3"><title>GN sweep (per call), olivia-server: 19,926/s</title></rect>
+<text class="d-n" x="547.3" y="230" font-size="12">19,926</text>
+<rect class="d-c-p" x="270" y="236" width="471.6" height="14" rx="3"><title>GN sweep (per call), pg: 991,559/s</title></rect>
+<text class="d-n" x="747.6" y="248" font-size="12">991,559</text>
+<text class="d-h" x="258" y="296" font-size="14" text-anchor="end">Online mix</text>
+<rect class="d-c-o" x="270" y="272" width="120.1" height="14" rx="3"><title>Online mix, olivia-local: 1,042/s</title></rect>
+<text class="d-n" x="396.1" y="284" font-size="12">1,042</text>
+<rect class="d-c-s" x="270" y="290" width="173.6" height="14" rx="3"><title>Online mix, olivia-server: 2,960/s</title></rect>
+<text class="d-n" x="449.6" y="302" font-size="12">2,960</text>
+<rect class="d-c-p" x="270" y="308" width="263.7" height="14" rx="3"><title>Online mix, pg: 17,175/s</title></rect>
+<text class="d-n" x="539.7" y="320" font-size="12">17,175</text>
+<text class="d-h" x="258" y="368" font-size="14" text-anchor="end">Batch update (1 program)</text>
+<rect class="d-c-o" x="270" y="344" width="324.7" height="14" rx="3"><title>Batch update (1 program), olivia-local: 56,480/s</title></rect>
+<text class="d-n" x="600.7" y="356" font-size="12">56,480</text>
+<rect class="d-c-s" x="270" y="362" width="147.8" height="14" rx="3"><title>Batch update (1 program), olivia-server: 1,790/s</title></rect>
+<text class="d-n" x="423.8" y="374" font-size="12">1,790</text>
+<rect class="d-c-p" x="270" y="380" width="191.0" height="14" rx="3"><title>Batch update (1 program), pg: 4,155/s</title></rect>
+<text class="d-n" x="467.0" y="392" font-size="12">4,155</text>
+</svg>

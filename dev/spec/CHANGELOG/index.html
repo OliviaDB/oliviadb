@@ -2626,19 +2626,19 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="[Unreleased]">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#security" class="md-nav__link">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#020-2026-12-06" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Security
+        [0.2.0] - 2026-12-06
       
     </span>
   </a>
   
-</li>
+    <nav class="md-nav" aria-label="[0.2.0] - 2026-12-06">
+      <ul class="md-nav__list">
         
           <li class="md-nav__item">
   <a href="#added" class="md-nav__link">
@@ -2656,6 +2656,17 @@
     <span class="md-ellipsis">
       
         Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security
       
     </span>
   </a>
@@ -3180,19 +3191,19 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="[Unreleased]">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#security" class="md-nav__link">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#020-2026-12-06" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Security
+        [0.2.0] - 2026-12-06
       
     </span>
   </a>
   
-</li>
+    <nav class="md-nav" aria-label="[0.2.0] - 2026-12-06">
+      <ul class="md-nav__list">
         
           <li class="md-nav__item">
   <a href="#added" class="md-nav__link">
@@ -3210,6 +3221,17 @@
     <span class="md-ellipsis">
       
         Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security
       
     </span>
   </a>
@@ -3380,36 +3402,16 @@
 <a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a>. Format versions are in the
 documents themselves; <code>COMPATIBILITY.md</code> maps them to releases.</p>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
-<h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
-<ul>
-<li>Server limits (<code>server-limits.md</code> 2): open event streams are woken by one notifier per
-  server when something they report may have changed, not each on its own timer.</li>
-<li>Server limits (<code>server-limits.md</code> 8): request rates per client address (1000 a second,
-  bursts of 2000) and per caller (500, bursts of 1000), past them 429 <code>rate-limited</code> with
-  <code>Retry-After</code>; at most 256 requests worked on at a time, a request waiting more than 5 s for
-  a place answered 503 <code>busy</code>.</li>
-<li>Models behind a network service (<code>server-limits.md</code> 11): the key only from an environment
-  variable, never logged or returned, never sent over plain <code>http</code> to another host without
-  <code>insecure_http</code>; <code>send_masked</code> masks personal data before text leaves the server.</li>
-<li>Network API (<code>oliviadb-api.openapi.json</code>): <code>memory_remember</code> is idempotent per step of the
-  calling principal and private to it unless <code>visibility</code> is <code>tenant</code>; <code>memory_retract</code> is
-  for the fact's author, or an admin that can see the fact (anyone else: as a missing fact);
-  agent state's tenant items are changed and deleted by the principal that created them, or,
-  created with <code>shared</code>, changed by others with <code>expected_version</code> (403 otherwise).</li>
-<li>API keys (<code>server-limits.md</code> 10): <code>id</code> (named in the audit log) and <code>expires</code> (refused with
-  401 from then on) per entry of <code>api_keys</code>.</li>
-<li>Server limits (<code>server-limits.md</code> 9): context packs (24 hours, the newest 256 per principal,
-  16,384 per server) and agent state pages (<code>limit</code> 1 to 1000, <code>offset</code> at most 10,000, search
-  vectors of at most 4096 components; 422 beyond).</li>
-<li>Network API (<code>oliviadb-api.openapi.json</code>): <code>memory_assert</code> takes <code>visibility</code> and is private
-  to the caller unless it is <code>tenant</code>.</li>
-<li>Server limits (<code>server-limits.md</code> 8): connections and deadlines of the listeners. The HTTP
-  listener's <code>http_limits</code> (1 024 connections, 256 per client address, TLS handshake 10 s,
-  request head 10 s, body 60 s with 408 <code>request-timeout</code>, 60 s without a request in flight),
-  and <code>max_connections_per_address</code> (256) of the native protocol (<code>native-protocol.md</code> 3).</li>
-</ul>
+<h2 id="020-2026-12-06">[0.2.0] - 2026-12-06<a class="headerlink" href="#020-2026-12-06" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li>DL/I programs through a server (<code>dli-programs.md</code> 3.6): GN and GNP read-ahead. HELLO's
+  <code>dli_read_ahead</code> asks for it and READY says the most calls the server runs ahead;
+  <code>DLI_CALL_AHEAD</code> 0x3B answered with <code>DLI_RESULTS</code> 0x3C (the call's result and the results
+  run ahead of it), <code>DLI_SETTLE</code> 0x3D says how many were given to the program. A record read
+  ahead beyond the program's position is taken back, never waited for: the client's control
+  connection (<code>DLI_WATCH</code> 0x3E) receives <code>DLI_TAKE_BACK</code> 0x3F and answers how many results it
+  gave.</li>
 <li>Layouts (<code>schema.md</code> 4.2): a registration's source may carry its text (the copybook, the
   class, the schema declaration); the registry keeps it once under its SHA-256 (<code>L/x/</code>), the
   source names it by digest; identity and numbers do not change.</li>
@@ -3464,6 +3466,40 @@ documents themselves; <code>COMPATIBILITY.md</code> maps them to releases.</p>
   whose length runs past the end of its file is not a record; a table's footer and index
   locations are checked (without overflow) to lie inside the file, else the table is corrupt;
   <code>CURRENT</code> over 4 KiB is corrupt.</li>
+<li>Network API (<code>oliviadb-api.openapi.json</code>): <code>memory_remember</code> and <code>memory_assert</code> without
+  <code>visibility</code> are private to the caller (before: the tenant's); a client that relied on every
+  principal of a tenant seeing its facts passes <code>"visibility": "tenant"</code>.</li>
+<li>C ABI versions 15 (<code>oliviadb_register_olvhash1</code>, a module's order chosen by the host; a
+  database whose <code>RMNAME=</code> module is registered neither way is refused) and 16
+  (<code>oliviadb_call_layout</code>), see <code>COMPATIBILITY.md</code>.</li>
+</ul>
+<h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Server limits (<code>server-limits.md</code> 2): open event streams are woken by one notifier per
+  server when something they report may have changed, not each on its own timer.</li>
+<li>Server limits (<code>server-limits.md</code> 8): request rates per client address (1000 a second,
+  bursts of 2000) and per caller (500, bursts of 1000), past them 429 <code>rate-limited</code> with
+  <code>Retry-After</code>; at most 256 requests worked on at a time, a request waiting more than 5 s for
+  a place answered 503 <code>busy</code>.</li>
+<li>Models behind a network service (<code>server-limits.md</code> 11): the key only from an environment
+  variable, never logged or returned, never sent over plain <code>http</code> to another host without
+  <code>insecure_http</code>; <code>send_masked</code> masks personal data before text leaves the server.</li>
+<li>Network API (<code>oliviadb-api.openapi.json</code>): <code>memory_remember</code> is idempotent per step of the
+  calling principal and private to it unless <code>visibility</code> is <code>tenant</code>; <code>memory_retract</code> is
+  for the fact's author, or an admin that can see the fact (anyone else: as a missing fact);
+  agent state's tenant items are changed and deleted by the principal that created them, or,
+  created with <code>shared</code>, changed by others with <code>expected_version</code> (403 otherwise).</li>
+<li>API keys (<code>server-limits.md</code> 10): <code>id</code> (named in the audit log) and <code>expires</code> (refused with
+  401 from then on) per entry of <code>api_keys</code>.</li>
+<li>Server limits (<code>server-limits.md</code> 9): context packs (24 hours, the newest 256 per principal,
+  16,384 per server) and agent state pages (<code>limit</code> 1 to 1000, <code>offset</code> at most 10,000, search
+  vectors of at most 4096 components; 422 beyond).</li>
+<li>Network API (<code>oliviadb-api.openapi.json</code>): <code>memory_assert</code> takes <code>visibility</code> and is private
+  to the caller unless it is <code>tenant</code>.</li>
+<li>Server limits (<code>server-limits.md</code> 8): connections and deadlines of the listeners. The HTTP
+  listener's <code>http_limits</code> (1 024 connections, 256 per client address, TLS handshake 10 s,
+  request head 10 s, body 60 s with 408 <code>request-timeout</code>, 60 s without a request in flight),
+  and <code>max_connections_per_address</code> (256) of the native protocol (<code>native-protocol.md</code> 3).</li>
 </ul>
 <h2 id="013-2026-12-04">[0.1.3] - 2026-12-04<a class="headerlink" href="#013-2026-12-04" title="Permanent link">&para;</a></h2>
 <p>No changes to the documents; released in lockstep with the Java client fix (an insert of a

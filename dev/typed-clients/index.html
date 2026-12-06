@@ -3168,7 +3168,8 @@ Python, a model per node type and typed paths, so a program reads and writes <co
 <code>Account</code> and <code>Entry</code> values instead of paths and JSON. With <code>--profile</code> the profile is the
 contract: an operation it does not grant, or a field it does not let change, does not
 compile (in Python, mypy rejects it). The code runs on the official client of its language,
-over HTTP or the native protocol, with the same calls on both.</p>
+over the native binary protocol (the recommended way for services) or over HTTP, with the same
+calls on both.</p>
 <figure class="olv-diagram">
 <p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 250" role="img" aria-label="Typed clients: code generated from the schema runs on the client of its language against the server"><title>Typed clients: code generated from the schema runs on the client of its language against the server</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
 <g class="d-o"><rect x="20" y="40" width="170" height="56" rx="6"/>

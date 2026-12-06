@@ -3443,15 +3443,19 @@
 does with OliviaDB, as JSON. Your records (the aggregates of your schema), agent memory and agent
 state, the change stream, read access to DL/I databases and the operator's reports are all
 routes under <code>/v1/</code>.</p>
-<p>Use it when:</p>
+<p>It is not the first way in. Services use the <strong>native client</strong> of their language (typed code
+over the binary protocol, <a href="../typed-clients/">typed clients</a>); AI agents use the <strong>MCP server</strong>
+(<a href="../mcp/">MCP</a>); DL/I programs keep their calls (<a href="../dli-quickstart/">DL/I</a>). The
+<a href="../protocols/">protocols</a> page compares them all. Use the network API when:</p>
 <ul>
 <li>your language has an HTTP client and no OliviaDB library, or you want no library at all
   (a shell script, a serverless function, a browser behind your own backend);</li>
 <li>you work with agent memory or agent state, which only the network API serves;</li>
 <li>you want to try a call by hand with <code>curl</code> before writing code.</li>
 </ul>
-<p>For many reads and writes of records at a high rate, the native protocol is faster
-(<a href="../sdks/#which-client">client libraries</a>); it serves the same records under the same rules.</p>
+<p>For reads and writes of records from a service, the native protocol is the recommended way and
+faster (<a href="../sdks/#which-client">client libraries</a>); it serves the same records under the same
+rules.</p>
 <figure class="olv-diagram">
 <p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 330" role="img" aria-label="An application sends HTTPS requests with its API key to oliviadb-server; each route family reaches the same store under the key's access profile, and answers come back as JSON"><title>An application sends HTTPS requests with its API key to oliviadb-server; each route family reaches the same store under the key's access profile, and answers come back as JSON</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
 <g class="d-g"><rect x="20" y="120" width="170" height="90" rx="6"/>
@@ -3581,6 +3585,10 @@ retries 429 and 503 answers after their Retry-After, and treats 504 as "outcome 
 <tr>
 <td>Limits</td>
 <td><code>"http_limits"</code> (connections, request rate, work at a time): <a href="../limits/">limits</a></td>
+</tr>
+<tr>
+<td>The data over MCP</td>
+<td>on: <code>POST /mcp</code> offers the data tools (<code>aggregate_read</code>, <code>dli_read</code>, ...) under the same profiles; <code>"mcp_data": false</code> turns them off (<a href="../mcp/#data-of-the-server">MCP server</a>)</td>
 </tr>
 <tr>
 <td>Other front ends on the same server</td>
