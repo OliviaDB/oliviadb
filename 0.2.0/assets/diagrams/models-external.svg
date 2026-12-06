@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 330" role="img" aria-label="Models behind a service: the server sends texts, masked first when send_masked is on, to an embeddings and a rerank API over HTTPS; a LiteLLM proxy can forward them to Bedrock or another provider; Ollama serves them on the same machine"><title>Models behind a service: the server sends texts, masked first when send_masked is on, to an embeddings and a rerank API over HTTPS; a LiteLLM proxy can forward them to Bedrock or another provider; Ollama serves them on the same machine</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="22" font-size="13" text-anchor="start" font-weight="650">your machine or network</text>
+<g class="d-g"><rect x="20" y="40" width="150" height="56" rx="6"/>
+<text x="95.0" y="64.2" font-size="12" text-anchor="middle" font-weight="650">agent</text>
+<text x="95.0" y="80.2" font-size="12" text-anchor="middle">remember · recall</text>
+</g>
+<g class="d-o"><rect x="210" y="40" width="190" height="120" rx="6"/>
+<text x="305.0" y="80.2" font-size="12" text-anchor="middle" font-weight="650">OliviaDB server</text>
+<text x="305.0" y="96.2" font-size="12" text-anchor="middle">stores text, keys, vectors</text>
+<text x="305.0" y="112.2" font-size="12" text-anchor="middle">asks for vectors and scores</text>
+<text x="305.0" y="128.2" font-size="12" text-anchor="middle">503 when the service fails</text>
+</g>
+<g class="d-s"><rect x="440" y="40" width="150" height="56" rx="6"/>
+<text x="515.0" y="64.2" font-size="12" text-anchor="middle" font-weight="650">masker</text>
+<text x="515.0" y="80.2" font-size="12" text-anchor="middle">send_masked: on</text>
+</g>
+<g class="d-s"><rect x="630" y="40" width="250" height="56" rx="6"/>
+<text x="755.0" y="64.2" font-size="12" text-anchor="middle" font-weight="650">LiteLLM proxy</text>
+<text x="755.0" y="80.2" font-size="12" text-anchor="middle">one URL, keys, budgets, logs</text>
+</g>
+<text class="d-h" x="630" y="140" font-size="13" text-anchor="start" font-weight="650">provider</text>
+<g class="d-g"><rect x="630" y="152" width="120" height="56" rx="6"/>
+<text x="690.0" y="176.2" font-size="12" text-anchor="middle" font-weight="650">Bedrock</text>
+<text x="690.0" y="192.2" font-size="12" text-anchor="middle">Titan, Cohere</text>
+</g>
+<g class="d-g"><rect x="760" y="152" width="120" height="56" rx="6"/>
+<text x="820.0" y="176.2" font-size="12" text-anchor="middle" font-weight="650">OpenAI</text>
+<text x="820.0" y="192.2" font-size="12" text-anchor="middle">Cohere, Azure</text>
+</g>
+<g class="d-s"><rect x="440" y="206" width="150" height="56" rx="6"/>
+<text x="515.0" y="230.2" font-size="12" text-anchor="middle" font-weight="650">Ollama</text>
+<text x="515.0" y="246.2" font-size="12" text-anchor="middle">same machine</text>
+</g>
+<path class="d-l" d="M170,68 L210,68" marker-end="url(#a)"/>
+<path class="d-l" d="M400,68 L440,68" marker-end="url(#a)"/>
+<path class="d-l" d="M590,68 L630,68" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M305,160 L305,234 L440,234" marker-end="url(#a)"/>
+<path class="d-l" d="M755,96 L690,152" marker-end="url(#a)"/>
+<path class="d-l" d="M755,96 L820,152" marker-end="url(#a)"/>
+<text class="d-n" x="20" y="296" font-size="12" text-anchor="start">HTTPS: texts out, vectors and scores back. Sent: episode and fact texts when written, questions and the best candidates at recall.</text>
+<text class="d-n" x="20" y="314" font-size="12" text-anchor="start">Never sent: keys, ids, tenants, other records.</text>
+</svg>

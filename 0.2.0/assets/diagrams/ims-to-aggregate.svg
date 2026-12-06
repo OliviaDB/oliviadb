@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="The DBD&#x27;s segment hierarchy becomes the aggregate&#x27;s node types; the PSB becomes a profile"><title>The DBD&#x27;s segment hierarchy becomes the aggregate&#x27;s node types; the PSB becomes a profile</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="22" font-size="13" text-anchor="start" font-weight="650">IMS</text>
+<g class="d-g"><rect x="20" y="36" width="280" height="50" rx="6"/>
+<text x="160.0" y="57.0" font-size="13" text-anchor="middle" font-weight="650">SEGM PART (root)</text>
+<text x="160.0" y="74.0" font-size="13" text-anchor="middle">PARTNO SEQ,U  DESC</text>
+</g>
+<g class="d-g"><rect x="60" y="106" width="240" height="50" rx="6"/>
+<text x="180.0" y="127.0" font-size="13" text-anchor="middle" font-weight="650">SEGM STOCK</text>
+<text x="180.0" y="144.1" font-size="13" text-anchor="middle">LOC SEQ,U  QTY</text>
+</g>
+<path class="d-l" d="M38,86 L38,131.0 L60,131.0" marker-end="url(#a)"/>
+<g class="d-g"><rect x="20" y="196" width="280" height="70" rx="6"/>
+<text x="160.0" y="218.6" font-size="13" text-anchor="middle" font-weight="650">PSB PARTPSB</text>
+<text x="160.0" y="235.6" font-size="13" text-anchor="middle">PCB PARTDB PROCOPT=A</text>
+<text x="160.0" y="252.6" font-size="13" text-anchor="middle">SENSEG PART, STOCK</text>
+</g>
+<text class="d-h" x="500" y="22" font-size="13" text-anchor="start" font-weight="650">OliviaDB</text>
+<g class="d-s"><rect x="500" y="36" width="360" height="130" rx="6"/>
+</g>
+<text class="d-i" x="515" y="58" font-size="13" text-anchor="start" font-weight="650">aggregate PARTDB root PART</text>
+<text class="d-i" x="515" y="76" font-size="12" text-anchor="start">key PARTNO  fields PARTNO, DESC</text>
+<g class="d-o"><rect x="540" y="96" width="300" height="54" rx="6"/>
+<text x="690.0" y="119.0" font-size="13" text-anchor="middle" font-weight="650">child STOCK [LOC]</text>
+<text x="690.0" y="136.1" font-size="13" text-anchor="middle">fields LOC, QTY</text>
+</g>
+<g class="d-s"><rect x="500" y="196" width="360" height="70" rx="6"/>
+<text x="680.0" y="218.6" font-size="13" text-anchor="middle" font-weight="650">profile PARTPSB for program</text>
+<text x="680.0" y="235.6" font-size="13" text-anchor="middle">get, list, insert, update, delete</text>
+<text x="680.0" y="252.6" font-size="13" text-anchor="middle">on PARTDB and PARTDB/{PARTNO}/STOCK</text>
+</g>
+<path class="d-l" d="M300,61.0 L400,61 L400,61 L500,61" marker-end="url(#a)"/>
+<path class="d-l" d="M300,131.0 L420,131 L420,123 L540,123" marker-end="url(#a)"/>
+<path class="d-l" d="M300,231.0 L500,231.0" marker-end="url(#a)"/>
+<text class="d-n" x="330" y="52" font-size="12" text-anchor="start">schema export</text>
+</svg>

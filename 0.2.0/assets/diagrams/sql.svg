@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 380" role="img" aria-label="Programs and applications write one store; one SQL projection serves its data read-only over the PostgreSQL protocol to psql, JDBC and BI tools: data described by a DBD and PSB as segment tables, data described by an OliviaDB schema as typed tables, each user seeing only what its profile grants"><title>Programs and applications write one store; one SQL projection serves its data read-only over the PostgreSQL protocol to psql, JDBC and BI tools: data described by a DBD and PSB as segment tables, data described by an OliviaDB schema as typed tables, each user seeing only what its profile grants</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="180" height="70" rx="6"/>
+<text x="110.0" y="70.5" font-size="13" text-anchor="middle">DL/I programs,</text>
+<text x="110.0" y="88.5" font-size="13" text-anchor="middle">IMS loads and logs</text>
+</g>
+<g class="d-g"><rect x="20" y="130" width="180" height="70" rx="6"/>
+<text x="110.0" y="160.5" font-size="13" text-anchor="middle">applications</text>
+<text x="110.0" y="178.5" font-size="13" text-anchor="middle">(network API, SDKs)</text>
+</g>
+<path class="d-l" d="M200,75 L300,90" marker-end="url(#a)"/>
+<path class="d-l" d="M200,165 L300,110" marker-end="url(#a)"/>
+<text class="d-n" x="245" y="70" font-size="12" text-anchor="middle">writes</text>
+<g class="d-g"><rect x="280" y="20" width="340" height="340" rx="6"/></g>
+<text class="d-h" x="294" y="42" font-size="14" font-weight="650">one OliviaDB node (single, or the standby)</text>
+<g class="d-s"><rect x="300" y="50" width="300" height="90" rx="6"/>
+<text x="450.0" y="73.5" font-size="14" text-anchor="middle" font-weight="650">one store, one engine</text>
+<text x="450.0" y="93.5" font-size="12" text-anchor="middle">described by a DBD/PSB: IMS segments</text>
+<text x="450.0" y="111.5" font-size="12" text-anchor="middle">described by an OliviaDB schema (DDL):</text>
+<text x="450.0" y="127.5" font-size="12" text-anchor="middle">typed fields</text>
+</g>
+<path class="d-l" d="M450,140 L450,170" marker-end="url(#a)"/>
+<g class="d-o"><rect x="300" y="170" width="300" height="70" rx="6"/>
+<text x="450.0" y="200.6" font-size="14" text-anchor="middle" font-weight="650">the SQL projection</text>
+<text x="450.0" y="218.6" font-size="13" text-anchor="middle">node types as tables, read only</text>
+</g>
+<g class="d-s"><rect x="300" y="260" width="300" height="80" rx="6"/>
+<text x="450.0" y="283.7" font-size="13" text-anchor="middle" font-weight="650">the user's profile</text>
+<text x="450.0" y="301.7" font-size="12" text-anchor="middle">an agent PSB (DBD-described data) or</text>
+<text x="450.0" y="318.7" font-size="12" text-anchor="middle">an access profile (DDL-described data):</text>
+<text x="450.0" y="334.7" font-size="12" text-anchor="middle">tables, columns, rows, masks</text>
+</g>
+<path class="d-l" d="M450,260 L450,240" marker-end="url(#a)"/>
+<path class="d-l" d="M600,195 L690,195" marker-end="url(#a)"/>
+<path class="d-l" d="M690,215 L600,215" marker-end="url(#a)"/>
+<text class="d-n" x="645" y="185" font-size="12" text-anchor="middle">PostgreSQL</text>
+<text class="d-n" x="645" y="234" font-size="12" text-anchor="middle">protocol</text>
+<g class="d-g"><rect x="690" y="140" width="190" height="110" rx="6"/>
+<text x="785.0" y="181.6" font-size="13" text-anchor="middle">psql, JDBC,</text>
+<text x="785.0" y="199.6" font-size="13" text-anchor="middle">ODBC, BI tools</text>
+<text x="785.0" y="217.6" font-size="13" text-anchor="middle">SELECT ... only</text>
+</g>
+<text class="d-n" x="450" y="376" font-size="12" text-anchor="middle">INSERT, UPDATE, DELETE and DDL are refused (SQLSTATE 25006); the primary of an HA pair refuses sessions (57P03)</text>
+</svg>

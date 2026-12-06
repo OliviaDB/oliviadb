@@ -1,0 +1,4103 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://docs.olivia-db.com/0.2.0/status/">
+      
+      
+        <link rel="prev" href="../considered/">
+      
+      
+        <link rel="next" href="../release-notes/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/mark.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Status - OliviaDB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Schibsted+Grotesk:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Schibsted Grotesk";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#status" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-header__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            OliviaDB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Status
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../get-started/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Get started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guide-bank/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../concepts/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../sdks/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Build
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../ai-agents/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  AI agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../legacy/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Legacy & DL/I
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operate/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../schema-language/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../performance/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../release-notes/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Release notes
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-nav__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    OliviaDB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Get started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../get-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1. Run the server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2. Connect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../databases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3. Databases and tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schemas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4. Write a schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../applications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5. Connect an application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills for coding agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-bank/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-relational/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from a relational database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-mainframe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from the mainframe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How OliviaDB stores data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../platforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platforms and languages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../protocols/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocols
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Build
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client libraries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../typed-clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Typed clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../http-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP API by example
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../facades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocol facades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../editors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editor support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Legacy & DL/I
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Legacy & DL/I
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../semantic-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schema-language/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/native-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/dli-programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/path-keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/storage-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/unload-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unload format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/COMPATIBILITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specification changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Against PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lab notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../e2e-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    End-to-end answer accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in models: evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory cost of many trees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi-raft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Distributed: multi-Raft plan (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../considered/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designs considered
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What works
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What works">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#engine-open-core" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Engine (open core)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#dli-open-core-fast-path-and-haldb-in-oliviadb-enterprise" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DL/I (open core; Fast Path and HALDB in OliviaDB Enterprise)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#replica-of-ims-databases-phase-1a" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replica of IMS databases (phase 1A)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#layer-1-for-agents-phase-1a" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Layer 1 for agents (phase 1A)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sql-projection-phase-1a" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SQL projection (phase 1A)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-1-high-availability" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 1 high availability
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#benchmarks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Benchmarks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#operations-phase-1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Operations (phase 1)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#network-api-phase-1-open-part-layer-1-enterprise" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Network API (phase 1, open part; layer 1 enterprise)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#agent-memory-phase-1-open-part" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agent memory (phase 1, open part)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-open" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is open
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plan-2026-12-01" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plan (2026-12-01)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What works
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What works">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#engine-open-core" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Engine (open core)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#dli-open-core-fast-path-and-haldb-in-oliviadb-enterprise" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DL/I (open core; Fast Path and HALDB in OliviaDB Enterprise)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#replica-of-ims-databases-phase-1a" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replica of IMS databases (phase 1A)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#layer-1-for-agents-phase-1a" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Layer 1 for agents (phase 1A)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sql-projection-phase-1a" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SQL projection (phase 1A)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-1-high-availability" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 1 high availability
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#benchmarks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Benchmarks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#operations-phase-1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Operations (phase 1)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#network-api-phase-1-open-part-layer-1-enterprise" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Network API (phase 1, open part; layer 1 enterprise)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#agent-memory-phase-1-open-part" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agent memory (phase 1, open part)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-open" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is open
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plan-2026-12-01" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plan (2026-12-01)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<h1 id="status">Status<a class="headerlink" href="#status" title="Permanent link">&para;</a></h1>
+<p>Single node, DL/I levels 1 to 5 and of level 6 GSAM, HSAM/SHSAM, Fast Path DEDBs and MSDBs and HALDB (from the manuals), as of 2026-11-30 (phase 0 closed 2026-11-29). Every DL/I rule
+follows the public manuals, cited at the code that implements it; where the manuals are
+silent the code says what OliviaDB does. Agreement between OliviaDB's own components is never
+counted as evidence of DL/I correctness.</p>
+<p><strong>In short.</strong> What is built, what is open and what comes next, with the test that backs
+each claim.</p>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Built</th>
+<th>Open (see <a href="#what-is-open">What is open</a>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Storage engine</td>
+<td>one node: log-structured storage, versions, units of work; a deterministic simulator with crashes and corruption</td>
+<td>growth beyond one node (phase 2, multi-Raft)</td>
+</tr>
+<tr>
+<td>DL/I</td>
+<td>levels 1 to 5 from the IBM manuals; GSAM, HSAM/SHSAM; Fast Path and HALDB in Enterprise</td>
+<td>a few level 5 corners, the cases listed below</td>
+</tr>
+<tr>
+<td>IMS replica, agent access, SQL projection</td>
+<td>an IMS database kept current from its log, read by agents through agent PSBs and by SQL clients</td>
+<td>listed below</td>
+</tr>
+<tr>
+<td>High availability</td>
+<td>one node with a warm standby and a witness (Enterprise)</td>
+<td></td>
+</tr>
+<tr>
+<td>Agent memory, network API, operations</td>
+<td>the memory API and MCP, the network API with its SDKs, backups and reports</td>
+<td>listed below</td>
+</tr>
+</tbody>
+</table>
+<p><a href="#plan-2026-12-01">Plan</a> says what is built next and in which order.</p>
+<h2 id="what-works">What works<a class="headerlink" href="#what-works" title="Permanent link">&para;</a></h2>
+<h3 id="engine-open-core">Engine (open core)<a class="headerlink" href="#engine-open-core" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Hierarchical path keys (<code>spec/path-keys.md</code>): pre-order equals key order; fractional
+  ordinals for non-unique and unkeyed twins. Tests: <code>pathkey</code> unit tests (random inserts
+  keep order, monotonic appends grow 1 byte per 254).</li>
+<li>LSM: write-ahead log (synced per commit), memtable, checksummed tables (format 3:
+  two-level index, partitions paged through the node cache; format 2 still read) with
+  Bloom filter partitions and a CLOCK block cache, levelled compaction triggered only by counted sizes
+  and a round-robin pointer in the manifest, GC watermark, manifest log with rotation,
+  orphan cleanup (<code>spec/storage-format.md</code>). Identical input gives identical table bytes
+  (unit test).</li>
+<li>MVCC: versions (hybrid logical clock) in the stored key; reads at any version above the
+  watermark.</li>
+<li>Units of work: buffered writes, read-your-own-writes, atomic commit, discard.</li>
+<li>Deterministic simulator (<code>oliviadb-sim</code>): seeded workloads with write and sync errors, read
+  corruption, crashes with torn and garbled tails, checked after every step against a
+  model of acknowledged commits. 100 seeds in the test suite; a 2000-seed run (6 M
+  operations, 315 k crashes) passes. Mutation checks: disabling the log sync and breaking
+  GC both fail the simulator immediately.</li>
+</ul>
+<h3 id="dli-open-core-fast-path-and-haldb-in-oliviadb-enterprise">DL/I (open core; Fast Path and HALDB in OliviaDB Enterprise)<a class="headerlink" href="#dli-open-core-fast-path-and-haldb-in-oliviadb-enterprise" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Import of DBDGEN and PSBGEN macro source (continuations, lists, quoted values; LCHILD,
+  XDFLD, SENFLD), and of the records of an IMS catalog database
+  (<code>oliviadb_dli::catalog_import</code>: HEADER, DBD, DSET, SEGM, FLD, LCHILD, XDFLD, PSB, PCB,
+  SS, SF as Database Administration, SC19-4214-02, chapter 11 lays them out, turned into
+  DBDGEN/PSBGEN source). Not imported, refused by name: Fast Path, Data Capture,
+  alternative field map and property segments, alternate (TP) PCBs, XDFLD NULLVAL and
+  CONSTANT, fields placed by STARTAFT. The catalog's XML documents (GUR call) are not read:
+  their schemas ship only in the product's sample library.</li>
+<li>HIDAM, HISAM, SHISAM (root key order), HDAM (randomizer bucket, anchor point, key);
+  pluggable randomizers (Rust trait, C callback). OliviaDB ships <code>OLVHASH1</code>; no vendor module
+  is included, an unregistered module name falls back to it with a note.</li>
+<li>Level 1: GU, GN, GNP, GHU, GHN, GHNP, ISRT, REPL, DLET; qualified SSAs with <code>*</code>/<code>&amp;</code>,
+  <code>+</code>/<code>|</code>, <code>#</code>; fields compared byte by byte (System Utilities, FIELD TYPE=), MSDB
+  fields by type; load mode (PROCOPT=L) with LB/LC/LD.</li>
+<li>Level 2: command codes A (clear position, GN and GHN only), C (concatenated key), D
+  (path retrieval, path insert, path replace), F, G (no randomizing, GN and GHN only), L, N,
+  O (field name, or position and length as two binary fullwords in the program's byte
+  order), P (parentage), Q (class letters A-J), U, V, <code>-</code>; GU takes missing upper levels
+  from the current position; GN past a key bound ends with GE
+  (<code>oliviadb-dli/tests/command_codes.rs</code>).</li>
+<li>Level 3: CHKP (basic; symbolic with save areas kept per checkpoint id), XRST, ROLL
+  (abnormal end U0778 with backout), ROLB, SETS/SETU, ROLS (RA for an unknown token),
+  SYNC, INIT (STATUS GROUPA/GROUPB, DBQUERY), LOG, DEQ, RLSE (a DB PCB's locks on
+  unmodified data, its position); CHKP resets positions. INQY through the AIB (DBQUERY,
+  ENVIRON, ENVIRON2, FIND, LERUNOPT, PROGRAM; null and MSGINFO get AQ: no transaction
+  manager; <code>docs/integration.md</code>, "INQY", <code>oliviadb-dli/tests/inqy.rs</code>). STAT (every
+  function, the engine's block cache as the pool) and SNAP (<code>docs/integration.md</code>, "STAT and
+  SNAP", <code>oliviadb-dli/tests/stat.rs</code>). GSCD and GUR are refused with the manuals' codes
+  (no SCD/PST, no IMS catalog database); every status code's coverage: <code>docs/dli-coverage.md</code>.</li>
+<li>Level 4: secondary indexes (target root or dependent target with an inverted
+  secondary data structure, source equal to or below the target, SUBSEQ fields and
+  <code>/CK</code>, sparse NULLVAL and index maintenance exit routines (EXTRTN=, registered by name;
+  <code>docs/integration.md</code>, "C ABI version 11"), independent AND, maintenance by ISRT/REPL/DLET in the same unit
+  of work), PROCSEQ, the primary index and secondary indexes read as databases; field
+  sensitivity (SENFLD views, REPLACE=NO, qualification limited to sensitive and key
+  fields, blanks for fields outside the view on ISRT).</li>
+<li>Level 5, logical relationships: built from the logical relationship chapters of IMS
+  Version 15 Database Administration ("Insert, delete, and replace rules for logical
+  relationships") and Application Programming. Tests: <code>oliviadb-dli/tests/logical.rs</code>,
+  <code>oliviadb-dli/tests/logical_rules.rs</code>. What exists:</li>
+<li>Logical children (PARENT=(..,(lparent,PHYSICAL|VIRTUAL,dbd))): data starts with the
+    logical parent's concatenated key; ISRT outside a load needs the logical parent (IX,
+    key feedback = the segment that was to be inserted, the PCB positioned there);
+    parent-to-child entries kept with the child's store.</li>
+<li>Related databases in different stores (<code>map_database</code>): every rule as in one store,
+    the unit of work committed across the stores (docs/integration.md, "Logical
+    relationships across stores"); the tests run on one store and on two
+    (<code>*_across_stores</code>).</li>
+<li>Unidirectional, virtually paired and physically paired relationships (LCHILD PAIR=).
+    Physical pairing: inserting either child stores its pair under the logical parent
+    (II when the pair exists), REPL keeps the intersection data equal on both sides.
+    Virtual pairing: the virtual logical child is seen through logical databases and
+    through the physical PCB of the logical parent's database (the physical parent's
+    concatenated key and the intersection data).</li>
+<li>Insert rules of the destination parent through a concatenated segment: P (must
+    exist, IX), L (inserted from the I/O area when missing, else unchanged), V (inserted
+    or replaced); the key check of a new destination parent.</li>
+<li>Replace rules: P (RX), L (blank status, nothing replaced), V; for the logical child
+    through its logical path its own rule; a changed logical parent key in the child is
+    ignored, as IMS ignores it (Database Administration, "Logical relationship pointer
+    types": the REPL does not fail and the LPCK is not changed).</li>
+<li>Delete rules: logical parent P (DX while logical children point to it, logically
+    deleted ones excepted); logical child P with virtual pairing (DX until deleted
+    through the logical path; DLET of the virtual logical child is a logical delete);
+    physically paired children with V on both sides go together; a logical parent with
+    rule V that no relationship needs any more is deleted with them. A logical parent with
+    delete rule L or V that logical children still point to leaves its physical path (its
+    physical dependents go) but stays the destination parent of those children, until the
+    last one is gone or a new segment with its key is inserted; its children are
+    logically deleted. A virtually paired logical child with delete rule L deleted through
+    its physical path stays reachable from its logical parent until it is deleted through
+    that path too. Delete rule L on physically paired children deletes one side only.
+    Delete rule B: a physical parent of virtually paired children is deleted once it is in
+    no relationship any more (not while a child only logically deleted is still under it).
+    Kept from the Database Administration chapters "Delete rules" and "Accessibility of
+    deleted segments".</li>
+<li>Logical databases (ACCESS=LOGICAL): physical segments, concatenated segments (DATA
+    or KEY: KEY leaves the destination parent out of the I/O area), dependents of the
+    destination parent under the concatenated segment; GU, GN, GNP, ISRT, REPL, DLET.
+    Path inserts (command code D) of physical segments; over a concatenated segment AJ
+    (the PCB naming that segment, its level and concatenated key length, the key blank).</li>
+<li>Insert rules FIRST, LAST and HERE for twins without a unique sequence field: HERE in
+    front of the twin the PCB is positioned on (among equal keys for a non-unique
+    sequence field), else in front of all (equal) twins; a load keeps the sequence
+    presented.</li>
+<li>Level 6, Fast Path, DEDB part (OliviaDB Enterprise): DEDB databases (roots placed by a randomizing module; an unregistered one
+  is refused naming it, OLVHASH1 only when the installation registers it under <code>*</code>),
+  variable-length segments, sequential dependents (read newest first under their root;
+  REPL and DLET get AJ), subset pointers (command codes R, S, M, Z, W with pointer
+  numbers; SSPTR= on SEGM and SENSEG; AJ for a pointer the segment does not have or the
+  PCB is not sensitive to; insert with R in front of the subset; a deleted segment's
+  pointers move to the next twin). From the subset pointer chapters of IMS Version 14
+  Application Programming and Application Programming APIs.</li>
+<li>Level 6, Fast Path, MSDB part (OliviaDB Enterprise): non-terminal-related main storage databases (REL=NO) are
+  root-only databases in key order, loaded from MSDBINIT records (<code>System::load_msdbinit</code>;
+  record format from Database Administration, "MSDBINIT record format"). The call rules
+  of Application Programming ("Restrictions on using calls for MSDBs"): GNP AD, two SSAs FT, command codes and Boolean operators AJ;
+  after GE, GB, FT, AD, AK, AC and AJ the PCB has no level, segment name or key feedback
+  (a malformed qualification AJ leaves it as it was, as do DJ, DA and AM); a GN that
+  finds nothing GB, the next GN starts at the first segment again; a REPL releases the
+  segment (a second REPL DJ); PROCOPT G and R only (REPL with G: AM). MSDBs keyed by LTERM names show no
+  segment to a program without a logical terminal (GE, GB).
+  The MSDB commit view: REPL changes take effect at the sync point (also for DEDB PCBs
+  with VIEW=MSDB; ISRT and DLET of a DEDB act at once). An arithmetic overflow found at
+  the sync point gives the CHKP or SYNC call FA and backs the interval out (Messages and
+  Codes, "FA"). MSDBs are kept as OliviaDB's own root-only databases, the form the
+  MSDB-to-DEDB conversion gives them (Database Utilities, "MSDB-to-DEDB Conversion
+  utility"; Application Programming, "DEDBs with MSDB commit view"), with the key order
+  of the MSDB kept for GN.</li>
+<li>FLD (MSDB and DEDB): the segment found as by GHU (the PCB shows it, the position is on
+  it, nothing held); field search arguments in order: verify E, G, H, L, M, N against
+  the data as it was before the call; change +, -, = (packed decimal and binary
+  arithmetic) made at the sync point, through every view (a GU in the same interval sees
+  the old data, an overflow shows only there as FA); operand
+  lengths per field type (packed decimal up to its sign, hexadecimal twice the field). A
+  field the segment does not have: FN (no FSA status byte set); verify failed (D),
+  invalid operation (A), length (B), key field (C), invalid data (E): FE with that FSA's
+  status byte, and no change of the call is made; a change through a PCB without
+  replace: AM. From Application Programming APIs ("FLD
+  call") and Application Programming ("Updating segments: REPL, DLET, ISRT, and FLD").</li>
+<li>Level 6, sequential part: HSAM and SHSAM (a load writes the output data set DD2, other
+  PCBs read the input data set DD1; GU forward and backward, GN, GNP; ISRT outside a load
+  and REPL get AM, DLET without a get hold DJ) and GSAM (input: GN, GB at the end and then
+  from the first record, GU with a record search argument, CLSE; output: ISRT appends
+  fixed-length records, the data set is rewritten when the program first writes). Data
+  sets are kept in the store; the host maps DD names to data sets or dummies
+  (<code>System::set_dd</code>, <code>oliviadb_set_dd</code>). From the GSAM and HSAM sections of IMS Version 15
+  Application Programming and Database Administration.</li>
+<li>Isolation between programs on one system (batch programs sharing a database through
+  the lock manager): positional share locks for
+  reads and positional update locks for get-hold calls (both go when the PCB moves on,
+  even while its next request waits), exclusive locks to the sync point only for updates
+  that change data; a reader waits for an uncommitted change, a GU of an uncommitted
+  root does not wait (GE) but a GN reaching it does; deadlock detection on the wait-for
+  graph, the victim being a waiting program that issued INIT STATUS GROUPB (BC, PCB level
+  00, key feedback bytes zeroed), else the requester (U0777); the waiter is granted its
+  lock before the victim goes on. PROCOPT=GO reads without locks.</li>
+<li>HALDB (PHIDAM, PHDAM, PSINDEX; OliviaDB Enterprise), built from the public documentation:
+  partition definitions as DBRC command text (<code>INIT.DB ... TYPHALDB [HIKEY |
+  PARTSEL()]</code>, <code>INIT.PART ... KEYSTRNG()</code> with RANDOMZR/ANCHOR/HIBLOCK/BYTES; IMS
+  Commands Volume 3, "INIT.DB command", "INIT.PART command"), kept in the store's catalog
+  (other partitions later are refused: repartitioning is an unload and reload);
+  selection by high key (padded with X'FF') or by a pluggable partition selection exit
+  (PARTSEL, or PSNAME= on the DBD; Rust trait or C callback, no IBM interface); order
+  PHIDAM by key across partitions with high keys, partition by partition with an exit,
+  PHDAM partition by partition and randomized within; FM for a root key no partition
+  takes; roots loaded in key sequence within a partition only; LF for a logical child
+  in a load; the HALDB control statement (<code>HALDB PCB=(nnn,partition)</code>, DFSHALDB)
+  restricts a PCB to one partition (of the PSINDEX with PROCSEQ): GB at the partition's
+  end, FM for another partition's record. Sources: IMS Database Administration
+  ("Creating HALDB databases with the HALDB Partition Definition utility"), R. Lewis,
+  <em>Application Design and Programming with HALDB</em> (IBM Techdocs, 2002). Tests:
+  <code>oliviadb-dli-fp/tests/haldb.rs</code>, <code>oliviadb-dli-ffi/tests/haldb_abi.rs</code>. An ISRT that gets FM
+  leaves the PCB without level, segment name and key feedback.</li>
+<li>PCB masks and key feedback exactly as programs see them; EBCDIC (byte for byte) and
+  ASCII runtimes, big- or little-endian binary.</li>
+<li>Entry points: Rust API (<code>oliviadb_dli::Program::call</code>, <code>call_io</code>), C ABI <code>liboliviadb_dli</code> with
+  <code>CBLTDLI</code>, <code>CEETDLI</code>, <code>ASMTDLI</code>, <code>PLITDLI</code>, <code>AIBTDLI</code>, <code>oliviadb_dli_call</code>; ABI version 2:
+  host-owned masks, <code>oliviadb_call</code> with argument lengths, randomizers with context, module
+  name, RMNAME parameters and failure, a DBD/PSB resolver, databases mapped to store
+  paths, unload/reload in a portable format (<code>spec/unload-format.md</code>), DD names and data
+  sets (<code>docs/integration.md</code>; C test <code>tests/c/v2.c</code> drives every function).</li>
+<li>Simulations: seeded DL/I programs over faulty storage (<code>oliviadb-dli/tests/sim.rs</code>);
+  concurrent programs under program isolation (<code>oliviadb-dli/tests/concurrency.rs</code>, 60 seeds:
+  no lost update, no dirty read, no stall; a weakened lock manager fails it at once).</li>
+</ul>
+<h3 id="replica-of-ims-databases-phase-1a">Replica of IMS databases (phase 1A)<a class="headerlink" href="#replica-of-ims-databases-phase-1a" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Initial load from an HD Reorganization Unload data set (<code>System::load_hd_unload</code>).</li>
+<li>HISAM and SHISAM data sets and DEDB unloads (<code>oliviadb_dli_migrate::imsload</code>, <code>oliviadb-migrate load --format
+  hisam|shisam|dedb</code>). HISAM: the primary data set's records and the overflow data set
+  addressed by RBA, read by the logical record format of IMS 13 Database Administration
+  ("How a HISAM record is stored", Figure 25: pointer, segments with segment code and
+  delete byte, segment code 0), the overflow chain followed, segments marked deleted
+  (delete byte bits 0 and 1, "Bits in the delete byte") dropped with their dependents,
+  the all-X'FF' end root skipped; SHISAM: KSDS records are the root segments. Refusals in
+  <code>oliviadb-dli-migrate/tests/imsload.rs</code>. DEDB: the unloaded segment
+  records of the FPB DEDB Unload utility and the FPA Unload function in the DBT format
+  (IMS High Performance Fast Path Utilities User's Guide, SC27-9536-28, "Unloaded segment
+  records layout", Tables 207-213), sorted by their sort key part as the reload's DFSORT
+  step does, sequential dependents kept in entry sequence (stored newest first), subset
+  pointers set from USRPFLG2; tested on hand-built records (<code>oliviadb-dli-migrate/tests/imsload.rs</code>).</li>
+<li>Change capture from IMS log records with data capture records (DBDs with
+  <code>EXIT=(*,KEY,DATA,LOG)</code>, set by the source's database administrator): inserts,
+  replaces (old data used to find unkeyed twins), deletes including cascaded ones; units
+  of work end at checkpoints, sync points, program ends and the end of the job; backouts
+  drop work since the last commit point; changes without a commit point stay pending;
+  idempotent by the source time of the last applied unit; a unit backed out by ROLL is
+  not applied.</li>
+<li>"As of" reads: each applied unit records its source time against the OliviaDB version;
+  <code>System::version_at</code>, <code>System::schedule_at</code> (read-only program at a version),
+  <code>System::retain_versions_from</code>. C ABI version 4 has the same functions
+  (<code>docs/integration.md</code>).</li>
+</ul>
+<h3 id="layer-1-for-agents-phase-1a">Layer 1 for agents (phase 1A)<a class="headerlink" href="#layer-1-for-agents-phase-1a" title="Permanent link">&para;</a></h3>
+<p>The replica's databases served to agents read-only through the MCP server under agent
+PSBs (<code>oliviadb-enterprise/crates/oliviadb-agent</code>, <code>docs/agent-data.md</code>): catalog, navigation by path
+(also as of a source time), search (<code>data_recall</code>), watches on changes the capture
+applier committed (<code>data_watch</code>; the applier now keeps a change journal per version,
+trimmed with the version window). Agent PSBs are PSBGEN source (SENSEG, SENFLD,
+PROCOPT=K) with OliviaDB's ROWS (row predicates with user attributes), MASK and PDATA
+statements, compiled to the open part's policy model (<code>oliviadb_memory::operational</code>).
+Evidence: OliviaDB's own tests (<code>oliviadb-agent/tests/layer1.rs</code>, <code>oliviadb-memory/tests/operational.rs</code>),
+including leakage tests: masked values, fields outside the view and records outside the
+predicate cannot be read, searched, addressed or watched; derived values follow their
+sources.</p>
+<p>Semantic catalog (<code>docs/semantic-catalog.md</code>): segments bound to COBOL copybook layouts
+through the programs' DL/I calls (I/O area, last SSA, reference modification), types
+from PICTURE and USAGE, 88-level meanings as derived fields, REDEFINES discriminators
+inferred from IF/EVALUATE conditions and checked against the replica's data, which
+programs read and change which segments; served through the agent view (catalog paths,
+decoded values, search by meaning). COBOL is parsed by an external parse service
+(<code>OLIVIADB_COBOL_PARSER</code>).</p>
+<h3 id="sql-projection-phase-1a">SQL projection (phase 1A)<a class="headerlink" href="#sql-projection-phase-1a" title="Permanent link">&para;</a></h3>
+<p>The replica's databases as read-only SQL tables over the PostgreSQL wire protocol
+(<code>open/crates/oliviadb-sql</code>, <code>docs/sql.md</code>): one table per segment type with the
+concatenated key as primary key and the ancestors' keys as foreign key, columns from the
+registry's default layout, the semantic catalog or the DBD, each version decoded by its
+writer's layout; one view per REDEFINES variant (the recorded variant, else the
+discriminator); rights from the agent PSB compiled as for agents (SENSEG, SENFLD, ROWS,
+MASK, PDATA); key lookups, scans within the profile's row and time limits, EXPLAIN; reads
+as of a version, a source time or a UTC timestamp; SCRAM-SHA-256, TLS; catalogs for psql
+and pgJDBC. Served on the standby and on a single node, never on a primary that has a
+standby (<code>oliviadb-ha-node --sql</code>, <code>oliviadb-sql-server</code>). Evidence: <code>docs/sql.md</code>,
+"Evidence"; psql 16 and pgJDBC 42.7.15 as clients;
+rights and refusals; the HA pair across kill -9 of the primary
+(<code>oliviadb-ha/tests/e2e_sql.rs</code>).</p>
+<h3 id="phase-1-high-availability">Phase 1 high availability<a class="headerlink" href="#phase-1-high-availability" title="Permanent link">&para;</a></h3>
+<p>Primary, warm standby and witness (<code>oliviadb-enterprise/crates/oliviadb-ha</code>, <code>docs/ha.md</code>): semi-
+synchronous shipping of the durable class with a retryable timeout and no silent
+downgrade, asynchronous session class with reported lag, visibility only of replicated
+durable writes, leases and fencing epochs held by a witness, snapshot resynchronisation,
+mutual-TLS transport bound to node identities. Engine hooks in <code>oliviadb-core</code> (commit tap,
+replicated apply, visible limit). Evidence: the deterministic simulator (seven invariants,
+each shown to catch a deliberate bug), a three-process end-to-end test with kill -9,
+a partition from the witness and a skewed clock. Agent memory runs on the nodes
+(<code>oliviadb_ha::memnode</code>: REMEMBER waits for the standby, recall shows other principals only
+replicated records whose keys are replicated, the key store is a replicated class, memory
+opens over the replicated trees on promotion; tests <code>e2e_memory.rs</code> and the simulator's
+memory runs). Resynchronisation sends the whole version history in chunks (as-of reads
+survive it).
+Layer-1 cursors (watches, as-of reads) are source times, valid on every copy.</p>
+<h3 id="benchmarks">Benchmarks<a class="headerlink" href="#benchmarks" title="Permanent link">&para;</a></h3>
+<p>Apple M3 Max (14 cores), 36 GiB, internal SSD, macOS 27.2; <code>cargo bench -p oliviadb-dli --bench
+dli</code>; in process (the affine local call, no shared-memory hop), EBCDIC runtime, every call
+timed individually; synthetic bank database of 50 000 customers × 3 accounts × 10
+transactions = 1.7 M segments (larger than the cache), 64 MiB node cache. Phase 0 rerun on
+the same day for comparison.</p>
+<table>
+<thead>
+<tr>
+<th>call</th>
+<th style="text-align: right;">p50</th>
+<th style="text-align: right;">p99</th>
+<th style="text-align: right;">p99.9</th>
+<th style="text-align: right;">phase 0 p50 / p99 (same day)</th>
+<th style="text-align: right;">design target p50 / p99</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GN unqualified, whole database</td>
+<td style="text-align: right;">1.58 µs</td>
+<td style="text-align: right;">2.42 µs</td>
+<td style="text-align: right;">9.6 µs</td>
+<td style="text-align: right;">1.42 / 2.25 µs</td>
+<td style="text-align: right;">1–2 µs / 10 µs</td>
+</tr>
+<tr>
+<td>GNP within a record</td>
+<td style="text-align: right;">1.62 µs</td>
+<td style="text-align: right;">2.46 µs</td>
+<td style="text-align: right;">7.3 µs</td>
+<td style="text-align: right;">1.50 / 2.29 µs</td>
+<td style="text-align: right;">1–2 µs / 10 µs</td>
+</tr>
+<tr>
+<td>GU, 3 qualified levels, random record</td>
+<td style="text-align: right;">4.46 µs</td>
+<td style="text-align: right;">14.4 µs</td>
+<td style="text-align: right;">25.2 µs</td>
+<td style="text-align: right;">2.92 / 18.9 µs</td>
+<td style="text-align: right;">2–5 µs / 30 µs</td>
+</tr>
+<tr>
+<td>GU, root key, random record</td>
+<td style="text-align: right;">1.38 µs</td>
+<td style="text-align: right;">7.0 µs</td>
+<td style="text-align: right;">12.1 µs</td>
+<td style="text-align: right;">1.17 / 13.6 µs</td>
+<td style="text-align: right;">–</td>
+</tr>
+<tr>
+<td>GU not found (GE)</td>
+<td style="text-align: right;">2.88 µs</td>
+<td style="text-align: right;">8.8 µs</td>
+<td style="text-align: right;">15.2 µs</td>
+<td style="text-align: right;">2.50 / 15.1 µs</td>
+<td style="text-align: right;">–</td>
+</tr>
+<tr>
+<td>ISRT, load mode</td>
+<td style="text-align: right;">1.38 µs</td>
+<td style="text-align: right;">3.58 µs</td>
+<td style="text-align: right;">7.7 µs</td>
+<td style="text-align: right;">1.08 / 1.58 µs</td>
+<td style="text-align: right;">–</td>
+</tr>
+<tr>
+<td>REPL after GHU</td>
+<td style="text-align: right;">1.17 µs</td>
+<td style="text-align: right;">2.00 µs</td>
+<td style="text-align: right;">6.0 µs</td>
+<td style="text-align: right;">0.88 / 4.29 µs</td>
+<td style="text-align: right;">–</td>
+</tr>
+</tbody>
+</table>
+<p>All within the design targets; the gate "p99 GU no worse than twice the target" holds
+(14.4 µs against 30 µs). Compared with phase 0: p99 and p99.9 are lower (hardware
+CRC-32C for block checks, filters kept in the cache at a higher priority), p50 is higher
+by 0.1–1.5 µs: each call now locks its database record for program isolation (~10 % of a
+random GU), goes through the view layer, and reaches blocks and filters through the
+node-wide cache (a mutex and one more lookup per level). Profiling of the random
+three-level GU puts ~60 % in the storage read path (block seek and cache) and ~10 % in
+locking. These are in-process numbers; the local call path through shared memory adds
+about 0.5 µs per call in poll mode (<code>docs/operations.md</code>, "The local call path").</p>
+<p>Two-level table indexes (2026-11-30), same day, same machine, before → after (p50 / p99):
+GN 1.62 / 2.46 → 1.79 / 2.75 µs; GU 3 levels 4.46 / 14.8 → 4.38 / 13.3 µs; GU root
+1.38 / 7.1 → 1.67 / 7.1 µs; GE 2.92 / 9.1 → 3.54 / 9.3 µs; REPL 1.17 / 5.0 → 1.46 / 4.9 µs;
+ISRT load 1.38 / 3.4 → 1.29 / 3.2 µs. Point lookups pay one more cache lookup (the index
+partition) and a binary search in it, +0.2–0.6 µs at p50; all still within the design
+targets. In exchange the resident index of a large table drops ~60-fold
+(<code>docs/memory-model.md</code>).</p>
+<p>Memory and descriptors for thousands of trees per node: <code>docs/memory-model.md</code>.</p>
+<h3 id="operations-phase-1">Operations (phase 1)<a class="headerlink" href="#operations-phase-1" title="Permanent link">&para;</a></h3>
+<p><code>open/crates/oliviadb-ops</code>, the <code>oliviadb</code> command (<code>docs/operations.md</code>): <code>oliviadb check</code> (online,
+read-only, at a version: table scrub with every block's checksum, path keys and parentage,
+orphans, sequence fields, lengths, layout numbers, catalog namespaces, secondary indexes
+and logical links both ways, physical pairs; text or JSON, exit code by severity);
+<code>oliviadb backup</code> / <code>oliviadb restore</code> (online, consistent at a version, restore at an older
+version kept by the stores, verification by the check and JSON export equality);
+<code>oliviadb extract</code> / <code>oliviadb load</code> (lossless JSON lines with layout definitions, the load
+registering layouts and rebuilding keys and indexes); the write freeze (node-wide after a
+failed write or sync or a block that fails its checksum, retryable refusals, <code>oliviadb status</code>,
+<code>oliviadb unfreeze</code>); call statistics per program, PCB and function (counts, status codes,
+latency percentiles; <code>oliviadb stats</code>); the DL/I server <code>oliviadb serve</code> with what clients get when
+it dies (in-flight units of work rolled back with a retryable error, unanswered sync points
+resolved by an outcome record written with the commit); on an HA pair a frozen primary
+gives up its role (no lease renewals or heartbeats, <code>/readyz</code> 503, fail-stop once the
+role is lost) and the standby serves within about the lease (<code>docs/ha-internals.md</code>, simulator
+invariant 13, three processes with an injected disk failure). Evidence: injected faults are
+found by the check; backups under a concurrent writer match a model of acknowledged
+commits; disk faults injected by the simulator; kill -9 of the server under load.</p>
+<h3 id="network-api-phase-1-open-part-layer-1-enterprise">Network API (phase 1, open part; layer 1 enterprise)<a class="headerlink" href="#network-api-phase-1-open-part-layer-1-enterprise" title="Permanent link">&para;</a></h3>
+<p><code>open/crates/oliviadb-server</code> (<code>docs/network-api.md</code>): agent memory over HTTPS, REST/JSON with
+server-sent events for watches, contract <code>spec/oliviadb-api.openapi.json</code> generated from the MCP
+tool catalogue; the same tool code, policies and sealed handles as MCP (a shared core,
+one session per request); OAuth 2.1 JWTs (token exchange, scopes to profiles) or API keys;
+TLS 1.3 only; problem documents with <code>retryable</code>. <code>oliviadb-agent-server</code> adds layer 1 under
+agent PSBs with user attributes from the caller's credentials. Evidence: OliviaDB's own tests
+over real sockets (<code>oliviadb-server/tests/http.rs</code>, <code>oliviadb-agent-server/tests/layer1_http.rs</code>).</p>
+<h3 id="agent-memory-phase-1-open-part">Agent memory (phase 1, open part)<a class="headerlink" href="#agent-memory-phase-1-open-part" title="Permanent link">&para;</a></h3>
+<p><code>open/crates/oliviadb-memory</code>: REMEMBER (idempotent, deduplicated, compare-and-set on the
+attribute version, read-your-writes), RECALL under a token budget with level-of-detail
+choice, FEEDBACK, CONSOLIDATE, FORGET (decay, retraction, subject erasure by destroying
+the subject key; legal hold; export and rectification), durability classes, bitemporal
+facts. Evidence: OliviaDB's own tests (<code>oliviadb-memory/tests/memory.rs</code>), measured latency and
+the list of what is not built in <code>docs/agent-memory-internals.md</code>. No public benchmark run yet.</p>
+<p>Public benchmarks (<code>docs/benchmarks.md</code>), retrieval against labelled evidence, no answer
+accuracy claimed: LoCoMo evidence recall at 1000/4000 tokens 0.701/0.866 (hybrid
+baseline 0.706/0.864); LongMemEval-S recall_all in full text 0.032/0.298 (hybrid
+0.436/0.843), and 0.887/0.906 counting first-sentence summaries. After a mode choice on held-out
+data (whole episodes, <code>docs/benchmarks.md</code>): LoCoMo 0.646/0.856, LongMemEval-S (440
+held-out) recall_all 0.366/0.750, slightly below the hybrid baseline (0.706/0.864,
+0.398/0.832). Agent policies (row
+predicates with user attributes, attribute visibility, value masks, masked personal-data
+class, applied before ranking; tests <code>oliviadb-memory/tests/policy.rs</code>); navigation through
+MCP is filtered and masked by the policy too.</p>
+<p>Built-in CPU models (<code>open/crates/oliviadb-models</code>, <code>docs/models.md</code>): embedder (STS-B test
+Spearman 82.03, equal to the published 82.03), NER (CoNLL-2003 test F1 90.82 against the
+published 91.3), personal-data rules, prompt-injection guard (deepset test: precision
+1.000, recall 0.367); latencies measured, above the design's targets for NER and the
+guard. MCP server (<code>open/crates/oliviadb-mcp</code>, <code>docs/mcp.md</code>): revision 2026-07-28, validated
+against the specification's JSON Schema and examples. Group commit for durable memory
+writes. Third-party licences: <code>THIRD_PARTY.md</code>, checked by <code>tools/licenses.py</code> in the
+test suite.</p>
+<h2 id="what-is-open">What is open<a class="headerlink" href="#what-is-open" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Multiple positioning (PCB POS=M): built on physical databases (<code>oliviadb-dli</code>
+  program/multipos.rs, tests multiple_positioning.rs from Application Programming Table 41).
+  DEDBs: POS= disregarded, multiple positioning with more than two dependent segment types
+  (both Application Programming p.250 and APIs p.678); with two under the root the pages
+  differ, and a call the two readings answer differently is refused naming both (a reference
+  run on such a DEDB would settle it). Open: logical databases, secondary processing
+  sequences and index databases (refused at schedule); no reference runs use POS=M.</li>
+<li>HDAM order of installation randomizers: needs the installation's module registered
+  (<code>docs/integration.md</code>, "HDAM and PHDAM root order"; a standalone server loads it with
+  <code>oliviadb serve --randomizer</code>, the network server with <code>randomizers</code> in its <code>dli</code> section,
+  test <code>oliviadb-server/tests/dli_randomizers.rs</code>); a module that is not registered is refused
+  naming it (<code>OLVHASH1</code> under <code>*</code> is the installation's explicit choice).</li>
+<li>Level 5, not built: LCHILD RULES= for virtual children without a unique sequence
+  field; logically deleted physically paired children are not marked; no pairing during a load (IMS resolves it with its prefix
+  resolution utilities); no
+  variable-length segments in logical databases; the path to a logical parent needs
+  unique keys; logical views are materialized one database record at a time (also to
+  find the records a call through a logical database locks: every physical record on the
+  segment's path, <code>oliviadb-dli/tests/logical_isolation.rs</code>).</li>
+<li>HALDB: a partition selection exit gives the partition order (Rust <code>order</code>, C ABI 15
+  <code>oliviadb_register_partition_selector2</code>; the older C function keeps partition ID order);
+  a partition's randomizing module that is not registered is refused naming it. Not built:
+  unavailable partitions (BA and the GN that skips to the next available partition),
+  PSINDEX selected by an exit, <code>/SX</code> subsequence fields (an 8-byte ILK in HALDB), HALDB
+  online reorganization (nothing for programs to see).</li>
+<li>The rest of level 6: DEDB areas as units (one store per database), POS,
+  high-speed sequential processing (PROCOPT=H), DEDB secondary indexes; terminal-related
+  MSDBs and MSDBs with terminal keys hold no data for OliviaDB's programs (no logical
+  terminals); a FLD verify no longer true at the sync point backs out the unit of work
+  and fails the sync point naming it (IMS reprocesses; the host must, docs/dli-coverage.md);
+  a DB batch program's DEDB or MSDB call gets AO (IMS gives batch programs no access); a
+  BMP (<code>Program::set_bmp</code>, C ABI 15 <code>oliviadb_set_bmp</code>) that ends with DEDB calls after
+  its last sync point ends abnormally (U1008, backed out).</li>
+<li>GSAM: record search arguments are OliviaDB record numbers (saved RSAs and the reset RSA
+  behave as IMS; an RSA a program computes from a disk address or RBA is not supported and
+  not detected: open), no
+  symbolic checkpoint repositioning of GSAM data sets, no GSAM on VSAM ESDS.</li>
+<li>A unit of work spanning stores commits atomically on one node (before-images per
+  store, decision in the system store, rollback of interrupted commits when a store
+  opens); across nodes this becomes phase 2's two-phase commit.</li>
+<li>GSAM records: fixed (F, FB), variable (V, VB: the 2-byte length first, AF for a record
+  longer than RECORD=) and undefined length (U: the length in the PCB's undefined-length
+  records area); the data set calls handle variable-length records (RDW).</li>
+<li>POS=M (multiple positioning): built for physical databases from Application Programming
+  pp.250-255; until 2026-12 it was refused at load, and before that run with single
+  positioning, which answered such programs differently without an error. The unpredictable
+  cases of the manual are refused at the call (AO, naming the rule).</li>
+<li>Implemented from the manuals without further evidence: DLET after a path call
+  (deletes the lowest held segment), ISRT of dependents through a secondary processing
+  sequence (AM), virtual fields (/SX, /CK in SENFLD), SYNC/INIT/LOG/DEQ details, AIB
+  return codes; XRST with an unknown checkpoint id ends the program U0102, SYNC in a batch program gets XD; V1 for a variable-length
+  segment whose size field is over BYTES= or short of the sequence field (ISRT, REPL,
+  DLET), and REPL that lengthens or shortens one. Not decided by the manuals, so refused
+  with an error: a size field below 2 on a segment without a sequence field. Not checked:
+  that a variable-length logical child's size field covers the logical parent's
+  concatenated key (V1 in the manual).</li>
+<li>Isolation is program isolation at database-record granularity, within one process;
+  waits are cooperative (<code>Status::WAIT</code>), there is no lock timeout.</li>
+<li>A unit of work is buffered in memory until commit (load mode commits every 4096
+  inserts, as load programs have no backout); SETS keeps a copy of the buffer.</li>
+<li>A torn final log record cannot be told apart from a damaged one (redundant headers as
+  in the design's disk fault model are not built).</li>
+<li>The early flush under the node's memtable budget is a node-local decision; with
+  replication it must become a logged command (ForceFlush in the design).</li>
+<li>Replica: one IMS log source (data capture records); databases without data capture
+  logging would need the physical change records (X'50'), not read; insert positions of
+  unkeyed twins follow the insert rule (FIRST, LAST; HERE among twins stops the applier
+  naming it, the log not saying where); logical relationships are
+  not followed by the applier (each database's changes are applied as logged); a unit of
+  work must stay within one OliviaDB store; fields of the unload and log records OliviaDB does not
+  need are not interpreted. Not read (refused when met): the HISAM Reorganization Unload
+  utility's own output (the manuals give its records as KSDS roots and ESDS dependents
+  with a header and statistics records, but not their layout: load the HISAM data sets or
+  an HD Reorganization Unload instead), HISAM segments in logical relationships (their
+  prefix's pointer and counter area), more than one HISAM data set group, DEDB unloads in
+  the TFMT format, with SDEP=PHYSICAL, compressed segments or insert limit counts.</li>
+<li>Phase-0 gate items that need what this repository cannot provide: PCB parity on a design
+  partner's production traces, share of affine calls and of cross-range units of work on
+  client traces.</li>
+<li>The GnuCOBOL shim of the phase-0 plan: the C ABI is ready, the shim is not written
+  (no GnuCOBOL on the build machine).</li>
+</ul>
+<h2 id="plan-2026-12-01">Plan (2026-12-01)<a class="headerlink" href="#plan-2026-12-01" title="Permanent link">&para;</a></h2>
+<p>The first product to sell is <strong>one node with a warm standby and a witness</strong> (phase 1,
+built: <code>docs/ha.md</code>), not a development mode: on it run the IMS replica for agents, the SQL
+projection and agent memory. Multi-Raft (phase 2) is its growth, for databases and loads
+that do not fit one node; it is in development for OliviaDB Enterprise (the single-node engine
+stays AGPL-3.0 or commercial). Nothing below is built unless "What works" above says so. Work
+in this order:</p>
+<ol>
+<li><strong>Schema foundation.</strong> One intermediate representation for <code>aggregate</code> (the modern DBD)
+   and <code>profile</code> (the modern PSB), imported from DBDGEN, PSBGEN and agent PSBs, with a
+   round-trip test on a corpus of definitions; a layout registry inside the
+   database (immutable, content-addressed layouts from copybooks, Java classes and the
+   schema language); the writer's layout id in every stored version, outside the segment
+   bytes; typed order-preserving keys (path keys format 2). Drafts: <code>spec/schema.md</code>,
+   <code>spec/path-keys.md</code>. <code>spring-data-oliviadb</code>, built now on <code>oliviadb-dli-mapping</code>, plugs into this
+   later: its entity classes register as layouts, REDEFINES variants are recorded from
+   <code>@When</code>, access paths are checked against profiles.
+   Built (2026-12-01): the layout registry (catalog of the store, or the replicated
+   <code>Class::Layouts</code> on HA nodes), writer layout ids in version headers (Java mapping,
+   semantic catalog bindings, defaults), decoding by writer layout (JSON export, as-of
+   reads), unload format 2, format-2 keys and the native typed-node API
+   (<code>oliviadb_core::typednodes</code>); the IR and the <code>aggregate</code>/<code>profile</code> language (open crate
+   <code>oliviadb-schema</code>: parser with positions, formatter, canonical JSON and its JSON Schema in
+   <code>spec/schema/</code>), import of DBDGEN, PSBGEN and agent PSBs with the round trip on every
+   definition of the corpus, <code>oliviadb schema plan|apply</code> and <code>oliviadb profile check</code>,
+   profile enforcement in the network API (observe mode on staging, consistency, quota)
+   and in the DL/I call path (<code>oliviadb serve --schema</code>: a program's profile narrows its PSB,
+   so refusals are DL/I's own statuses; observe records on staging), and call scripts on
+   stores defined through the IR (round trip item 4: the same lines).
+   The change stream (CDC) of layer 1 (<code>GET /v1/changes</code>, SSE and file sinks; records
+   decoded by writer layout, masked per consumer, idempotency keys, positions valid on
+   both copies; <code>docs/network-api.md</code>), and of agent memory (<code>GET /v1/changes?path=MEMORY</code>,
+   <code>docs/agent-memory-internals.md</code>, "Change stream"). The native data plane (dev4o,
+   <code>docs/network-api.md</code> "Native aggregates"): aggregates of the schema language served by
+   <code>oliviadb-server</code> and HA nodes under profiles (get, list, as of, trees; insert, update,
+   delete, <code>/v1/txn</code> as optimistic transactions bounded by <code>txn scope</code>), layouts of the
+   schema language registered by the first write and decoded by an open codec
+   (<code>oliviadb_schema::codec</code>), their change stream decoded by writer layout, the OpenAPI. Typed
+   models and queries generated from the schema or a profile in Rust, Java, TypeScript and
+   Python (<code>oliviadb codegen</code>, <code>oliviadb schema client</code>; <code>docs/typed-clients.md</code>), reading
+   nodes of older layouts by field number, tested against a live server. Open: views and
+   OpenAPI from profiles, <code>profile suggest</code>. Since dev4p the
+   example <code>spec/schema/examples/bank.olv</code> is served whole: twins by ordinal, references
+   with <code>on delete</code> rules, text in variants, data subjects (crypto-shredding), indexes
+   (synchronous, asynchronous), <code>lookup</code>, <code>search</code>, defaults of new fields, history
+   collected per <code>history</code>. The
+   replica measures its lag behind the source (source time against applied time, a feed
+   timeout), so <code>follower max_lag</code> profiles are served or refused by it
+   (<code>docs/agent-data.md</code>, "Lag").</li>
+<li><strong>Temporal reasoning in recall.</strong> On the LongMemEval-S held-out questions
+   temporal-reasoning is OliviaDB's weak category: 0.44-0.51 against the hybrid baseline's 0.60
+   at 4000 tokens (<code>docs/e2e-eval.md</code>). Hypotheses to test, one at a time:</li>
+<li>the context's shape: a date head per item (the session date in a fixed form) and the
+     items in chronological order instead of score order;</li>
+<li>query-time parsing of temporal expressions ("last week", "in March", "two months
+     before X", "first", "most recent") into date ranges and order constraints, used to
+     filter or boost candidates by their session dates;</li>
+<li>date arithmetic hints in the context (the item's age relative to the question's
+     date, the interval between items the question names);</li>
+<li>recall depth for questions that ask for an order or a count over time (more
+     candidates before the budget cut).
+   Method: develop only on development questions (LoCoMo conversations 0-2 and the
+   LongMemEval-S questions outside the held-out 440); measure retrieval (the evidence
+   sessions in the context) before answer accuracy; no test-set run, and no new
+   benchmark calls to a hosted model, until the owner asks.
+   First measurement (2026-12-01, <code>memory_bench locomo 3</code> with <code>OLIVIADB_CATEGORY=2</code>): on the
+   90 LoCoMo development temporal questions OliviaDB already puts the evidence turn in the
+   context 0.967 / 0.989 / 0.989 of the time at 1000 / 2000 / 4000 tokens (hybrid 0.950 /
+   0.978 / 0.989; without the reranker OliviaDB 0.939 / 0.967 / 0.989): no headroom there. The
+   30 LongMemEval-S questions outside the held-out 440 are all single-session-assistant:
+   the development data holds no LongMemEval temporal-reasoning question, so the gap
+   cannot be worked on without a development set that has it (a synthetic one, or a
+   part of the held-out questions set aside: the owner's decision).
+   Decision: a synthetic development set (docs/benchmarks.md, "Time in questions"). Built
+   (dev4d): <code>Config::temporal</code> (time windows and compared events in questions); on the
+   synthetic set all evidence in the context 0.729 / 0.833 / 0.916 -&gt; 0.892 / 0.931 / 0.975,
+   LoCoMo development unchanged. Next: a judged run on the held-out set when the owner
+   decides.</li>
+<li><strong>SQL projection</strong>, read-only, PostgreSQL wire protocol, on the standby: tables from
+   layouts (concatenated key as primary key), rights from the PSB or profile from the first
+   version, one view per REDEFINES variant with its discriminator, <code>AS OF</code> reads; indexes
+   only transactional or asynchronous with a freshness mark.
+   Built (dev4e, <code>docs/sql.md</code>): all of the above but the indexes. Open: plans that use
+   secondary indexes, asynchronous indexes with a freshness mark, range scans on keys,
+   UNION, ODBC and BI tools beyond psql and pgJDBC, a live change stream applied next to
+   the server (now applied at startup or by the embedding process).</li>
+<li><strong>Operations</strong>: an online integrity check (tree order and parentage, secondary indexes,
+   logical relationships, block checksums, layout ids), one-command online backup and
+   restore, text extract and load (JSON per aggregate), writes frozen on disk errors,
+   statistics per program and call; the limits page <code>docs/limits.md</code> with its open items;
+   the design's answer to "what happens when the server process dies".
+   Built (dev4f, <code>docs/operations.md</code>): all of the above, with the DL/I server process
+   (<code>oliviadb serve</code>, TCP) as the place where the server's death is defined and tested.
+   Built later: the local call path through shared memory (<code>oliviadb serve --local</code>,
+   poll and wake modes, the Rust client, the C ABI's client, version 10). Open: the
+   abnormal-end code for a unit of work lost with
+   the server (from the manuals), a log archive for
+   recovery to any point, OpenTelemetry export and lock-wait time in the statistics, the
+   check of sequential and Fast Path data sets.</li>
+<li><strong>Getting started</strong>: an all-in-one Docker image, a web console to browse trees, a public
+   demo database (synthetic).
+   Built (dev4h, <code>docs/docker.md</code>): the image (multi-stage, non-root, health check, one
+   volume, HTTPS 8443 and SQL 5432, self-signed certificate unless one is mounted, the
+   package list checked), the read-only console at <code>/console</code> (catalog, paths, segments
+   by layout, as of a time, statistics, the check), MCP over HTTP at <code>/mcp</code>, the SQL
+   projection in the same process, the synthetic demo bank (<code>oliviadb demo</code>); tested from
+   outside by <code>tools/docker-test.sh</code> with a real psql. Open: a published image, a browser
+   test of the console.</li>
+<li><strong>Optimistic transactions</strong> for the native and agent APIs (not DL/I): retried on
+   conflict, pessimistic after N restarts; a lock timeout.
+   Built (dev4h, <code>docs/agent-memory-internals.md</code> "Transactions over agent state"):
+   <code>oliviadb_core::otx::TxDb::transact</code> (serializable, reads and range scans validated at
+   commit, pessimistic after 3 restarts, lock timeout and attempt limit as a retryable
+   <code>Error::Busy</code>), agent state transactions (<code>StateStore::transact</code>, the <code>state_update</code>
+   tool and route). Open: the DL/I outcome of a lock timeout (from the manuals), the
+   defaults per profile, transactions over memory's facts and episodes.</li>
+<li><strong>Protocol facades</strong> (a Redis- or DynamoDB-style API for native trees), low priority,
+   after the first pilots. Designed in <code>docs/facades.md</code> (dev4r); built: the Redis-protocol
+   facade over native aggregates (<code>resp_listen</code>: RESP2/RESP3, nodes as hashes, <code>GET</code>/<code>SET</code>
+   as JSON, <code>SCAN</code> per listing, <code>MULTI</code>/<code>EXEC</code> as one transaction, <code>WATCH</code> as a
+   precondition, under the caller's profile; tested with <code>redis-cli</code>) and the <code>/v1/txn</code>
+   operations <code>put</code>, <code>unchanged</code> and <code>delete if_exists</code>. Open: the facade on HA nodes,
+   change notifications over it, the DynamoDB-style facade.</li>
+</ol>
+<p>Alongside, for the first pilot: a benchmark harness for "open a customer with cards and
+the last 100 transactions" on OliviaDB against the customer's current path.</p>
+<p>Later phases, in development for OliviaDB Enterprise: multi-Raft (planned step by step in <code>docs/multi-raft.md</code>; steps 2 to 4 built: the
+<code>oliviadb-raft</code> crate, one Raft group as a pure state machine with its simulator and
+linearizability checker; single-server membership changes, learners, snapshots and log
+truncation; the <code>oliviadb-raftlog</code> crate, one log per node for all its groups with one sync
+per batch, crash-tested on the simulated file system), two-phase commit across nodes, DR
+across regions (not started).</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../considered/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Designs considered">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Designs considered
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../release-notes/" class="md-footer__link md-footer__link--next" aria-label="Next: Release notes">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Release notes
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      OliviaDB contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/OliviaDB" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "navigation.instant", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
