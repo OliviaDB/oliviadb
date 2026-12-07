@@ -136,9 +136,10 @@ fn store_with_two_keys(dir: &TempDir, prefix: &str) -> PathBuf {
 /// Append a record header (checksum, payload length) that is not a record, then make the
 /// file `size` bytes long without writing them (a sparse file). Returns the length before.
 fn append_bogus_header(path: &Path, plen: u32, size: u64) -> u64 {
-    use std::io::Write;
-    let before = std::fs::metadata(path).unwrap().len();
-    let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    use std::io::{Seek, SeekFrom, Write};
+    // SetEndOfFile on Windows requires GENERIC_WRITE, not an append-only handle.
+    let mut f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    let before = f.seek(SeekFrom::End(0)).unwrap();
     f.write_all(&0xDEAD_BEEFu32.to_le_bytes()).unwrap();
     f.write_all(&plen.to_le_bytes()).unwrap();
     f.set_len(size).unwrap();
