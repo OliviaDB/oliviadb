@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 300" role="img" aria-label="A Redis client speaks RESP to the facade, which turns each command into a call of the same native data plane HTTP and native clients use, under the same access profile, audit and transactions"><title>A Redis client speaks RESP to the facade, which turns each command into a call of the same native data plane HTTP and native clients use, under the same access profile, audit and transactions</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="190" height="64" rx="6"/>
+<text x="115.0" y="67.5" font-size="13" text-anchor="middle">redis-cli, a Redis</text>
+<text x="115.0" y="85.5" font-size="13" text-anchor="middle">client library</text>
+</g>
+<g class="d-g"><rect x="20" y="180" width="190" height="64" rx="6"/>
+<text x="115.0" y="207.6" font-size="13" text-anchor="middle">HTTP and native</text>
+<text x="115.0" y="225.6" font-size="13" text-anchor="middle">clients</text>
+</g>
+<g class="d-s"><rect x="280" y="40" width="220" height="64" rx="6"/>
+<text x="390.0" y="67.5" font-size="14" text-anchor="middle" font-weight="650">Redis facade</text>
+<text x="390.0" y="85.5" font-size="13" text-anchor="middle">resp_listen, RESP2/RESP3</text>
+</g>
+<path class="d-l" d="M210,72 L280,72" marker-end="url(#a)"/>
+<text class="d-n" x="245" y="62" font-size="12" text-anchor="middle">TLS</text>
+<g class="d-o"><rect x="560" y="100" width="200" height="90" rx="6"/>
+<text x="660.0" y="131.6" font-size="14" text-anchor="middle" font-weight="650">native data plane</text>
+<text x="660.0" y="149.6" font-size="13" text-anchor="middle">profile, quota, audit,</text>
+<text x="660.0" y="167.6" font-size="13" text-anchor="middle">transactions</text>
+</g>
+<path class="d-l" d="M500,72 L530,72 L530,125 L560,125" marker-end="url(#a)"/>
+<path class="d-l" d="M210,212 L530,212 L530,165 L560,165" marker-end="url(#a)"/>
+<g class="d-s"><rect x="800" y="115" width="80" height="60" rx="6"/>
+<text x="840.0" y="149.6" font-size="14" text-anchor="middle" font-weight="650">store</text>
+</g>
+<path class="d-l" d="M760,145 L800,145" marker-end="url(#a)"/>
+<text class="d-n" x="390" y="280" font-size="12" text-anchor="middle">HGETALL Shelf/s1 is GET /v1/aggregates/Shelf/s1; MULTI ... EXEC is POST /v1/txn</text>
+</svg>

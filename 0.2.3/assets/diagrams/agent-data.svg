@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 230" role="img" aria-label="IMS data for agents: the replica kept current from the source&#x27;s change log, read through an agent PSB that filters and masks"><title>IMS data for agents: the replica kept current from the source&#x27;s change log, read through an agent PSB that filters and masks</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="170" height="60" rx="6"/>
+<text x="105.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">IMS, mainframe</text>
+<text x="105.0" y="83.9" font-size="14" text-anchor="middle">databases + log</text>
+</g>
+<g class="d-o"><rect x="250" y="40" width="190" height="60" rx="6"/>
+<text x="345.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">replica in OliviaDB</text>
+<text x="345.0" y="83.9" font-size="14" text-anchor="middle">unload, then changes</text>
+</g>
+<g class="d-s"><rect x="500" y="40" width="170" height="60" rx="6"/>
+<text x="585.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">agent PSB</text>
+<text x="585.0" y="83.9" font-size="14" text-anchor="middle">SENSEG, ROWS, MASK</text>
+</g>
+<g class="d-g"><rect x="730" y="40" width="150" height="60" rx="6"/>
+<text x="805.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">AI agent</text>
+<text x="805.0" y="83.9" font-size="14" text-anchor="middle">over MCP</text>
+</g>
+<path class="d-l" d="M190,70.0 L250,70.0" marker-end="url(#a)"/>
+<path class="d-l" d="M440,70.0 L500,70.0" marker-end="url(#a)"/>
+<path class="d-l" d="M670,70.0 L730,70.0" marker-end="url(#a)"/>
+<text class="d-n" x="20" y="150" font-size="12" text-anchor="start">The agent can: list the catalog, navigate by path (also as of a time), search, watch changes.</text>
+<text class="d-n" x="20" y="172" font-size="12" text-anchor="start">It never sees rows outside its predicates, masked values, or the keys it may not see; it cannot write.</text>
+</svg>
