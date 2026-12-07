@@ -22,7 +22,7 @@ when you would do this: [Legacy & DL/I](legacy.md).
   you unpacked and put it on `PATH`:
 
     ```sh
-    export OLIVIADB_HOME=$PWD/oliviadb-v0.2.2-x86_64-unknown-linux-gnu
+    export OLIVIADB_HOME=$PWD/oliviadb-v0.2.3-x86_64-unknown-linux-gnu
     export PATH=$OLIVIADB_HOME:$PATH
     ```
 
@@ -634,7 +634,7 @@ prints.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-dli</artifactId>
-  <version>0.2.2</version>
+  <version>0.2.3</version>
 </dependency>
 ```
 

@@ -16,6 +16,7 @@ pub struct Txn {
     /// Committed state is read at this version (`u64::MAX`: latest committed).
     pub read_ts: u64,
     writes: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    seek_epoch: u64,
     /// Version headers of stored values (see [`crate::meta`]): stripped on reads, added on
     /// writes of the keys the codec names. The buffered writes hold the stored form.
     codec: Option<Arc<dyn ValueCodec>>,
@@ -29,7 +30,7 @@ impl std::fmt::Debug for Txn {
 
 impl Txn {
     pub fn new(read_ts: u64) -> Txn {
-        Txn { read_ts, writes: BTreeMap::new(), codec: None }
+        Txn { read_ts, ..Txn::default() }
     }
 
     /// The same transaction with a value codec.
@@ -54,7 +55,14 @@ impl Txn {
         Txn::new(u64::MAX)
     }
 
+    /// Changes when a buffered operation can make an absent key visible again.
+    /// A caller reusing a seek lower bound must also check the database epoch and read timestamp.
+    pub fn seek_epoch(&self) -> u64 {
+        self.seek_epoch
+    }
+
     pub fn put(&mut self, key: &[u8], val: &[u8]) {
+        self.seek_epoch += 1;
         let stored = match &self.codec {
             Some(c) if c.has_meta(key) => c.writer_meta(key).wrap(val),
             _ => val.to_vec(),
@@ -65,6 +73,7 @@ impl Txn {
     /// Write a value in its stored form (header included when the key has one), as read
     /// with [`Txn::get_stored`]: for moving versions unchanged.
     pub fn put_stored(&mut self, key: &[u8], stored: &[u8]) {
+        self.seek_epoch += 1;
         self.writes.insert(key.to_vec(), Some(stored.to_vec()));
     }
 
@@ -110,12 +119,14 @@ impl Txn {
 
     /// Commit the buffered writes as one batch; returns the commit version.
     pub fn commit(&mut self, db: &mut Db) -> Result<u64> {
+        self.seek_epoch += 1;
         let ops: Vec<(Vec<u8>, Option<Vec<u8>>)> = std::mem::take(&mut self.writes).into_iter().collect();
         db.commit(&ops)
     }
 
     /// Forget the buffered writes.
     pub fn rollback(&mut self) {
+        self.seek_epoch += 1;
         self.writes.clear();
     }
 
@@ -125,6 +136,7 @@ impl Txn {
     }
 
     pub fn restore(&mut self, writes: BTreeMap<Vec<u8>, Option<Vec<u8>>>) {
+        self.seek_epoch += 1;
         self.writes = writes;
     }
 }
@@ -168,6 +180,10 @@ impl<'a> TxnIter<'a> {
 
     fn settle(&mut self) -> Result<()> {
         loop {
+            #[cfg(feature = "test-iterator-work")]
+            if self.over.is_some() {
+                crate::iterator_work::visit();
+            }
             let b = self.base.valid().then(|| self.base.key());
             match (b, self.over) {
                 (None, None) => {

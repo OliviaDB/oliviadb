@@ -13,6 +13,9 @@ oliviadb-core = { path = "../oliviadb-core" }
 oliviadb-schema = { path = "../oliviadb-schema" }
 parking_lot = "0.12"
 
+[dev-dependencies]
+oliviadb-core = { path = "../oliviadb-core", features = ["test-iterator-work"] }
+
 [[bench]]
 name = "dli"
 harness = false

@@ -309,6 +309,8 @@ pub struct Program {
     /// ISRT positioned on one another PCB deleted gets GD (Messages and Codes, Volume 4,
     /// IMS 15.5, "DL/I status codes", GD, p.158).
     dlets: Vec<(usize, Vec<u8>)>,
+    /// Seek hint for a plain root GU/GHU, independent of PCB position.
+    first_root: Option<FirstRoot>,
     /// The PCB and type of an iterative STAT series whose next call returns the totals.
     stat_pos: Option<(usize, stat::Kind)>,
     /// Calls run ahead of the program now ([`Program::speculate`]).
@@ -361,6 +363,13 @@ enum Outcome {
         /// immediately follows the last segment occurrence that IMS examined").
         examined: Option<Vec<u8>>,
     },
+}
+
+struct FirstRoot {
+    pcb: usize,
+    // Database epoch, read timestamp, and transaction seek epoch.
+    epoch: (u64, u64, u64),
+    key: Vec<u8>,
 }
 
 fn seek_or_end(c: &mut dyn Cursor, to: Option<Vec<u8>>) -> oliviadb_core::Result<bool> {
@@ -501,6 +510,7 @@ impl Program {
             speculating: false,
             keys: HashMap::new(),
             dlets: vec![],
+            first_root: None,
         };
         prog.sched_na = (0..prog.pcbs.len()).map(|i| prog.availability(sys, i) == Some(Status::NA)).collect();
         let name = prog.psb.name.clone();
@@ -2729,8 +2739,27 @@ impl Program {
             return Ok(Status::OK);
         }
         let from = if base == Func::Gu { None } else { cur.clone() };
-        let outcome = match start.clone() {
-            Some(s) => self.search(i, sys, &levels, &fixed, &s, &scope, from.as_deref())?,
+        // A plain root GU/GHU starts at the beginning, even after DLET. Reuse the
+        // last first root as a *lower bound*: deletes can only move it forward, but
+        // puts, backout, or a change to the committed tree invalidate the proof.
+        let root_epoch = if base == Func::Gu
+            && path.as_slice() == [0]
+            && let [ssa] = parsed.as_slice()
+            && ssa.qual.is_none()
+            && ssa.cmd.is_empty()
+            && ssa.ckey.is_none()
+            && self.pcbs[i].restrict.is_none()
+            && self.pcbs[i].multi.is_none()
+            && !self.pcbs[i].two_readings
+            && matches!(space.as_ref(), Space::Phys(_))
+        {
+            Some((sys.db_at(dx).epoch(), self.txns[dx].read_ts, self.txns[dx].seek_epoch()))
+        } else {
+            None
+        };
+        let seek = self.first_root.as_ref().filter(|h| h.pcb == i && Some(h.epoch) == root_epoch).map(|h| h.key.as_slice()).or(start.as_deref());
+        let outcome = match seek {
+            Some(s) => self.search(i, sys, &levels, &fixed, s, &scope, from.as_deref())?,
             None => Outcome::NotFound { deepest: None, eod: true, stop: None, examined: None },
         };
         // Program isolation: a segment another program inserted and has not committed,
@@ -2739,6 +2768,8 @@ impl Program {
         if let Some(Space::Phys(_)) = self.pcbs[i].space.as_deref()
             && !self.pcbs[i].popt.nolock
         {
+            // A seek hint skips only absent *visible* keys, not another program's
+            // pending inserts: the lock/read-ahead range still starts at the original key.
             let lo = from.clone().or(start.clone()).unwrap_or_else(|| scope.clone());
             let hi = match &outcome {
                 Outcome::Found(k, _) => Some(k.clone()),
@@ -2778,6 +2809,9 @@ impl Program {
                 }
                 self.found(i, sys, mask, io, f, &key, &data, &levels, levels.iter().rposition(|l| l.pmark))?;
                 self.ssp_after(i, sys, &parsed, &key)?;
+                if let Some(epoch) = root_epoch {
+                    self.first_root = Some(FirstRoot { pcb: i, epoch, key });
+                }
                 Status::OK
             }
             Outcome::NotFound { deepest, eod, stop, examined } => {
@@ -3356,8 +3390,12 @@ impl Program {
             } else {
                 rule.unwrap_or(s.insert_rule)
             };
-            // FIRST, LAST, HERE (before the current twin, else first) (Application
-            // Programming APIs, SC19-3647-04, "ISRT call", Insert rules, PDF p.41-42).
+            // Without a sequence field, FIRST/LAST place before/after all physical
+            // twins; HERE places before the current twin, or before the first if not
+            // positioned on one. With a nonunique sequence field, only equal keys
+            // are twins for placement (IMS System Utilities, SC19-3662-04, "SEGM
+            // statement parameter description", RULES=, printed p.89 / PDF p.101).
+            // https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_System_Utilities.pdf
             let ord = match r {
                 InsertRule::Last => ordinal_between(twins.last().map(|t| t.1.as_slice()), None),
                 InsertRule::First => ordinal_between(None, twins.first().map(|t| t.1.as_slice())),
@@ -3481,6 +3519,9 @@ impl Program {
         let dx = store.db_ix;
         let mut out = vec![];
         let mut it = self.txns[dx].iter(db);
+        // Bound the merge itself: a seek or step to the next *live* key would
+        // otherwise walk tombstones even beyond this group before returning.
+        it.set_upper_bound(prefix_successor(kp));
         it.seek(kp)?;
         let mut comps = vec![];
         while it.valid() && it.key().starts_with(kp) {
@@ -4772,6 +4813,7 @@ impl Program {
             let dx = st.db_ix;
             let mut v = vec![];
             let mut it = me.txns[dx].iter(sys.db_at(dx));
+            it.set_upper_bound(prefix_successor(k));
             it.seek(k)?;
             while it.valid() && it.key().starts_with(k) {
                 v.push((it.key().to_vec(), it.value().to_vec()));

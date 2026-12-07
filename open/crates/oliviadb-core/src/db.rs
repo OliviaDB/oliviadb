@@ -555,6 +555,7 @@ impl Db {
         fresh.store_lock = std::mem::replace(&mut self.store_lock, crate::vfs::StoreLock::none());
         let tap = self.tap.take();
         let (vl, stats) = (self.visible_limit, self.stats);
+        fresh.epoch = self.epoch + 1;
         *self = fresh;
         self.tap = tap;
         self.visible_limit = vl;
@@ -2035,6 +2036,8 @@ impl<'a> DbIter<'a> {
                 self.valid = false;
                 return Ok(());
             };
+            #[cfg(feature = "test-iterator-work")]
+            crate::iterator_work::visit();
             self.key.clear();
             self.key.extend_from_slice(self.srcs[i].cur().unwrap().0);
             let mut found: Option<bool> = None; // Some(true) live, Some(false) tombstone

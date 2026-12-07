@@ -40,6 +40,21 @@ pub mod typednodes;
 pub mod vfs;
 pub mod wal;
 
+#[cfg(feature = "test-iterator-work")]
+#[doc(hidden)]
+pub mod iterator_work {
+    thread_local! { static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    pub(crate) fn visit() {
+        VISITS.set(VISITS.get() + 1);
+    }
+
+    /// Committed keys and overlay entries examined by iterator merges on this thread.
+    pub fn visits() -> usize {
+        VISITS.get()
+    }
+}
+
 pub use db::{BulkLoad, Db, DbIter, Options, ShortHistory, TreeCheck, Version, VersionCursor};
 pub use error::{Error, Result};
 pub use node::{Freeze, FreezeKind, Node};

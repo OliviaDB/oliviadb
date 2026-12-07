@@ -8,6 +8,10 @@ rust-version.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# Opt-in instrumentation for iterator work regression tests in dependent crates.
+test-iterator-work = []
+
 [dependencies]
 
 [[bench]]

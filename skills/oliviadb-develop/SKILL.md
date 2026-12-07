@@ -390,7 +390,7 @@ Every server has agent memory; no setting switches it on. Page: Agent memory.
     `export_subject(entity)`, `erase_subject(entity, request_state)`. MCP: the same members as
   tool arguments (`memory_remember`, `memory_recall`, ...) at `POST /mcp` or `oliviadb-mcp`.
 * Framework adapters: use one when the application already uses that framework (table on the
-  Agent memory page). How to install each (0.2.2):
+  Agent memory page). How to install each (0.2.3):
   * PyPI: `pip install oliviadb-langgraph`, `oliviadb-llamaindex`, `oliviadb-crewai`,
     `oliviadb-agent-framework`, `oliviadb-google-adk`, `oliviadb-openai-agents`.
   * npm: `npm install @olivia-db/ai-sdk`, `@olivia-db/mastra`.

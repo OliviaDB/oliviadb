@@ -7,6 +7,16 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-07
+
+### Fixed
+
+- Bound DL/I twin scans during reload and avoid revisiting earlier deleted
+  roots on repeated unqualified root GU/GHU
+  ([#12](https://github.com/OliviaDB/oliviadb/issues/12)). In the 4,000-root
+  reproduction, reload dropped from 17.53 s to 0.13 s and delete from 3.31 s
+  to 0.05 s; fresh load stayed at 0.13 s.
+
 ## [0.2.2] - 2026-12-06
 
 ### Fixed
