@@ -148,7 +148,7 @@ jobs:
       # with one the container does not have).
       - name: cargo deny
         run: |
-          cargo install --locked cargo-deny --version 0.22.2
+          cargo install --locked cargo-deny --version 0.22.3
           cargo deny check all
 
   typos:

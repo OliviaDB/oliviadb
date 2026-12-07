@@ -80,6 +80,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Counted<S> {
 }
 
 /// CPU seconds this process has used (user and system), from `ps`.
+#[cfg(not(windows))]
 pub fn own_cpu_secs() -> Option<f64> {
     let out = std::process::Command::new("ps").args(["-o", "cputime=", "-p", &std::process::id().to_string()]).output().ok()?;
     let s = String::from_utf8(out.stdout).ok()?;
@@ -94,6 +95,25 @@ pub fn own_cpu_secs() -> Option<f64> {
         secs = secs * 60.0 + part.parse::<f64>().ok()?;
     }
     Some(days * 86400.0 + secs)
+}
+
+/// CPU seconds this process has used (user and kernel). See GetProcessTimes:
+/// https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes
+#[cfg(windows)]
+pub fn own_cpu_secs() -> Option<f64> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+
+    let (mut creation, mut exit, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    // SAFETY: the pseudo-handle refers to the current process and the four outputs
+    // are distinct, writable FILETIMEs. The pseudo-handle does not need closing.
+    let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut creation, &mut exit, &mut kernel, &mut user) };
+    if ok == 0 {
+        return None;
+    }
+    let ticks = |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    // Each tick is 100 ns.
+    Some((ticks(kernel) as f64 + ticks(user) as f64) / 10_000_000.0)
 }
 
 #[cfg(test)]
@@ -116,6 +136,13 @@ mod tests {
         // Other tests of this process do not use the wrapper, so the deltas are exact.
         assert_eq!((t1[0] - t0[0], t1[1] - t0[1]), (7, 5));
         assert!(t1[2] > t0[2] && t1[3] > t0[3]);
-        assert!(own_cpu_secs().is_some_and(|s| s >= 0.0));
+    }
+
+    #[test]
+    fn process_cpu_time_is_available_and_nondecreasing() {
+        let before = own_cpu_secs().expect("process CPU time must be available");
+        let after = own_cpu_secs().expect("process CPU time must be available");
+        assert!(before.is_finite() && before >= 0.0);
+        assert!(after.is_finite() && after >= before);
     }
 }
