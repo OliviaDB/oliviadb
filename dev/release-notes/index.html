@@ -2958,6 +2958,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#023-2026-12-07" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.2.3] - 2026-12-07
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.2.3] - 2026-12-07">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#022-2026-12-06" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2970,7 +2998,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#fixed" class="md-nav__link">
+  <a href="#fixed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3009,7 +3037,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#fixed_1" class="md-nav__link">
+  <a href="#fixed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3059,7 +3087,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_2" class="md-nav__link">
+  <a href="#fixed_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3148,7 +3176,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_3" class="md-nav__link">
+  <a href="#fixed_4" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3198,7 +3226,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_4" class="md-nav__link">
+  <a href="#fixed_5" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3298,6 +3326,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#023-2026-12-07" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.2.3] - 2026-12-07
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.2.3] - 2026-12-07">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#022-2026-12-06" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3310,7 +3366,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#fixed" class="md-nav__link">
+  <a href="#fixed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3349,7 +3405,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#fixed_1" class="md-nav__link">
+  <a href="#fixed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3399,7 +3455,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_2" class="md-nav__link">
+  <a href="#fixed_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3488,7 +3544,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_3" class="md-nav__link">
+  <a href="#fixed_4" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3538,7 +3594,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_4" class="md-nav__link">
+  <a href="#fixed_5" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3619,8 +3675,17 @@
 <a href="https://semver.org/">Semantic Versioning</a> (before 1.0, minor versions may break
 compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions).</p>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
-<h2 id="022-2026-12-06">[0.2.2] - 2026-12-06<a class="headerlink" href="#022-2026-12-06" title="Permanent link">&para;</a></h2>
+<h2 id="023-2026-12-07">[0.2.3] - 2026-12-07<a class="headerlink" href="#023-2026-12-07" title="Permanent link">&para;</a></h2>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Bound DL/I twin scans during reload and avoid revisiting earlier deleted
+  roots on repeated unqualified root GU/GHU
+  (<a href="https://github.com/OliviaDB/oliviadb/issues/12">#12</a>). In the 4,000-root
+  reproduction, reload dropped from 17.53 s to 0.13 s and delete from 3.31 s
+  to 0.05 s; fresh load stayed at 0.13 s.</li>
+</ul>
+<h2 id="022-2026-12-06">[0.2.2] - 2026-12-06<a class="headerlink" href="#022-2026-12-06" title="Permanent link">&para;</a></h2>
+<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Resume after the last eligible twin when a qualified GNP ends with GE
   (<a href="https://github.com/OliviaDB/oliviadb/issues/8">#8</a>).</li>
@@ -3638,7 +3703,7 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
 <li>Enforce a hard limit on HTTP rate-limit buckets.</li>
 </ul>
 <h2 id="021-2026-12-06">[0.2.1] - 2026-12-06<a class="headerlink" href="#021-2026-12-06" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_2">Fixed<a class="headerlink" href="#fixed_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Preserve the DL/I position after a qualified GU ends with GE when the parent
   path is fixed by unique keys, so a following GN can find the next segment
@@ -3799,7 +3864,7 @@ DL/I:</li>
 <li>Docs and skills present the protocols in one order: the native binary protocol and MCP first,
   then DL/I, then SQL and HTTP, then the compatible facades.</li>
 </ul>
-<h3 id="fixed_2">Fixed<a class="headerlink" href="#fixed_2" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_3">Fixed<a class="headerlink" href="#fixed_3" title="Permanent link">&para;</a></h3>
 <ul>
 <li>DL/I: a GNP with SSAs above the established parent checks them against the current position
   (GE, position unchanged, when they are not satisfied) instead of ending GP; GP stays for a last
@@ -3943,7 +4008,7 @@ server refused it with 422).</p>
 <li><code>docs/run.md</code> says how to verify a release archive: <code>SHA256SUMS</code>, its keyless signature
   (<code>cosign verify-blob</code>), the build provenance (<code>gh attestation verify</code>).</li>
 </ul>
-<h3 id="fixed_3">Fixed<a class="headerlink" href="#fixed_3" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_4">Fixed<a class="headerlink" href="#fixed_4" title="Permanent link">&para;</a></h3>
 <ul>
 <li>macOS: <code>liboliviadb_dli.dylib</code> and <code>liboliviadb_dli_jni.dylib</code> of the release archives had the
   build machine's path as their install name, so a program linked against them failed to load
@@ -3986,7 +4051,7 @@ server refused it with 422).</p>
 <ul>
 <li>Install docs, the DL/I quickstart and the SDK pages point at 0.1.1.</li>
 </ul>
-<h3 id="fixed_4">Fixed<a class="headerlink" href="#fixed_4" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_5">Fixed<a class="headerlink" href="#fixed_5" title="Permanent link">&para;</a></h3>
 <ul>
 <li>A schema version that adds a node type before existing ones (without <code>code</code> lines) no longer
   moves the existing types' codes: the server records the deployed schema, with every type's
