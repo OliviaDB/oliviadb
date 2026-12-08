@@ -34,7 +34,7 @@ use hyper::Response;
 use oliviadb_mcp::{HostTools, Profile};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The protocol revision served (the stdio server's).
 pub const PROTOCOL: &str = oliviadb_mcp::PROTOCOL;
@@ -121,14 +121,67 @@ struct Tool {
     path_arg: Option<&'static str>,
     body: bool,
     dli: bool,
+    definition: OnceLock<Value>,
 }
 
-const TOOLS: [Tool; 5] = [
-    Tool { name: "aggregate_read", profile: Profile::Read, method: "GET", route: "/v1/aggregates/", path_arg: Some("path"), body: false, dli: false },
-    Tool { name: "aggregate_lookup", profile: Profile::Read, method: "GET", route: "/v1/lookup/", path_arg: Some("index"), body: false, dli: false },
-    Tool { name: "aggregate_search", profile: Profile::Read, method: "POST", route: "/v1/search/", path_arg: Some("aggregate"), body: true, dli: false },
-    Tool { name: "aggregate_txn", profile: Profile::Memory, method: "POST", route: "/v1/txn", path_arg: None, body: true, dli: false },
-    Tool { name: "dli_read", profile: Profile::Read, method: "GET", route: "/v1/dli/", path_arg: Some("path"), body: false, dli: true },
+impl Tool {
+    fn definition(&self) -> &Value {
+        // The same schema is advertised in tools/list and used to reject unknown arguments.
+        self.definition.get_or_init(|| definition(self))
+    }
+}
+
+static TOOLS: [Tool; 5] = [
+    Tool {
+        name: "aggregate_read",
+        profile: Profile::Read,
+        method: "GET",
+        route: "/v1/aggregates/",
+        path_arg: Some("path"),
+        body: false,
+        dli: false,
+        definition: OnceLock::new(),
+    },
+    Tool {
+        name: "aggregate_lookup",
+        profile: Profile::Read,
+        method: "GET",
+        route: "/v1/lookup/",
+        path_arg: Some("index"),
+        body: false,
+        dli: false,
+        definition: OnceLock::new(),
+    },
+    Tool {
+        name: "aggregate_search",
+        profile: Profile::Read,
+        method: "POST",
+        route: "/v1/search/",
+        path_arg: Some("aggregate"),
+        body: true,
+        dli: false,
+        definition: OnceLock::new(),
+    },
+    Tool {
+        name: "aggregate_txn",
+        profile: Profile::Memory,
+        method: "POST",
+        route: "/v1/txn",
+        path_arg: None,
+        body: true,
+        dli: false,
+        definition: OnceLock::new(),
+    },
+    Tool {
+        name: "dli_read",
+        profile: Profile::Read,
+        method: "GET",
+        route: "/v1/dli/",
+        path_arg: Some("path"),
+        body: false,
+        dli: true,
+        definition: OnceLock::new(),
+    },
 ];
 
 fn definition(t: &Tool) -> Value {
@@ -188,12 +241,15 @@ impl DataTools {
         if t.dli { self.app.dli.is_some() } else { self.app.native.is_some() }
     }
 
+    fn tool(&self, name: &str) -> Option<&'static Tool> {
+        TOOLS.iter().find(|t| t.name == name && self.served(t))
+    }
+
     fn run(&self, t: &Tool, args: &Value) -> Result<Value, Problem> {
         let bad = |m: String| Problem::new(400, "invalid-request", m);
         let Some(a) = args.as_object() else { return Err(bad(format!("{}: the arguments must be an object", t.name))) };
-        let def = definition(t);
-        let props = def["inputSchema"]["properties"].as_object().cloned().unwrap_or_default();
-        if let Some(k) = a.keys().find(|k| !props.contains_key(*k)) {
+        let props = &t.definition()["inputSchema"]["properties"];
+        if let Some(k) = a.keys().find(|k| props.get(k.as_str()).is_none()) {
             return Err(bad(format!("{}: unknown argument {k}", t.name)));
         }
         let mut path = t.route.to_string();
@@ -230,11 +286,15 @@ impl DataTools {
 
 impl HostTools for DataTools {
     fn catalogue(&self) -> Vec<(Profile, Value)> {
-        TOOLS.iter().filter(|t| self.served(t)).map(|t| (t.profile, definition(t))).collect()
+        TOOLS.iter().filter(|t| self.served(t)).map(|t| (t.profile, t.definition().clone())).collect()
+    }
+
+    fn offers(&self, name: &str, profiles: &[Profile]) -> bool {
+        self.tool(name).is_some_and(|t| profiles.contains(&t.profile))
     }
 
     fn call(&self, name: &str, args: &Value) -> Option<Result<Value, (String, Value)>> {
-        let t = TOOLS.iter().find(|t| t.name == name && self.served(t))?;
+        let t = self.tool(name)?;
         Some(self.run(t, args).map_err(|p| (format!("{} {}: {}", p.status, p.kind, p.detail), p.json())))
     }
 }

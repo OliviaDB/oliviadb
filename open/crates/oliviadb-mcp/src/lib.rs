@@ -328,6 +328,11 @@ pub struct Server {
 pub trait HostTools: Send + Sync {
     /// The tools, each with the profile that offers it (MCP tool definitions).
     fn catalogue(&self) -> Vec<(Profile, Value)>;
+    /// Whether this host offers `name` to a caller with these profiles. Hosts with static
+    /// tool metadata can answer without constructing the JSON catalogue.
+    fn offers(&self, name: &str, profiles: &[Profile]) -> bool {
+        self.catalogue().iter().any(|(p, t)| t["name"] == name && profiles.contains(p))
+    }
     /// Call one: `None` when `name` is not one of these tools; `Ok` the structured result;
     /// `Err` the message and the structured error (a problem document).
     fn call(&self, name: &str, args: &Value) -> Option<Result<Value, (String, Value)>>;
@@ -1062,8 +1067,7 @@ impl Server {
             (names(Self::catalogue()), names(Self::data_catalogue()))
         });
         let data: &[(Profile, String)] = if self.data.is_some() { data } else { &[] };
-        memory.iter().chain(data).any(|(p, n)| n == name && self.profiles.contains(p))
-            || self.host.as_ref().is_some_and(|h| h.catalogue().iter().any(|(p, t)| t["name"] == name && self.profiles.contains(p)))
+        memory.iter().chain(data).any(|(p, n)| n == name && self.profiles.contains(p)) || self.host.as_ref().is_some_and(|h| h.offers(name, &self.profiles))
     }
 
     /// Call a tool for a transport other than MCP (the network API): the same code, policy

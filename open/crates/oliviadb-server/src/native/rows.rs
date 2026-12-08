@@ -224,12 +224,11 @@ impl<'a> RowsOut<'a> {
         let t = &agg.types[ty];
         let key = DKey { agg: agg.name.clone(), ty, layout, fields: d.fields.clone(), except: d.except.clone() };
         let shown = |k: &str| !(d.fields.as_ref().is_some_and(|f| !f.iter().any(|x| x == k)) || d.except.iter().any(|x| x == k));
-        let (fields, cases) = codec.placed();
-        let all: Vec<&Placed> = fields.iter().chain(cases.iter().flat_map(|c| c.fields.iter())).collect();
+        let (fields, cases) = codec.placed_ref();
         let mut zero = vec![];
         let mut masks = vec![];
         let mut vis: HashMap<u32, u8> = HashMap::new();
-        for f in &all {
+        for f in fields.iter().chain(cases.iter().flat_map(|c| c.fields.iter())) {
             let at = if f.tail { FieldAt::Tail(f.offset) } else { FieldAt::Fixed { offset: f.offset, length: f.length, scale: f.scale, ty: f.ty.clone() } };
             if !shown(&f.name) {
                 zero.push(at);
@@ -246,7 +245,7 @@ impl<'a> RowsOut<'a> {
         let id = self.issue(&key, |id| {
             // Fields the type's current layout adds: shown, masked or hidden as the grant says.
             let had: Vec<u32> = codec.fields().iter().map(|f| f.number).collect();
-            let (cf, cc) = t.codec.placed();
+            let (cf, cc) = t.codec.placed_ref();
             let defaults: Vec<(Placed, u8, Vec<u8>)> = cf
                 .iter()
                 .chain(cc.iter().flat_map(|k| k.fields.iter()))
@@ -262,7 +261,7 @@ impl<'a> RowsOut<'a> {
                     }
                 })
                 .collect();
-            describe(id, agg, ty, &codec, &fields, &cases, &vis, &defaults)
+            describe(id, agg, ty, &codec, fields, cases, &vis, &defaults)
         });
         let mut strs: Vec<(usize, usize, bool)> =
             fields.iter().filter(|f| !f.tail && matches!(f.ty, Type::String { .. })).map(|f| (f.offset, f.length, vis.get(&f.number) == Some(&1))).collect();

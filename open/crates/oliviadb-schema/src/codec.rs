@@ -32,6 +32,7 @@ use oliviadb_core::json::Json;
 use oliviadb_core::layout::Layout;
 use oliviadb_core::typedkey::KeyValue;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 /// The CCSID of UTF-8, the character encoding of schema-language layouts.
 pub const UTF8: u32 = 1208;
@@ -184,6 +185,7 @@ pub struct Codec {
     fixed: Vec<Slot>,
     cases: Vec<Case>,
     tail: Vec<Tail>,
+    placed: OnceLock<(Vec<Placed>, Vec<PlacedCase>)>,
 }
 
 /// A variable-length field after the fixed area: `text` or `ref` (the target's path, as
@@ -241,7 +243,7 @@ impl Codec {
             let when = t.get("discriminator").and_then(|v| v.as_int()).map(|d| (d as u32, values()));
             tail.push(Tail { number: n as u32, name: name.to_string(), ty, when });
         }
-        Ok(Codec { node_type: l.node_type.clone(), id: l.id(), length: l.length, fixed, cases, tail })
+        Ok(Codec { node_type: l.node_type.clone(), id: l.id(), length: l.length, fixed, cases, tail, placed: OnceLock::new() })
     }
 
     /// The codec of a node type's current layout.
@@ -1077,6 +1079,13 @@ impl Codec {
             .map(|c| PlacedCase { discriminator: c.discriminator, values: c.values.clone(), fields: c.fields.iter().map(slot).collect() })
             .collect();
         (v, cases)
+    }
+
+    /// The same placement data as [`Self::placed`], borrowed from this immutable layout.
+    /// Useful when the same layout describes rows across many requests.
+    pub fn placed_ref(&self) -> (&[Placed], &[PlacedCase]) {
+        let (fields, cases) = self.placed.get_or_init(|| self.placed());
+        (fields, cases)
     }
 
     /// A field's default ([`Codec::defaults_since`]) as layout bytes of its type: what a

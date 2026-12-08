@@ -265,6 +265,26 @@ async fn requests_answer_as_the_http_routes() {
     }
 }
 
+#[tokio::test]
+async fn receives_split_and_coalesced_frames() {
+    // spec/native-protocol.md 2 and 3: the length delimits the frame; each PONG
+    // echoes its PING's data. This write spans the server's 16 KiB receive chunk.
+    let a = start(app("split"), Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    let mut request = vec![];
+    let mut expected = vec![];
+    for (stream, payload) in [(1, vec![b'x'; (16 << 10) + 71]), (2, b"two".to_vec()), (3, vec![])] {
+        let mut body = vec![];
+        wire::put_lp(&mut body, &payload);
+        wire::encode(&mut request, op::PING, 0, stream, &body);
+        wire::encode(&mut expected, op::PONG, 0, stream, &body);
+    }
+    c.s.write_all(&request).await.unwrap();
+    let mut got = vec![0; expected.len()];
+    tokio::time::timeout(Duration::from_secs(3), c.s.read_exact(&mut got)).await.unwrap().unwrap();
+    assert_eq!(got, expected);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn protocol_errors_and_closing() {
     let app = app("errors");

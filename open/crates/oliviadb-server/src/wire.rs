@@ -13,6 +13,7 @@
 
 use crate::auth::Caller;
 use crate::{App, Problem};
+use bytes::BufMut;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
@@ -857,10 +858,12 @@ where
             Phase::Ready => Some(limits.idle_timeout),
             _ => Some(limits.handshake_timeout.saturating_sub(started.elapsed())),
         };
-        let mut chunk = [0u8; 16 << 10];
+        // Read into the frame buffer's spare capacity, not a zeroed staging buffer.
+        // Keep the per-read cap even if a large frame has grown the receive buffer.
+        let mut chunk = (&mut buf).limit(16 << 10);
         let n = match wait {
-            None => rd.read(&mut chunk).await,
-            Some(w) => match tokio::time::timeout(w, rd.read(&mut chunk)).await {
+            None => rd.read_buf(&mut chunk).await,
+            Some(w) => match tokio::time::timeout(w, rd.read_buf(&mut chunk)).await {
                 Ok(r) => r,
                 Err(_) => {
                     if c.phase != Phase::Ready {
@@ -871,9 +874,8 @@ where
                 }
             },
         };
-        match n {
-            Ok(0) | Err(_) => break,
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        if matches!(n, Ok(0) | Err(_)) {
+            break;
         }
     }
     // The connection ended: its DL/I programs end abnormally (backed out, locks released).
