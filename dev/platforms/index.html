@@ -3257,9 +3257,11 @@ for each.
 <li><strong>Container image</strong> <code>ghcr.io/oliviadb/oliviadb</code> (also <code>docker.io/oliviadb/oliviadb</code>):
   <code>linux/amd64</code> and <code>linux/arm64</code>, Debian trixie slim, non-root (<a href="../docker/">the container image</a>).</li>
 <li><strong>Windows</strong>: the workspace compiles (CI cross-compiles every crate and test for
-  <code>x86_64-pc-windows-gnu</code> and lints it). Test runs on Windows are being brought up: the
-  <code>test-windows</code> job runs the workspace's tests on Windows, but does not gate a change yet,
-  and no Windows release archive is built. What needs Unix is refused there, naming it:
+  <code>x86_64-pc-windows-gnu</code> and lints it). The <code>test-windows</code> job runs the workspace tests
+  with MSVC but remains non-gating until the first successful native run. The last run
+  stopped at link time; native runtime checks, including store lock/recovery and the
+  C ABI against the DLL, still need confirmation. No Windows release archive is built.
+  What needs Unix is refused there, naming it:
   <code>native_socket</code> and <code>dli.programs.unix</code> in the server's configuration (use
   <code>native_listen</code>), the DL/I library's local call path (shared memory and a Unix socket: use
   the TCP client), and randomizing libraries (<code>--randomizer</code>, <code>randomizers</code>: loaded with
