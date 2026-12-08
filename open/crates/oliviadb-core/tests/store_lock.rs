@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
 //! The store lock (spec/storage-format.md, "Store lock"): a tree has one opener at a time.
 //! A second process that opens a held store fails at once, naming the holder's process id;
-//! a holder killed with SIGKILL leaves no lock behind; within one process a second open
+//! a forcibly killed holder leaves no lock behind; within one process a second open
 //! fails too, and closing the tree releases it. The holder is this test binary run again as
 //! a child (`OLIVIADB_LOCK_HOLDER=<dir>`): it opens the store, says so on standard output and
 //! waits on standard input, so the parent acts on what it observes, never on a delay.
@@ -81,12 +81,12 @@ fn a_second_process_is_refused_and_a_killed_holder_releases_the_store() {
     let m = in_use(open(&dir));
     assert!(m.contains(&format!("process {}", child.id())), "{m}");
     assert!(m.contains(&dir), "{m}");
-    // SIGKILL: the holder cannot close anything; the operating system drops its lock.
+    // Force termination: the holder cannot close anything; the OS drops its lock.
     child.kill().unwrap();
     child.wait().unwrap();
     let db = open(&dir).expect("the store opens once its holder is gone");
     assert_eq!(db.get(b"k", u64::MAX).unwrap().as_deref(), Some(&b"held"[..]), "the holder's commit is there");
-    let pid = std::fs::read_to_string(format!("{dir}/LOCK")).unwrap();
+    let pid = std::fs::read_to_string(std::path::Path::new(&dir).join("LOCK")).unwrap();
     assert_eq!(pid.trim(), std::process::id().to_string(), "the lock file names the new holder");
     drop(db);
     let _ = std::fs::remove_dir_all(&dir);

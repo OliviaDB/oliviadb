@@ -506,10 +506,19 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("c.json");
         std::fs::write(&p, r#"{"dir": "x", "native_socket": "n.sock"}"#).unwrap();
-        let c = Config::load(&p).unwrap();
-        assert_eq!(refuse_unix_only(&c, true), Ok(()));
-        let e = refuse_unix_only(&c, false).unwrap_err();
-        assert!(e.starts_with("native_socket: Unix sockets"), "{e}");
+        #[cfg(unix)]
+        {
+            let c = Config::load(&p).unwrap();
+            assert_eq!(refuse_unix_only(&c, true), Ok(()));
+            let e = refuse_unix_only(&c, false).unwrap_err();
+            assert!(e.starts_with("native_socket: Unix sockets"), "{e}");
+        }
+        // Without Unix, loading the configuration is the refusal.
+        #[cfg(not(unix))]
+        {
+            let Err(e) = Config::load(&p) else { panic!("loaded") };
+            assert!(e.starts_with("native_socket: Unix sockets"), "{e}");
+        }
         std::fs::write(&p, r#"{"dir": "x"}"#).unwrap();
         assert_eq!(refuse_unix_only(&Config::load(&p).unwrap(), false), Ok(()));
         let _ = std::fs::remove_dir_all(&d);

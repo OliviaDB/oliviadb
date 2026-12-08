@@ -133,6 +133,36 @@ fn store_with_two_keys(dir: &TempDir, prefix: &str) -> PathBuf {
     dir.0.join(names.last().expect("a file of the store"))
 }
 
+// NTFS does not make holes in an ordinary file when it is extended.
+fn extend_sparse(file: &std::fs::File, size: u64) {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn DeviceIoControl(
+                file: *mut c_void,
+                code: u32,
+                input: *mut c_void,
+                input_len: u32,
+                output: *mut c_void,
+                output_len: u32,
+                returned: *mut u32,
+                overlapped: *mut c_void,
+            ) -> i32;
+        }
+        const FSCTL_SET_SPARSE: u32 = 0x0009_00c4;
+        let mut returned = 0;
+        let null = std::ptr::null_mut();
+        // SAFETY: this is a synchronous writable handle, and FSCTL_SET_SPARSE accepts
+        // no input/output buffers to set (rather than clear) the sparse attribute.
+        let ok = unsafe { DeviceIoControl(file.as_raw_handle(), FSCTL_SET_SPARSE, null, 0, null, 0, &mut returned, null) };
+        assert_ne!(ok, 0, "FSCTL_SET_SPARSE: {}", std::io::Error::last_os_error());
+    }
+    file.set_len(size).unwrap();
+}
+
 /// Append a record header (checksum, payload length) that is not a record, then make the
 /// file `size` bytes long without writing them (a sparse file). Returns the length before.
 fn append_bogus_header(path: &Path, plen: u32, size: u64) -> u64 {
@@ -142,7 +172,7 @@ fn append_bogus_header(path: &Path, plen: u32, size: u64) -> u64 {
     let before = f.seek(SeekFrom::End(0)).unwrap();
     f.write_all(&0xDEAD_BEEFu32.to_le_bytes()).unwrap();
     f.write_all(&plen.to_le_bytes()).unwrap();
-    f.set_len(size).unwrap();
+    extend_sparse(&f, size);
     before
 }
 
@@ -195,7 +225,9 @@ fn a_sparse_multi_gigabyte_current_file_is_corruption() {
     // before it is read; before the fix it was read whole.
     let dir = TempDir::new("current");
     store_with_two_keys(&dir, "MANIFEST-");
-    std::fs::OpenOptions::new().write(true).open(dir.0.join("CURRENT")).unwrap().set_len(3 * GIB).unwrap();
+    let current = std::fs::OpenOptions::new().write(true).open(dir.0.join("CURRENT")).unwrap();
+    extend_sparse(&current, 3 * GIB);
+    drop(current);
     let (db, peak) = reopen_bounded(&dir);
     let e = db.err().expect("refused");
     assert!(matches!(e, Error::Corruption(ref m) if m.starts_with("CURRENT holds")), "{e}");

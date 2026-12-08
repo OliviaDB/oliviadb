@@ -18,7 +18,9 @@
 
 pub mod client;
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(unix)]
+use std::fs::OpenOptions;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -28,7 +30,9 @@ pub const MAGIC: u64 = u64::from_be_bytes(*b"OLVSLOT1");
 /// Largest SSA count of a call (DL/I has at most 15 levels).
 pub const MAX_SSAS: usize = 15;
 
+#[cfg(unix)]
 const O_MAGIC: usize = 0;
+#[cfg(unix)]
 const O_CAP: usize = 8;
 const O_EPOCH: usize = 16;
 const O_REQ: usize = 64;
@@ -58,6 +62,7 @@ fn area_len(cap: usize) -> usize {
     (4 + cap).div_ceil(64) * 64
 }
 
+#[cfg(unix)]
 fn total_len(cap: usize) -> usize {
     HEADER + 2 * area_len(cap)
 }
@@ -67,11 +72,6 @@ fn total_len(cap: usize) -> usize {
 #[cfg(not(unix))]
 fn unsupported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, "the local call path (shared-memory call slot) needs Unix; use the TCP client")
-}
-
-#[cfg(not(unix))]
-fn map(_file: &File, _len: usize) -> io::Result<*mut u8> {
-    Err(unsupported())
 }
 
 #[cfg(not(unix))]
@@ -134,7 +134,14 @@ impl Slot {
         Ok(s)
     }
 
+    /// Without Unix there is no call slot (see [`unsupported`]).
+    #[cfg(not(unix))]
+    pub fn open(_path: &Path) -> io::Result<Slot> {
+        Err(unsupported())
+    }
+
     /// Map an existing slot file.
+    #[cfg(unix)]
     pub fn open(path: &Path) -> io::Result<Slot> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
         let flen = file.metadata()?.len() as usize;

@@ -5,7 +5,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const LIB: &str = if cfg!(target_os = "macos") { "liboliviadb_dli.dylib" } else { "liboliviadb_dli.so" };
+const LIB: &str = if cfg!(windows) {
+    "oliviadb_dli.dll"
+} else if cfg!(target_os = "macos") {
+    "liboliviadb_dli.dylib"
+} else {
+    "liboliviadb_dli.so"
+};
+const IMPORT_LIB: &str = "oliviadb_dli.dll.lib";
 
 /// The directory of the shared library cargo built for this test run: in the build
 /// directory of this package (the most recent one), or uplifted into the profile
@@ -14,12 +21,13 @@ fn lib_dir() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
     for d in exe.ancestors() {
-        let mut cands = vec![d.join(LIB)];
+        let mut cands = vec![d.join(LIB), d.join("deps").join(LIB)];
         if let Ok(rd) = std::fs::read_dir(d.join("build").join("oliviadb-dli-lib")) {
             cands.extend(rd.filter_map(|e| e.ok()).map(|e| e.path().join("out").join(LIB)));
         }
         for c in cands {
-            if let Ok(m) = std::fs::metadata(&c).and_then(|m| m.modified())
+            if (!cfg!(all(windows, target_env = "msvc")) || c.with_file_name(IMPORT_LIB).is_file())
+                && let Ok(m) = std::fs::metadata(&c).and_then(|m| m.modified())
                 && best.as_ref().is_none_or(|b| m > b.0)
             {
                 best = Some((m, c.parent().unwrap().to_path_buf()));
@@ -34,28 +42,54 @@ fn lib_dir() -> PathBuf {
 }
 
 fn compile(src: &str, out: &Path) -> bool {
+    compile_with(src, out, &lib_dir())
+}
+
+fn compile_with(src: &str, out: &Path, lib: &Path) -> bool {
     let crate_dir = Path::new(oliviadb_dli_ffi::SOURCE_DIR);
-    let lib = lib_dir();
-    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
-    let st = Command::new(&cc)
-        .arg(crate_dir.join("tests/c").join(src))
-        .arg("-I")
-        .arg(crate_dir.join("include"))
-        .arg("-L")
-        .arg(&lib)
-        .arg("-loliviadb_dli")
-        .arg(format!("-Wl,-rpath,{}", lib.display()))
-        .arg("-o")
-        .arg(out)
-        .status();
-    match st {
-        Ok(s) if s.success() => true,
+    let msvc = cfg!(all(windows, target_env = "msvc"));
+    let cc = std::env::var("CC").unwrap_or_else(|_| if msvc { "cl" } else { "cc" }.into());
+    let mut command = Command::new(&cc);
+    command.current_dir(out.parent().unwrap());
+    if msvc {
+        command
+            .args(["/nologo", "/std:c11", "/I"])
+            .arg(crate_dir.join("include"))
+            .arg(crate_dir.join("tests/c").join(src))
+            .arg(format!("/Fe{}", out.display()))
+            .arg("/link")
+            .arg(lib.join(IMPORT_LIB));
+    } else {
+        command.arg(crate_dir.join("tests/c").join(src)).arg("-I").arg(crate_dir.join("include"));
+        if cfg!(windows) {
+            command.arg(lib.join(LIB));
+        } else {
+            command.arg("-L").arg(lib).arg("-loliviadb_dli").arg(format!("-Wl,-rpath,{}", lib.display()));
+        }
+        command.arg("-o").arg(out);
+    }
+    match command.status() {
+        Ok(s) if s.success() => {
+            if cfg!(windows) {
+                // The Windows loader searches the application's directory for the DLL.
+                let beside_exe = out.with_file_name(LIB);
+                if lib.join(LIB) != beside_exe {
+                    std::fs::copy(lib.join(LIB), beside_exe).unwrap();
+                }
+            }
+            true
+        }
         Ok(s) => panic!("{cc} failed for {src}: {s}"),
+        Err(e) if cfg!(windows) && std::env::var_os("CI").is_some() => panic!("{cc}: {e}"),
         Err(e) => {
             eprintln!("no C compiler ({cc}: {e}): C ABI test skipped");
             false
         }
     }
+}
+
+fn executable(dir: &Path, name: &str) -> PathBuf {
+    dir.join(name).with_extension(std::env::consts::EXE_EXTENSION)
 }
 
 fn tmp(tag: &str) -> PathBuf {
@@ -68,7 +102,7 @@ fn tmp(tag: &str) -> PathBuf {
 #[test]
 fn basic_entry_points() {
     let d = tmp("basic");
-    let exe = d.join("basic");
+    let exe = executable(&d, "basic");
     if !compile("basic.c", &exe) {
         return;
     }
@@ -81,7 +115,7 @@ fn basic_entry_points() {
 #[test]
 fn abi_version_2() {
     let d = tmp("v2");
-    let exe = d.join("v2");
+    let exe = executable(&d, "v2");
     if !compile("v2.c", &exe) {
         return;
     }
@@ -102,48 +136,47 @@ fn relocated_copy_is_what_programs_load() {
     let d = tmp("reloc");
     let copy = d.join("lib");
     std::fs::create_dir_all(&copy).unwrap();
-    std::fs::copy(lib_dir().join(LIB), copy.join(LIB)).unwrap();
-    let exe = d.join("basic");
-    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
-    let crate_dir = Path::new(oliviadb_dli_ffi::SOURCE_DIR);
-    let st = Command::new(&cc)
-        .arg(crate_dir.join("tests/c/basic.c"))
-        .arg("-I")
-        .arg(crate_dir.join("include"))
-        .arg("-L")
-        .arg(&copy)
-        .arg("-loliviadb_dli")
-        .arg(format!("-Wl,-rpath,{}", copy.display()))
-        .arg("-o")
-        .arg(&exe)
-        .status();
-    match st {
-        Ok(s) if s.success() => {}
-        Ok(s) => panic!("{cc} failed: {s}"),
-        Err(e) => {
-            eprintln!("no C compiler ({cc}: {e}): relocation test skipped");
-            return;
-        }
+    let original = lib_dir();
+    std::fs::copy(original.join(LIB), copy.join(LIB)).unwrap();
+    if cfg!(all(windows, target_env = "msvc")) {
+        std::fs::copy(original.join(IMPORT_LIB), copy.join(IMPORT_LIB)).unwrap();
     }
-    // What the program records for the library (otool on macOS, objdump on Linux).
-    let (tool, args): (&str, &[&str]) = if cfg!(target_os = "macos") { ("otool", &["-L"]) } else { ("objdump", &["-p"]) };
-    let Ok(out) = Command::new(tool).args(args).arg(&exe).output() else {
-        eprintln!("no {tool}: relocation test skipped");
+    let exe = executable(if cfg!(windows) { &copy } else { &d }, "basic");
+    if !compile_with("basic.c", &exe, &copy) {
         return;
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let refs: Vec<&str> = text.lines().filter(|l| l.contains("liboliviadb_dli")).map(str::trim).collect();
-    let relocatable = refs.len() == 1
-        && if cfg!(target_os = "macos") {
-            refs[0].starts_with("@rpath/liboliviadb_dli.dylib ")
-        } else {
-            refs[0].starts_with("NEEDED") && !refs[0].contains('/')
-        };
-    assert!(relocatable, "the program refers to the library as {refs:?}, not by a name its run path resolves");
+    }
+    check_library_reference(&exe);
     let out = Command::new(&exe).arg(d.join("db")).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success() && text.contains("ok"), "{text}\n{}", String::from_utf8_lossy(&out.stderr));
     let _ = std::fs::remove_dir_all(&d);
+}
+
+fn check_library_reference(exe: &Path) {
+    if cfg!(all(windows, target_env = "msvc")) {
+        let out = Command::new("dumpbin").arg("/dependents").arg(exe).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let deps = String::from_utf8_lossy(&out.stdout);
+        assert!(deps.lines().any(|l| l.trim().eq_ignore_ascii_case(LIB)), "{deps}");
+        return;
+    }
+    // What the program records for the library (otool on macOS, objdump on Linux).
+    let (tool, args): (&str, &[&str]) = if cfg!(target_os = "macos") { ("otool", &["-L"]) } else { ("objdump", &["-p"]) };
+    let Ok(out) = Command::new(tool).args(args).arg(exe).output() else {
+        eprintln!("no {tool}: relocation test skipped");
+        return;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let refs: Vec<&str> = text.lines().filter(|l| l.contains(LIB)).map(str::trim).collect();
+    let relocatable = refs.len() == 1
+        && if cfg!(target_os = "macos") {
+            refs[0].starts_with("@rpath/liboliviadb_dli.dylib ")
+        } else if cfg!(windows) {
+            refs[0].strip_prefix("DLL Name:").is_some_and(|name| name.trim().eq_ignore_ascii_case(LIB))
+        } else {
+            refs[0].starts_with("NEEDED") && !refs[0].contains('/')
+        };
+    assert!(relocatable, "the program refers to the library as {refs:?}, not by a name its loader resolves");
 }
 
 /// Every function the header declares is exported by the built library.
@@ -164,17 +197,50 @@ fn header_functions_are_exported() {
         }
     }
     let lib = lib_dir().join(LIB);
-    let out = Command::new("nm").arg(if cfg!(target_os = "macos") { "-gU" } else { "-D" }).arg(&lib).output().unwrap();
-    let syms = String::from_utf8_lossy(&out.stdout);
-    let missing: Vec<&String> = declared.iter().filter(|d| !syms.lines().any(|l| l.ends_with(&format!(" {d}")) || l.ends_with(&format!(" _{d}")))).collect();
+    let missing = missing_exports(&lib, &declared);
     assert!(declared.len() > 20, "{declared:?}");
     assert!(missing.is_empty(), "declared in oliviadb_dli.h but not exported: {missing:?}");
+}
+
+#[cfg(unix)]
+fn missing_exports<'a>(lib: &Path, declared: &'a [String]) -> Vec<&'a String> {
+    let out = Command::new("nm").arg(if cfg!(target_os = "macos") { "-gU" } else { "-D" }).arg(lib).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let syms = String::from_utf8_lossy(&out.stdout);
+    declared.iter().filter(|d| !syms.lines().any(|l| l.ends_with(&format!(" {d}")) || l.ends_with(&format!(" _{d}")))).collect()
+}
+
+#[cfg(windows)]
+fn missing_exports<'a>(lib: &Path, declared: &'a [String]) -> Vec<&'a String> {
+    use std::ffi::{CString, c_char, c_void};
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryW(path: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        fn FreeLibrary(module: *mut c_void) -> i32;
+    }
+    let path: Vec<u16> = lib.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: path is a NUL-terminated UTF-16 string for the library just built.
+    let module = unsafe { LoadLibraryW(path.as_ptr()) };
+    assert!(!module.is_null(), "{}: {}", lib.display(), std::io::Error::last_os_error());
+    let missing = declared
+        .iter()
+        .filter(|name| {
+            let name = CString::new(name.as_str()).unwrap();
+            // SAFETY: module is live and name is NUL-terminated.
+            unsafe { GetProcAddress(module, name.as_ptr()).is_null() }
+        })
+        .collect();
+    // SAFETY: release the one reference returned by LoadLibraryW.
+    unsafe { FreeLibrary(module) };
+    missing
 }
 
 #[test]
 fn extensions_are_not_in_this_library() {
     let d = tmp("ext");
-    let exe = d.join("ext");
+    let exe = executable(&d, "ext");
     if !compile("ext.c", &exe) {
         return;
     }
@@ -188,7 +254,7 @@ fn extensions_are_not_in_this_library() {
 #[test]
 fn index_exit_from_c() {
     let d = tmp("exits");
-    let exe = d.join("exits");
+    let exe = executable(&d, "exits");
     if !compile("exits.c", &exe) {
         return;
     }
@@ -198,10 +264,12 @@ fn index_exit_from_c() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+#[cfg(unix)]
 const SRV_DBD: &str = "         DBD   NAME=SRVDB,ACCESS=(HIDAM,VSAM)
          SEGM  NAME=ROOT,PARENT=0,BYTES=20
          FIELD NAME=(RK,SEQ,U),BYTES=6,START=1
 ";
+#[cfg(unix)]
 const SRV_PSB: &str = "         PCB   TYPE=DB,DBDNAME=SRVDB,PROCOPT=A,KEYLEN=8
          SENSEG NAME=ROOT,PARENT=0
          PSBGEN LANG=COBOL,PSBNAME=SRVPSB,CMPAT=YES
@@ -209,10 +277,12 @@ const SRV_PSB: &str = "         PCB   TYPE=DB,DBDNAME=SRVDB,PROCOPT=A,KEYLEN=8
 
 /// ABI version 10: a C program's calls through the DL/I server's local call path, in
 /// both modes, against a server with EBCDIC program storage.
+// The local call path requires shared memory and a Unix socket.
+#[cfg(unix)]
 #[test]
 fn local_call_path() {
     let exe_dir = tmp("local");
-    let exe = exe_dir.join("local");
+    let exe = executable(&exe_dir, "local");
     if !compile("local.c", &exe) {
         return;
     }
@@ -241,7 +311,7 @@ fn local_call_path() {
 #[test]
 fn fixed_arity_callers() {
     let d = tmp("fixed");
-    let exe = d.join("fixed");
+    let exe = executable(&d, "fixed");
     if !compile("fixed.c", &exe) {
         return;
     }

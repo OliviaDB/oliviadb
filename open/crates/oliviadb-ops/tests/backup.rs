@@ -248,6 +248,8 @@ fn a_backup_that_points_outside_itself_is_refused() {
         assert!(!root.join("r").exists());
     }
     // Without it the backup restores.
+    rewrite(&store);
+    #[cfg(unix)]
     std::fs::remove_file(out.join(&store).join("MANIFEST-evil")).unwrap();
     backup::restore(&out, &[root.join("r")], None).unwrap();
     let _ = std::fs::remove_dir_all(&root);

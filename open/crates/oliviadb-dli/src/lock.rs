@@ -108,6 +108,10 @@ struct Ctl {
     /// meanwhile.
     wanted: HashMap<Vec<u8>, u64>,
     wanted_inserts: Vec<(usize, Vec<u8>, u64)>,
+    /// Requests that wait, in arrival order: (record, program). A request is granted only
+    /// when no other program queued earlier waits for one of its records (first come, first
+    /// served), except for a record the program already holds (a promotion goes first).
+    queue: Vec<(Vec<u8>, u64)>,
 }
 
 impl Ctl {
@@ -123,9 +127,32 @@ impl Ctl {
     }
 
     /// Whether requests must take the whole path: a victim chosen, records wanted back from
-    /// a read-ahead, a program running ahead.
+    /// a read-ahead, a program running ahead, a request that waits (the queue).
     fn special(&self) -> usize {
-        self.victims.len() + self.wanted.len() + self.wanted_inserts.len() + self.ahead.is_some() as usize
+        self.victims.len() + self.wanted.len() + self.wanted_inserts.len() + self.ahead.is_some() as usize + self.queue.len()
+    }
+
+    /// The programs queued before `prog` for one of `keys` (all queued ones for a record
+    /// `prog` has no place in), with the record. Records `prog` holds already are left out.
+    fn queued_ahead(&self, held: &HashMap<Vec<u8>, ()>, prog: u64, keys: &[(Vec<u8>, LockMode)]) -> Vec<(u64, Vec<u8>)> {
+        let mut out: Vec<(u64, Vec<u8>)> = vec![];
+        for (k, _) in keys {
+            if held.contains_key(k) {
+                continue;
+            }
+            for (qk, p) in &self.queue {
+                if qk != k {
+                    continue;
+                }
+                if *p == prog {
+                    break;
+                }
+                if !out.iter().any(|(o, ok)| o == p && ok == k) {
+                    out.push((*p, k.clone()));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -351,20 +378,25 @@ impl LockManager {
         }
         let mut purged = false;
         let found = loop {
-            if self.try_grant(prog, keys) {
+            let queued = {
+                let st = ps.lock();
+                c.queued_ahead(&st.held, prog, keys)
+            };
+            if queued.is_empty() && self.try_grant(prog, keys) {
                 break None;
             }
             let found = self.conflicts(prog, keys);
-            if found.is_empty() {
+            if found.is_empty() && queued.is_empty() {
                 continue;
             }
-            if purged || found.iter().all(|(p, _, _)| c.alive.get(p).is_some_and(|w| w.strong_count() > 0)) {
-                break Some(found);
+            let alive = |p: &u64| c.alive.get(p).is_some_and(|w| w.strong_count() > 0);
+            if purged || (found.iter().all(|(p, _, _)| alive(p)) && queued.iter().all(|(p, _)| alive(p))) {
+                break Some((found, queued));
             }
             self.purge_dead(&mut c);
             purged = true;
         };
-        let Some(found) = found else {
+        let Some((found, queued)) = found else {
             // Granted.
             self.bump();
             let shares: Vec<Vec<u8>> = keys.iter().filter(|(_, m)| *m != LockMode::Exclusive).map(|(k, _)| k.clone()).collect();
@@ -386,10 +418,11 @@ impl LockManager {
             }
             c.waits.remove(&prog);
             ps.lock().waiting = false;
+            c.queue.retain(|(_, p)| *p != prog);
             if !c.wanted.is_empty() {
                 c.wanted.retain(|_, w| *w != prog);
-                self.mark(&c);
             }
+            self.mark(&c);
             drop(c);
             self.moved(prog, ps, keys, pcb);
             return LockOutcome::Granted;
@@ -398,8 +431,24 @@ impl LockManager {
             // A call run ahead stops here: no wait, no deadlock check, nothing given up.
             return LockOutcome::Wait;
         }
+        // The request waits: it takes its place in the queue of each record it is stopped at
+        // (keeping an earlier place), and waits for the programs queued before it too.
+        let mut blocked: Vec<Vec<u8>> = found.iter().map(|(_, k, _)| k.clone()).chain(queued.iter().map(|(_, k)| k.clone())).collect();
+        blocked.sort();
+        blocked.dedup();
+        c.queue.retain(|(k, p)| *p != prog || blocked.contains(k));
+        for k in blocked {
+            if !c.queue.iter().any(|(qk, p)| *p == prog && *qk == k) {
+                c.queue.push((k, prog));
+            }
+        }
         let mut blockers: Vec<u64> = vec![];
         let mut ahead_of: Vec<(u64, Vec<u8>)> = vec![];
+        for (p, _) in &queued {
+            if !blockers.contains(p) {
+                blockers.push(*p);
+            }
+        }
         for (p, k, m) in found {
             if m == LockMode::Share && self.read_ahead_only(&c, p, &k) {
                 ahead_of.push((p, k));
@@ -450,6 +499,8 @@ impl LockManager {
                 return LockOutcome::Wait;
             }
             ps.lock().waiting = false;
+            c.queue.retain(|(_, p)| *p != prog);
+            self.mark(&c);
             return LockOutcome::Deadlock;
         }
         c.waits.insert(prog, blockers);
@@ -546,6 +597,7 @@ impl LockManager {
         c.revokes.retain(|(p, _)| *p != prog);
         c.wanted.retain(|_, w| *w != prog);
         c.wanted_inserts.retain(|(_, _, w)| *w != prog);
+        c.queue.retain(|(_, p)| *p != prog);
         self.mark(c);
     }
 
@@ -739,7 +791,7 @@ impl LockManager {
         let waits: BTreeMap<u64, BTreeSet<u64>> = c.waits.iter().map(|(p, w)| (*p, w.iter().copied().collect())).collect();
         let edges: usize = c.waits.values().map(|w| w.len()).sum();
         let victims: BTreeSet<u64> = c.victims.iter().copied().collect();
-        format!("locks {locks:?}\nwaits {waits:?} ({edges} edges)\nshares {shares:?}\nvictims {victims:?}\npending {:?}", c.pending)
+        format!("locks {locks:?}\nwaits {waits:?} ({edges} edges)\nshares {shares:?}\nvictims {victims:?}\npending {:?}\nqueue {:?}", c.pending, c.queue)
     }
 }
 
@@ -908,5 +960,79 @@ mod tests {
         assert_eq!(m.acquire(b, b"R2", LockMode::Exclusive, 0), LockOutcome::Granted);
         assert_eq!(m.acquire(a, b"R2", LockMode::Exclusive, 0), LockOutcome::Wait);
         assert_eq!(m.acquire(b, b"R1", LockMode::Exclusive, 0), LockOutcome::Deadlock);
+    }
+
+    /// Waiting requests for a record are granted in the order they arrived. IRLM, which
+    /// serializes the record locks of IMS, answers requests "on a first come first served
+    /// basis", a lock promotion of a holder excepted (IBM Redbook on DB2 9, "Resource
+    /// Serialization and Concurrency Control", 3.3.1 "IRLM principles of operation", p.45).
+    /// Three programs; the lock table's queue shows the order. It is the order of arrival,
+    /// not the order in which the waiting calls happen to be run again.
+    #[test]
+    fn waiting_requests_are_granted_in_arrival_order() {
+        let m = LockManager::default();
+        let (a, _ta) = m.register();
+        let (b, _tb) = m.register();
+        let (c, _tc) = m.register();
+        let q = |m: &LockManager| m.ctl.lock().queue.clone();
+        // A changes the record; B, then C, want it for update.
+        assert_eq!(m.acquire(a, b"R", LockMode::Exclusive, 0), LockOutcome::Granted);
+        assert_eq!(m.acquire(b, b"R", LockMode::Exclusive, 0), LockOutcome::Wait);
+        assert_eq!(m.acquire(c, b"R", LockMode::Exclusive, 0), LockOutcome::Wait);
+        assert_eq!(q(&m), vec![(b"R".to_vec(), b), (b"R".to_vec(), c)]);
+        // C waits for B too (the order is a wait-for edge, so a cycle through it is found).
+        assert!(m.snapshot().contains(&format!("{c}: {{{a}, {b}}}")), "{}", m.snapshot());
+        m.release_all(a);
+        // C asks again first: the record is free, but B was there before it.
+        assert_eq!(m.acquire(c, b"R", LockMode::Exclusive, 0), LockOutcome::Wait);
+        assert_eq!(m.acquire(b, b"R", LockMode::Exclusive, 0), LockOutcome::Granted);
+        assert_eq!(q(&m), vec![(b"R".to_vec(), c)]);
+        assert_eq!(m.acquire(c, b"R", LockMode::Exclusive, 0), LockOutcome::Wait);
+        m.release_all(b);
+        assert_eq!(m.acquire(c, b"R", LockMode::Exclusive, 0), LockOutcome::Granted);
+        assert!(q(&m).is_empty());
+        assert_eq!(m.special.load(Ordering::Acquire), 0, "the table is back on its fast path");
+    }
+
+    /// A share request that is compatible with the holders still queues behind an earlier
+    /// request for update (the same first come, first served rule), and goes when that one
+    /// has been served and has let go.
+    #[test]
+    fn a_compatible_request_does_not_pass_an_earlier_waiter() {
+        let m = LockManager::default();
+        let (a, _ta) = m.register();
+        let (b, _tb) = m.register();
+        let (c, _tc) = m.register();
+        assert_eq!(m.acquire(a, b"R", LockMode::Share, 0), LockOutcome::Granted);
+        assert_eq!(m.acquire(b, b"R", LockMode::Exclusive, 0), LockOutcome::Wait);
+        // Shared with A would do, but B was first.
+        assert_eq!(m.acquire(c, b"R", LockMode::Share, 0), LockOutcome::Wait);
+        assert_eq!(m.snapshot().lines().last().unwrap(), &format!("queue [({:?}, {b}), ({:?}, {c})]", b"R".to_vec(), b"R".to_vec()));
+        m.release_all(a);
+        assert_eq!(m.acquire(c, b"R", LockMode::Share, 0), LockOutcome::Wait);
+        assert_eq!(m.acquire(b, b"R", LockMode::Exclusive, 0), LockOutcome::Granted);
+        m.release_all(b);
+        assert_eq!(m.acquire(c, b"R", LockMode::Share, 0), LockOutcome::Granted);
+    }
+
+    /// A holder that asks for a stronger lock on a record it holds (a promotion) is not put
+    /// behind the programs that wait; a program that goes away leaves the queue, and
+    /// the next one is served.
+    #[test]
+    fn promotions_go_first_and_a_departed_waiter_leaves_the_queue() {
+        let m = LockManager::default();
+        let (a, _ta) = m.register();
+        let (b, tb) = m.register();
+        let (c, _tc) = m.register();
+        assert_eq!(m.acquire(a, b"R", LockMode::Share, 0), LockOutcome::Granted);
+        assert_eq!(m.acquire(b, b"R", LockMode::Exclusive, 0), LockOutcome::Wait);
+        assert_eq!(m.acquire(c, b"R", LockMode::Exclusive, 0), LockOutcome::Wait);
+        // A holds R shared and now changes it: B and C wait behind A's lock, not the other way.
+        assert_eq!(m.acquire(a, b"R", LockMode::Exclusive, 0), LockOutcome::Granted);
+        // B ends (its client is gone): the next request notices it, and C stands first.
+        drop(tb);
+        m.release_all(a);
+        assert_eq!(m.acquire(c, b"R", LockMode::Exclusive, 0), LockOutcome::Granted);
+        assert!(m.ctl.lock().queue.is_empty());
     }
 }

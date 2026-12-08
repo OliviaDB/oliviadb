@@ -490,6 +490,8 @@ variables: `OLIVIADB_DLI_STORE`, `OLIVIADB_DLI_LIBRARY`, `OLIVIADB_DLI_PSB` (the
 **Locks and timeouts.** In process, a call that needs a lock another program of the same
 system holds returns -3 with nothing done, and the host retries it. Through the server it
 waits there until the lock is granted; with `lock_timeout_s` it ends the program with U3310.
+Waiting requests for a record are granted in the order they arrived (a holder's request for
+a stronger lock on a record it holds goes first), also when they are retried in another order.
 A deadlock ends one program with BC (when it issued INIT STATUS GROUPB) or U0777, in both
 modes. A program whose connection ends is backed out to its last commit point; after a
 lost commit (`OLIVIADB_LOST`, -5) `oliviadb_outcome` says whether it committed.

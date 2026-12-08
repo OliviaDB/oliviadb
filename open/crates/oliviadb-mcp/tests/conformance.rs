@@ -10,9 +10,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 fn spec_dir() -> Option<std::path::PathBuf> {
-    let d = std::env::var_os("OLIVIADB_MCP_SPEC")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".cache/oliviadb-eval/mcp/spec"));
+    let d = std::env::var_os("OLIVIADB_MCP_SPEC").map(std::path::PathBuf::from).unwrap_or_else(|| {
+        std::path::PathBuf::from(std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default()).join(".cache/oliviadb-eval/mcp/spec")
+    });
     let s = d.join("schema/2026-07-28");
     s.join("schema.json").exists().then_some(s)
 }

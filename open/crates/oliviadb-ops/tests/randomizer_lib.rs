@@ -9,11 +9,14 @@
 //! compiler.
 
 use oliviadb_dli::Runtime;
+#[cfg(unix)]
 use oliviadb_ops::client::Client;
 use oliviadb_ops::server;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
 
+#[cfg(unix)]
 const ROUTINE: &str = r#"
 #include <stddef.h>
 #include <stdint.h>
@@ -32,6 +35,7 @@ int oliviadb_randomizer(void *ctx, const char *module, const unsigned char *key,
 "#;
 
 /// The routine above, in Rust: what the expected order is computed from.
+#[cfg(unix)]
 fn place(key: &[u8], anchors: u32, blocks: u32) -> (u32, u32) {
     let sum: u32 = key.iter().map(|&b| b as u32).sum();
     (1 + sum % blocks, 1 + key[key.len() - 1] as u32 % anchors)
@@ -58,6 +62,7 @@ fn tmp(tag: &str) -> PathBuf {
     d
 }
 
+#[cfg(unix)]
 fn build(dir: &Path, src: &str) -> Option<PathBuf> {
     let c = dir.join("r.c");
     std::fs::write(&c, src).unwrap();
@@ -81,6 +86,8 @@ fn config(dir: &Path, lib: &Path) -> server::Config {
     cfg
 }
 
+// Shared-library randomizers use dlopen, which is not supported on Windows.
+#[cfg(unix)]
 #[test]
 fn roots_go_where_the_installation_routine_puts_them() {
     let dir = tmp("order");
@@ -114,12 +121,21 @@ fn roots_go_where_the_installation_routine_puts_them() {
     assert_eq!(c.call("ISRT", 1, &d, &[b"ROOT     "]).unwrap().status, "AO");
 }
 
+// Only Unix loads the library and can check the symbol is missing.
+#[cfg(unix)]
 #[test]
 fn a_library_without_the_routine_stops_the_server() {
     let dir = tmp("bad");
     let Some(lib) = build(&dir, "int something_else(void) { return 0; }\n") else { return };
     let e = server::start(&config(&dir, &lib)).err().unwrap();
     assert!(e.contains("--randomizer MYRAND") && e.contains("oliviadb_randomizer"), "{e}");
+}
+
+#[test]
+fn a_missing_library_stops_the_server() {
+    let dir = tmp("missing");
     let e = server::start(&config(&dir, &dir.join("missing.so"))).err().unwrap();
-    assert!(e.contains("missing.so"), "{e}");
+    assert!(e.contains("--randomizer MYRAND") && e.contains("missing.so"), "{e}");
+    #[cfg(windows)]
+    assert!(e.contains("dlopen"), "{e}");
 }

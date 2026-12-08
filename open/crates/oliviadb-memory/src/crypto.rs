@@ -304,7 +304,17 @@ pub fn private_dir(dir: &Path) -> Result<(), CryptoError> {
 }
 
 fn sync_dir(dir: &Path) -> Result<(), CryptoError> {
-    std::fs::File::open(dir).and_then(|f| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()))
+    // A directory cannot be opened as a file on Windows (std::fs::File::open fails with "Access is
+    // denied"), so there is no directory sync there; NTFS journals the rename itself.
+    #[cfg(unix)]
+    {
+        std::fs::File::open(dir).and_then(|f| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
 }
 
 /// Unpadded base64url.

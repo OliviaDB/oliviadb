@@ -2,7 +2,10 @@
 //! The call slot: two mappings of one file exchange requests and responses; lengths that
 //! do not fit are refused before anything is decoded; malformed messages are refused.
 
-use oliviadb_shm::{CLIENT_LEFT, Request, Response, SERVER_LEFT, Slot, decode_request, decode_response, encode_call, encode_control, encode_reply};
+#[cfg(unix)]
+use oliviadb_shm::{CLIENT_LEFT, Response, SERVER_LEFT};
+use oliviadb_shm::{Request, Slot, decode_request, decode_response, encode_call, encode_control, encode_reply};
+#[cfg(unix)]
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
@@ -16,6 +19,8 @@ fn tmp(tag: &str) -> PathBuf {
     d.join("slot")
 }
 
+// This exercises Unix-only shared mappings, not the portable message codec.
+#[cfg(unix)]
 #[test]
 fn two_mappings_exchange_calls() {
     let p = tmp("pingpong");
@@ -63,6 +68,8 @@ fn two_mappings_exchange_calls() {
     assert_eq!(client.left(), SERVER_LEFT | CLIENT_LEFT);
 }
 
+// This exercises Unix-only shared mappings, not the portable message codec.
+#[cfg(unix)]
 #[test]
 fn a_length_beyond_the_area_is_refused_before_decoding() {
     let p = tmp("length");
@@ -100,6 +107,8 @@ fn malformed_messages_are_refused() {
     assert!(decode_response(&b).is_err());
 }
 
+// This exercises Unix-only shared mappings, not the portable message codec.
+#[cfg(unix)]
 #[test]
 fn only_slot_files_open() {
     let p = tmp("magic");
@@ -114,4 +123,16 @@ fn only_slot_files_open() {
     let f = std::fs::OpenOptions::new().write(true).open(&q).unwrap();
     f.set_len(8192).unwrap();
     assert!(Slot::open(&q).is_err(), "size does not match the capacity");
+}
+
+#[cfg(windows)]
+#[test]
+fn the_shared_memory_slot_is_explicitly_unsupported() {
+    let path = tmp("unsupported");
+    for err in [Slot::open(&path).err().unwrap(), Slot::create(&path, 128, 1).err().unwrap()] {
+        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+        assert!(err.to_string().contains("shared-memory call slot"), "{err}");
+    }
+    assert!(!path.exists());
+    std::fs::remove_dir(path.parent().unwrap()).unwrap();
 }

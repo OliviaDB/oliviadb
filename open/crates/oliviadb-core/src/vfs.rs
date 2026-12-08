@@ -59,7 +59,7 @@ pub trait Vfs: Send + Sync {
 pub const LOCK_FILE: &str = "LOCK";
 
 /// A process's exclusive hold on a store ([`Vfs::lock_store`]): an advisory lock of the
-/// operating system (`flock` on Unix) on the store's lock file, which also holds the
+/// operating system (`flock` on Unix, `LockFileEx` on Windows) on the store's lock file, which also holds the
 /// holder's process id as text. The operating system releases the lock when the file is
 /// closed, so a holder that is killed leaves no hold behind; a lock file left over is
 /// taken again by the next opener. The lock is advisory: it keeps out every OliviaDB
@@ -93,6 +93,16 @@ impl OsVfs {
     pub fn arc() -> Arc<dyn Vfs> {
         Arc::new(OsVfs)
     }
+}
+
+// VFS names use slashes even on Windows. The Win32 extended-length namespace (e.g.
+// a path returned by canonicalize) does not translate them to backslashes.
+fn os_path(path: &str) -> std::borrow::Cow<'_, str> {
+    #[cfg(windows)]
+    if path.starts_with(r"\\?\") && path.contains('/') {
+        return path.replace('/', "\\").into();
+    }
+    path.into()
 }
 
 struct OsFile {
@@ -132,6 +142,13 @@ impl VFile for OsFile {
     }
     fn append(&mut self, data: &[u8]) -> Result<()> {
         use std::io::Write;
+        // Unlike Unix pread, Windows FileExt::seek_read changes the file cursor.
+        // Exclusive access here keeps readers from moving it between seek and write.
+        #[cfg(windows)]
+        {
+            use std::io::{Seek, SeekFrom};
+            self.f.seek(SeekFrom::Start(self.len))?;
+        }
         self.f.write_all(data)?;
         self.len += data.len() as u64;
         Ok(())
@@ -152,29 +169,70 @@ impl VFile for OsFile {
     }
 }
 
+#[cfg(unix)]
+fn try_lock_store(file: &std::fs::File) -> std::result::Result<(), std::fs::TryLockError> {
+    file.try_lock()
+}
+
+#[cfg(windows)]
+fn try_lock_store(file: &std::fs::File) -> std::result::Result<(), std::fs::TryLockError> {
+    use std::ffi::c_void;
+    use std::fs::TryLockError;
+    use std::os::windows::io::AsRawHandle;
+
+    #[repr(C)]
+    struct Overlapped {
+        internal: usize,
+        internal_high: usize,
+        offset: u32,
+        offset_high: u32,
+        event: *mut c_void,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LockFileEx(file: *mut c_void, flags: u32, reserved: u32, len_low: u32, len_high: u32, at: *mut Overlapped) -> i32;
+    }
+
+    const LOCKFILE_FAIL_IMMEDIATELY: u32 = 1;
+    const LOCKFILE_EXCLUSIVE_LOCK: u32 = 2;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+    // The Win32 LockFileEx documentation (Remarks) allows locking beyond EOF.
+    // A whole-file lock blocks reads by other handles even in the same process,
+    // hiding the PID. Lock one byte at 4 GiB, well beyond the PID at byte zero.
+    let mut at = Overlapped { internal: 0, internal_high: 0, offset: 0, offset_high: 1, event: std::ptr::null_mut() };
+    // SAFETY: the File was opened for synchronous I/O and remains live throughout
+    // the call; at is a live OVERLAPPED describing the range.
+    if unsafe { LockFileEx(file.as_raw_handle(), LOCKFILE_FAIL_IMMEDIATELY | LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &mut at) } != 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION) { Err(TryLockError::WouldBlock) } else { Err(TryLockError::Error(error)) }
+}
+
 impl Vfs for OsVfs {
     fn create(&self, path: &str) -> Result<Box<dyn VFile>> {
-        let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)?;
+        let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(os_path(path).as_ref())?;
         Ok(Box::new(OsFile { f, len: 0 }))
     }
     fn open(&self, path: &str) -> Result<Box<dyn VFile>> {
         use std::io::{Seek, SeekFrom};
-        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(os_path(path).as_ref())?;
         let len = f.seek(SeekFrom::End(0))?;
         Ok(Box::new(OsFile { f, len }))
     }
     fn exists(&self, path: &str) -> bool {
-        std::path::Path::new(path).exists()
+        std::path::Path::new(os_path(path).as_ref()).exists()
     }
     fn remove(&self, path: &str) -> Result<()> {
-        Ok(std::fs::remove_file(path)?)
+        Ok(std::fs::remove_file(os_path(path).as_ref())?)
     }
     fn rename(&self, from: &str, to: &str) -> Result<()> {
-        Ok(std::fs::rename(from, to)?)
+        Ok(std::fs::rename(os_path(from).as_ref(), os_path(to).as_ref())?)
     }
     fn list(&self, dir: &str) -> Result<Vec<String>> {
         let mut v = vec![];
-        for e in std::fs::read_dir(dir)? {
+        for e in std::fs::read_dir(os_path(dir).as_ref())? {
             if let Ok(n) = e?.file_name().into_string() {
                 v.push(n);
             }
@@ -183,7 +241,7 @@ impl Vfs for OsVfs {
         Ok(v)
     }
     fn mkdir_all(&self, dir: &str) -> Result<()> {
-        Ok(std::fs::create_dir_all(dir)?)
+        Ok(std::fs::create_dir_all(os_path(dir).as_ref())?)
     }
     fn sync_dir(&self, dir: &str) -> Result<()> {
         #[cfg(unix)]
@@ -197,8 +255,8 @@ impl Vfs for OsVfs {
     fn lock_store(&self, dir: &str) -> Result<StoreLock> {
         use std::io::{Read, Seek, SeekFrom, Write};
         let path = join(dir, LOCK_FILE);
-        let mut f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)?;
-        match f.try_lock() {
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(os_path(&path).as_ref())?;
+        match try_lock_store(&f) {
             Ok(()) => {
                 f.set_len(0)?;
                 f.seek(SeekFrom::Start(0))?;

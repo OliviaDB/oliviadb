@@ -10,12 +10,13 @@ fn root() -> PathBuf {
 }
 
 fn lint(dir: Option<&Path>, args: &[&str]) -> Output {
-    let mut c = Command::new("python3");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let mut c = Command::new(python);
     c.arg(root().join("tools/dli-citations.py")).args(args).current_dir(root());
     if let Some(d) = dir {
         c.env("OLIVIADB_CITATIONS_ROOT", d);
     }
-    c.output().expect("python3")
+    c.output().unwrap_or_else(|e| panic!("{python}: {e}"))
 }
 
 fn text(o: &Output) -> String {

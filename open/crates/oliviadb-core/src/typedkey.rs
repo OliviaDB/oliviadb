@@ -339,7 +339,8 @@ mod tests {
             let ints: Vec<KeyValue> = (0..2000)
                 .map(|i| {
                     let bits = r.below(127) as u32 + 1;
-                    let m = (r.next_u64() as i128 | ((r.next_u64() as i128) << 64)) & ((1i128 << bits) - 1);
+                    let sample = u128::from(r.next_u64()) | (u128::from(r.next_u64()) << 64);
+                    let m = (sample & ((1u128 << bits) - 1)) as i128;
                     KeyValue::Int(if i % 2 == 0 { m } else { -m })
                 })
                 .chain([KeyValue::Int(i128::MIN), KeyValue::Int(i128::MAX), KeyValue::Int(0)])

@@ -97,7 +97,7 @@ def main():
         crates.append((p["name"], p["version"], lic, p.get("repository") or ""))
         if not satisfiable(lic) if not lic.startswith("file:") and lic != "NONE" else True:
             bad.append(f"crate {p['name']} {p['version']}: {lic}")
-    models = json.loads((ROOT / "tools/models.json").read_text())
+    models = json.loads((ROOT / "tools/models.json").read_text(encoding="utf-8"))
     for m in models:
         if not satisfiable(m["license"]):
             bad.append(f"model {m['name']}: {m['license']}")
@@ -114,10 +114,10 @@ def main():
     text = "\n".join(out) + "\n"
     target = ROOT / "THIRD_PARTY.md"
     if "--check" in sys.argv:
-        if not target.exists() or target.read_text() != text:
+        if not target.exists() or target.read_text(encoding="utf-8") != text:
             bad.append("THIRD_PARTY.md is stale: run python3 tools/licenses.py")
     else:
-        target.write_text(text)
+        target.write_text(text, encoding="utf-8", newline="\n")
     if bad:
         print("licence check FAILED:\n  " + "\n  ".join(bad))
         sys.exit(1)

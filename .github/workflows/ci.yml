@@ -73,11 +73,9 @@ jobs:
 
   # The workspace's tests on Windows (MSVC), once the repository is public (Windows minutes
   # count double on a private repository's plan).
-  # Not gating yet (docs/platforms.md: Windows test runs are being brought up, no Windows
-  # release archive is built). Its first run (0.2.0) failed to link: getrusage in
-  # oliviadb-memory's example remember_cpu and in oliviadb-server's native probe, now
-  # GetProcessTimes on Windows. What the tests themselves do on Windows has not been seen yet;
-  # make the job gating once a run passes.
+  # Not gating until a native MSVC run passes (docs/platforms.md). The last run stopped
+  # at link time; in particular, store lock/recovery and the C ABI DLL tests still need
+  # to be verified on Windows, not just cross-compiled.
   test-windows:
     if: ${{ !github.event.repository.private }}
     runs-on: windows-2025
@@ -88,7 +86,14 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --workspace --locked
-      - run: cargo test --release --workspace --locked --no-fail-fast
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Test workspace (including the C ABI with MSVC)
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 || exit /b 1
+          cargo test --release --workspace --locked --no-fail-fast
 
   msrv:
     runs-on: ubuntu-24.04

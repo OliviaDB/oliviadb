@@ -411,9 +411,9 @@ impl Client {
             Some(cfg) => {
                 let name = rustls::pki_types::ServerName::try_from(u.host.clone()).map_err(|e| format!("{}: {e}", self.cfg.url))?;
                 let conn = rustls::ClientConnection::new(cfg.clone(), name).map_err(|e| format!("{}: {e}", self.cfg.url))?;
-                Box::new(Deadline { inner: rustls::StreamOwned::new(conn, tcp.try_clone().map_err(io)?), tcp, until })
+                Box::new(Deadline { inner: rustls::StreamOwned::new(conn, tcp), until })
             }
-            None => Box::new(Deadline { inner: tcp.try_clone().map_err(io)?, tcp, until }),
+            None => Box::new(Deadline { inner: tcp, until }),
         };
         stream.write_all(head.as_bytes()).map_err(io)?;
         stream.write_all(body).map_err(io)?;
@@ -452,32 +452,50 @@ fn jitter(d: Duration) -> Duration {
 trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
 
+/// The socket of a stream.
+trait Socket {
+    fn socket(&self) -> &TcpStream;
+}
+
+impl Socket for TcpStream {
+    fn socket(&self) -> &TcpStream {
+        self
+    }
+}
+
+impl Socket for rustls::StreamOwned<rustls::ClientConnection, TcpStream> {
+    fn socket(&self) -> &TcpStream {
+        &self.sock
+    }
+}
+
 /// A stream whose every read and write ends by `until` (socket timeouts set to what is left).
+/// The timeouts are set on the very handle the stream reads and writes through: on Windows a
+/// duplicated socket handle does not carry the timeout set on another handle of the socket.
 struct Deadline<S> {
     inner: S,
-    tcp: TcpStream,
     until: Instant,
 }
 
-impl<S> Deadline<S> {
+impl<S: Socket> Deadline<S> {
     fn arm(&self) -> std::io::Result<()> {
         let left = self.until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(std::io::ErrorKind::TimedOut.into());
         }
-        self.tcp.set_read_timeout(Some(left))?;
-        self.tcp.set_write_timeout(Some(left))
+        self.inner.socket().set_read_timeout(Some(left))?;
+        self.inner.socket().set_write_timeout(Some(left))
     }
 }
 
-impl<S: Read> Read for Deadline<S> {
+impl<S: Read + Socket> Read for Deadline<S> {
     fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
         self.arm()?;
         self.inner.read(b)
     }
 }
 
-impl<S: Write> Write for Deadline<S> {
+impl<S: Write + Socket> Write for Deadline<S> {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
         self.arm()?;
         self.inner.write(b)

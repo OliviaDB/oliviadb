@@ -13,6 +13,7 @@ use oliviadb_dli::{PcbRef, Runtime, Status};
 use oliviadb_server::dli::{Dli, DliConfig};
 use serde_json::json;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
 
 const DBD: &str = "         DBD   NAME=HDB,ACCESS=(HDAM,VSAM),RMNAME=(DFSHDC40,2,5)
@@ -35,6 +36,7 @@ const VIEW: &str = "         PCB   TYPE=DB,DBDNAME=HDB,PROCOPT=G,KEYLEN=4
 ";
 
 /// A routine that fails for every key (return code 12): a call that needs it gets AO.
+#[cfg(unix)]
 const FAILING: &str = r#"
 #include <stddef.h>
 #include <stdint.h>
@@ -99,7 +101,7 @@ fn an_unregistered_module_is_refused_and_olvhash1_is_chosen_explicitly() {
 }
 
 #[test]
-fn a_module_from_a_library_runs_and_a_bad_entry_stops_the_server() {
+fn a_bad_entry_stops_the_server() {
     let d = tmp("lib");
     // A library that is not there stops the server at start, naming the entry.
     let e = Dli::open(&config(&d, json!({"DFSHDC40": "missing.so"})).unwrap()).err().unwrap();
@@ -108,6 +110,15 @@ fn a_module_from_a_library_runs_and_a_bad_entry_stops_the_server() {
     assert!(config(&d, json!({"*": 5})).err().unwrap().contains("dli.randomizers.*"));
     assert!(config(&d, json!({"*": ""})).err().unwrap().contains("dli.randomizers.*"));
     assert!(config(&d, json!(["OLVHASH1"])).err().unwrap().contains("dli.randomizers: an object"));
+    #[cfg(windows)]
+    assert!(e.contains("dlopen"), "{e}");
+}
+
+// Shared-library randomizers use dlopen, which is not supported on Windows.
+#[cfg(unix)]
+#[test]
+fn a_module_from_a_library_runs() {
+    let d = tmp("lib-routine");
     let c = d.join("r.c");
     std::fs::write(&c, FAILING).unwrap();
     let lib = d.join(if cfg!(target_os = "macos") { "libr.dylib" } else { "libr.so" });

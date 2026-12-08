@@ -442,6 +442,8 @@ impl Db {
         let mut c = vfs.create(&tmp)?;
         c.append(format!("{}\n", manifest_name(1)).as_bytes())?;
         c.sync()?;
+        // Close the temporary name before publishing it, including on Windows.
+        drop(c);
         vfs.rename(&tmp, &join(dir, "CURRENT"))?;
         vfs.sync_dir(dir)?;
         let max_levels = opts.max_levels;
@@ -770,6 +772,7 @@ impl Db {
             let mut c = self.vfs.create(&tmp)?;
             c.append(format!("{}\n", manifest_name(seq)).as_bytes())?;
             c.sync()?;
+            drop(c);
             self.vfs.rename(&tmp, &join(&self.dir, "CURRENT"))?;
             self.vfs.sync_dir(&self.dir)?;
             Ok(f)

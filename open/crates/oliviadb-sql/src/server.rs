@@ -86,10 +86,25 @@ impl Default for ConnLimits {
 /// A connection's stream whose reads end at a deadline: before each read the socket's read
 /// timeout is set to the time left, so a client that sends a byte now and then cannot
 /// stretch it.
+///
+/// The socket options are set on the handle that reads (on Windows a duplicated socket
+/// handle does not carry the read timeout of another handle of the same socket, so a timeout
+/// set on a clone would not end a read made through the original): plain connections read
+/// from `sock`, TLS ones from the clone the TLS stream owns, and both get the timeout.
 struct Deadline {
-    inner: Box<dyn Stream>,
+    tls: Option<rustls::StreamOwned<rustls::ServerConnection, TcpStream>>,
     sock: TcpStream,
     until: Option<Instant>,
+}
+
+impl Deadline {
+    fn set_read_timeout(&self, t: Option<Duration>) -> std::io::Result<()> {
+        self.sock.set_read_timeout(t)?;
+        match &self.tls {
+            Some(s) => s.sock.set_read_timeout(t),
+            None => Ok(()),
+        }
+    }
 }
 
 impl Read for Deadline {
@@ -99,18 +114,27 @@ impl Read for Deadline {
             if left.is_zero() {
                 return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "deadline passed"));
             }
-            self.sock.set_read_timeout(Some(left))?;
+            self.set_read_timeout(Some(left))?;
         }
-        self.inner.read(buf)
+        match &mut self.tls {
+            Some(t) => t.read(buf),
+            None => self.sock.read(buf),
+        }
     }
 }
 
 impl Write for Deadline {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.inner.write(buf)
+        match &mut self.tls {
+            Some(t) => t.write(buf),
+            None => self.sock.write(buf),
+        }
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
+        match &mut self.tls {
+            Some(t) => t.flush(),
+            None => self.sock.flush(),
+        }
     }
 }
 
@@ -219,7 +243,7 @@ impl Server {
 
     fn connection(&self, c: TcpStream) -> Result<(), String> {
         let sock = c.try_clone().map_err(|e| e.to_string())?;
-        let mut d = Deadline { inner: Box::new(c.try_clone().map_err(|e| e.to_string())?), sock, until: Some(Instant::now() + self.conn.auth_timeout) };
+        let mut d = Deadline { tls: None, sock, until: Some(Instant::now() + self.conn.auth_timeout) };
         let r = self.authenticate(&c, &mut d);
         let _ = c.shutdown(std::net::Shutdown::Both);
         r
@@ -235,7 +259,7 @@ impl Server {
                     Some(cfg) => {
                         s.write_all(b"S").map_err(|e| e.to_string())?;
                         let conn = rustls::ServerConnection::new(cfg.clone()).map_err(|e| e.to_string())?;
-                        d.inner = Box::new(rustls::StreamOwned::new(conn, c.try_clone().map_err(|e| e.to_string())?));
+                        d.tls = Some(rustls::StreamOwned::new(conn, c.try_clone().map_err(|e| e.to_string())?));
                     }
                     None => s.write_all(b"N").map_err(|e| e.to_string())?,
                 },
@@ -363,7 +387,7 @@ impl Server {
         out.flush(&mut *d).map_err(|e| e.to_string())?;
         // Authenticated: no deadline, and the idle timeout from here on.
         d.until = None;
-        d.sock.set_read_timeout(self.conn.idle_timeout).map_err(|e| e.to_string())?;
+        d.set_read_timeout(self.conn.idle_timeout).map_err(|e| e.to_string())?;
         let r = self.messages(&mut *d, &mut out, &mut sess);
         self.cancels.lock().unwrap().remove(&pid);
         r

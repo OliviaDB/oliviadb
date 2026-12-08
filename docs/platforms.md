@@ -49,9 +49,11 @@ COBOL compilers were used.
 * **Container image** `ghcr.io/oliviadb/oliviadb` (also `docker.io/oliviadb/oliviadb`):
   `linux/amd64` and `linux/arm64`, Debian trixie slim, non-root ([the container image](docker.md)).
 * **Windows**: the workspace compiles (CI cross-compiles every crate and test for
-  `x86_64-pc-windows-gnu` and lints it). Test runs on Windows are being brought up: the
-  `test-windows` job runs the workspace's tests on Windows, but does not gate a change yet,
-  and no Windows release archive is built. What needs Unix is refused there, naming it:
+  `x86_64-pc-windows-gnu` and lints it). The `test-windows` job runs the workspace tests
+  with MSVC but remains non-gating until the first successful native run. The last run
+  stopped at link time; native runtime checks, including store lock/recovery and the
+  C ABI against the DLL, still need confirmation. No Windows release archive is built.
+  What needs Unix is refused there, naming it:
   `native_socket` and `dli.programs.unix` in the server's configuration (use
   `native_listen`), the DL/I library's local call path (shared memory and a Unix socket: use
   the TCP client), and randomizing libraries (`--randomizer`, `randomizers`: loaded with
