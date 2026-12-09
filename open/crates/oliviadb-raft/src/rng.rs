@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Deterministic pseudo-random numbers (xoshiro256** seeded through SplitMix64): the same
 //! seed gives the same election timeouts and the same simulation on every platform.
 

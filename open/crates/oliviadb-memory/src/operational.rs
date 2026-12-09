@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Layer 1 for agents: operational data (a system of record, typically a read-only replica
 //! kept current from the source's change stream) read through an agent view.
 //!

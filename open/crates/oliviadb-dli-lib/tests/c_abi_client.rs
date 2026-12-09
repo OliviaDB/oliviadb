@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! C ABI 14, client mode: the C programs of tests/c run unchanged against an oliviadb-server
 //! that holds the store (spec/dli-programs.md, sections 2 and 5), with OLIVIADB_DLI_SERVER and
 //! OLIVIADB_DLI_KEY in their environment; the server's library holds the definitions each

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Sync points per second with N programs in process, each inserting one root and taking a
 //! sync point in a loop, with group commit on or off (`oliviadb_dli::gsync`), on the real
 //! file system: `cargo run --release -p oliviadb-dli --example sync_points -- DIR PROGRAMS

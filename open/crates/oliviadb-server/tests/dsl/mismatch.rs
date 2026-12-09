@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Code generated from a bank.olv whose Account balance has another scale under the same field
 //! number (a change `schema plan` refuses) reads an account written under the schema the server
 //! serves: the two layouts conflict on that field, so SchemaMismatch naming it and both types,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Import of DBDs and PSBs from the records of an IMS catalog database: the catalog's
 //! segments, in hierarchic sequence, as (segment name, data) pairs, laid out as Database
 //! Administration, SC19-4214-02, chapter 11 "Format of records in the IMS catalog

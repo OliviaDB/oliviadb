@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Context export for the end-to-end answer-accuracy harness (`tools/e2e_eval.py`).
 //!
 //! For every selected question it builds the contexts of the systems under test at the

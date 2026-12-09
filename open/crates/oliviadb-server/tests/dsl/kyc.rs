@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The `kyc_agent` profile of spec/schema/examples/bank.olv through its typed Rust code, after
 //! teller.rs ran. Expected values worked out by hand: personal data masked (`pii masked`:
 //! "[masked]"; `mask ... token`: "tok:..."), the transaction note taken out, rows (branches B1

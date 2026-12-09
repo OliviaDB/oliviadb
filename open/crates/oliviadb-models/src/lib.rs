@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Built-in CPU models, in process (candle, f32):
 //!
 //! * [`default_embedder`]: the sentence embedder for memory, BAAI/bge-small-en-v1.5 (MIT,

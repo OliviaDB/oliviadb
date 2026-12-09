@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The server's data over MCP (`POST /mcp`, docs/mcp.md "Data of the server"): native
 //! aggregates described by an OliviaDB schema, read and written through the tools named after
 //! the network API's operations (`spec/oliviadb-api.openapi.json`: "Request bodies are the

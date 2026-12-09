@@ -68,15 +68,14 @@ and the client libraries are the same.
 
 ## Licensing
 
-* The **open core** is licensed under the GNU AGPL-3.0, or under a commercial licence for
-  those who cannot accept the AGPL's terms.
-* The **client libraries and the specifications** are Apache-2.0: your application's code that
-  uses them is yours, under any licence.
+* The **open core** is licensed under the Apache License 2.0.
+* The **client libraries and the specifications** are Apache-2.0 too: your application's code
+  that uses them is yours, under any licence.
 * **Enterprise** is proprietary and licensed by agreement only.
 
 For a licence, an evaluation, or a question about terms, write to **legal@olivia-db.com**.
-The licence files of the repository (`LICENSE.md`) are what applies; this page explains them
-in plain words.
+The licence files of the repositories (`LICENSE`) are what applies; this page explains them
+in plain words, and [Licensing](licensing.md) lists what is in each edition.
 
 !!! agent "Ask your agent"
     ```text

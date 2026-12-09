@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Lengths a caller gives the C ABI are checked before a slice is made of them (security
 //! review 2026-12-04, SEC-10): `from_raw_parts` requires at most `isize::MAX` bytes (Rust
 //! standard library, `std::slice::from_raw_parts`, "Safety"). A product that overflows, or a

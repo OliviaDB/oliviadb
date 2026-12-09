@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Crash tests of the node's Raft log on the simulated file system.
 //!
 //! Each seed drives a log of up to eight groups with random batches (hard states, appends,

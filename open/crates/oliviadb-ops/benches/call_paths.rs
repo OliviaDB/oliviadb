@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The cost of reaching the DL/I server: the same call (GU of a root by key, random keys
 //! over 20 000 roots, all in the cache) in process, over TCP, and through the local call
 //! path's shared-memory slot (wake and poll). Every call is timed individually; p50, p99

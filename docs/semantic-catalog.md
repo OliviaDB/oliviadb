@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Semantic catalog from COBOL sources
 
 !!! info "OliviaDB Enterprise"

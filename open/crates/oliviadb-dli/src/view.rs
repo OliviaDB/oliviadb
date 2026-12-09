@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! What a PCB navigates.
 //!
 //! * [`Space::Phys`]: the physical database in its hierarchic sequence.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Import from IMS catalog database records. The records are built here field by field at
 //! the offsets of Database Administration, SC19-4214-02, chapter 11 (HEADER Table 4, DBD
 //! Table 16, DSET Table 19, FLD Table 21, LCHILD Table 24, SEGM Table 31, XDFLD Table 33,

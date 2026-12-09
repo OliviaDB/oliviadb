@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! How a physical database is laid out in OliviaDB's key space.
 //!
 //! Every database gets a two-byte namespace number; a segment occurrence is stored under

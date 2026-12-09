@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb-bench`: the same banking and agent-memory workloads against OliviaDB's network
 //! API and against PostgreSQL, from outside both (docs/benchmarks.md, "OliviaDB and
 //! PostgreSQL"; the containers: `bench/compose.yml`).
@@ -118,6 +118,11 @@ struct Args {
     ca: Option<String>,
     /// The Redis facade's address (`--redis`).
     redis: String,
+    /// The SQL projection's address on the OliviaDB server (`--sql host:port`): the user
+    /// `bench` reads the data described by an OliviaDB schema (`--target olivia-sql`), the user
+    /// `bench-dli` the data described by a DBD/PSB (`--target olivia-sql-dli`); the password is
+    /// the key.
+    sql: String,
     /// A server running as a process on this host (`--server-pid`): its CPU time per
     /// operation is reported (`server_cpu_us_per_op`).
     server_pid: Option<u32>,
@@ -138,7 +143,7 @@ fn args() -> (String, Args) {
     let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
     let num = |k: &str, d: u64| get(k).map(|v| v.parse().unwrap_or_else(|_| die(format!("{k}: a number")))).unwrap_or(d);
     let target = get("--target").unwrap_or_else(|| die("--target pg|olivia|olivia-native"));
-    const TARGETS: [&str; 6] = ["pg", "olivia", "olivia-native", "olivia-dli", "olivia-mcp", "olivia-redis"];
+    const TARGETS: [&str; 8] = ["pg", "olivia", "olivia-native", "olivia-dli", "olivia-mcp", "olivia-redis", "olivia-sql", "olivia-sql-dli"];
     if !TARGETS.contains(&target.as_str()) {
         die(format!("--target {}", TARGETS.join("|")));
     }
@@ -153,6 +158,7 @@ fn args() -> (String, Args) {
         dli: get("--dli").unwrap_or_else(|| "127.0.0.1:57656".into()),
         ca: get("--ca"),
         redis: get("--redis").unwrap_or_else(|| "127.0.0.1:6380".into()),
+        sql: get("--sql").unwrap_or_else(|| "127.0.0.1:55433".into()),
         server_pid: get("--server-pid").map(|p| p.parse().unwrap_or_else(|_| die("--server-pid: a process id"))),
         key: get("--key").unwrap_or_else(|| "bench-key".into()),
         customers: num("--customers", 10_000),
@@ -349,6 +355,11 @@ impl Http {
 struct Pg {
     c: Client,
     st: HashMap<&'static str, Statement>,
+    /// The statements this connection prepares: PostgreSQL's tables, or OliviaDB's SQL
+    /// projection of either schema kind.
+    sql: &'static [(&'static str, &'static str)],
+    /// The DL/I bank's keys (BANKDB through the projection) instead of the native ones.
+    dli: bool,
 }
 
 impl Pg {
@@ -367,15 +378,19 @@ impl Pg {
         let t = <_ as MakeTlsConnect<wire::Counted<tokio::net::TcpStream>>>::make_tls_connect(&mut mk, &host).map_err(|e| format!("postgres: {e}"))?;
         let (c, conn) = cfg.connect_raw(wire::Counted(tcp), t).await.map_err(|e| format!("postgres: {e}"))?;
         tokio::spawn(conn);
-        Ok(Pg { c, st: HashMap::new() })
+        Ok(Pg { c, st: HashMap::new(), sql: PG_SQL, dli: false })
     }
 
     async fn stmt(&mut self, name: &'static str) -> Result<Statement, String> {
         if let Some(s) = self.st.get(name) {
             return Ok(s.clone());
         }
-        let sql = PG_SQL.iter().find(|(n, _)| *n == name).map(|(_, s)| *s).ok_or("no such statement")?;
-        let s = self.c.prepare(sql).await.map_err(|e| format!("{name}: {e}"))?;
+        let sql = self.sql.iter().find(|(n, _)| *n == name).map(|(_, s)| *s).ok_or_else(|| format!("{name}: not an operation of this target"))?;
+        let s = self
+            .c
+            .prepare(sql)
+            .await
+            .map_err(|e| format!("{name}: {}", e.as_db_error().map_or_else(|| e.to_string(), |d| format!("{}: {}", d.code().code(), d.message()))))?;
         self.st.insert(name, s.clone());
         Ok(s)
     }
@@ -431,6 +446,23 @@ const PG_SQL: &[(&str, &str)] = &[
     ("cdc", "SELECT count(*) FILTER (WHERE data LIKE 'table %') FROM pg_logical_slot_get_changes('bench', NULL, 1000)"),
 ];
 
+/// The same operations through OliviaDB's SQL projection (`oliviadb-server`'s `sql` section,
+/// docs/sql.md) over data described by an OliviaDB schema (`bench/bench.olv`: schema
+/// `customer`, a table per node type): a customer by key, a page of 50 after a random one (as
+/// the native listing `limit=50&after=`), a customer by card number (the unique index
+/// `card_by_pan`).
+const OLV_SQL: &[(&str, &str)] = &[
+    ("get", "SELECT id, name, branch FROM customer.customer WHERE id = $1"),
+    ("page", "SELECT id, name, branch FROM customer.customer WHERE id > $1 ORDER BY id LIMIT 50"),
+    ("lookup", "SELECT c.id, c.name, c.branch FROM customer.card k JOIN customer.customer c ON c.id = k.customer_id WHERE k.pan = $1"),
+];
+
+/// ... and over data described by a DBD/PSB (BANKDB, schema `bankdb`, a table per segment
+/// type): a customer by key (as GU), 50 customers from a random one (as GU and 49 GN).
+/// BANKDB has no secondary index, so no unique lookup.
+const OLV_DLI_SQL: &[(&str, &str)] =
+    &[("get", "SELECT * FROM bankdb.customer WHERE custno = $1"), ("page", "SELECT * FROM bankdb.customer WHERE custno >= $1 ORDER BY custno LIMIT 50")];
+
 enum Conn {
     Pg(Pg),
     Olv(Http),
@@ -447,6 +479,16 @@ enum Conn {
 async fn connect(a: &Args) -> Result<Conn, String> {
     match a.target.as_str() {
         "pg" => Ok(Conn::Pg(Pg::connect(&a.pg).await?)),
+        "olivia-sql" | "olivia-sql-dli" => {
+            let dli = a.target == "olivia-sql-dli";
+            let (host, port) = a.sql.rsplit_once(':').ok_or("--sql: host:port")?;
+            let user = if dli { "bench-dli" } else { "bench" };
+            let url =
+                format!("host={host} port={port} user={user} password='{}' dbname=bench sslmode=require", a.key.replace('\\', "\\\\").replace('\'', "\\'"));
+            let mut p = Pg::connect(&url).await?;
+            (p.sql, p.dli) = (if dli { OLV_DLI_SQL } else { OLV_SQL }, dli);
+            Ok(Conn::Pg(p))
+        }
         // TLS as the PostgreSQL client and the HTTP client use it.
         "olivia-native" => Ok(Conn::Nat(native::Conn::connect(&a.native, &a.key, Some(tls())).await?)),
         "olivia-mcp" => Ok(Conn::Mcp(Http::new(&a.olivia, &a.key))),
@@ -492,6 +534,26 @@ async fn op(a: &Args, c: &mut Conn, w: &str, r: &mut Rng, x: &mut Ctx) -> Result
         (Conn::Nat(n), "get") => {
             if n.rows(1, &format!("Customer/{}", cust(i)), &[], b"").await?.is_empty() {
                 return Err(format!("no customer {}", cust(i)));
+            }
+        }
+        // MCP: the server's data tools (docs/mcp.md, "Data of the server"), the same reads as
+        // the routes.
+        (Conn::Mcp(h), "get") => {
+            x.seq += 1;
+            let v = h.mcp(x.seq, "aggregate_read", json!({"path": format!("Customer/{}", cust(i))})).await?;
+            if v["structuredContent"]["key"].is_null() {
+                return Err(format!("no customer {}: {v}", cust(i)));
+            }
+        }
+        (Conn::Mcp(h), "page") => {
+            x.seq += 1;
+            h.mcp(x.seq, "aggregate_read", json!({"path": "Customer", "limit": 50, "after": cust(i)})).await?;
+        }
+        (Conn::Mcp(h), "lookup") => {
+            x.seq += 1;
+            let v = h.mcp(x.seq, "aggregate_lookup", json!({"index": "card_by_pan", "key": pan(i)})).await?;
+            if v["structuredContent"]["results"].as_array().is_none_or(|n| n.is_empty()) {
+                return Err(format!("no card {}: {v}", pan(i)));
             }
         }
         (Conn::Olv(h), "get") => {
@@ -661,9 +723,17 @@ async fn op(a: &Args, c: &mut Conn, w: &str, r: &mut Rng, x: &mut Ctx) -> Result
             }
             return Err("payment: 50 conflicts in a row".into());
         }
+        (Conn::Pg(p), "get") => {
+            let s = p.stmt("get").await?;
+            let id = if p.dli { dli::cust(i) } else { cust(i) };
+            if pgtext::nodes(&p.c.query(&s, &[&id]).await.map_err(|e| e.to_string())?, "customer")?.is_empty() {
+                return Err(format!("no customer {id}"));
+            }
+        }
         (Conn::Pg(p), "page") => {
             let s = p.stmt("page").await?;
-            pgtext::nodes(&p.c.query(&s, &[&cust(i)]).await.map_err(|e| e.to_string())?, "customer")?;
+            let id = if p.dli { dli::cust(i) } else { cust(i) };
+            pgtext::nodes(&p.c.query(&s, &[&id]).await.map_err(|e| e.to_string())?, "customer")?;
         }
         (Conn::Olv(h), "page") => {
             h.ok("GET", &format!("/v1/aggregates/Customer?limit=50&after={}", cust(i)), None).await?;

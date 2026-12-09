@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! INQY and DBQUERY. Expected results from the IMS 15.5 manuals (printed page numbers):
 //! * Application Programming APIs, "INQY call", p.47-59: subfunctions, the PCBs each takes
 //!   (Table 22, p.59), DBQUERY's statuses (p.49), the ENVIRON and ENVIRON2 output (Tables 18

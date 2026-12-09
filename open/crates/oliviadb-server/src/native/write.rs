@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Writes of native nodes: insert, update, delete, as one optimistic transaction
 //! ([`oliviadb_core::otx`]) per request. In the same transaction: the layout registration of a
 //! type's first write, the twins' ordinals, references (checked to exist; `on delete`
@@ -8,11 +8,11 @@
 //! scope over every aggregate record the transaction writes (cascades included).
 
 use super::keys::{Ord, PStep, Src, Step, internal, inv};
-use super::{Agg, Native, Opened, View, big, problem_of};
+use super::{Agg, Native, Opened, View, big, problem_of, store::Transaction};
 use crate::auth::Caller;
 use crate::{App, Problem};
 use oliviadb_core::json::Json;
-use oliviadb_core::otx::{OTx, TxPolicy};
+
 use oliviadb_schema::codec::dsl_source;
 use oliviadb_schema::guard::Access;
 use oliviadb_schema::ir::OnDelete;
@@ -105,8 +105,17 @@ impl Native {
                     let gp = agg.guard_path(&steps, list);
                     if v.guard.check(&gp, &Access::Insert).allowed { Access::Insert } else { upd }
                 }
+                "read" if self.external() => {
+                    super::need(caller, oliviadb_mcp::Profile::Read, "reads need the read scope (oliviadb.read)")?;
+                    if o.fields.is_some() || o.position.is_some() || o.since.is_some() || o.if_exists || o.add.is_some() {
+                        return Err(inv("transaction read accepts only a path"));
+                    }
+                    parsed.push((agg, steps, list));
+                    continue;
+                }
                 // A precondition: the node is as it was at version `since` (a read).
                 "unchanged" => {
+                    self.local_only("unchanged")?;
                     if o.since.is_none() {
                         return Err(inv(format!("unchanged {}: since missing", o.path)));
                     }
@@ -148,57 +157,59 @@ impl Native {
         }
         Native::observe(app, &v, &ops[0].path, &q);
         let limits = app.access.as_ref().map(|a| a.txn.clone()).unwrap_or_default();
-        let mut failed: Option<Problem> = None;
-        let mut registered: Vec<(String, usize)> = vec![];
-        let r = self.mem.state.native_transact(TxPolicy::default(), |tx| {
-            failed = None;
-            registered.clear();
+        let r = self.transact(|tx| {
+            let mut registered = vec![];
             // The schema the data is written with, so that a later schema keeps its codes.
             if !self.deployed_recorded.load(Ordering::Relaxed) {
-                tx.put(&super::rk(b"deployed", b""), &self.deployed);
+                tx.put(&super::rk(b"deployed", b""), &self.deployed)?;
             }
             let mut b = Batch::default();
-            let run = |tx: &mut OTx, b: &mut Batch, reg: &mut Vec<(String, usize)>| -> Result<(), Problem> {
-                for (o, (agg, steps, list)) in ops.iter().zip(&parsed) {
-                    self.apply(&v, tx, b, reg, o, agg, steps, *list)?;
-                }
-                // The server's limits (spec server-limits.md 7), then the profile's scope
-                // (spec/schema.md 6.2): records counted with cascades and reference rules.
-                if b.records.len() > limits.max_records as usize {
-                    app.count_txn_refused(413);
-                    return Err(Problem::new(
-                        413,
-                        "txn-too-large",
-                        format!("one transaction writes {} records; this server's txn_limits.max_records is {}", b.records.len(), limits.max_records),
-                    ));
-                }
-                let bytes = tx.write_bytes();
-                if bytes > limits.max_bytes {
-                    app.count_txn_refused(413);
-                    return Err(Problem::new(
-                        413,
-                        "txn-too-large",
-                        format!("one transaction writes {bytes} bytes; this server's txn_limits.max_bytes is {}", limits.max_bytes),
-                    ));
-                }
-                let d = v.guard.txn(&b.records.iter().cloned().collect::<Vec<_>>(), limits.default_records);
-                if !d.allowed {
-                    app.count_txn_refused(d.status);
-                    return Err(problem_of(&d));
-                }
-                Native::observe(app, &v, &ops[0].path, &d);
-                Ok(())
-            };
-            match run(tx, &mut b, &mut registered) {
-                Ok(()) => Ok((b.results, b.records)),
-                Err(p) => {
-                    failed = Some(p);
-                    Err(oliviadb_core::Error::Invalid("aborted".into()))
+            for (o, (agg, steps, list)) in ops.iter().zip(&parsed) {
+                if o.op == "read" {
+                    // Results stay staged until the backend validates the entire attempt.
+                    let mut value = match self.get_with(app, caller, &o.path, &BTreeMap::new(), None, Some(tx)) {
+                        Ok(rep) => rep.into_value(),
+                        Err(p) if p.status == 404 => Value::Null,
+                        Err(p) => return Err(p),
+                    };
+                    // Only the outer reply's confirmed commit version is meaningful.
+                    if let Some(node) = value.as_object_mut() {
+                        node.remove("version");
+                    }
+                    b.results.push(json!({"op": "read", "path": o.path, "value": value}));
+                } else {
+                    self.apply(&v, tx, &mut b, &mut registered, o, agg, steps, *list)?;
                 }
             }
+            // The server's limits (spec server-limits.md 7), then the profile's scope
+            // (spec/schema.md 6.2): records counted with cascades and reference rules.
+            if b.records.len() > limits.max_records as usize {
+                app.count_txn_refused(413);
+                return Err(Problem::new(
+                    413,
+                    "txn-too-large",
+                    format!("one transaction writes {} records; this server's txn_limits.max_records is {}", b.records.len(), limits.max_records),
+                ));
+            }
+            let bytes = tx.write_bytes();
+            if bytes > limits.max_bytes {
+                app.count_txn_refused(413);
+                return Err(Problem::new(
+                    413,
+                    "txn-too-large",
+                    format!("one transaction writes {bytes} bytes; this server's txn_limits.max_bytes is {}", limits.max_bytes),
+                ));
+            }
+            let d = v.guard.txn(&b.records.iter().cloned().collect::<Vec<_>>(), limits.default_records);
+            if !d.allowed {
+                app.count_txn_refused(d.status);
+                return Err(problem_of(&d));
+            }
+            Native::observe(app, &v, &ops[0].path, &d);
+            Ok((b.results, b.records, registered))
         });
         match r {
-            Ok(((results, records), rep)) => {
+            Ok(((results, records, registered), rep)) => {
                 self.deployed_recorded.store(true, Ordering::Relaxed);
                 app.count_txn(records.len(), &rep);
                 if records.len() > 1 {
@@ -216,32 +227,27 @@ impl Native {
                     }));
                 }
                 // Layouts the transaction registered are known from now on.
-                self.mem.state.native_read(|db, _| {
-                    for (aname, ty) in &registered {
-                        let t = &self.aggs[aname].types[*ty];
-                        if t.layout.load(Ordering::Relaxed) == 0
-                            && let Ok(Some(v)) = db.get(&super::rk(b"d/", &t.layout_def.digest()), u64::MAX)
-                            && let Some(n) = v.get(..4).and_then(|x| x.try_into().ok()).map(u32::from_be_bytes)
-                        {
-                            self.codecs.write().unwrap().insert(n, t.codec.clone());
-                            t.layout.store(n, Ordering::Relaxed);
-                        }
-                    }
-                });
+                for (aname, ty, number) in registered {
+                    let t = &self.aggs[&aname].types[ty];
+                    self.codecs.write().unwrap().insert(number, t.codec.clone());
+                    t.layout.store(number, Ordering::Relaxed);
+                }
                 Ok(json!({"results": results, "version": big(rep.version), "attempts": rep.attempts}))
             }
-            Err(e) => Err(failed.take().unwrap_or_else(|| super::state_problem(e))),
+            Err(e) => Err(e),
         }
     }
 
     /// The layout number of a type's current layout, registered by this transaction if
     /// it is not yet.
-    fn layout_no(&self, tx: &mut OTx, agg: &Agg, ty: usize, reg: &mut Vec<(String, usize)>) -> Result<u32, Problem> {
+    fn layout_no(&self, tx: &mut dyn Transaction, agg: &Agg, ty: usize, reg: &mut Vec<(String, usize, u32)>) -> Result<u32, Problem> {
         let t = &agg.types[ty];
         match t.layout.load(Ordering::Relaxed) {
             0 => {
-                reg.push((agg.name.clone(), ty));
-                super::register(tx, &t.layout_def, &dsl_source(&agg.name, &t.tpath, &agg.source)).map_err(|e| internal(format!("layout registry: {e}")))
+                let number = super::register(tx, &t.layout_def, &dsl_source(&agg.name, &t.tpath, &agg.source))
+                    .map_err(|e| if e.kind == "internal" { internal(format!("layout registry: {}", e.detail)) } else { e })?;
+                reg.push((agg.name.clone(), ty, number));
+                Ok(number)
             }
             n => Ok(n),
         }
@@ -251,9 +257,9 @@ impl Native {
     fn apply(
         &self,
         v: &View,
-        tx: &mut OTx,
+        tx: &mut dyn Transaction,
         b: &mut Batch,
-        reg: &mut Vec<(String, usize)>,
+        reg: &mut Vec<(String, usize, u32)>,
         o: &WriteOp,
         agg: &Agg,
         psteps: &[PStep],
@@ -397,7 +403,7 @@ impl Native {
         }
         for (ek, _) in &old_e {
             if !new_e.iter().any(|(nk, _)| nk == ek) {
-                tx.delete(ek);
+                tx.delete(ek)?;
             }
         }
         for (ek, ev) in &new_e {
@@ -411,11 +417,11 @@ impl Native {
                     format!("{path}: unique index {ix}: another node has this key ({})", self.node_path(&tenant, &have)),
                 ));
             }
-            tx.put(ek, ev);
+            tx.put(ek, ev)?;
         }
         let layout = self.layout_no(tx, agg, steps[n - 1].ty, reg)?;
         let stored = self.seal(agg, &tenant, &steps, &k, layout, &data)?;
-        tx.put(&k, &stored);
+        tx.put(&k, &stored)?;
         // The listing index entry (spec/schema.md 4.8): with the node's insert, and on an
         // update only when an included field changes.
         if let Some(l) = &ty.listing {
@@ -434,7 +440,7 @@ impl Native {
                     let part = super::rows::redact(&ty.codec, &data, &l.zero)?;
                     self.seal(agg, &tenant, &steps, &k, layout, &part)?
                 };
-                tx.put(&ek, &ev);
+                tx.put(&ek, &ev)?;
             }
         }
         b.results.push(json!({"op": op, "path": path}));
@@ -457,7 +463,7 @@ impl Native {
 
     /// The ordinal of a new twin: at the end (default), at the start, or before or after a
     /// named twin of the same key.
-    fn place(&self, tx: &mut OTx, agg: &Agg, tenant: &str, steps: &[Step], position: Option<&Json>) -> Result<Vec<u8>, Problem> {
+    fn place(&self, tx: &mut dyn Transaction, agg: &Agg, tenant: &str, steps: &[Step], position: Option<&Json>) -> Result<Vec<u8>, Problem> {
         let n = steps.len();
         let s = &steps[n - 1];
         let tw = agg.twins(tx, tenant, &steps[..n - 1], s.ty, &s.key)?;
@@ -492,7 +498,7 @@ impl Native {
     /// Delete a node and its subtree, its index and reference entries, and apply the
     /// `on delete` rules of references to what goes (`erasure`: a data subject's
     /// erasure, which no reference can stop). The number of nodes deleted.
-    pub(crate) fn delete_tree(&self, tx: &mut OTx, b: &mut Batch, tenant: &str, agg: &Agg, root: &[u8], erasure: bool) -> Result<usize, Problem> {
+    pub(crate) fn delete_tree(&self, tx: &mut dyn Transaction, b: &mut Batch, tenant: &str, agg: &Agg, root: &[u8], erasure: bool) -> Result<usize, Problem> {
         let mut work: Vec<(String, Vec<u8>)> = vec![(agg.name.clone(), root.to_vec())];
         let mut gone: Vec<Vec<u8>> = vec![];
         let mut count = 0;
@@ -510,15 +516,15 @@ impl Native {
                 b.records.insert((agg.name.clone(), agg.seg_text(&steps[0])));
                 if let Opened::Fields(f, _) = self.open_value(tx, agg, tenant, k, stored, true)? {
                     for (ek, _) in self.index_entries(agg, tenant, &steps, k, &f, Some(false))? {
-                        tx.delete(&ek);
+                        tx.delete(&ek)?;
                     }
                     for (_, t) in self.ref_targets(agg, tenant, &steps, &f)? {
-                        tx.delete(&super::index::ref_key(tenant, &t, k));
+                        tx.delete(&super::index::ref_key(tenant, &t, k))?;
                     }
                 }
-                tx.delete(k);
+                tx.delete(k)?;
                 if agg.types[steps.last().unwrap().ty].listing.is_some() {
-                    tx.delete(&self.listing_key(agg, tenant, steps.last().unwrap().ty, k));
+                    tx.delete(&self.listing_key(agg, tenant, steps.last().unwrap().ty, k))?;
                 }
                 count += 1;
                 // Nodes that refer to this one.

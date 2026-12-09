@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb-mcp --dir DIR --tenant T --principal P [--teams a,b] [--profiles read,memory,admin]
 //! [--models [--no-rerank]]`: MCP server on stdio. The key file is DIR/master.key (created on first use).
 //! With `--models` (build feature `models`) the CPU embedder, the cross-encoder reranker and

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! In-process probe in the network benchmark's shape (bench/run.sh `recall` and `remember`):
 //! 20 000 episodes of 12 words from the benchmark's 24-word vocabulary about 5 000 people,
 //! each with one fact, then RECALL of two words (budget 500) and REMEMBER from N threads

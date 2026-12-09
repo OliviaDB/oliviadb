@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Schema evolution checks (`spec/schema.md` 4.5): what a candidate schema changes
 //! against the deployed one, which changes break stored data or callers (refused), and
 //! the codes of node types added (a free code between their neighbours, so stored keys

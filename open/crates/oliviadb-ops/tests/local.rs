@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The local call path of the DL/I server (shared-memory call slots, docs/operations.md
 //! "The local call path"), in both modes: calls and their statuses (the statuses of a
 //! duplicate insert, II, and of a key that is not there, GE: Application Programming,

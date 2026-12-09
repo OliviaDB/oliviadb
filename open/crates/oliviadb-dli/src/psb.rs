@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Program specification blocks (PSB) imported from PSBGEN macro source (statements PCB,
 //! SENSEG, SENFLD, PSBGEN, END as described in the IMS "System Utilities" manual).
 

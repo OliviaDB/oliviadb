@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The recall index on disk (spec `memory-index.md`) against the model: the same random
 //! histories of REMEMBER, RETRACT, FEEDBACK, CONSOLIDATE and subject erasure on this crate
 //! and on `oliviadb-memory-model` (the crate as of c111746, its index held whole in process

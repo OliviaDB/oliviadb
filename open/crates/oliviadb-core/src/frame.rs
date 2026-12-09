@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Reading the record logs (the WAL and the manifest) from a file of any size with bounded
 //! memory. Both frame a record as
 //!

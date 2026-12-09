@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! C ABI version 10 where the local call path does not exist (hosts without Unix sockets and
 //! shared memory mapping of files, Windows): the same functions, each failing (NULL or -1)
 //! with an error that says so, so the library exports one set of functions on every platform.

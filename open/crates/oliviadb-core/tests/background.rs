@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Background flushes and compactions ([`Options::background`]): a commit does not wait
 //! for a table write, writers stall only at the documented limits, and a crash at any
 //! point of a background flush or compaction loses no acknowledged commit. What is

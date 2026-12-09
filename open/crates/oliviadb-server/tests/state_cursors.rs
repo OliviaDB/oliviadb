@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Reading all of a large agent state through cursors (spec server-limits.md 9): the state
 //! list, the namespaces and the search answer with `next`, an opaque cursor sealed for the
 //! tenant, the caller and the listing; passing it as `after` reads the following page. Pages

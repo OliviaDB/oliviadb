@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The shared-memory call slot between a program and the local DL/I server
 //! (docs/operations.md, "The local call path").
 //!

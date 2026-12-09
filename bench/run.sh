@@ -55,6 +55,7 @@ c() { [ "$1" = pg ] && echo oliviadb-bench-pg || echo oliviadb-bench-db; }
 native_has() { case "$1" in counter|recall|remember|dossier-calls|payment-cas) return 1 ;; esac; }
 # The host's load right before a measured run: other work on the machine shows in the numbers.
 hostload() {
+  q=$(./quiet.sh)   # waits for a quiet machine (another job's build would be in the numbers)
   l=$(uptime | sed 's/.*load average[s]*: //')
   # Only an aggregate: the CPU % of all processes except the container runtime, the two
   # databases (the Docker VM on macOS, the container processes on Linux) and this harness with
@@ -64,7 +65,7 @@ hostload() {
   mine=$(printf '%s\n' $$ $(pgrep -P $$ 2>/dev/null) | paste -sd'|' -)
   gen=$(basename "$BIN")
   other=$(ps -Ao pid=,pcpu=,comm= | awk -v mine="^($mine)$" -v gen="$gen" '{pid=$1; p=$2; $1=""; $2=""; if (pid ~ mine || index($0, gen) || $0 ~ /Virtualization|docker|containerd|vpnkit|qemu|postgres|oliviadb/) next; s+=p} END {printf "%.1f", s}')
-  printf '{"workload":"%s","target":"%s","at":"%s","host_load":"%s","other_cpu_pct":%s}\n' "$1" "$2" "$(date -u +%H:%M:%S)" "$l" "$other" >> "$OUT.load.jsonl"
+  printf '{"workload":"%s","target":"%s","at":"%s","host_load":"%s","other_cpu_pct":%s,"quiet":"%s"}\n' "$1" "$2" "$(date -u +%H:%M:%S)" "$l" "$other" "$q" >> "$OUT.load.jsonl"
 }
 for w in $WORKLOADS; do
   for t in $TARGETS; do

@@ -1,10 +1,10 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Agent memory internals
 
 How the agent memory is built, for contributors and for reviewing its guarantees. What it is
 for and how to use it: [Agent memory](agent-memory.md).
 
-Crate `open/crates/oliviadb-memory` (AGPL-3.0-only or commercial). Single node, on the OliviaDB
+Crate `open/crates/oliviadb-memory` (Apache-2.0). Single node, on the OliviaDB
 engine (`oliviadb-core`). Tests: `cargo test -p oliviadb-memory`; latency:
 `cargo bench -p oliviadb-memory --bench memory`.
 

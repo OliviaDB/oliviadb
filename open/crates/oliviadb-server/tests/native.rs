@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The native data plane over real sockets (`docs/network-api.md`, "Native aggregates"):
 //! aggregates declared in the schema language, read and written under access profiles,
 //! one aggregate record per transaction, and their change stream decoded by layout. The

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Randomizing modules for hashed (HDAM) placement of roots. A randomizer maps a root key
 //! to a relative block number (1..=blocks) and a root anchor point within the block
 //! (1..=anchors), from the RMNAME= parameters of the database description. Unqualified GN

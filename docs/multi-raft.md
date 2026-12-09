@@ -26,7 +26,7 @@ accepted core with its own tests. Steps 2 to 4 are built (below); the rest is no
   never a documented answer.
 * Edition: the distributed engine (scale-out across nodes, ACID across ranges, failover) is in
   development for OliviaDB Enterprise, as high availability is. The single-node engine (path
-  keys, LSM, MVCC) stays AGPL-3.0 or commercial. The Raft building blocks already in the
+  keys, LSM, MVCC) stays Apache-2.0. The Raft building blocks already in the
   repository (`oliviadb-raft`, `oliviadb-raftlog`, steps 2 to 4) keep the licence they carry.
 
 Not in phase 2: geo-replication across regions (DR), placement by jurisdiction beyond

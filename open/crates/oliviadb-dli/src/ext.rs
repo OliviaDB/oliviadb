@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Extension points: database organizations whose rules are not part of this crate.
 //!
 //! Fast Path (DEDB, MSDB) and HALDB (PHDAM, PHIDAM, PSINDEX) are separate products. This

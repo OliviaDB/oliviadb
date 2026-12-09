@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # 5. Connect an application
 
 What this step does: an application opens customer `RS1` (or `JV1`, `JS1`, `PY1`) with an
@@ -37,7 +37,7 @@ many requests at once, reads answered in rows that are decoded field by field
     <dependency>
       <groupId>com.olivia-db</groupId>
       <artifactId>oliviadb-client</artifactId>
-      <version>0.2.3</version>
+      <version>0.3.0</version>
     </dependency>
     ```
 

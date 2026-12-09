@@ -79,6 +79,7 @@ jobs:
   test-windows:
     if: ${{ !github.event.repository.private }}
     runs-on: windows-2025
+    timeout-minutes: 90
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,7 +97,9 @@ jobs:
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
           if not defined VSDIR (echo no Visual Studio with the C++ tools found & exit /b 1)
           call "%VSDIR%\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 || exit /b 1
-          cargo test --release --workspace --locked --no-fail-fast
+          rem Enable libtest's unstable timing flag on the pinned toolchain for this step only.
+          set "RUSTC_BOOTSTRAP=1"
+          cargo test --release --workspace --locked --no-fail-fast -- -Z unstable-options --report-time
 
   msrv:
     runs-on: ubuntu-24.04

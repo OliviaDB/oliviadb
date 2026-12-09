@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The JNI binding's handles (security review 2026-12-04, SEC-10): Java holds numbers, not
 //! pointers. A forged number, a handle of the other kind, a closed handle and a second close
 //! are refused or harmless, with the reason in `oliviadb_last_error`; a close waits for a call

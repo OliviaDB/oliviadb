@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The replica's databases as operational data for agents ([`OperationalSource`]):
 //! collections are physical databases, node types their segments, paths
 //! `SEG=key/SEG=key...` built from sequence fields, reads at an OliviaDB version (MVCC), and

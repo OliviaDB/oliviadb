@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! DL/I databases over the network API (spec/native-protocol.md 6.4, docs/network-api.md "DL/I
 //! databases"). A DL/I program writes a parts database; the server serves it read only under
 //! view PSBs. Expected answers come from the DBD, the segments written below and the spec's

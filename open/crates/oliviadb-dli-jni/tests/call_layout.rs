@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The JNI binding's `callLayout` (C ABI 16, `oliviadb_call_layout`; spec/dli-programs.md 3.5):
 //! tests/java/LayoutJ.java, the program of oliviadb-dli-ffi's tests/c/layout.c through the
 //! JNI binding, runs in a JVM in process and in client mode against an oliviadb-server, and

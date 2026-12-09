@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb-lsp`: the language server of `.olv` schemas on stdin/stdout (`--stdio`, the
 //! default; editors pass it).
 

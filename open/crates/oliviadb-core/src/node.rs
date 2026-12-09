@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Resources shared by every LSM tree on a node: one block cache (data blocks and Bloom
 //! filter partitions), one cache of open table files, and one memtable budget. With
 //! thousands of trees (one per key range) per node, none of these can be per tree.

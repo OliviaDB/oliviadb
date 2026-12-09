@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The order memory takes its locks in: the recall index, then the durable tree, then the
 //! session tree (`INDEX` < `DURABLE` < `SESSION`). A call holds at most one lock of each
 //! and takes them in that order, so two calls never wait for each other in a cycle. Calls

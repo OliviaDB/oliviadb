@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Little helpers for the on-disk formats: LEB128 varints and fixed-width integers.
 
 use crate::error::{Result, corrupt};

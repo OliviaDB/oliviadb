@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The deterministic simulator for the storage engine.
 //!
 //! A seed fixes everything: the workload (puts, deletes, batches, flushes, watermark

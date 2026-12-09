@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The semantic catalog's copybook layouts in the layout registry: a segment's layout
 //! (packed and character fields, a REDEFINES variant) registered with its copybook as the
 //! source and bound to the programs that write it, so their DL/I writes record it.

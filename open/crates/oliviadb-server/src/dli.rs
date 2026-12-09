@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! DL/I databases over the network API, read only (spec/native-protocol.md 6.4,
 //! docs/network-api.md "DL/I databases"): `GET /v1/dli/{path}` and native route `0x07 DLI`.
 //!

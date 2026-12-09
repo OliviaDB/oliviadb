@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The protocols of `bench/protocols` beside HTTP and the native protocol: the Redis facade
 //! (RESP2 over TLS, `--redis ADDR`), and MCP as JSON-RPC `tools/call` requests on `POST /mcp`
 //! (the HTTP transport of the server; headers as `oliviadb-server/src/mcp.rs` checks them).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! DL/I status codes (two characters, ISO-8859-1 here; written to the PCB in the
 //! program's character set). Meanings as in the IMS "Messages and Codes" manual.
 

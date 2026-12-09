@@ -34,7 +34,8 @@ others() { # CPU % of the containers outside this benchmark, summed (no names re
 go() { # target round [--load]
   local e=()
   [ "$1" = olivia-server ] && e=(OLIVIADB_DLI_SERVER=localhost:57656 OLIVIADB_DLI_KEY_FILE="$W/key" OLIVIADB_DLI_CA_FILE="$W/server.pem")
-  echo "{\"round\":\"$2\",\"target\":\"$1\",\"host_load\":\"$(uptime | sed 's/.*load average[s]*: //')\",\"other_containers\":\"$(others)\"}" >> "$OUT.load.jsonl"
+  q=$(../quiet.sh)   # waits for a quiet machine; recorded with the load
+  echo "{\"round\":\"$2\",\"target\":\"$1\",\"host_load\":\"$(uptime | sed 's/.*load average[s]*: //')\",\"other_containers\":\"$(others)\",\"quiet\":\"$q\"}" >> "$OUT.load.jsonl"
   env ${e[@]+"${e[@]}"} BENCH_STORE="$W/store" "$JAVA" -cp "$CP" bench.DliJdbc "$@" >> "$OUT.jsonl"
 }
 for t in pg olivia-server olivia-local; do go $t 1 --load; done

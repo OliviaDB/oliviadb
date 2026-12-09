@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! A server's whole data directory backed up in one command (`oliviadb backup --server-dir`)
 //! while agent memory writes to it, and restored (`oliviadb restore --server-dir`) into a new
 //! directory that memory opens: every fact acknowledged before the backup started reads back,

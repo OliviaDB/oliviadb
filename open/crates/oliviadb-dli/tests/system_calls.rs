@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! System service calls in a batch region, expected results from the manuals:
 //! * ROLB: Application Programming (SC19-3646-04), "Backing out to a prior commit point:
 //!   ROLL, ROLB, and ROLS", Batch programs (PDF p.309): with the log on disk and dynamic

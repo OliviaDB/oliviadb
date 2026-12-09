@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! A small JSON reader and the canonical writer the layout registry hashes
 //! (`spec/schema.md` 3: object keys sorted, no insignificant white space). Numbers are
 //! integers (layouts have no others); a fraction or exponent is refused.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The checks a schema must pass whatever it was written in: names resolve, keys are
 //! well formed, field numbers are unique, grants name real paths and fields.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Memory and file-descriptor cost of many LSM trees on one node (one tree per key
 //! range). Opens R trees on the local file system, puts K keys in each (flushed to a
 //! table) plus a memtable tail, and measures the process's resident memory, the engine's

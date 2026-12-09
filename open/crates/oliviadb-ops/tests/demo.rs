@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The demo bank (`oliviadb demo`), read back through agent views of the replica. Expected
 //! values come from the bank's own arithmetic, computed here from what is read: every
 //! account's balance is the sum of its transactions (at the latest source time and as of

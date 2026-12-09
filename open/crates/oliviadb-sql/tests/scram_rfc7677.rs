@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! SCRAM-SHA-256 against the published test vector of RFC 7677 section 3 (user "user",
 //! password "pencil"): the password is the RFC's, not a credential of this project.
 

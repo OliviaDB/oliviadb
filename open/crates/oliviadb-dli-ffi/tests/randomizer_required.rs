@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Through the C ABI: an HDAM database whose RMNAME= module is not registered is refused
 //! when first used, naming the module (IMS places the roots with the module the DBD names:
 //! Database Administration, "Determining which randomizing module to use (HDAM and PHDAM

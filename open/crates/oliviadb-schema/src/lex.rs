@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Tokens of the `.olv` language. Positions are 1-based lines and columns (characters).
 
 use oliviadb_core::json::Json;

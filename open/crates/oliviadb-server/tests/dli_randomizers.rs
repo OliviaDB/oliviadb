@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The `randomizers` of the `dli` section (docs/dli-quickstart.md, settings): the
 //! installation's HDAM randomizing modules for the network server, as `oliviadb serve
 //! --randomizer` gives them to the standalone server. An HDAM database whose module (the

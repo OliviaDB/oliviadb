@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The recall index's memory bound (spec memory-index.md, requirement 1): with a budget B,
 //! a store holding five times as many episodes as the in-memory index of c111746 needed B
 //! for (it held about 5.6 KB per episode: text, postings, vector, node) keeps the index's

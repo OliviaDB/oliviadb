@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The server of the typed-code tests (tests/codegen_*.rs): spec/schema/examples/bank.olv with
 //! two services of its own, served over HTTP and the native protocol, loaded with the data
 //! below. The programs' expected values are worked out by hand from that data.

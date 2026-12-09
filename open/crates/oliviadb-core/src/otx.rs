@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Optimistic transactions for the native and agent APIs (not DL/I: DL/I programs keep
 //! program isolation with their lock manager).
 //!

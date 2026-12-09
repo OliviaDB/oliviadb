@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb serve --randomizer NAME=LIB`: the installation's randomizing routine from a
 //! shared library (here one written for the test). The routine fixes where roots go; an
 //! unqualified GN visits them by block, then anchor point, and the roots of one anchor

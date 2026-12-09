@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Segment data decoded by a layout (`oliviadb_core::layout`): the fields' values as JSON, for
 //! the JSON export and the readers that decode by the writer's layout (`spec/schema.md`
 //! 4.3). Characters in CCSID 37 or 819, trailing blanks off; packed and zoned decimal and

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Protocol facades
 
 A facade lets a program talk to OliviaDB in a protocol it already speaks. Today that is the

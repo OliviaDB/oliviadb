@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Status codes of an ISRT through a concatenated segment whose destination parent is a
 //! dependent segment, as Database Administration (SC19-3652-04), "Status codes that can be
 //! issued after an ISRT call" (PDF p.293) lists them: GE when the parent of the destination

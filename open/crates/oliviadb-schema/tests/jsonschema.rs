@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The canonical JSON agrees with the JSON Schema in spec/schema/. A small validator of
 //! the keywords that schema uses (type, required, properties, additionalProperties,
 //! items, minItems, minimum, maximum, minLength, enum, const, oneOf, $ref); `pattern` is

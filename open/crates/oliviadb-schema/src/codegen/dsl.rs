@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The model of typed models and queries (`spec/sdk-dsl.md`): per node type its key, its fields
 //! (as a profile shows them, or all of them for the whole schema), its variant cases, its child
 //! types, its layout id, and the operations allowed on its paths; the schema's indexes and

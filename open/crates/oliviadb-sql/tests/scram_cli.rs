@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb-sql-server --scram` takes the password on standard input: a password on the command
 //! line is refused, since every user of the machine can read the command lines of its processes.
 

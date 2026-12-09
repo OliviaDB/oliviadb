@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* C ABI 16, oliviadb_call_layout (spec/dli-programs.md 2.1 and 3.5): a host gives the layout
  * of the I/O area it compiled from a copybook, with the copybook's text, before a call. Run
  * in process (argv[1] a store directory) and in client mode (OLIVIADB_DLI_SERVER), the same

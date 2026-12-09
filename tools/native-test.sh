@@ -22,7 +22,7 @@ OUT=$(mktemp -d); trap 'rm -rf "$OUT"' EXIT
 id=$(docker create "$IMAGE" /none)
 docker cp "$id:/oliviadb" "$OUT/oliviadb"
 docker rm "$id" >/dev/null
-for f in bin/oliviadb bin/oliviadb-lsp bin/oliviadb-sql-server lib/liboliviadb_dli.so lib/liboliviadb_dli_jni.so include/oliviadb_dli.h LICENSE.md; do
+for f in bin/oliviadb bin/oliviadb-lsp bin/oliviadb-sql-server lib/liboliviadb_dli.so lib/liboliviadb_dli_jni.so include/oliviadb_dli.h LICENSE LICENSE.md NOTICE; do
   [ -s "$OUT/oliviadb/$f" ] || fail "$f missing"
 done
 ok "every file present"

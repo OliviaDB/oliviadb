@@ -1,5 +1,7 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Models
+
+The other features of OliviaDB are toured in [Features](features.md#3-search-by-meaning-and-models).
 
 [Agent memory](agent-memory.md) works without any machine-learning model: it finds facts by the
 entities and words a question names. The **built-in models** are four small open models that

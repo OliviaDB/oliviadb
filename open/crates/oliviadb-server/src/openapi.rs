@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The OpenAPI 3.1 document of the network API, generated from the MCP tool catalogue
 //! (request bodies are the tools' input schemas) so the two transports cannot drift.
 //! `spec/oliviadb-api.openapi.json` is this output; a test checks it is current

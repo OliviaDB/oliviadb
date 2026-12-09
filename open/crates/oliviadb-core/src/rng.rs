@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Deterministic pseudo-random numbers for the simulator and for tests:
 //! xoshiro256** seeded through SplitMix64. Same seed, same sequence, on every platform.
 

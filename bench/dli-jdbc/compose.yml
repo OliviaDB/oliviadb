@@ -29,6 +29,7 @@ services:
       OLIVIADB_SQL: "0"
       OLIVIADB_CACHE_MB: "512"   # as PostgreSQL's shared_buffers
       OLIVIADB_NATIVE: "1"       # DL/I programs connect over the native protocol (TLS)
+      OLIVIADB_HTTP_LIMITS: "off"  # one load-generator address (Docker's gateway): the default limits would answer 429
       OLIVIADB_DLI_STORE: /data/dli
       OLIVIADB_DLI_LIBRARY: /bench/lib
       OLIVIADB_DLI_PROGRAMS: BANKPSB

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! RECALL's vector channel: `VecIndex::search` (8-bit scan, exact rescoring) against
 //! `VecIndex::search_exact` (every vector scored in floats) and the earlier layout (a map
 //! of separately allocated vectors, scanned in floats), on random unit vectors

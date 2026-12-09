@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The layout registries, read only (`spec/schema.md` 4.2, `docs/layouts.md`):
 //!
 //! * `GET /v1/admin/layouts`: every registered layout of the native aggregates' registry and

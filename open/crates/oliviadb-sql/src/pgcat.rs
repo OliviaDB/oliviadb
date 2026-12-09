@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The catalogs clients read: `information_schema` (SQL standard views, as PostgreSQL
 //! documents them in "The Information Schema") and the parts of `pg_catalog` that
 //! drivers and BI tools query for tables, columns and keys (PostgreSQL documentation,

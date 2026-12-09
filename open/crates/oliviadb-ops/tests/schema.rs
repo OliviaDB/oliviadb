@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb schema` and `oliviadb profile`: check with positions, format, export a DBD library,
 //! plan against a store (breaking changes refused, exit 2), deploy, and profile checks.
 //! Expected outcomes follow from spec/schema.md 4.5 and the definitions below.
@@ -58,6 +58,8 @@ fn check_fmt_and_profile_check() {
     assert!(o.starts_with("schema bank version 3\n\naggregate Customer {\n  key id: string(12)\n"), "{o}");
     let (c, o) = oliviadb(&["profile", "check", bank]);
     assert_eq!(c, 0, "{o}");
+    // Aggregate search ranks a bounded scan, not a text index (docs/network-api.md).
+    assert!(o.lines().any(|l| l == "ok   kyc_agent: search Customer by text budget 4000 tokens -> BM25 scan"), "{o}");
     let scan = d.join("scan.olv");
     std::fs::write(
         &scan,

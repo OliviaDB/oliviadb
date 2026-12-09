@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The SQL OliviaDB understands: a read-only subset of PostgreSQL's dialect.
 //!
 //! ```text

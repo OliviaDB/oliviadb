@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! MCP over HTTP: the Streamable HTTP transport of protocol revision 2026-07-28
 //! (`docs/specification/2026-07-28/basic/transports/streamable-http.mdx` of the
 //! specification): one endpoint, `POST /mcp`, one JSON-RPC message per request, answered

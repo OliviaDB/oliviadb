@@ -1,34 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 346" role="img" aria-label="OliviaDB against PostgreSQL: operations per second, 16 clients, round 1"><title>OliviaDB against PostgreSQL: operations per second, 16 clients, round 1</title>
-<rect class="d-c-o" x="270" y="14" width="14" height="14" rx="3"/><text class="d-h" x="290" y="26" font-size="14">OliviaDB</text>
-<rect class="d-c-p" x="380" y="14" width="14" height="14" rx="3"/><text class="d-h" x="400" y="26" font-size="14">PostgreSQL 16</text>
-<text class="d-n" x="880" y="26" font-size="13" text-anchor="end">OliviaDB ÷ PostgreSQL</text>
-<line class="d-grid" x1="270.0" y1="54" x2="270.0" y2="304"/>
-<text class="d-n" x="270.0" y="322" font-size="12" text-anchor="middle">0</text>
-<line class="d-grid" x1="443.3" y1="54" x2="443.3" y2="304"/>
-<text class="d-n" x="443.3" y="322" font-size="12" text-anchor="middle">10k</text>
-<line class="d-grid" x1="616.7" y1="54" x2="616.7" y2="304"/>
-<text class="d-n" x="616.7" y="322" font-size="12" text-anchor="middle">20k</text>
-<line class="d-grid" x1="790.0" y1="54" x2="790.0" y2="304"/>
-<text class="d-n" x="790.0" y="322" font-size="12" text-anchor="middle">30k</text>
-<text class="d-n" x="790" y="336" font-size="12" text-anchor="end">operations per second</text>
-<text class="d-h" x="258" y="82" font-size="14" text-anchor="end">Read a customer (dossier)</text>
-<path class="d-c-o" d="M270,62 H501.2 Q505.2,62 505.2,66 V73 Q505.2,77 501.2,77 H270 Z"><title>Read a customer (dossier): OliviaDB 13,568 operations per second</title></path>
-<path class="d-c-p" d="M270,79 H383.6 Q387.6,79 387.6,83 V90 Q387.6,94 383.6,94 H270 Z"><title>Read a customer (dossier): PostgreSQL 6,782 operations per second</title></path>
-<text class="d-h" x="880" y="82" font-size="14" text-anchor="end" font-weight="650">2.00×</text>
-<text class="d-h" x="258" y="132" font-size="14" text-anchor="end">Payment</text>
-<path class="d-c-o" d="M270,112 H435.5 Q439.5,112 439.5,116 V123 Q439.5,127 435.5,127 H270 Z"><title>Payment: OliviaDB 9,776 operations per second</title></path>
-<path class="d-c-p" d="M270,129 H384.8 Q388.8,129 388.8,133 V140 Q388.8,144 384.8,144 H270 Z"><title>Payment: PostgreSQL 6,852 operations per second</title></path>
-<text class="d-h" x="880" y="132" font-size="14" text-anchor="end" font-weight="650">1.43×</text>
-<text class="d-h" x="258" y="182" font-size="14" text-anchor="end">One week of transactions (range)</text>
-<path class="d-c-o" d="M270,162 H753.6 Q757.6,162 757.6,166 V173 Q757.6,177 753.6,177 H270 Z"><title>One week of transactions (range): OliviaDB 28,128 operations per second</title></path>
-<path class="d-c-p" d="M270,179 H750.9 Q754.9,179 754.9,183 V190 Q754.9,194 750.9,194 H270 Z"><title>One week of transactions (range): PostgreSQL 27,976 operations per second</title></path>
-<text class="d-h" x="880" y="182" font-size="14" text-anchor="end" font-weight="650">1.01×</text>
-<text class="d-h" x="258" y="232" font-size="14" text-anchor="end">A page of 50 customers (page)</text>
-<path class="d-c-o" d="M270,212 H698.2 Q702.2,212 702.2,216 V223 Q702.2,227 698.2,227 H270 Z"><title>A page of 50 customers (page): OliviaDB 24,934 operations per second</title></path>
-<path class="d-c-p" d="M270,229 H690.9 Q694.9,229 694.9,233 V240 Q694.9,244 690.9,244 H270 Z"><title>A page of 50 customers (page): PostgreSQL 24,512 operations per second</title></path>
-<text class="d-h" x="880" y="232" font-size="14" text-anchor="end" font-weight="650">1.02×</text>
-<text class="d-h" x="258" y="282" font-size="14" text-anchor="end">Find by card number (lookup)</text>
-<path class="d-c-o" d="M270,262 H763.4 Q767.4,262 767.4,266 V273 Q767.4,277 763.4,277 H270 Z"><title>Find by card number (lookup): OliviaDB 28,698 operations per second</title></path>
-<path class="d-c-p" d="M270,279 H771.6 Q775.6,279 775.6,283 V290 Q775.6,294 771.6,294 H270 Z"><title>Find by card number (lookup): PostgreSQL 29,169 operations per second</title></path>
-<text class="d-h" x="880" y="282" font-size="14" text-anchor="end" font-weight="650">0.98×</text>
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 612" role="img" aria-label="OliviaDB against PostgreSQL: operations per second, 16 clients, mean of two rounds"><title>OliviaDB against PostgreSQL: operations per second, 16 clients, mean of two rounds</title>
+<rect class="d-c-o" x="270" y="14" width="14" height="14" rx="3"/><text class="d-h" x="290" y="26" font-size="14">OliviaDB, native protocol</text>
+<rect class="d-c-s" x="510" y="14" width="14" height="14" rx="3"/><text class="d-h" x="530" y="26" font-size="14">OliviaDB, HTTP</text>
+<rect class="d-c-p" x="662" y="14" width="14" height="14" rx="3"/><text class="d-h" x="682" y="26" font-size="14">PostgreSQL 16</text>
+<line class="d-grid" x1="270.0" y1="44" x2="270.0" y2="576"/><text class="d-n" x="270.0" y="592" font-size="12" text-anchor="middle">100</text>
+<line class="d-grid" x1="466.7" y1="44" x2="466.7" y2="576"/><text class="d-n" x="466.7" y="592" font-size="12" text-anchor="middle">1k</text>
+<line class="d-grid" x1="663.3" y1="44" x2="663.3" y2="576"/><text class="d-n" x="663.3" y="592" font-size="12" text-anchor="middle">10k</text>
+<line class="d-grid" x1="860.0" y1="44" x2="860.0" y2="576"/><text class="d-n" x="860.0" y="592" font-size="12" text-anchor="middle">100k</text>
+<text class="d-n" x="860" y="608" font-size="12" text-anchor="end">operations per second (log scale)</text>
+<text class="d-h" x="258" y="78" font-size="14" text-anchor="end">Customer with its tree</text>
+<rect class="d-c-o" x="270" y="56" width="406.6" height="14" rx="3"><title>Customer with its tree, olivia-native: 11,685/s</title></rect><text class="d-n" x="682.6" y="68" font-size="12">11,685</text>
+<rect class="d-c-s" x="270" y="74" width="306.6" height="14" rx="3"><title>Customer with its tree, olivia: 3,624/s</title></rect><text class="d-n" x="582.6" y="86" font-size="12">3,624</text>
+<rect class="d-c-p" x="270" y="92" width="357.5" height="14" rx="3"><title>Customer with its tree, pg: 6,573/s</title></rect><text class="d-n" x="633.5" y="104" font-size="12">6,573</text>
+<text class="d-h" x="258" y="142" font-size="14" text-anchor="end">Payment, committed</text>
+<rect class="d-c-o" x="270" y="120" width="351.6" height="14" rx="3"><title>Payment, committed, olivia-native: 6,136/s</title></rect><text class="d-n" x="627.6" y="132" font-size="12">6,136</text>
+<rect class="d-c-s" x="270" y="138" width="331.8" height="14" rx="3"><title>Payment, committed, olivia: 4,867/s</title></rect><text class="d-n" x="607.8" y="150" font-size="12">4,867</text>
+<rect class="d-c-p" x="270" y="156" width="312.7" height="14" rx="3"><title>Payment, committed, pg: 3,891/s</title></rect><text class="d-n" x="588.7" y="168" font-size="12">3,891</text>
+<text class="d-h" x="258" y="206" font-size="14" text-anchor="end">Page of 50 customers</text>
+<rect class="d-c-o" x="270" y="184" width="469.1" height="14" rx="3"><title>Page of 50 customers, olivia-native: 24,266/s</title></rect><text class="d-n" x="745.1" y="196" font-size="12">24,266</text>
+<rect class="d-c-s" x="270" y="202" width="430.1" height="14" rx="3"><title>Page of 50 customers, olivia: 15,378/s</title></rect><text class="d-n" x="706.1" y="214" font-size="12">15,378</text>
+<rect class="d-c-p" x="270" y="220" width="457.8" height="14" rx="3"><title>Page of 50 customers, pg: 21,282/s</title></rect><text class="d-n" x="733.8" y="232" font-size="12">21,282</text>
+<text class="d-h" x="258" y="270" font-size="14" text-anchor="end">Customer by card number</text>
+<rect class="d-c-o" x="270" y="248" width="478.2" height="14" rx="3"><title>Customer by card number, olivia-native: 27,022/s</title></rect><text class="d-n" x="754.2" y="260" font-size="12">27,022</text>
+<rect class="d-c-s" x="270" y="266" width="475.4" height="14" rx="3"><title>Customer by card number, olivia: 26,150/s</title></rect><text class="d-n" x="751.4" y="278" font-size="12">26,150</text>
+<rect class="d-c-p" x="270" y="284" width="480.4" height="14" rx="3"><title>Customer by card number, pg: 27,712/s</title></rect><text class="d-n" x="756.4" y="296" font-size="12">27,712</text>
+<text class="d-h" x="258" y="334" font-size="14" text-anchor="end">One week of transactions</text>
+<rect class="d-c-o" x="270" y="312" width="471.1" height="14" rx="3"><title>One week of transactions, olivia-native: 24,858/s</title></rect><text class="d-n" x="747.1" y="324" font-size="12">24,858</text>
+<rect class="d-c-s" x="270" y="330" width="466.4" height="14" rx="3"><title>One week of transactions, olivia: 23,515/s</title></rect><text class="d-n" x="742.4" y="342" font-size="12">23,515</text>
+<rect class="d-c-p" x="270" y="348" width="473.5" height="14" rx="3"><title>One week of transactions, pg: 25,551/s</title></rect><text class="d-n" x="749.5" y="360" font-size="12">25,551</text>
+<text class="d-h" x="258" y="398" font-size="14" text-anchor="end">Shared counter</text>
+<rect class="d-c-s" x="270" y="394" width="390.2" height="14" rx="3"><title>Shared counter, olivia: 9,636/s</title></rect><text class="d-n" x="666.2" y="406" font-size="12">9,636</text>
+<rect class="d-c-p" x="270" y="412" width="330.9" height="14" rx="3"><title>Shared counter, pg: 4,813/s</title></rect><text class="d-n" x="606.9" y="424" font-size="12">4,813</text>
+<text class="d-h" x="258" y="462" font-size="14" text-anchor="end">Agent memory: recall</text>
+<rect class="d-c-s" x="270" y="458" width="295.7" height="14" rx="3"><title>Agent memory: recall, olivia: 3,187/s</title></rect><text class="d-n" x="571.7" y="470" font-size="12">3,187</text>
+<rect class="d-c-p" x="270" y="476" width="268.1" height="14" rx="3"><title>Agent memory: recall, pg: 2,308/s</title></rect><text class="d-n" x="544.1" y="488" font-size="12">2,308</text>
+<text class="d-h" x="258" y="526" font-size="14" text-anchor="end">Agent memory: remember</text>
+<rect class="d-c-s" x="270" y="522" width="321.3" height="14" rx="3"><title>Agent memory: remember, olivia: 4,301/s</title></rect><text class="d-n" x="597.3" y="534" font-size="12">4,301</text>
+<rect class="d-c-p" x="270" y="540" width="355.8" height="14" rx="3"><title>Agent memory: remember, pg: 6,440/s</title></rect><text class="d-n" x="631.8" y="552" font-size="12">6,440</text>
 </svg>

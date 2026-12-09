@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Native aggregates: twins (unkeyed and duplicate-keyed node types addressed by ordinal
 //! or position), references and their `on delete` rules, and the garbage collection of
 //! history. Expected values follow from the schema below and the requests made: order

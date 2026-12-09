@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The PostgreSQL frontend/backend protocol, version 3.0, as the PostgreSQL documentation
 //! describes it ("Frontend/Backend Protocol": "Message Flow" and "Message Formats"), and
 //! SCRAM-SHA-256 authentication (RFC 5802 and RFC 7677, as "SASL Authentication" in the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The recall index on disk (spec `memory-index.md`): what each record writes into its
 //! commit, and the reads RECALL and the navigation calls make, with the caches a byte
 //! budget allows. A child module of `memory` (it reads the memory's trees and keys).

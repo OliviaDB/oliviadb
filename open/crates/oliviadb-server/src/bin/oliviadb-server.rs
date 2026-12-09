@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb-server --config FILE`: the network API (agent memory) over HTTPS.
 //! `oliviadb-server --hash-key KEY`: the digest to put in `api_keys[].sha256`.
 

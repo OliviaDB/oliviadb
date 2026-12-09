@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The PostgreSQL client's rows as text, with the work the native client does for its nodes
 //! (native.rs, `Conn::node`): every column of every row is read with `Row::get` and turned
 //! into a `String` (character columns without trailing pad blanks, numbers in decimal), and

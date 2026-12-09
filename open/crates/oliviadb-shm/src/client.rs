@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The program's side of the local call path: attach at the server's Unix socket, then
 //! requests through the call slot. Shared by the Rust client of `oliviadb-ops` and the C
 //! ABI of `liboliviadb_dli`; what a lost server means for the program is theirs to say.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Sequential data sets for GSAM and HSAM databases. A data set is a numbered sequence of
 //! records kept in the system's default store (one namespace per data set name). The host
 //! decides which data set a program's DD name refers to ([`System::set_dd`]); a DD set to

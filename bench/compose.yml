@@ -36,6 +36,7 @@ services:
       OLIVIADB_SQL: "0"
       OLIVIADB_CACHE_MB: "512"   # as PostgreSQL's shared_buffers
       OLIVIADB_NATIVE: "1"       # the native protocol on 7655, TLS
+      OLIVIADB_HTTP_LIMITS: "off"  # one load-generator address (Docker's gateway): the default limits would answer 429
     volumes:
       - ./${BENCH_OLV:-bench.olv}:/bench/bench.olv:ro   # bench-noindex.olv: page without the listing index
       - olv-data:/data

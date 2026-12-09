@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! CPU latency of the retrieval models on LoCoMo turns (embedders: one turn; rerankers: one
 //! query-turn pair). `cargo run --release -p oliviadb-models --example retrieval_latency`.
 

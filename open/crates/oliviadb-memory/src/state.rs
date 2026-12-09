@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Agent state: namespaced JSON documents next to memory, for what agent frameworks keep
 //! besides facts and episodes (conversation items, graph checkpoints, key-value stores,
 //! documents with vectors).

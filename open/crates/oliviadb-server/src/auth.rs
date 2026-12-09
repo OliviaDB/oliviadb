@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Who is calling: OAuth 2.1 bearer tokens (JWS-signed JWTs checked against the issuer's
 //! JSON Web Key Set) or static API keys.
 //!

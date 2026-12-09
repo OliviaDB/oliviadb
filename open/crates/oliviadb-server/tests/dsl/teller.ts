@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 // The `teller` profile of spec/schema/examples/bank.olv through its typed TypeScript code: the
 // same requests and hand-worked expectations as teller.rs.
 import { Customer, Db, Index, type AccountStatus, type Page, type Txn } from "./bank_teller.ts";

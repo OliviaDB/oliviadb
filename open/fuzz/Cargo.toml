@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+# SPDX-License-Identifier: Apache-2.0
 # cargo-fuzz targets of every parser that reads bytes from outside the process (nightly):
 #   cd open/fuzz && mkdir -p corpus/<target> &&
 #     cargo +nightly fuzz run -O -a --fuzz-dir . <target> corpus/<target> seeds/<target> -- -max_total_time=300

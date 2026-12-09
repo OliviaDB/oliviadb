@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Exit routines named in a DBD (Exit Routines, SC19-4217-02, chapter 2).
 //!
 //! Index maintenance exit (XDFLD EXTRTN=, "Secondary Index Database Maintenance exit

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! A fast multiplicative hasher (the "Fx" scheme) for internal maps whose keys are not
 //! chosen by outsiders (cache slots, table identities, file paths, record keys of one
 //! process). Not for maps keyed by untrusted input.

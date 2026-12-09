@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The C ABI from C: compile the C programs in tests/c against the shared library and
 //! run them. Skipped (with a message) when no C compiler is available.
 

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Memory and file cost of thousands of LSM trees per node (phase 0 measurement)
 
 The design keeps one LSM tree per key range (Raft group) and 1–4 thousand ranges per

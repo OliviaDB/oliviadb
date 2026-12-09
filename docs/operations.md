@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Operations
 
 Day-to-day tasks for the person who runs OliviaDB, one section each: when you need it, the
@@ -343,7 +343,7 @@ failed.
 
 ## Reference: the `oliviadb` command
 
-The `oliviadb` command (crate `open/crates/oliviadb-ops`, AGPL-3.0-only or commercial) holds the utilities a
+The `oliviadb` command (crate `open/crates/oliviadb-ops`, Apache-2.0) holds the utilities a
 DBA needs on the first day: an online integrity check, online backup and restore, a text
 extract and load, and the DL/I server with its statistics and write-freeze commands. The
 engine parts (table scrub, write freeze) are in the open `oliviadb-core`.
@@ -800,7 +800,7 @@ synonyms.
 * `oliviadb schema apply NEW --store DIR` plans and, when nothing breaks, records the schema
   (with every node type's code) as deployed, kept with the store's layout registry (so it
   is backed up and replicated like the layouts).
-* `oliviadb profile check` gives every granted path its plan (key, key prefix, index, text
-  index, change stream) and fails (exit 2) on a path that would scan an aggregate without
-  saying `scan`.
+* `oliviadb profile check` gives every granted path its plan (key, key prefix, index,
+  BM25 scan for a search grant, change stream). Other grants that would scan an aggregate
+  fail (exit 2) unless they say `scan`.
 

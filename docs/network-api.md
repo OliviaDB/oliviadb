@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Network API
 
 The network API is OliviaDB's HTTPS interface: one address that takes everything an application
@@ -373,7 +373,7 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   aggregate record (the aggregate and its root key), otherwise 403; under `txn scope cross`
   any records the profile may write, at most `max N records` (or the server's default, 16)
   of the aggregates `on (...)` names, otherwise 413 `txn-too-large` or 403. Every transaction
-  writes at most the server's `txn_limits.max_bytes` (4 MiB; 413). A committed transaction of
+  writes at most the server's `txn_limits.max_bytes` (4 MiB; 413); `"txn_limits": {"default_records", "max_records", "max_bytes"}` sets the bounds (16, 256, 4 MiB), and `"cross_txn": false` makes the server refuse to start with a profile that says `txn scope cross`. A committed transaction of
   several records has an audit entry (`spec/schema.md` 6.2, `spec/server-limits.md` 7).
 * **Type codes and schema changes.** Every node type has a code, part of every stored key
   (`spec/schema.md` 3, `code`). The first write records the deployed schema with every

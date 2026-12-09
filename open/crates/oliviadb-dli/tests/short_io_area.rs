@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! An ISRT or REPL whose I/O area is shorter than the segment: status AO, "I/O error"
 //! (Messages and Codes, Volume 4, GC19-4243-03, "DL/I status codes", Table 14 "Database
 //! calls", AO, PDF p.118), with a reason the host can show (`Program::last_error`), and

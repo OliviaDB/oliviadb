@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! A scheduled program: its PSB, the state of each PCB (position, parentage, hold) and
 //! its unit of work. Calls follow the IMS "Application Programming APIs" manual; where
 //! the manual leaves behaviour open, the comment at the code says what OliviaDB does (see

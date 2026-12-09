@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! GN and GNP calls run ahead of a program ([`Engine::read_ahead`], spec dli-programs.md
 //! 3.6). Every expectation comes from the data the test loads and the manuals' rules:
 //!

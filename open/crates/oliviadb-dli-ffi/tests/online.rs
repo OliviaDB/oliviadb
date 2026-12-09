@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Online use of one system: several programs from several threads (waits retried,
 //! no lost update), deadlock victims (BC after INIT STATUS GROUPB), sync point and
 //! backout that keep programs scheduled, segment-level locking, unavailable data (BA).

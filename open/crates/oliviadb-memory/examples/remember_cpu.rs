@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! In-process probe: REMEMBER (each call syncs the log once, as a durable write does) and
 //! RECALL latency and CPU per call (every thread of the process: background flushes and
 //! compactions included), on 20 000 episodes. `cargo run --release -p oliviadb-memory

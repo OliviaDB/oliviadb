@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Multiple positioning (PCB POS=M), from IMS 15.5 Application Programming, chapter 15,
 //! "Multiple positioning" and the sections after it, printed pages 250-255
 //! (https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_Application_Programming.pdf).

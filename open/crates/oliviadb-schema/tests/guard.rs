@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Enforcement of the example's profiles (spec/schema/examples/bank.olv) on data paths:
 //! the expected outcomes follow from the grants as written.
 

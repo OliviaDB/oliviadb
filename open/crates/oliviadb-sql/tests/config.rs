@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The configuration's `"apply"` needs a change log reader and `"load"` an unload reader:
 //! a build without them (the open build) refuses the configuration, naming what is
 //! missing, instead of serving a replica that silently lacks the data.

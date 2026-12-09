@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Data description entries of a program and their storage layout.
 //!
 //! Sizes follow the Enterprise COBOL Language Reference ("PICTURE clause", "USAGE

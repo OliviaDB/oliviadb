@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! INQY (through the AIB) and the data availability statuses INQY DBQUERY and INIT DBQUERY
 //! set (Application Programming APIs, IMS 15.5, "INQY call", p.47-59 and p.129-143; "INIT
 //! call", p.41-44). Page numbers are the manuals' printed pages.

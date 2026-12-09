@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* GN calls through a DL/I server that runs them ahead of the program (spec/dli-programs.md
  * 3.6). Run in client mode only (c_abi_client.rs). Every expectation comes from the data
  * loaded here and the manuals' rules, never from an earlier answer:

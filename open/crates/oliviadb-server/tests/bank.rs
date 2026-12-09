@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! End to end over real sockets: the schema language's own example
 //! (`spec/schema/examples/bank.olv`) served natively, its `teller` and `kyc_agent` profiles
 //! exercised, with a `loader` profile added here to put the data in. Everything the

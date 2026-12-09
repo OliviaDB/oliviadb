@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The PCB masks a program sees, laid out as in the IMS "Application Programming APIs"
 //! manual. The PCB storage belongs to the host; OliviaDB writes the fields a call changes and
 //! nothing else (bytes of the key feedback area past the current key length keep what

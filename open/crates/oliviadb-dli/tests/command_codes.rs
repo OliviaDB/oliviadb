@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Command codes A, G and O (Application Programming APIs, IMS 15.5, "Command code
 //! reference", Tables 56 and 57, p.201-202; "A command code", p.202; "G command code",
 //! p.206; "O command code", p.207). Expected results follow the manual's rules: A clears

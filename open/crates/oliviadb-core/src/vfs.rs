@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The file-system boundary. The engine touches storage only through [`Vfs`] and
 //! [`VFile`], so that the deterministic simulator ([`crate::sim::SimVfs`]) can stand in for
 //! the operating system and inject crashes, torn writes, corruption and I/O errors.

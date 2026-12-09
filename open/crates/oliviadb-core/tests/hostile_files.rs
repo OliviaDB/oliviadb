@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Hostile store files: a log or manifest whose size (a sparse file) or record header
 //! claims gigabytes, a table whose checksummed footer or index holds offsets that overflow
 //! or point outside the file. Each must be read with bounded memory and end as the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! What a session reads: the projection's engine (statements, plans, limits, catalogs, the
 //! protocol) is one; the data under it is the DL/I replica ([`DliData`], [`DliProvider`]) or
 //! the native aggregates of a network server (`oliviadb_server::sql`). A source gives a
@@ -8,7 +8,7 @@
 
 use crate::exec::Limits;
 use crate::model::{Rights, Table, in_variant};
-use crate::scan::{Budget, Fixed, scan};
+use crate::scan::{Budget, Fixed, Hint, scan};
 use crate::sql::AsOf;
 use crate::value::Val;
 use crate::wire::Verifier;
@@ -86,6 +86,25 @@ pub trait Data: Send {
     /// The rows of `t` at version `at` under the leading fixed keys, each as the values of
     /// `t.columns` (rights applied), given to `f`; `f` returns false to stop.
     fn rows(&self, t: &Table, at: u64, fixed: &[Fixed], budget: &Budget, f: &mut dyn FnMut(&[Val]) -> Result<bool, String>) -> Result<(), String>;
+    /// [`Data::rows`] with the statement's [`Hint`]. The default ignores it.
+    fn rows_hinted(
+        &self,
+        t: &Table,
+        at: u64,
+        fixed: &[Fixed],
+        hint: &Hint,
+        budget: &Budget,
+        f: &mut dyn FnMut(&[Val]) -> Result<bool, String>,
+    ) -> Result<(), String> {
+        let _ = hint;
+        self.rows(t, at, fixed, budget, f)
+    }
+    /// Whether the rows of a table come out in the order of its key columns (the levels
+    /// root first, each level's parts in order; text by bytes, integers by value), so a
+    /// statement that orders by them and wants the first rows can stop early.
+    fn key_ordered(&self) -> bool {
+        false
+    }
 }
 
 /// The users a server knows and the sessions it opens for them.

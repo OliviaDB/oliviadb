@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/OliviaDB/oliviadb/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/OliviaDB/oliviadb/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/OliviaDB/oliviadb/releases"><img alt="Release" src="https://img.shields.io/github/v/release/OliviaDB/oliviadb?include_prereleases&sort=semver"></a>
-  <a href="LICENSE.md"><img alt="Licence: AGPL-3.0 or commercial" src="https://img.shields.io/badge/licence-AGPL--3.0%20%7C%20commercial-blue"></a>
+  <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue"></a>
   <a href="https://docs.olivia-db.com/"><img alt="Docs" src="https://img.shields.io/badge/docs-docs.olivia--db.com-informational"></a>
   <img alt="MSRV 1.99" src="https://img.shields.io/badge/MSRV-1.99-orange">
 </p>
@@ -36,7 +36,7 @@ field-level grants. Programs written for IMS DL/I run against it unchanged.
 * **Bring the mainframe along.** The aggregate is the DBD, the profile is the PSB: COBOL
   programs calling `CBLTDLI` run in process or through one server.
 * **One node today; distributed in development for Enterprise.** The single-node engine is
-  AGPL-3.0 or commercial; a standby (high availability) is OliviaDB Enterprise. Distributed
+  Apache-2.0; a standby (high availability) is OliviaDB Enterprise. Distributed
   (scale-out across nodes, ACID across ranges, failover) is in development for OliviaDB
   Enterprise ([multi-Raft plan](docs/multi-raft.md)).
 
@@ -75,22 +75,22 @@ Mem0-compatible routes.
 
 | directory | what | licence |
 |-----------|------|---------|
-| `open/crates/oliviadb-core` | engine: path keys, LSM (WAL, tables, manifest, compaction), MVCC, units of work, file-system boundary | AGPL-3.0-only or commercial |
-| `open/crates/oliviadb-sim` | deterministic simulator: seeded workloads, crashes, storage faults, model checks | AGPL-3.0-only or commercial |
+| `open/crates/oliviadb-core` | engine: path keys, LSM (WAL, tables, manifest, compaction), MVCC, units of work, file-system boundary | Apache-2.0 |
+| `open/crates/oliviadb-sim` | deterministic simulator: seeded workloads, crashes, storage faults, model checks | Apache-2.0 |
 | `spec/` | open formats: path keys, storage files, the network API (OpenAPI) | Apache-2.0 |
 | (other repositories) | clients of the network API and framework adapters: `oliviadb-java` (also the DL/I API for Java), `oliviadb-python`, `oliviadb-js`, `oliviadb-rust`; specifications: `oliviadb-spec` | Apache-2.0 |
-| `open/crates/oliviadb-server` | network API: agent memory over HTTPS (REST/JSON, SSE), OAuth 2.1 tokens or API keys | AGPL-3.0-only or commercial |
-| `open/crates/oliviadb-dli` | DL/I (full function): DBDGEN/PSBGEN import, calls, PCB, SSA, status codes, randomizers; extension points for Fast Path and HALDB | AGPL-3.0-only or commercial |
-| `open/crates/oliviadb-dli-ffi`, `open/crates/oliviadb-dli-lib`, `open/crates/oliviadb-dli-jni` | `liboliviadb_dli` (built by `oliviadb-dli-lib`): CBLTDLI, PLITDLI, AIBTDLI, CEETDLI, ASMTDLI with a C ABI; its JNI binding | AGPL-3.0-only or commercial |
-| `open/crates/oliviadb-dli-view` | DL/I data views: agent PSBs, catalog, copybook layouts, replica reads | AGPL-3.0-only or commercial |
-| `open/crates/oliviadb-dli-serve` | the DL/I engine of a server: programs of many clients on one DL/I system, waits, deadlocks, units of work | AGPL-3.0-only or commercial |
-| `open/crates/oliviadb-sql` | SQL projection over the PostgreSQL wire protocol | AGPL-3.0-only or commercial |
-| `open/crates/oliviadb-lsp` | `oliviadb-lsp`, the language server of `.olv` schemas (the editor plugins in `oliviadb-vscode` and `oliviadb-intellij` start it; `docs/editors.md`) | AGPL-3.0-only or commercial |
-| `open/crates/oliviadb-ops` | the `oliviadb` command: check, backup/restore, extract/load, stats, freeze, demo, the DL/I server | AGPL-3.0-only or commercial |
-| `open/crates/oliviadb-shm` | the shared-memory call slot of the DL/I server's local call path | AGPL-3.0-only or commercial |
+| `open/crates/oliviadb-server` | network API: agent memory over HTTPS (REST/JSON, SSE), OAuth 2.1 tokens or API keys | Apache-2.0 |
+| `open/crates/oliviadb-dli` | DL/I (full function): DBDGEN/PSBGEN import, calls, PCB, SSA, status codes, randomizers; extension points for Fast Path and HALDB | Apache-2.0 |
+| `open/crates/oliviadb-dli-ffi`, `open/crates/oliviadb-dli-lib`, `open/crates/oliviadb-dli-jni` | `liboliviadb_dli` (built by `oliviadb-dli-lib`): CBLTDLI, PLITDLI, AIBTDLI, CEETDLI, ASMTDLI with a C ABI; its JNI binding | Apache-2.0 |
+| `open/crates/oliviadb-dli-view` | DL/I data views: agent PSBs, catalog, copybook layouts, replica reads | Apache-2.0 |
+| `open/crates/oliviadb-dli-serve` | the DL/I engine of a server: programs of many clients on one DL/I system, waits, deadlocks, units of work | Apache-2.0 |
+| `open/crates/oliviadb-sql` | SQL projection over the PostgreSQL wire protocol | Apache-2.0 |
+| `open/crates/oliviadb-lsp` | `oliviadb-lsp`, the language server of `.olv` schemas (the editor plugins in `oliviadb-vscode` and `oliviadb-intellij` start it; `docs/editors.md`) | Apache-2.0 |
+| `open/crates/oliviadb-ops` | the `oliviadb` command: check, backup/restore, extract/load, stats, freeze, demo, the DL/I server | Apache-2.0 |
+| `open/crates/oliviadb-shm` | the shared-memory call slot of the DL/I server's local call path | Apache-2.0 |
 | (repository `oliviadb-enterprise`) | Fast Path and HALDB (`oliviadb-dli-fp`), IMS log capture and IMS unload readers (`oliviadb-dli-capture`, `oliviadb-dli-migrate`, `oliviadb-migrate`), `liboliviadb_dli_enterprise` and its JNI binding, the IMS agent replica (`oliviadb-agent`, `oliviadb-agent-server`), high availability (`oliviadb-ha`), the enterprise Docker image | proprietary |
 
-See [`LICENSE.md`](LICENSE.md) and [`CLA.md`](CLA.md).
+The open core is licensed under the Apache License 2.0 ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)); OliviaDB Enterprise is a separate commercial product. What is in each: [`docs/licensing.md`](docs/licensing.md). The name is covered by [`TRADEMARKS.md`](TRADEMARKS.md); contributions by [`CLA.md`](CLA.md).
 
 ## Build and test
 

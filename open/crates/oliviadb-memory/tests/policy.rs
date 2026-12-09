@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Agent policies: row predicates with user attributes, attribute visibility, value
 //! masks, the masked personal-data class, derived data and search that leak nothing.
 

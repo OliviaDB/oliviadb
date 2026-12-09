@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Code page 037 (EBCDIC, US/Canada) and ISO-8859-1: the byte tables of the DL/I layer's
 //! EBCDIC runtime and of the `ebcdic(37)` collation of typed keys.
 

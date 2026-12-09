@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Erasure and the recall index on disk (spec memory-index.md, "Erasure"): after a subject
 //! is erased and the index purged, no stored version of any index entry of the erased
 //! records is left in either tree (every version a table or memtable holds, tombstones

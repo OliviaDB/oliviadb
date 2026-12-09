@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! API keys with an id and an expiry (security review 2026-12-04, SEC-13; spec
 //! server-limits.md 10): a rotation with an overlap is two keys of one identity, the old one
 //! expiring; an expired key is refused (401) over HTTP; the audit log names the key by its id,

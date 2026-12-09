@@ -538,9 +538,10 @@ Options after the path:
 ### Checking profiles
 
 `oliviadb profile check` plans each grant: through the record's key, a key prefix, an index, a
-listing with a limit, the text index or the change stream. A grant that would read a whole
-aggregate or type (a `*` key, every record without a limit, a range by a field that is not the
-first key part) fails the check unless it says `scan`:
+listing with a limit, a BM25 scan for a search grant, or the change stream. A search grant
+needs no separate `scan` declaration; see [Network API](network-api.md#native-aggregates)
+for its limits. Other grants that would read a whole aggregate or type (for example a
+`*` key or a listing without a limit) fail the check unless they say `scan`:
 
 <!-- test: schema-language/13-scan.bad.olv -->
 ```text

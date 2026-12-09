@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Platforms and languages
 
 What OliviaDB 0.1 runs on and what it is used from. "Built" means the release builds it for
@@ -64,7 +64,7 @@ COBOL compilers were used.
   ([high availability](ha.md)).
 * **Distributed** (scale-out across nodes, ACID across ranges, failover) is in development for
   OliviaDB Enterprise ([multi-Raft plan](multi-raft.md)). The single-node engine stays
-  AGPL-3.0 or commercial.
+  Apache-2.0.
 
 ## Client libraries
 

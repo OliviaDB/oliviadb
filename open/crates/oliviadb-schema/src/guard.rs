@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Enforcement of an access profile on calls (`spec/schema.md` 6). A call by a path the
 //! profile does not grant is refused; a profile in observe mode lets it through and the
 //! caller records it. The consistency a profile asks for is checked against what the

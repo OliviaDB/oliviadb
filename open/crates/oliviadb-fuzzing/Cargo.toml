@@ -1,7 +1,7 @@
 [package]
 name = "oliviadb-fuzzing"
 description = "The entry points of the fuzz targets (open/fuzz): every parser that reads bytes from outside the process, driven by one input. The stable test suite runs the seed corpora and every regression input through them. Never built into any product."
-license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

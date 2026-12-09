@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! DLET with an SSA, as Application Programming APIs (SC19-3647-04), "DLET call", Usage
 //! (PDF p.22-23) gives it: after a path get hold, one unqualified SSA names the retrieved
 //! segment to delete (with its dependents); only one SSA is allowed. Messages and Codes,

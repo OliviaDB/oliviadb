@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Deterministic simulation of DL/I programs over simulated storage: seeded random
 //! programs (ISRT, GU, GN, GHU+REPL, GHU+DLET), committed or abandoned, with write and
 //! sync errors, read corruption and crashes between and during programs. Checked after

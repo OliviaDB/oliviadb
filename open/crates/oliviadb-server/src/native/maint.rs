@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Maintenance of native data, and the erasure of a data subject.
 //!
 //! * Asynchronous indexes: each pass applies the change journal after the version an
@@ -47,6 +47,7 @@ pub static LISTING_BUILD_HOOK: std::sync::Mutex<Option<Box<dyn Fn() + Send>>> = 
 impl Native {
     /// One maintenance pass (asynchronous indexes, then history).
     pub fn maintain(&self) -> Result<MaintReport, String> {
+        self.local_only("native maintenance").map_err(|p| p.detail)?;
         let mut rep = MaintReport::default();
         for (aname, agg) in &self.aggs {
             for (ty, t) in agg.types.iter().enumerate() {
@@ -315,6 +316,7 @@ impl Native {
     /// The listing indexes marked complete, checked against the nodes: per type
     /// (`Aggregate/Type`), the entries missing, in excess or different.
     pub fn check_listings(&self) -> Result<BTreeMap<String, usize>, String> {
+        self.local_only("checking listing indexes").map_err(|p| p.detail)?;
         let mut out = BTreeMap::new();
         for (aname, agg) in &self.aggs {
             for (ty, t) in agg.types.iter().enumerate() {
@@ -426,6 +428,7 @@ impl Native {
 
     /// `POST /v1/admin/aggregates/erase`.
     pub(crate) fn erase(&self, app: &App, caller: &Caller, body: &BTreeMap<String, Json>) -> Result<Value, Problem> {
+        self.local_only("subject erasure")?;
         let aname = body.get("aggregate").and_then(|x| x.as_str()).ok_or_else(|| inv("aggregate missing"))?;
         let subject = body.get("subject").and_then(|x| x.as_str()).ok_or_else(|| inv("subject missing"))?;
         let agg = self.agg(aname)?;
@@ -466,7 +469,7 @@ impl App {
     /// Run the native data plane's maintenance ([`Native::maintain`]) every `every` on a
     /// thread of its own, while the application lives; errors go to standard error.
     pub fn spawn_native_maintenance(self: &Arc<App>, every: std::time::Duration) {
-        if self.native.is_none() {
+        if self.native.as_ref().is_none_or(|n| n.external()) {
             return;
         }
         let weak = Arc::downgrade(self);

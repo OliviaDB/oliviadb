@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! SQL values and column types, and their PostgreSQL wire forms (type OIDs, text and
 //! binary formats, from the PostgreSQL documentation, "Frontend/Backend Protocol" and the
 //! `pg_type` catalog of the server's sources: `src/include/catalog/pg_type.dat`).

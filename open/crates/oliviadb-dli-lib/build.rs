@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! macOS: the shared library's install name is `@rpath/liboliviadb_dli.dylib`. Without this the linker
 //! records the path cargo built it at (its build directory), every program linked against a
 //! copy of the library (the release archive's) records that path too, and dyld fails to load

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Legacy & DL/I
 
 OliviaDB runs IMS DL/I databases and the programs that use them, off the mainframe. Your

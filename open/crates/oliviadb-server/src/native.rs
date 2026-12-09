@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The native data plane: aggregates declared in the schema language (`spec/schema.md`)
 //! served over the network API under access profiles (`docs/network-api.md`, "Native
 //! aggregates").
@@ -39,17 +39,18 @@ pub mod maint;
 mod probe;
 #[doc(hidden)]
 pub mod rows;
+pub mod store;
 pub mod write;
 
 use crate::auth::Caller;
 use crate::{App, Problem};
 pub use keys::pct_encode;
-use keys::{PStep, Snap, Src, Step, internal, inv};
+use keys::{Cursor, PStep, ReadView, Snap, Src, Step, internal, inv};
 use oliviadb_core::Txn;
 use oliviadb_core::json::Json;
 use oliviadb_core::layout::Layout;
 use oliviadb_core::meta::Meta;
-use oliviadb_core::otx::OTx;
+use oliviadb_core::otx::TxReport;
 use oliviadb_memory::Memory;
 use oliviadb_memory::state::{NATIVE, NATIVE_JOURNAL, NATIVE_LAYOUTS};
 use oliviadb_schema::codec::{Codec, layout_json};
@@ -59,6 +60,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
+use store::{Store, Transaction};
 
 /// Largest listing of one call, and the default.
 pub const MAX_LIST: usize = 1000;
@@ -155,6 +157,7 @@ pub struct Native {
     refused: BTreeMap<String, String>,
     codecs: RwLock<HashMap<u32, Arc<Codec>>>,
     mem: Arc<Memory>,
+    store: Option<Arc<dyn Store>>,
     /// History kept at least (ms; [`MIN_HISTORY_MS`] unless a test lowers it).
     pub min_history_ms: AtomicU64,
     /// The schema as deployed (canonical JSON, every node type's code in it), and whether
@@ -188,7 +191,7 @@ fn rk(kind: &[u8], rest: &[u8]) -> Vec<u8> {
     [NATIVE_LAYOUTS, kind, rest].concat()
 }
 
-fn register(tx: &mut OTx, l: &Layout, source: &oliviadb_core::layout::Source) -> oliviadb_core::Result<u32> {
+fn register(tx: &mut dyn Transaction, l: &Layout, source: &oliviadb_core::layout::Source) -> Result<u32, Problem> {
     let d = l.digest();
     let n = match tx.get(&rk(b"d/", &d))? {
         Some(v) => u32::from_be_bytes(v[..4].try_into().map_err(|_| oliviadb_core::Error::Corruption("layout registry entry".into()))?),
@@ -197,20 +200,20 @@ fn register(tx: &mut OTx, l: &Layout, source: &oliviadb_core::layout::Source) ->
                 Some(v) => u32::from_be_bytes(v[..4].try_into().map_err(|_| oliviadb_core::Error::Corruption("layout registry next".into()))?),
                 None => 1,
             };
-            tx.put(&rk(b"d/", &d), &[&n.to_be_bytes()[..], l.canonical().as_bytes()].concat());
-            tx.put(&rk(b"n/", &n.to_be_bytes()), &d);
-            tx.put(&rk(b"next", b""), &(n + 1).to_be_bytes());
+            tx.put(&rk(b"d/", &d), &[&n.to_be_bytes()[..], l.canonical().as_bytes()].concat())?;
+            tx.put(&rk(b"n/", &n.to_be_bytes()), &d)?;
+            tx.put(&rk(b"next", b""), &(n + 1).to_be_bytes())?;
             n
         }
     };
     let sk = rk(b"s/", &[&d[..], source.to_json().canonical().as_bytes()].concat());
     if tx.get(&sk)?.is_none() {
-        tx.put(&sk, b"");
+        tx.put(&sk, b"")?;
     }
     if let Some(t) = &source.text {
         let xk = rk(b"x/", &oliviadb_core::sha256::digest(t.as_bytes()));
         if tx.get(&xk)?.is_none() {
-            tx.put(&xk, t.as_bytes());
+            tx.put(&xk, t.as_bytes())?;
         }
     }
     Ok(n)
@@ -435,9 +438,9 @@ fn row_holds(c: &RowCond, have: Option<&str>, user: &HashMap<String, String>) ->
 /// The relationship target of a `ref` type: (target aggregate, levels up or `None`, type
 /// names below).
 /// Moves the iterator past every key that starts with `prefix`.
-fn seek_past(it: &mut oliviadb_core::TxnIter, prefix: &[u8]) -> Result<(), Problem> {
+fn seek_past(it: &mut Cursor<'_>, prefix: &[u8]) -> Result<(), Problem> {
     let s = oliviadb_core::pathkey::prefix_successor(prefix).ok_or_else(|| internal("a key prefix without a successor"))?;
-    it.seek(&s).map_err(internal)
+    it.seek(&s)
 }
 
 fn ref_target(agg: &str, target: &str) -> (String, Option<usize>, Vec<String>) {
@@ -460,7 +463,20 @@ impl Native {
     /// nothing (a node that has just become primary opens before it may write): layouts
     /// are registered by the first write that uses them.
     pub fn open(mem: &Arc<Memory>, schema: &Schema) -> Result<Option<Native>, String> {
-        let recorded = mem.state.native_read(|db, _| db.get(&rk(b"deployed", b""), u64::MAX)).map_err(|e| format!("deployed schema: {e}"))?;
+        Self::open_with_store(mem, schema, None)
+    }
+
+    pub(crate) fn open_with_store(mem: &Arc<Memory>, schema: &Schema, store: Option<Arc<dyn Store>>) -> Result<Option<Native>, String> {
+        let metadata = |f: &mut dyn FnMut(&mut dyn Src) -> Result<(), Problem>| match &store {
+            Some(store) => store.read(&mut |src, _| f(src)),
+            None => mem.state.native_read(|db, _| f(&mut Snap { db, txn: Txn::new(u64::MAX) })),
+        };
+        let mut recorded = None;
+        metadata(&mut |src| {
+            recorded = src.get(&rk(b"deployed", b""))?;
+            Ok(())
+        })
+        .map_err(|e| format!("deployed schema: {}", e.detail))?;
         let schema = &deployed_schema(recorded.as_deref(), schema)?;
         let deployed = oliviadb_schema::canon::canonical(schema).into_bytes();
         let deployed_recorded = std::sync::atomic::AtomicBool::new(recorded.as_deref() == Some(&deployed[..]));
@@ -584,28 +600,101 @@ impl Native {
             return Ok(None);
         }
         let mut codecs = HashMap::new();
-        mem.state.native_read(|db, _| -> Result<(), String> {
+        if store.is_some()
+            && (aggs.values().any(|a| a.subject || a.history_ms.is_some() || a.types.iter().any(|t| t.listing.is_some()))
+                || indexes.iter().any(|i| i.asynchronous))
+        {
+            return Err("alternate native storage does not support data subjects, history, listing indexes or asynchronous indexes".into());
+        }
+        metadata(&mut |src| {
             for a in aggs.values() {
                 for t in &a.types {
-                    if let Some(v) = db.get(&rk(b"d/", &t.layout_def.digest()), u64::MAX).map_err(|e| format!("layout registry: {e}"))? {
-                        let n = u32::from_be_bytes(v.get(..4).and_then(|x| x.try_into().ok()).ok_or("layout registry entry")?);
+                    if let Some(v) = src.get(&rk(b"d/", &t.layout_def.digest())).map_err(|e| internal(format!("layout registry: {}", e.detail)))? {
+                        let n = u32::from_be_bytes(v.get(..4).and_then(|x| x.try_into().ok()).ok_or_else(|| internal("layout registry entry"))?);
                         t.layout.store(n, Ordering::Relaxed);
                         codecs.insert(n, t.codec.clone());
                     }
                 }
             }
             Ok(())
-        })?;
+        })
+        .map_err(|e| e.detail)?;
         Ok(Some(Native {
             aggs,
             indexes,
             refused,
             codecs: RwLock::new(codecs),
             mem: mem.clone(),
+            store,
             min_history_ms: AtomicU64::new(MIN_HISTORY_MS),
             deployed,
             deployed_recorded,
         }))
+    }
+
+    pub(crate) fn external(&self) -> bool {
+        self.store.is_some()
+    }
+
+    fn local_only(&self, operation: &str) -> Result<(), Problem> {
+        if self.external() {
+            return Err(Problem::new(501, "not-implemented", format!("{operation} is not supported by alternate native storage")));
+        }
+        Ok(())
+    }
+
+    fn transact<T>(&self, mut body: impl FnMut(&mut dyn Transaction) -> Result<T, Problem>) -> Result<(T, TxReport), Problem> {
+        let store: &dyn Store = self.store.as_deref().unwrap_or(&self.mem.state);
+        let mut result = None;
+        let report = store.transact(&mut |tx| {
+            result = None;
+            result = Some(body(tx)?);
+            Ok(())
+        })?;
+        Ok((result.ok_or_else(|| internal("native backend committed without running the transaction body"))?, report))
+    }
+
+    fn read_at<T>(&self, as_of: Option<u64>, mut body: impl FnMut(ReadView<'_>, u64) -> Result<T, Problem>) -> Result<T, Problem> {
+        if let Some(store) = &self.store {
+            if as_of.is_some() {
+                self.local_only("as_of")?;
+            }
+            let mut result = None;
+            store.read(&mut |src, visible| {
+                result = Some(body(ReadView::External(src), visible)?);
+                Ok(())
+            })?;
+            return result.ok_or_else(|| internal("native backend returned without running the read body"));
+        }
+        self.mem.state.native_read(|db, visible| {
+            let ts = match as_of {
+                Some(a) if a > visible => {
+                    return Err(Problem::new(412, "not-yet-visible", format!("as_of {a} is newer than the newest version this node serves ({visible})")));
+                }
+                Some(a) if a < db.gc_watermark() => {
+                    return Err(Problem::new(410, "gone", format!("as_of {a} is older than the versions kept ({})", db.gc_watermark())));
+                }
+                Some(a) => a,
+                None => visible,
+            };
+            body(ReadView::Tree(Snap { db, txn: Txn::new(ts) }), ts)
+        })
+    }
+
+    /// Encoded start of an exact root record, suitable for a native range boundary.
+    /// Uses the deployed schema's type codes and the same tenant namespace as requests.
+    pub fn root_key(&self, tenant: &str, path: &str) -> Result<Vec<u8>, Problem> {
+        let (agg, steps, list) = self.parse(path, false)?;
+        let [step] = steps.as_slice() else { return Err(inv("range boundary must name one root record")) };
+        let (ord, key) = match (&step.ord, &step.key) {
+            (None, Some(key)) => (None, key),
+            (Some(keys::Ord::Exact(ord)), Some(key)) => (Some(ord.clone()), key),
+            _ => return Err(inv("range boundary must name an exact root key")),
+        };
+        if list.is_some() {
+            return Err(inv("range boundary cannot name a listing"));
+        }
+        agg.key(tenant, &[Step { ty: 0, key: key.clone(), ord }])
     }
 
     /// Whether a path's first component is an aggregate of this data plane (served or not).
@@ -649,7 +738,11 @@ impl Native {
         let text = std::str::from_utf8(&e[4..]).map_err(|_| internal("layout registry entry"))?;
         let (l, _) = Layout::parse(text).map_err(internal)?;
         let c = Arc::new(Codec::new(&l).map_err(internal)?);
-        self.codecs.write().unwrap().insert(n, c.clone());
+        // An external transaction can see a staged layout number that an abort
+        // returns to the allocator. Cache only confirmed registrations there.
+        if !self.external() {
+            self.codecs.write().unwrap().insert(n, c.clone());
+        }
         Ok(c)
     }
 
@@ -666,10 +759,7 @@ impl Native {
         let none = || Problem::new(404, "not-found", format!("no layout {id} in the registry"));
         let hex = id.strip_prefix("sha256:").filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).ok_or_else(none)?;
         let digest: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap_or(0)).collect();
-        let entry = self.mem.state.native_read(|db, visible| {
-            let mut src = Snap { db, txn: Txn::new(visible) };
-            src.get(&rk(b"d/", &digest))
-        })?;
+        let entry = self.read_at(None, |mut src, _| src.get(&rk(b"d/", &digest)))?;
         let e = entry.ok_or_else(none)?;
         let text = std::str::from_utf8(e.get(4..).unwrap_or_default()).map_err(|_| internal("layout registry entry"))?;
         let (l, _) = Layout::parse(text).map_err(internal)?;
@@ -911,13 +1001,18 @@ impl Native {
 
     /// [`Native::get`], or in row form into `rows` (the native protocol; the answer is then
     /// in `rows`, the returned reply empty).
-    pub(crate) fn get_as(
+    pub(crate) fn get_as(&self, app: &App, caller: &Caller, p: &str, q: &BTreeMap<String, String>, rows: Option<&mut rows::RowsOut>) -> Result<Reply, Problem> {
+        self.get_with(app, caller, p, q, rows, None)
+    }
+
+    fn get_with(
         &self,
         app: &App,
         caller: &Caller,
         p: &str,
         q: &BTreeMap<String, String>,
         mut rows: Option<&mut rows::RowsOut>,
+        transaction: Option<&mut dyn Transaction>,
     ) -> Result<Reply, Problem> {
         let v = self.view(app, caller)?;
         let (agg, psteps, list) = self.parse(p, false)?;
@@ -942,18 +1037,7 @@ impl Native {
             .transpose()?;
         let access = if list.is_some() { Access::List { limit: Some(limit as u64) } } else { Access::Get };
         let d = self.admit(app, &v, &agg.guard_path(&psteps, list), access, Some(as_of.is_some()))?;
-        self.mem.state.native_read(|db, visible| -> Result<Reply, Problem> {
-            let ts = match as_of {
-                Some(a) if a > visible => {
-                    return Err(Problem::new(412, "not-yet-visible", format!("as_of {a} is newer than the newest version this node serves ({visible})")));
-                }
-                Some(a) if a < db.gc_watermark() => {
-                    return Err(Problem::new(410, "gone", format!("as_of {a} is older than the versions kept ({})", db.gc_watermark())));
-                }
-                Some(a) => a,
-                None => visible,
-            };
-            let mut src = Snap { db, txn: Txn::new(ts) };
+        let mut read = |mut src: ReadView<'_>, ts| -> Result<Reply, Problem> {
             let hidden = || Problem::new(404, "not-found", format!("{p}: not found"));
             let (steps, _) = agg.resolve(&mut src, &tenant, &psteps, false)?;
             match list {
@@ -1084,19 +1168,10 @@ impl Native {
                         let want = limit - count;
                         let page = match &listing_from {
                             // The type's listing index carries every field this read needs.
-                            Some(lp) => keys::listing_entries(db, &src.txn, lp, ns, &base, to_end.as_deref(), after.as_deref(), want)?,
-                            None => keys::children(
-                                db,
-                                &src.txn,
-                                agg,
-                                ns,
-                                &base,
-                                to_end.as_deref(),
-                                steps.len() + 1,
-                                after.as_deref(),
-                                want,
-                                tinfo.children.is_empty(),
-                            )?,
+                            Some(lp) => keys::listing_entries(&mut src, lp, ns, &base, to_end.as_deref(), after.as_deref(), want)?,
+                            None => {
+                                keys::children(&mut src, agg, ns, &base, to_end.as_deref(), steps.len() + 1, after.as_deref(), want, tinfo.children.is_empty())?
+                            }
                         };
                         charge(page.len())?;
                         let full = page.len() == want;
@@ -1159,7 +1234,13 @@ impl Native {
                     }
                 }
             }
-        })
+        };
+        if let Some(tx) = transaction {
+            let ts = tx.read_ts();
+            read(ReadView::External(tx), ts)
+        } else {
+            self.read_at(as_of, read)
+        }
     }
 
     /// A node with its subtree (`children` by type, each a listing the profile must grant;
@@ -1180,7 +1261,7 @@ impl Native {
         &self,
         out: &mut Vec<u8>,
         v: &View,
-        src: &mut Snap,
+        src: &mut ReadView<'_>,
         agg: &Agg,
         steps: &mut Vec<Step>,
         path: &str,
@@ -1260,12 +1341,8 @@ impl Native {
         let depth0 = steps.len();
         out.extend_from_slice(b"{\"children\":{");
         let mut stack = vec![Open { key: key.to_vec(), path: path.to_string(), own, lists: l, next: 0, cur: None }];
-        let txn = Txn::new(src.txn.read_ts);
-        let db = src.db;
-        let mut it = txn.iter(db);
         // The subtree's range only: sources with nothing in it leave the merge (plan step 4).
-        it.set_upper_bound(oliviadb_core::pathkey::prefix_successor(key));
-        it.seek(&oliviadb_core::pathkey::key_successor(key)).map_err(internal)?;
+        let mut it = src.cursor(&oliviadb_core::pathkey::key_successor(key), oliviadb_core::pathkey::prefix_successor(key))?;
         let res = (|| -> Result<(), Problem> {
             while let Some(top) = stack.last_mut() {
                 if !it.valid() || !it.key().starts_with(&top.key) {
@@ -1284,7 +1361,7 @@ impl Native {
                 if c.end != body.len() {
                     // Below a node that is not stored: not in the tree, as the nested
                     // writer's listings (by level) skip it.
-                    it.next().map_err(internal)?;
+                    it.advance()?;
                     continue;
                 }
                 // The child type's prefix, to skip its listing.
@@ -1339,7 +1416,7 @@ impl Native {
                         out.truncate(at);
                     }
                     steps.pop();
-                    it.next().map_err(internal)?;
+                    it.advance()?;
                     continue;
                 }
                 let (l, in_order) = lists(steps);
@@ -1369,7 +1446,7 @@ impl Native {
                     } else {
                         out.extend_from_slice(b"{\"children\":{");
                         let o = Open { key: k.to_vec(), path: cpath, own, lists: l, next: 0, cur: None };
-                        it.next().map_err(internal)?;
+                        it.advance()?;
                         stack.push(o);
                         true
                     }
@@ -1398,7 +1475,7 @@ impl Native {
         &self,
         out: &mut Vec<u8>,
         v: &View,
-        src: &mut Snap,
+        src: &mut ReadView<'_>,
         agg: &Agg,
         steps: &mut Vec<Step>,
         path: &str,
@@ -1433,7 +1510,7 @@ impl Native {
             kids.extend_from_slice(b":[");
             let base = agg.level_prefix(&tenant, steps, c, &[])?;
             let want = each.map_or(*budget + 1, |e| e.min(*budget + 1));
-            let all = keys::children(src.db, &src.txn, agg, ns, &base, None, steps.len() + 1, None, want, agg.types[c].children.is_empty())?;
+            let all = keys::children(src, agg, ns, &base, None, steps.len() + 1, None, want, agg.types[c].children.is_empty())?;
             let mut n = 0;
             for (k, val) in all {
                 if *budget == 0 {
@@ -1500,6 +1577,7 @@ impl Native {
         limit: usize,
         rec: &mut dyn FnMut(&Self, &View, &oliviadb_core::Db, &[(&Agg, Vec<PStep>, Option<usize>)], &[u8], u64, usize) -> Result<Option<T>, Problem>,
     ) -> Result<(Vec<T>, String), Problem> {
+        self.local_only("aggregate changes")?;
         let v = self.view(app, caller)?;
         let mut pats = vec![];
         for p in paths {
@@ -1788,6 +1866,9 @@ pub(crate) fn need(caller: &Caller, p: oliviadb_mcp::Profile, what: &str) -> Res
 /// blocking code", https://docs.rs/tokio): a node read is a few microseconds, a listing of 64
 /// nodes tens; a subtree, a longer listing or a search is not bounded so.
 pub fn small_read(app: &App, method: &str, path: &str, q: &BTreeMap<String, String>) -> bool {
+    if app.native.as_ref().is_some_and(|n| n.external()) {
+        return false;
+    }
     if method != "GET" {
         return false;
     }

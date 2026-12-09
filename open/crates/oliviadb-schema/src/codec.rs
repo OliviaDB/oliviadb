@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Layouts of node types declared in the schema language, and the open decoder and
 //! encoder of their bytes (`spec/schema.md` 4.1, "Layouts of the schema language").
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Every seed input (open/fuzz/seeds/<target>/) and every input that once crashed a target
 //! (open/fuzz/regressions/<target>/) through the target's function, on the stable
 //! toolchain: a crash fixed once stays fixed. `write_seeds` (ignored; run it by name)

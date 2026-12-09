@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb layouts`: the registry of a store read only (list, show with the source texts as
 //! registered) and a COBOL copybook from a layout, from the store or from a file as
 //! `GET /v1/admin/layouts/{id}` gives it. The copybook's PICTURE and USAGE follow the Enterprise

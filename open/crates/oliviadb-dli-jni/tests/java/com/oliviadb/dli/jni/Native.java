@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 // The native methods of com.oliviadb.dli.jni.Native that LayoutJ uses, declared as the Java
 // DL/I API declares them, loaded from the library the test built (system property
 // oliviadb.jni). A method the library does not export fails with UnsatisfiedLinkError.

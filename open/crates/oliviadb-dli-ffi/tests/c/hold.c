@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Client mode (C ABI 14): one program of a concurrency test, against the server the
  * environment names (OLIVIADB_DLI_SERVER, OLIVIADB_DLI_KEY), on the database of client.c.
  *   hold KEY VALUE: replace record KEY's data with VALUE (GHU, REPL), print "HELD", then wait

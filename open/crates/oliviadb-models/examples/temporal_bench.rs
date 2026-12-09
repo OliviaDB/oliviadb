@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Evidence-in-context on the synthetic temporal development set (`temporal_gen`; synthetic,
 //! for choosing between candidate changes only, not a benchmark): for each question, whether
 //! every session holding its evidence is in the context OliviaDB RECALL assembles (with the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Retrieval calls made with the system shared ([`Program::call_shared`]), as a host that
 //! keeps its system behind a reader-writer lock makes them: GU, GN, GNP and their get-hold
 //! forms of several programs run at once, every other call and commit point holds the

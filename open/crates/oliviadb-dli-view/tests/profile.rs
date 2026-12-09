@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Agent PSBs as access profiles of agents (spec/schema.md 5): agent PSB -> profile ->
 //! `.olv` text -> profile -> agent PSB gives the same agent PSB, and it compiles to the
 //! same policies.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! STAT and SNAP. Expected results from the IMS 15.5 manuals (printed pages):
 //! * Application Programming APIs, "STAT call", p.69-71: the stat functions, AC for an
 //!   undefined one, ` E1 ` only with DBESF, DBESO and DBESU, a full-function DB PCB; "SNAP

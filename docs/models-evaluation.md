@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Built-in models: evaluation and choice
 
 How the built-in models were chosen and measured. What they do and how to switch them on: [Built-in models](models.md).
@@ -17,10 +17,10 @@ downloaded at pinned revisions with checked SHA-256 by `tools/fetch-models.sh`
 | embedder, other candidates (see "Choosing retrieval models") | BAAI/bge-base-en-v1.5; ibm-granite/granite-embedding-small-english-r2, granite-embedding-english-r2; microsoft/harrier-oss-v1-0.6b | MIT; Apache-2.0; MIT | 109M; 47.7M, 149M; 596M | 438 MB; 95 MB, 298 MB; 1192 MB | not measured |
 | cross-encoder reranker (on by default where models are loaded: `oliviadb_models::default_reranker` = L6 over the best `rerank_top` = 80 candidates; `oliviadb-mcp --models --no-rerank` or the benchmarks' `oliviadb+norerank` switch it off; library setting `Config::reranker`) | cross-encoder/ms-marco-MiniLM-L6-v2, L12-v2; Alibaba-NLP/gte-reranker-modernbert-base | Apache-2.0 | 22.7M, 33.4M; 149.6M | 91 MB, 133 MB; 598 MB | not measured |
 | prompt-injection classifier | protectai/deberta-v3-base-prompt-injection-v2 | Apache-2.0 | 184M | 746 MB | +557 MB |
-| personal-data rules | OliviaDB (e-mail, phone, payment card with Luhn, IBAN with mod 97, IPv4, URL, dates) | AGPL-3.0 | — | — | — |
+| personal-data rules | OliviaDB (e-mail, phone, payment card with Luhn, IBAN with mod 97, IPv4, URL, dates) | Apache-2.0 | — | — | — |
 
 The design's defaults (EmbeddingGemma under the Gemma Terms of Use, GLiNER2 PII filter,
-mmBERT injection guard) are not used: the Gemma terms add use restrictions that AGPL-3.0
+mmBERT injection guard) are not used: the Gemma terms add use restrictions that Apache-2.0
 distribution does not allow, and the replacements above have candle implementations.
 
 ## Measured (Apple M3 Max, release build, 2026-11-30)
@@ -53,7 +53,7 @@ are f32 models of base size. Next steps: quantization, a smaller guard model, ba
 
 ### Guard choice
 
-A stronger guard was looked for among AGPL-compatible models: deepset's model reaches
+A stronger guard was looked for among Apache-2.0-compatible models: deepset's model reaches
 recall 0.983 on the deepset test, but it was trained on that dataset's train split and
 does not generalize: on an independent set it flags 245 of 259 benign prompts. The
 cascade max(protectai, deepset) inherits that (same numbers as deepset alone on both
@@ -87,7 +87,7 @@ model files).
 
 ## Choosing retrieval models (embedder and reranker for conversational memory)
 
-Rule: the newest, most capable model that fits the constraints: licence compatible with AGPL-3.0
+Rule: the newest, most capable model that fits the constraints: licence compatible with Apache-2.0
 distribution (Apache-2.0, MIT), in process on CPU (candle, f32), size recorded. The survey was made
 on 2026-11-30 from the models' own cards and papers; scores are as each card reports them and are
 not comparable across columns (MTEB v1 retrieval = 15 BEIR datasets; "MTEB-v2 retrieval" = the

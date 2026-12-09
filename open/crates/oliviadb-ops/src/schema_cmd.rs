@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb schema` and `oliviadb profile` (`spec/schema.md`, docs/schema.md): check, format and
 //! convert schemas in the `.olv` language, export a DBD library as one, plan a new
 //! version against what a store has deployed (breaking changes refused), deploy it, and

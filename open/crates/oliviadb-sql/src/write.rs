@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Writes as DL/I calls (docs/sql.md, "Writes as DL/I calls"): INSERT, UPDATE and DELETE on
 //! data described by a DBD/PSB, run as the calls a DL/I program would issue, under the
 //! session's profile PSB scheduled on the server's engine, beside the programs and under

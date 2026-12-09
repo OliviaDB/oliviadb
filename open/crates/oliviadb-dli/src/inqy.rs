@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The INQY call (Inquiry): what a program can ask about its environment, its PCBs and the
 //! availability of its databases. INQY exists only through the AIB (Application
 //! Programming APIs, IMS 15.5, "INQY call", p.47-59 and p.129-143); the call itself is

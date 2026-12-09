@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The canonical JSON of the IR (`spec/schema/oliviadb-schema.schema.json`): object keys
 //! sorted, no white space ([`Json::canonical`]); absent options, empty lists and false
 //! flags are left out, so one schema has exactly one text. Reading refuses members the

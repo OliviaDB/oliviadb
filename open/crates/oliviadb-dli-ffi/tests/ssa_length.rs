@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! SSAs passed by address alone (no length): their length comes from the segment's field
 //! lengths, as IMS takes it (Application Programming APIs, IMS 15.5, "Segment search
 //! arguments": a qualification statement is the field name, the operator and a value as long

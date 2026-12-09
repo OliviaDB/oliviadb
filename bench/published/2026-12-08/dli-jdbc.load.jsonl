@@ -1,0 +1,6 @@
+{"round":"1","target":"pg","host_load":"5.14 35.94 39.62","other_containers":"3 containers, 27.8 %","quiet":"other_cpu=11 waited=26s"}
+{"round":"1","target":"olivia-server","host_load":"3.62 25.54 35.04","other_containers":"3 containers, 9.2 %","quiet":"other_cpu=44 waited=10s"}
+{"round":"1","target":"olivia-local","host_load":"2.73 7.92 21.66","other_containers":"3 containers, 35.3 %","quiet":"other_cpu=31 waited=10s"}
+{"round":"2","target":"olivia-local","host_load":"2.03 6.87 20.41","other_containers":"3 containers, 9.3 %","quiet":"other_cpu=26 waited=10s"}
+{"round":"2","target":"olivia-server","host_load":"2.02 5.98 19.16","other_containers":"3 containers, 58.5 %","quiet":"other_cpu=37 waited=10s"}
+{"round":"2","target":"pg","host_load":"3.80 5.12 16.86","other_containers":"3 containers, 9.9 %","quiet":"other_cpu=25 waited=10s"}

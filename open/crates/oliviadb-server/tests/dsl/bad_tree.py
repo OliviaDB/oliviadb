@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+# SPDX-License-Identifier: Apache-2.0
 """Must not type-check: the teller profile reads a customer's own fields, not its tree."""
 
 from bank_teller import Customer, Db

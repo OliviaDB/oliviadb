@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* ABI version 2: host-owned masks, oliviadb_call with lengths, mask lengths, randomizer with
  * context, module name, RMNAME parameters and failure, resolver, mapped stores, unload
  * and reload. ASCII runtime. Prints "ok" on success. usage: v2 <dir> */

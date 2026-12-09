@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Where a dossier read's time goes, in process (no HTTP, no TLS): the benchmark's schema
 //! and data (bench/bench.olv; a customer with 2 accounts of 100 transactions and a card),
 //! and for a sample of customers each stage of `tree=true&each=100` measured on its own,
@@ -324,7 +324,7 @@ fn probe_dossier_stages() {
             for pre in &prefixes {
                 mem.state.native_read(|db, vis| {
                     let txn = Txn::new(vis);
-                    let page = keys::children(db, &txn, agg, nsl, &base, None, 1, Some(pre.as_slice()), 50, false).unwrap();
+                    let page = keys::children(&mut keys::ReadView::Tree(Snap { db, txn }), agg, nsl, &base, None, 1, Some(pre.as_slice()), 50, false).unwrap();
                     kv += page.len();
                 });
             }
@@ -342,7 +342,7 @@ fn probe_dossier_stages() {
         for pre in &prefixes {
             mem.state.native_read(|db, vis| {
                 let txn = Txn::new(vis);
-                let page = keys::children(db, &txn, agg, nsl, &base, None, 1, Some(pre.as_slice()), 50, false).unwrap();
+                let page = keys::children(&mut keys::ReadView::Tree(Snap { db, txn }), agg, nsl, &base, None, 1, Some(pre.as_slice()), 50, false).unwrap();
                 listed_keys.push(page.into_iter().map(|(k, _)| k).collect());
             });
         }

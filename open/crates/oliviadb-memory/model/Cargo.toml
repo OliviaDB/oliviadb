@@ -1,7 +1,7 @@
 [package]
 name = "oliviadb-memory-model"
 description = "Test fixture: agent memory as of core c111746, with its recall index held whole in process memory; the model the on-disk recall index is tested against (spec memory-index.md). Not built into any product."
-license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

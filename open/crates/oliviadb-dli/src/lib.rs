@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! OliviaDB enterprise layer: DL/I compatibility over the OliviaDB engine.
 //!
 //! * [`dbd`], [`psb`]: import of DBDGEN and PSBGEN macro source (the ACBGEN analogue).

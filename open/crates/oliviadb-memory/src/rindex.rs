@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The recall index as entries of the memory trees (spec `memory-index.md`, format 1):
 //! key builders and the encodings of the document entry, the vector entry, the
 //! statistics delta and the format marker.

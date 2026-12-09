@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Agent state: namespaced documents with versions, TTL, visibility, listing, search.
 
 use oliviadb_memory::state::{Put, Search};

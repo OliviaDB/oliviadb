@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `Config::cache_bytes`: the durable, session and agent-state trees on one block cache
 //! hold and give back what was written, across a reopen, as with a cache per tree.
 

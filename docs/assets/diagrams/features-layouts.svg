@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 287" role="img" aria-label="Layouts are kept in the database with the source text they came from; every stored version names its layout, so change streams, exports and SQL decode old and new versions correctly"><title>Layouts are kept in the database with the source text they came from; every stored version names its layout, so change streams, exports and SQL decode old and new versions correctly</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="10" y="22" font-size="13" text-anchor="start" font-weight="650">register</text>
+<g class="d-g"><rect x="10" y="32" width="165" height="50" rx="6"/>
+<text x="92.5" y="53.5" font-size="13" text-anchor="middle" font-weight="650">COBOL call sites</text>
+<text x="92.5" y="69.5" font-size="13" text-anchor="middle">copybook text</text>
+</g>
+<g class="d-g"><rect x="10" y="92" width="165" height="50" rx="6"/>
+<text x="92.5" y="113.5" font-size="13" text-anchor="middle" font-weight="650">Java mapping</text>
+<text x="92.5" y="129.5" font-size="13" text-anchor="middle">class</text>
+</g>
+<g class="d-g"><rect x="10" y="152" width="165" height="50" rx="6"/>
+<text x="92.5" y="173.5" font-size="13" text-anchor="middle" font-weight="650">schema (.olv)</text>
+<text x="92.5" y="189.5" font-size="13" text-anchor="middle">aggregate layout</text>
+</g>
+<g class="d-o"><rect x="210" y="32" width="150" height="170" rx="6"/>
+<text x="285.0" y="89.5" font-size="13" text-anchor="middle" font-weight="650">layout registry</text>
+<text x="285.0" y="105.5" font-size="13" text-anchor="middle">in every store</text>
+<text x="285.0" y="121.5" font-size="13" text-anchor="middle">id = SHA-256</text>
+<text x="285.0" y="137.5" font-size="13" text-anchor="middle">source kept once</text>
+<text x="285.0" y="153.5" font-size="13" text-anchor="middle">versions name it</text>
+</g>
+<path class="d-l" d="M175,57 L210,57" marker-end="url(#a)"/>
+<path class="d-l" d="M175,117 L210,117" marker-end="url(#a)"/>
+<path class="d-l" d="M175,177 L210,177" marker-end="url(#a)"/>
+<text class="d-h" x="395" y="22" font-size="13" text-anchor="start" font-weight="650">read</text>
+<g class="d-s"><rect x="395" y="32" width="155" height="50" rx="6"/>
+<text x="472.5" y="53.5" font-size="13" text-anchor="middle" font-weight="650">change stream</text>
+<text x="472.5" y="69.5" font-size="13" text-anchor="middle">decoded by layout</text>
+</g>
+<g class="d-s"><rect x="395" y="92" width="155" height="50" rx="6"/>
+<text x="472.5" y="113.5" font-size="13" text-anchor="middle" font-weight="650">SQL, JSON export</text>
+<text x="472.5" y="129.5" font-size="13" text-anchor="middle">old + new versions</text>
+</g>
+<g class="d-s"><rect x="395" y="152" width="155" height="50" rx="6"/>
+<text x="472.5" y="173.5" font-size="13" text-anchor="middle" font-weight="650">admin API, CLI</text>
+<text x="472.5" y="189.5" font-size="13" text-anchor="middle">list, show, copybook</text>
+</g>
+<path class="d-l" d="M360,57 L395,57" marker-end="url(#a)"/>
+<path class="d-l" d="M360,117 L395,117" marker-end="url(#a)"/>
+<path class="d-l" d="M360,177 L395,177" marker-end="url(#a)"/>
+<text class="d-n" x="10" y="240" font-size="12" text-anchor="start">Registration is automatic: nothing to configure. A standby registers nothing itself.</text>
+<text class="d-n" x="10" y="258" font-size="12" text-anchor="start">Read it: GET /v1/admin/layouts (admin), the console, oliviadb layouts</text>
+<text class="d-n" x="10" y="275" font-size="12" text-anchor="start">list|show|copybook.</text>
+</svg>

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # MCP server
 
 The **Model Context Protocol** (MCP) is how AI agents and the apps that host them (coding
@@ -123,6 +123,9 @@ a time. Subject erasure needs a confirmation route the stdio server does not hav
 | memory | `memory_feedback` (used refs or answer, outcome) | not destructive |
 | memory | `memory_retract` | destructive |
 | memory | `watch_create` (returns a watch resource link) | not destructive |
+| read | `state_get`, `state_list`, `state_namespaces`, `state_search` (agent state: one document; a namespace in key order; namespaces under a prefix; filter and ranked search; the three lists answer `next`, an opaque cursor, to pass back as `after`) | read-only, idempotent |
+| memory | `state_put` (a JSON document under a namespace and key; TTL, `expected_version`, `index`, `vector`, `visibility`), `state_append` (a fresh key above every key of the namespace), `state_update` (operations applied atomically) | not destructive |
+| memory | `state_delete` (one document, or every document under a namespace with `prefix`) | destructive |
 | admin | `memory_export_subject` | read-only |
 | admin | `memory_erase_subject` (needs out-of-band confirmation; `purge`: then the recall index's purge) | destructive |
 | admin | `memory_index_purge` (flush and full compaction: no deleted recall-index entry left in live files) | not destructive |

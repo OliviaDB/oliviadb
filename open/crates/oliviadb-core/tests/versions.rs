@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Reading a tree's stored versions in pages of bounded size (`VersionCursor`,
 //! `Db::next_versions`) and loading them into an empty tree in key order (`BulkLoad`): the
 //! history of a tree rebuilt elsewhere without holding it in memory.

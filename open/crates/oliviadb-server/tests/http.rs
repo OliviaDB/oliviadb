@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The network API over real sockets: authentication (API keys, JWTs with token exchange,
 //! refusals), profiles, the same results as the tools called directly, problem documents,
 //! server-sent watch events, the erasure confirmation, TLS 1.3, plain HTTP only on

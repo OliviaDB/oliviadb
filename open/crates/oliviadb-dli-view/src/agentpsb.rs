@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Agent PSBs: what an agent may read of the replica's databases.
 //!
 //! An agent PSB is PSBGEN source (PCB, SENSEG, SENFLD as in IMS System Utilities,

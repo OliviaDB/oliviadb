@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Request rates and the bound on the blocking pool of the HTTP listener (spec
 //! server-limits.md 8; security review SEC-04): a client address or a caller past its rate is
 //! answered 429 with `Retry-After` (RFC 9110 10.2.3) while others are served; requests beyond

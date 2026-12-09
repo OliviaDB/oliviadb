@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Directed tests of the node's Raft log: one sync per batch, the rules a batch must keep,
 //! damaged files, segments whose removal did not reach the disk, a torn record with
 //! garbage, and Raft groups that persist through the log and restart from it.

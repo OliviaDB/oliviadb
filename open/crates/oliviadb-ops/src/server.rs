@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The DL/I server process (`oliviadb serve`, docs/operations.md): one DL/I system, programs
 //! scheduled by clients over TCP ([`crate::wire`]), one program per connection.
 //!

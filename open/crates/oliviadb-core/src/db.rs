@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The LSM tree of one key range: write-ahead log, memtable, levelled immutable tables,
 //! manifest. Versions live in the key (MVCC): every committed write is stored under
 //! (key, commit timestamp), reads name a timestamp and see the newest version at or

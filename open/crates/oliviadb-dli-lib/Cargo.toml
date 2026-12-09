@@ -1,7 +1,7 @@
 [package]
 name = "oliviadb-dli-lib"
 description = "OliviaDB: the DL/I C library liboliviadb_dli (shared and static): the C ABI of oliviadb-dli-ffi, header oliviadb-dli-ffi/include/oliviadb_dli.h"
-license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

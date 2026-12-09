@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 // Code generated from the next version of bank.olv (Account with field 4 `memo`) against the
 // server restarted with that version, whose accounts C1/A1 and C1/A2 were written under the
 // older one: read by field number, the new field with its declared default (an empty string);

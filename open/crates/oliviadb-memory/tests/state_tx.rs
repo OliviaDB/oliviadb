@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Optimistic transactions over agent state (`StateStore::transact`, the `state_update`
 //! tool). Expected results are arithmetic over what the threads did (a counter equals the
 //! increments made, a transfer conserves the total) and the operations' definitions.

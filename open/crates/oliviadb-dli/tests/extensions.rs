@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Without the Fast Path and HALDB extensions (`oliviadb_dli::ext`) the DL/I layer parses
 //! DEDB, MSDB, PHIDAM, PHDAM and PSINDEX DBDs but refuses to use such a database, with
 //! an error that names the missing extension; the FLD call fails the same way.

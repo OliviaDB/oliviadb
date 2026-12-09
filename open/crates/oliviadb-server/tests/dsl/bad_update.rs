@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 // Must not compile: the teller profile updates an account's status only (no balance).
 use bank_teller::*;
 fn main() {

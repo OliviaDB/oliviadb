@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Typed models and queries in Rust (`spec/sdk-dsl.md`): a crate on the Rust SDK, whose
 //! module `oliviadb::dsl` makes every request. Per node type: the model, its key and paths,
 //! its collection, its patch and its new-node type, and the grant traits on the paths the

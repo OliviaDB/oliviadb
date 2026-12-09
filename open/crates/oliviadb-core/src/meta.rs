@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The version header of a stored value (`spec/schema.md` 4.3): which layout its writer
 //! used, and the REDEFINES variant the writer knew. It is a prefix of the stored value,
 //! outside the node's data:

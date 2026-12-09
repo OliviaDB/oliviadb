@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! A linearizability checker for histories of a key-value store with puts and gets.
 //!
 //! A history is linearizable when every operation can be given a point between its call

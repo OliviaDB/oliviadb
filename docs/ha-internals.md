@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # High availability: internals
 
 How the pair keeps its guarantees, for reviewers and for operators who want the detail behind

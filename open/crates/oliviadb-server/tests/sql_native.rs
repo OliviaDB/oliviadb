@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The SQL projection of native aggregates (docs/sql.md, "Native aggregates"): the schema's
 //! aggregates as read-only tables, under the caller's profile as on the native API.
 //!

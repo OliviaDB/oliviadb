@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The `models` block (src/models.rs, docs/models.md) and the move of a store to another
 //! embedder.
 //!

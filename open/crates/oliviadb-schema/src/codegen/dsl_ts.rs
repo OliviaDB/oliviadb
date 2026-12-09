@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Typed models and queries in TypeScript (`spec/sdk-dsl.md`): one module on the TypeScript
 //! SDK, whose `@olivia-db/client/dsl` makes every request. Per node type: the model (an
 //! interface) and a value of the same name holding its table (`.type`) and, for an aggregate

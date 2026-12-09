@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The manifest: which tables make up each level, which log is current, and the engine's
 //! persistent counters. It is a log of edit batches (`MANIFEST-<seq>`, records framed as
 //! in the WAL); `CURRENT` names the live manifest. Every change to the set of tables is

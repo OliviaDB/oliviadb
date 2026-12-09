@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Online backup and restore. Expected contents come from a model of the acknowledged
 //! commits (what the writer was told was committed, at which version), never from the
 //! backup's own output.

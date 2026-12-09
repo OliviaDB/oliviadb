@@ -1,7 +1,7 @@
 [package]
 name = "oliviadb-dli-jni"
 description = "OliviaDB: the JNI binding of the DL/I C ABI for the Java DL/I API (liboliviadb_dli_jni)"
-license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

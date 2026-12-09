@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The retrieval models (embedders and rerankers) against reference values computed with
 //! PyTorch / Hugging Face transformers on the same files (external oracle: the models' own
 //! reference implementation, float32). Query "Where did Caroline adopt her dog?", three

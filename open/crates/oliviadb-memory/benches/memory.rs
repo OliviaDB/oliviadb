@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Latency of REMEMBER and RECALL on a populated memory (local disk, durable class
 //! synced per commit). `cargo bench -p oliviadb-memory --bench memory`; OLIVIADB_MEM_N episodes.
 

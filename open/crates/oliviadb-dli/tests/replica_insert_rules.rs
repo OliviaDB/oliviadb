@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The replica's applier and the insert rule of twins without a unique sequence field
 //! (DBD SEGM RULES=(,FIRST|LAST|HERE)): a captured insert names the segment, its parent's
 //! concatenated key and its data, not where among its twins the program put it. For a segment

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Listing indexes (spec/schema.md 4.8): a listing read from a type's listing index answers
 //! exactly what the listing over the nodes answers (the same nodes, order, version, fields,
 //! masks and row rules), on random histories of inserts, updates and deletes, for profiles the

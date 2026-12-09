@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Agent memory on the OliviaDB engine.
 //!
 //! Two trees hold the records: `durable` (synced per commit, full history) and

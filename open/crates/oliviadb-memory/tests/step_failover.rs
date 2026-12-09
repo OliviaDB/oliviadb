@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! REMEMBER after a failover: a step whose writes reached the standby (the durable tree,
 //! shipped semi-synchronously) but whose node failed before the asynchronous session tree
 //! followed is sent again to the new primary. It replays the first call's result instead

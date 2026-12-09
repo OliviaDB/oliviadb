@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! JSON export (`spec/schema.md` 4.6): a database as of a version, one JSON document per
 //! database record (a root and its dependents, nested), each segment decoded by the layout
 //! its writer recorded with that version, else the node type's default valid at the

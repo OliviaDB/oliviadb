@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! What one caller can make the server hold (security review 2026-12-04, SEC-06; spec
 //! server-limits.md 9): context packs kept for `memory_expand` are bounded per principal and
 //! in all; pages of agent state and search vectors have upper bounds, refused with an error

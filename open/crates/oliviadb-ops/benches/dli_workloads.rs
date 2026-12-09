@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! DL/I workloads on every call path (in process, TCP, the local call path's shared-memory
 //! slot with wake and with poll), each checked call by call against a mapping of the same
 //! calls to PostgreSQL, at 1 and 16 programs (docs/benchmarks.md, "DL/I calls").

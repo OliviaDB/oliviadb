@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Database descriptions (DBD) imported from DBDGEN macro source. The statements and
 //! their parameters follow the IMS "Database Utilities" manual (DBDGEN utility): DBD,
 //! DATASET, SEGM, FIELD, LCHILD, XDFLD, DBDGEN, FINISH, END.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Text utilities for recall: normalization, tokens, token counting, a BM25 index and
 //! the embedder interface with a built-in lexical (feature-hashing) embedder.
 

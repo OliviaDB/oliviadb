@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Layer 1 through an agent view, over an in-memory source: row predicates on ancestors,
 //! visibility, masks, derived fields, opaque names, events, and search that leaks
 //! nothing hidden.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The entry points of the fuzz targets in `open/fuzz`: one function per parser that reads
 //! bytes from outside the process. Each takes one input and must return without panicking,
 //! without hanging and without allocating what the input claims; a parser's own error is a

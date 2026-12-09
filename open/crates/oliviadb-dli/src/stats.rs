@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Call statistics of a DL/I system (docs/operations.md, "Statistics"): per program (PSB),
 //! PCB and function, the number of calls, the status codes they ended with and their
 //! latency (a log-linear histogram: percentiles are given as the upper bound of the

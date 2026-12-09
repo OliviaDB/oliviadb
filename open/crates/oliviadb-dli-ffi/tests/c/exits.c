@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* ABI version 11: an index maintenance exit routine (XDFLD EXTRTN=) from C. Return code 0
  * keeps an index entry, 4 suppresses it (Exit Routines, SC19-4217-02, "Secondary Index
  * Database Maintenance exit routine"); a PCB whose processing sequence is the index sees

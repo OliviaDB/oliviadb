@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Start: a COBOL DL/I program
 
 This page takes a COBOL program that calls `CBLTDLI`, as it runs on IMS, and runs it on
@@ -22,7 +22,7 @@ when you would do this: [Legacy & DL/I](legacy.md).
   you unpacked and put it on `PATH`:
 
     ```sh
-    export OLIVIADB_HOME=$PWD/oliviadb-v0.2.3-x86_64-unknown-linux-gnu
+    export OLIVIADB_HOME=$PWD/oliviadb-v0.3.0-x86_64-unknown-linux-gnu
     export PATH=$OLIVIADB_HOME:$PATH
     ```
 
@@ -629,14 +629,14 @@ The Maven artifact `com.olivia-db:oliviadb-dli` carries the library (with its JN
 Linux x86_64 and aarch64 and macOS aarch64 and x86_64, and loads it from the jar unless the
 system property `oliviadb.jni.lib` or the variable `OLIVIADB_JNI_LIB` names a file. Its Java code
 is Apache-2.0; the jar as a whole, with the library, is
-`Apache-2.0 AND (AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial)`. It prints what the C example
+`Apache-2.0`. It prints what the C example
 prints.
 
 ```xml
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-dli</artifactId>
-  <version>0.2.3</version>
+  <version>0.3.0</version>
 </dependency>
 ```
 
@@ -676,7 +676,7 @@ public class Main {
 The PyPI distribution `oliviadb-dli` (`pip install oliviadb-dli`) has wheels for Linux x86_64
 and aarch64 and macOS arm64 and x86_64 that carry the library, and loads it from the wheel
 unless `OLIVIADB_DLI_LIB` names a file. Its Python code is Apache-2.0; a wheel as a whole, with
-the library, is `Apache-2.0 AND (AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial)`. It prints
+the library, is `Apache-2.0`. It prints
 what the C example prints.
 
 <!-- test: dli-python/main.py -->

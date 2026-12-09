@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Time. Versions in the key are hybrid logical clock timestamps: the upper 48 bits are
 //! wall-clock milliseconds, the lower 16 bits a logical counter. On one node the commit
 //! timestamp only has to grow strictly; the physical part keeps it close to real time so

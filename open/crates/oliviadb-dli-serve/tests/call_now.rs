@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `Engine::call_now`, the first attempt of a call without waiting (the network server runs
 //! it on the task that received the call), against `Engine::call` alone:
 //!

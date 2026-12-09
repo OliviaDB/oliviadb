@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* C ABI 14: oliviadb_open in client mode (OLIVIADB_DLI_SERVER and the other settings in the
  * environment). Prints "bound" and exits 0 when the open gave a system bound to the server,
  * else prints "refused: " and the reason and exits 1. */

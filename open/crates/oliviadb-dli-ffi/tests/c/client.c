@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* C ABI 14, client mode (spec/dli-programs.md, section 2): a system bound to a DL/I server
  * with oliviadb_connect. The definitions are checked against the server's library; local
  * engine functions fail; calls run in the server; a connection that ends gives OLIVIADB_LOST

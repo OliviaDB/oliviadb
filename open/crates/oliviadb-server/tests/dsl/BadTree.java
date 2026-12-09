@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 // Must not compile: the teller profile reads a customer's own fields, not its tree.
 import com.oliviadb.gen.bank.teller.BankDb;
 import com.oliviadb.gen.bank.teller.Customer;

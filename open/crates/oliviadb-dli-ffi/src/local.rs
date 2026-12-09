@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! C ABI version 10: a program's calls to the DL/I server on its node through the local
 //! call path (docs/integration.md, "C ABI version 10: the local call path"), instead of
 //! running DL/I in the calling process. The host keeps its PCB masks; each call sends the

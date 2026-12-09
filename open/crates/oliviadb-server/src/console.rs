@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The read-only web console (`GET /console`): a static page and its script, served
 //! without credentials because they hold no data. Everything the page shows it fetches
 //! with the key the operator types in (kept in the tab's session storage only), through

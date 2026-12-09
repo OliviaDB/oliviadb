@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 // tests/c/layout.c of oliviadb-dli-ffi through the JNI binding (Native.callLayout, C ABI 16
 // oliviadb_call_layout): the same database, layout and calls, in process (args[0] a store
 // directory) and in client mode (OLIVIADB_DLI_SERVER), so the harness reads the same store

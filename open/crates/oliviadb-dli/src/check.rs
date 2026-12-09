@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The integrity check of a DL/I system's stores (`oliviadb check`, docs/operations.md): read
 //! only, at one version (an MVCC snapshot, so it runs beside programs and on a standby).
 //!

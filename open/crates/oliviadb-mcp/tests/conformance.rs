@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Conformance with the MCP specification, revision 2026-07-28: every message the server
 //! sends in a scripted session is validated against the specification's JSON Schema, and
 //! the specification's own example requests are replayed. The schema is the external

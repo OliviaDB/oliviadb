@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Directed scenarios: message sequences driven by hand, for the cases the papers describe
 //! step by step and random runs rarely reach. Every wait is on the nodes' observable state
 //! (role, term, log, commit), bounded by a number of ticks.

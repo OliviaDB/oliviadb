@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 // Must not compile: a customer's key is a string.
 import com.oliviadb.gen.bank.Customer;
 

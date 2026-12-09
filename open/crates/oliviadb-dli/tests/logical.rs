@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Logical relationships (level 5), OliviaDB's own tests: a view from orders to parts (real
 //! logical child ITEM) and the inverse through virtual pairing (PARTORD), insert, replace
 //! and delete rules.

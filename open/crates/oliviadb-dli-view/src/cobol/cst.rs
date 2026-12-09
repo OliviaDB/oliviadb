@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Concrete syntax trees of COBOL programs from an external parse service.
 //!
 //! OliviaDB does not parse COBOL itself. It runs a parse service as a separate process (any

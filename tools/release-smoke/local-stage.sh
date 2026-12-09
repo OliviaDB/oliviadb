@@ -80,7 +80,7 @@ if want release; then
   for f in liboliviadb_dli.so liboliviadb_dli.dylib liboliviadb_dli.a liboliviadb_dli_jni.so liboliviadb_dli_jni.dylib; do
     [ -f "$TDIR/release/$f" ] && cp "$TDIR/release/$f" "$d/"
   done
-  cp "$CORE/open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h" "$CORE/LICENSE.md" "$CORE/THIRD_PARTY.md" "$CORE/README.md" "$d/"
+  cp "$CORE/open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h" "$CORE/LICENSE" "$CORE/LICENSE.md" "$CORE/NOTICE" "$CORE/THIRD_PARTY.md" "$CORE/README.md" "$d/"
   for f in "$d"/*.dylib; do
     [ -f "$f" ] && { otool -D "$f" | tail -1 | grep -qx "@rpath/$(basename "$f")" || { echo "local-stage: $f is not relocatable" >&2; exit 1; }; }
   done

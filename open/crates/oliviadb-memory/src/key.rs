@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Order-preserving tuple keys: each component's bytes with 0x00 escaped as 0x00 0xFF,
 //! closed by 0x00 0x01. A tuple's encoding is a prefix of every longer tuple with the
 //! same leading components, and byte order equals component-wise order.

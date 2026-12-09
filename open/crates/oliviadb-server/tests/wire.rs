@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The native protocol over real sockets (spec/native-protocol.md): the same requests answered
 //! as the HTTP routes answer them (the JSON text and the problem documents byte for byte),
 //! the handshake, many streams on one connection, CANCEL, and the limits (handshake and idle

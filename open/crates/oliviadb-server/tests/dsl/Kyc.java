@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 // The kyc_agent profile of spec/schema/examples/bank.olv through its typed Java code, after
 // Teller.java ran: the same requests and hand-worked expectations as kyc.rs.
 import com.oliviadb.client.NativeClient;

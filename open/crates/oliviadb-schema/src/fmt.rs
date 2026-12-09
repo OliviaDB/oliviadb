@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The formatter: the IR as `.olv` text in one layout (two-space indentation, one
 //! statement per line). Parsing the text gives the same IR back.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! C ABI version 14: the client mode of the library (spec/dli-programs.md, section 2). A system
 //! bound to a DL/I server sends its programs' calls over the native protocol's DL/I frames
 //! (section 3): TLS on TCP (`host:port`, ALPN `oliviadb/1`) or a Unix socket (`unix:/path`).

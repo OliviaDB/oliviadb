@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* The extensions through the C ABI. argv[2] is the oliviadb_extensions() value the library
  * must report: 0 (liboliviadb_dli: Fast Path and HALDB refused, naming what is missing) or 15
  * (liboliviadb_dli_enterprise, registered when the library is loaded: a DEDB and a PHIDAM are

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Optimistic transactions (`oliviadb_core::otx`). Expected results are arithmetic over what
 //! the threads did (counters equal the number of increments, money is conserved, a
 //! constraint two transactions could break together holds, a count kept next to a range

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Test-only helpers. This crate is a dev-dependency of the crates that need it and is
 //! never linked into a binary that ships.
 //!

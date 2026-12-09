@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The `teller` profile of spec/schema/examples/bank.olv through its typed Rust code, against the
 //! data tests/dsl_server loads for the profile programs. Expected values worked out by hand: the
 //! profile's field grants, the order of keys (`posted desc`, twins in insertion order), its rows

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Layouts: the byte-level description of one node type's data (`spec/schema.md` 4.1),
 //! as the layout registry keeps them. A layout comes as JSON (from a Java class, a
 //! copybook, a DBD, the schema language); its identity is the SHA-256 of its canonical

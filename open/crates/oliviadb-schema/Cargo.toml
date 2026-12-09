@@ -1,7 +1,7 @@
 [package]
 name = "oliviadb-schema"
 description = "OliviaDB schemas and access profiles: the aggregate/profile language, its IR and canonical JSON, evolution plans, profile checks and enforcement"
-license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! CRC-32C (Castagnoli), slice-by-8, no dependencies. Every block, record and file
 //! footer carries one; checksums are computed over the bytes as stored.
 

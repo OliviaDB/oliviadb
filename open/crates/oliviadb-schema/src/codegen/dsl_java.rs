@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Typed models and queries in Java (`spec/sdk-dsl.md`): a source set on the Java SDK's
 //! `com.oliviadb.client.dsl`, which makes every request. Per node type: the model (a record) with
 //! its table (`TYPE`), its `key`/`all`/`search` steps (aggregate roots), its `Patch` and `New`;

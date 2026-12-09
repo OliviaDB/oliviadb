@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The engine with programs on threads of their own, each outcome from the rules of
 //! spec dli-programs.md, section 1:
 //!

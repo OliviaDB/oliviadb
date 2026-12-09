@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Connection limits and deadlines of the listeners (spec/server-limits.md 8): how many
 //! connections a listener holds, in all and from one client address, and how long a
 //! connection may take for its TLS handshake, a request's head, a request's body, and how long

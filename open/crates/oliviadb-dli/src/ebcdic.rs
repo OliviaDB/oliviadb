@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Code page 037 (EBCDIC, US/Canada) to and from ISO-8859-1. Programs that run in EBCDIC
 //! mode keep their storage in this code page; the engine itself never converts data,
 //! only the few names and codes it has to read from or write into program storage

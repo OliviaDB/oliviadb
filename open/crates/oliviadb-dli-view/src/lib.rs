@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! DL/I databases as layer-1 operational data for agents and for the SQL projection.
 //!
 //! * [`replica::ReplicaSource`]: physical databases of a [`oliviadb_dli::System`] (kept current

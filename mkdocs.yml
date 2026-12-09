@@ -64,6 +64,7 @@ markdown_extensions:
   - pymdownx.snippets: {base_path: ["."], check_paths: true}
 nav:
   - Home: index.md
+  - Features: features.md
   - Get started:
       - get-started.md
       - 1. Run the server: run.md
@@ -107,6 +108,7 @@ nav:
   - Operate:
       - Overview: operate.md
       - OliviaDB Enterprise: enterprise.md
+      - Licensing: licensing.md
       - The container image: docker.md
       - Operations: operations.md
       - "High availability (Enterprise)": ha.md

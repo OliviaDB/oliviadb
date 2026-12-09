@@ -1,7 +1,7 @@
 [package]
 name = "oliviadb-core"
 description = "OliviaDB single-node engine: hierarchical path keys, LSM storage with WAL, MVCC versions in the key"
-license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

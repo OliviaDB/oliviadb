@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Segment search arguments, as described in the IMS "Application Programming APIs"
 //! manual: an 8-byte segment name, optionally `*` and command codes, optionally a
 //! qualification `(field op value [connector field op value]...)`. Field names are 8

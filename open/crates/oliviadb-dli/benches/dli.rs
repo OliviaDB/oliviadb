@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! DL/I call latency on one node, in process (the affine local call: no network, no
 //! shared-memory hop), EBCDIC runtime, a synthetic bank database on the local file
 //! system. Every call is timed individually; p50, p99 and p99.9 are reported.

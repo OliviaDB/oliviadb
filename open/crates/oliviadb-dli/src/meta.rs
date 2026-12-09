@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Version headers of stored segments (`spec/schema.md` 4.3): every version of a segment in
 //! a store that keeps them carries the local number of the layout its writer used, in front
 //! of the segment's data. DL/I calls never see it: the program's transactions strip it on

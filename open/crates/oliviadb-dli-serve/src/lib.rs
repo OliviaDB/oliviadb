@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The DL/I engine of a server (spec dli-programs.md, section 1): one DL/I system, the
 //! programs of many clients scheduled on it at once, each in its own unit of work.
 //!

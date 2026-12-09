@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Program isolation through logical databases. IMS locks the database record: "For all
 //! database organizations, the basic item locked is the database record. The database
 //! record is locked when position is first obtained in it ... If the processing option

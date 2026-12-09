@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The HTTP listener's connection limits and deadlines (spec/server-limits.md 8), as a slow or
 //! hostile client meets them over real sockets: a TCP connection that never starts TLS, one
 //! that sends nothing, a request head that trickles in, a body that never completes, and more

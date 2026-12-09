@@ -1,7 +1,11 @@
 OliviaDB
-Copyright 2026 The OliviaDB Authors.
+Copyright The OliviaDB Authors.
 
-The licences of each part of this repository are listed in LICENSE.md.
+Licensed under the Apache License, Version 2.0 (see LICENSE). The licences of the other parts
+of the project (specifications, clients, OliviaDB Enterprise) are listed in LICENSE.md.
+
+The name and the logo "OliviaDB" are not licensed by the Apache License (its section 6);
+see TRADEMARKS.md.
 
 oliviadb-server and the Docker image can run built-in CPU models (the configuration's
 `models` block, OLIVIADB_MODELS; docs/models.md). Their weights are not part of OliviaDB and
@@ -16,3 +20,7 @@ checks their SHA-256 and writes a NOTICE beside them. They are licensed by their
 
 (each at https://huggingface.co/<name>)
 Every model OliviaDB can load, with its revision and checksums: THIRD_PARTY.md, "Models".
+The Rust crates OliviaDB is built from are all under permissive licences (MIT, Apache-2.0,
+BSD, ISC, Zlib, Unicode and similar); the list with their licences is THIRD_PARTY.md, "Rust
+crates". Their own copyright and licence notices are those of their authors, as published
+with each crate; binary distributions carry THIRD_PARTY.md.

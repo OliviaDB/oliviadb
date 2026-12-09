@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Paths and stored keys of native nodes.
 //!
 //! A node's stored key is its aggregate's namespace (`a <tenant> 0x00 <aggregate> 0x00`)
@@ -17,9 +17,9 @@ use oliviadb_schema::codec::{key_from_text, key_json, key_text};
 use serde_json::Value;
 
 /// A stored key and value.
-pub(crate) type Kv = (Vec<u8>, Vec<u8>);
+pub type Kv = (Vec<u8>, Vec<u8>);
 /// Stored keys and values.
-pub(crate) type Kvs = Vec<Kv>;
+pub type Kvs = Vec<Kv>;
 
 /// The most bytes of encoded key parts in one component, and of a whole path key
 /// (spec/path-keys.md, format 2, "Decisions", "Length").
@@ -107,7 +107,7 @@ pub fn pct_encode_into(o: &mut String, s: &str) {
 
 /// Reads of the store: a snapshot, or an optimistic transaction (whose reads are
 /// recorded for its commit check).
-pub(crate) trait Src {
+pub trait Src {
     fn get(&mut self, k: &[u8]) -> Result<Option<Vec<u8>>, Problem>;
     /// Every entry of `[start, end)`.
     fn scan(&mut self, start: &[u8], end: Option<&[u8]>) -> Result<Kvs, Problem>;
@@ -132,6 +132,88 @@ impl Src for Snap<'_> {
             it.next().map_err(internal)?;
         }
         Ok(out)
+    }
+}
+
+/// Latest external read or single-tree snapshot. A materialized cursor does not borrow
+/// the source, so decoding values can still fetch layouts from the same view.
+pub(crate) enum ReadView<'a> {
+    Tree(Snap<'a>),
+    External(&'a mut dyn Src),
+}
+
+impl Src for ReadView<'_> {
+    fn get(&mut self, k: &[u8]) -> Result<Option<Vec<u8>>, Problem> {
+        match self {
+            Self::Tree(tree) => tree.get(k),
+            Self::External(src) => src.get(k),
+        }
+    }
+
+    fn scan(&mut self, start: &[u8], end: Option<&[u8]>) -> Result<Kvs, Problem> {
+        match self {
+            Self::Tree(tree) => tree.scan(start, end),
+            Self::External(src) => src.scan(start, end),
+        }
+    }
+}
+
+pub(crate) enum Cursor<'a> {
+    Tree(Box<oliviadb_core::db::DbIter<'a>>),
+    Rows { rows: Kvs, pos: usize },
+}
+
+impl<'a> ReadView<'a> {
+    pub fn cursor(&mut self, start: &[u8], end: Option<Vec<u8>>) -> Result<Cursor<'a>, Problem> {
+        let mut cursor = match self {
+            Self::Tree(Snap { db, txn }) => {
+                let mut it = db.iter(txn.read_ts);
+                it.set_upper_bound(end);
+                Cursor::Tree(Box::new(it))
+            }
+            Self::External(src) => {
+                Cursor::Rows { rows: if end.as_deref().is_some_and(|hi| start >= hi) { Vec::new() } else { src.scan(start, end.as_deref())? }, pos: 0 }
+            }
+        };
+        cursor.seek(start)?;
+        Ok(cursor)
+    }
+}
+
+impl Cursor<'_> {
+    fn current(&self) -> Option<(&[u8], &[u8])> {
+        match self {
+            Self::Tree(it) => it.valid().then(|| (it.key(), it.value())),
+            Self::Rows { rows, pos } => rows.get(*pos).map(|(k, v)| (k.as_slice(), v.as_slice())),
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        self.current().is_some()
+    }
+    pub fn key(&self) -> &[u8] {
+        self.current().expect("valid cursor").0
+    }
+    pub fn value(&self) -> &[u8] {
+        self.current().expect("valid cursor").1
+    }
+    pub fn seek(&mut self, key: &[u8]) -> Result<(), Problem> {
+        match self {
+            Self::Tree(it) => it.seek(key).map_err(internal),
+            Self::Rows { rows, pos } => {
+                *pos = rows.partition_point(|(k, _)| k.as_slice() < key);
+                Ok(())
+            }
+        }
+    }
+    pub fn advance(&mut self) -> Result<(), Problem> {
+        match self {
+            Self::Tree(it) => it.next().map_err(internal),
+            Self::Rows { pos, .. } => {
+                *pos += 1;
+                Ok(())
+            }
+        }
     }
 }
 
@@ -483,8 +565,7 @@ pub(crate) fn own_len(agg: &Agg, tenant: &str, steps: &[Step]) -> Result<usize, 
 /// See also [`listing_entries`], which reads a type's listing index instead.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn children(
-    db: &Db,
-    txn: &Txn,
+    src: &mut ReadView<'_>,
     agg: &Agg,
     ns_len: usize,
     base: &[u8],
@@ -494,21 +575,20 @@ pub(crate) fn children(
     limit: usize,
     leaf: bool,
 ) -> Result<Kvs, Problem> {
-    let mut it = txn.iter(db);
     // The level's range only (and before `end`): sources with nothing in it leave the merge.
     let upper = match (pathkey::prefix_successor(base), end) {
         (Some(u), Some(e)) => Some(u.min(e.to_vec())),
         (u, e) => u.or(e.map(<[u8]>::to_vec)),
     };
     let stop = upper.clone();
-    it.set_upper_bound(upper);
-    match after {
+    let start = match after {
         Some(a) => match pathkey::prefix_successor(a) {
-            Some(s) => it.seek(&s).map_err(internal)?,
+            Some(s) => s,
             None => return Ok(vec![]),
         },
-        None => it.seek(base).map_err(internal)?,
-    }
+        None => base.to_vec(),
+    };
+    let mut it = src.cursor(&start, upper)?;
     let mut out: Kvs = vec![];
     let mut comps: Vec<pathkey::Comp> = vec![];
     while it.valid() && it.key().starts_with(base) && stop.as_deref().is_none_or(|u| it.key() < u) && out.len() < limit {
@@ -519,18 +599,18 @@ pub(crate) fn children(
             if leaf {
                 // No subtree: the next key is the next child (or past the level). A step
                 // is much cheaper than a seek, which searches every table's index again.
-                it.next().map_err(internal)?;
+                it.advance()?;
             } else {
                 // Skip the child's subtree (the keys that start with its key) with one seek:
                 // subtrees of types with child types are usually long (a customer's is
                 // about 200 entries in the benchmark), and stepping over them costs more.
                 match pathkey::prefix_successor(&out.last().unwrap().0) {
-                    Some(s) => it.seek(&s).map_err(internal)?,
+                    Some(s) => it.seek(&s)?,
                     None => break,
                 }
             }
         } else {
-            it.next().map_err(internal)?;
+            it.advance()?;
         }
     }
     Ok(out)
@@ -613,8 +693,7 @@ profile b for service "svc" {
 /// (the node's key, the entry's value).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn listing_entries(
-    db: &Db,
-    txn: &Txn,
+    src: &mut ReadView<'_>,
     lp: &[u8],
     ns: usize,
     base: &[u8],
@@ -627,20 +706,19 @@ pub(crate) fn listing_entries(
         (Some(u), Some(e)) => Some(u.min(e)),
         (u, e) => u.or(e),
     };
-    let mut it = txn.iter(db);
-    it.set_upper_bound(upper.clone());
-    match after {
+    let start = match after {
         // An entry is no prefix of another of its type: past the one of `after`.
         Some(a) => match pathkey::prefix_successor(&[lp, &a[ns..]].concat()) {
-            Some(s) => it.seek(&s).map_err(internal)?,
+            Some(s) => s,
             None => return Ok(vec![]),
         },
-        None => it.seek(&eb).map_err(internal)?,
-    }
+        None => eb.clone(),
+    };
+    let mut it = src.cursor(&start, upper.clone())?;
     let mut out: Kvs = vec![];
     while it.valid() && it.key().starts_with(&eb) && upper.as_deref().is_none_or(|u| it.key() < u) && out.len() < limit {
         out.push(([&base[..ns], &it.key()[lp.len()..]].concat(), it.value().to_vec()));
-        it.next().map_err(internal)?;
+        it.advance()?;
     }
     Ok(out)
 }

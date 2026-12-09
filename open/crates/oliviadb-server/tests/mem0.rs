@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The Mem0-compatible routes over HTTP, for what the security review of 2026-12-04 asked
 //! (SEC-17) and what the page bounds of spec server-limits.md 9 touch:
 //! * Memory History (`GET /v1/memories/{id}/history/`) answers as Get Memory does for an id the

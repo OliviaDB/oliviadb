@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Program isolation between programs scheduled on one system (IMS "Database
 //! Administration" and "Application Programming" manuals, program isolation and
 //! locking): database records are locked

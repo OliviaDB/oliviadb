@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* An HDAM database in client mode: the DBD names a randomizing module (DFSHDC40) that only the
  * server registers. The client's copy of the library gives the PCB shapes and places no
  * roots, so scheduling does not need the module there. ISRT three roots, GU one, GN to the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Agent policies: what an agent may see of memory. Row predicates over the operational
 //! attributes of the entities a record is about (with the acting user's attributes
 //! substituted), the fact attributes it may see, masking of fact values, and the

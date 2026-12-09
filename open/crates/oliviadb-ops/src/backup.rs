@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Online backup and restore of stores (`oliviadb backup`, `oliviadb restore`; docs/operations.md).
 //!
 //! A store is a directory holding one LSM tree: `CURRENT` naming the manifest, the

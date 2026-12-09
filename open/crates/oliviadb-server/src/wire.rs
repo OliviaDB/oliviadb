@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The native protocol (`spec/native-protocol.md`, version 1): length-prefixed frames with a
 //! stream id, many requests in flight on one connection, over TCP (TLS from the first byte
 //! when configured), a Unix socket, or any byte stream. This module has the frames and the

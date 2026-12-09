@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The installation's own randomizing routines for a server: `oliviadb serve --randomizer
 //! NAME=LIB` (docs/operations.md) and the `randomizers` of the network server's `dli`
 //! section (docs/dli-quickstart.md). A shared library that exports

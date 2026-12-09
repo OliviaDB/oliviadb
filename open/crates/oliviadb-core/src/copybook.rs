@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! A COBOL copybook from a layout of the registry (`spec/schema.md` 4.1): one record whose
 //! elementary items occupy the layout's bytes, so a program compiled with it reads and writes
 //! the segment as the layout describes it.

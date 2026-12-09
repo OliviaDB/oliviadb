@@ -1,7 +1,7 @@
 [package]
 name = "oliviadb-server"
 description = "OliviaDB network API: agent memory and layer-1 reads over HTTPS (REST/JSON, server-sent events), OAuth 2.1 bearer tokens or API keys, the same tools and policies as the MCP server"
-license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

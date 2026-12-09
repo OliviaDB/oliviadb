@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+# SPDX-License-Identifier: Apache-2.0
 # OliviaDB core image (docs/docker.md): the network API with agent memory, native aggregates,
 # the console and MCP over HTTP (oliviadb-server), the SQL projection of the synthetic demo bank
 # (oliviadb-sql-server) and the oliviadb command, non-root. The enterprise image (repository
@@ -34,7 +34,7 @@ LABEL org.opencontainers.image.title="OliviaDB" \
       org.opencontainers.image.source="${OLIVIADB_SOURCE}" \
       org.opencontainers.image.revision="${OLIVIADB_REVISION}" \
       org.opencontainers.image.version="${OLIVIADB_VERSION}" \
-      org.opencontainers.image.licenses="AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial" \
+      org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.base.name="docker.io/library/debian:trixie-slim"
 # Only Debian main packages: certificates, openssl (the self-signed certificate at first
 # start), curl (the health check), tini (signals and zombies). docker/packages.txt lists
@@ -48,7 +48,7 @@ RUN apt-get update \
  && printf '%s\n' "${OLIVIADB_REVISION}" > /etc/oliviadb-revision
 COPY --from=build /out/ /usr/local/bin/
 COPY docker/entrypoint.sh /usr/local/bin/oliviadb-entrypoint
-COPY LICENSE.md THIRD_PARTY.md /usr/share/doc/oliviadb/
+COPY LICENSE LICENSE.md NOTICE THIRD_PARTY.md /usr/share/doc/oliviadb/
 USER 10001:10001
 WORKDIR /data
 VOLUME ["/data"]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Change capture: keeping an OliviaDB copy of hierarchical databases current from a stream of
 //! committed changes made at a source.
 //!

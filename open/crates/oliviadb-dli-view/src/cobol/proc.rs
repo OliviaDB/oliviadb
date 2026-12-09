@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! What a program's PROCEDURE DIVISION tells about its data: the DL/I calls it makes
 //! (function, segment, I/O area), and the conditions under which it uses each data item
 //! (for the discriminators of REDEFINES).

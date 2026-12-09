@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! A synthetic development set for temporal questions over conversational memory.
 //!
 //! **Synthetic, for development only.** It is written by this generator (seeded, so every

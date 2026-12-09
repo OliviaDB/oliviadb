@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! A Mem0-compatible API on the same listener, so applications using Mem0's clients
 //! (`MemoryClient(api_key=..., host="https://oliviadb...")`) switch to OliviaDB without code changes.
 //!

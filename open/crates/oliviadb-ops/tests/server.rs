@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The DL/I server: statistics, the write freeze, and what clients get when the server
 //! process dies (kill -9 under load, and deaths placed before and after a sync point's
 //! commit). Expected results come from the faults injected: which calls were made, which

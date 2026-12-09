@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Reading the rows of a segment type at a version: a walk of the store's keys in
 //! hierarchic order that visits only the segment's ancestors and the segment itself
 //! (other subtrees are skipped by seeking past them), from the root or from a fixed key
@@ -28,6 +28,31 @@ pub struct Fixed {
     /// The level's key parts as text (all of them: a level is fixed by its whole key).
     pub key: Option<Vec<String>>,
     pub nth: Option<u32>,
+}
+
+/// What the statement's conditions let a data source do beyond the fixed key prefix. Every
+/// condition stays in the statement's filters, so a source that ignores a hint still gives
+/// the right rows; a hint only lets it read less.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Hint {
+    /// Equalities `column = value` (column index of the table, the value as text) of columns
+    /// that show their stored value: a source with an index on exactly those columns reads
+    /// the rows through it.
+    pub eq: Vec<(usize, String)>,
+    /// A bound on the first key column that is not fixed (string and integer keys in
+    /// ascending order only): the rows from the first key above (or at) the value.
+    pub lower: Option<Lower>,
+    /// How many rows the statement wants at most (a batch size, not a limit: the statement
+    /// takes more batches while its filters reject rows).
+    pub want: Option<usize>,
+}
+
+/// `column > text` or `column >= text` on a key column.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lower {
+    pub col: usize,
+    pub text: String,
+    pub inclusive: bool,
 }
 
 /// What a statement may still spend (shared by the levels of a join).

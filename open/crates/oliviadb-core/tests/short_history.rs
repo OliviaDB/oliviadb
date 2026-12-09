@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Keys with a short history (`Options::short_history`): compaction keeps their versions
 //! only above the short watermark, whatever the history watermark keeps for other keys
 //! (spec memory-index.md, "Erasure": index entries keep no history).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Every kind of memory call at once from many threads, with a deadlock detector: the
 //! calls take the recall index's, the durable tree's and the session tree's locks in the
 //! order `crate::lockorder` checks (a call that breaks it panics). A watchdog fails the

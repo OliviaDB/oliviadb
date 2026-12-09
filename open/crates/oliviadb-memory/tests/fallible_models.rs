@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! An embedder and a reranker that can fail (a model behind a network service, the server's
 //! `models` block with a `provider`): the memory calls only their `try_` forms, a failure
 //! refuses the request as unavailable (retryable) with nothing written, the vectors of one

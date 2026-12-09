@@ -712,6 +712,13 @@ refused (`22023`). A version beyond what the node holds is refused.
 * A table is read by **key** when equalities fix its leading key columns (from the root
   down; a join on the foreign key is a key lookup per outer row), else by a **scan** of
   the segment type, which skips other subtrees.
+* Schema-described data reads less than a scan when the statement allows: a keyset page
+  (`WHERE id > $1 ORDER BY id LIMIT n`, also `>=`, `<`-forms written the other way, and a
+  fixed prefix of the key before it) seeks to the bound and stops after the rows the
+  statement wants, and a table's scan skips each row's children; equalities on every part of a
+  synchronous lookup index (`lookup` granted by the profile) read the index entry and the
+  record. Text keys compare by bytes and integer keys by value; keys of other types (decimal,
+  date, timestamp, descending parts) and asynchronous indexes still scan.
 * `EXPLAIN` shows the plan: `Index Scan using <table>_pkey` with the key condition, or
   `Seq Scan`, the filters, the row predicate, the version read, and the limits.
 * **Limits** come from the user's profile in the configuration: `scan_rows` (rows a
@@ -829,14 +836,16 @@ ROWS absent, writes refused.
 
 * Indexes beyond the primary key: secondary indexes (XDFLD) are not used by plans yet;
   asynchronous indexes with a freshness mark are not built.
-* Range conditions on key columns are filters on a scan (character keys sort by their
+* Range conditions on key columns are filters on a scan, except the lower bound of a text or
+  integer key on schema-described data above (character keys sort by their
   encoded bytes, SQL texts by code points); 88-level meanings are not columns.
 * Logical databases and logical relationships, GSAM, HSAM: not served (as for agents).
 * ODBC and BI tools beyond psql and pgJDBC are untested; Arrow Flight for extracts.
 * The change stream is applied at startup (`apply`); a node that applies a live stream
   embeds `oliviadb_sql::server::Server` next to its applier.
 * Schema-described data: a scan walks the aggregate's entries from the fixed key prefix and
-  counts every entry it reads (the other node types' too) against `scan_rows`; lookup indexes
-  (`index ... -> Aggregate`) are not used by plans; variants are columns, not views; the
+  counts every entry it reads against `scan_rows` (the children of a row are skipped, the
+  other node types of a level are not); lookup indexes are used for equalities on all their
+  parts only, `EXPLAIN` does not show the bound or the index yet; variants are columns, not views; the
   projection runs on the network server of a single node, not on an HA standby; pgJDBC is
   untested against it.

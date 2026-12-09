@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! DL/I programs through the server (spec/dli-programs.md, docs/network-api.md "DL/I
 //! programs"): the native protocol's frames 0x30 to 0x3A run the calls of programs whose
 //! `liboliviadb_dli` works in client mode on the server's DL/I system

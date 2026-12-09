@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Agent data access
 
 !!! note "Enterprise"

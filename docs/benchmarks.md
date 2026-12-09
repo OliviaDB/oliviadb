@@ -1,9 +1,10 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Public long-term memory benchmarks: retrieval against labelled evidence
 
 **In short.** These are the lab notes behind the published numbers: every run, including
 the ones that went against OliviaDB, and what was changed after each.
 
+* **Latest numbers (2026-12-08):** [final measurements](#final-measurements-of-2026-12-08-protocols-dli-and-postgresql): native protocol and MCP first, every other protocol, DL/I against the adapter, native and HTTP against PostgreSQL, with the losses. The older sections below are the history of how each number moved.
 * **Agent memory recall** (LoCoMo, LongMemEval-S): with short turns (LoCoMo) OliviaDB's
   recall equals hybrid retrieval at every budget (0.70 of the evidence at 1,000 tokens, 0.87
   at 4,000). With long rounds (LongMemEval) its full-text context is far below the baselines
@@ -1689,3 +1690,229 @@ holds the engine).
 * **The hypothesis "OliviaDB reads are about 8 times as fast as a DL/I-to-JDBC adapter"**
   holds for one program in process (24 times for GU, 4.4 for a dossier) and does not hold
   through the server or for sweeps and dossiers with 16 programs.
+
+# Final measurements of 2026-12-08: protocols, DL/I and PostgreSQL
+
+The last full series, on `main` after release 0.3.0 plus the benchmark commits of branch
+`bench-final` (HTTP rate limits switch for the image, SQL targets and MCP data reads in the
+protocol harness, `bench/quiet.sh`). Every number of [OliviaDB against
+PostgreSQL](performance.md) comes from here. Raw records: `bench/published/2026-12-08/`.
+
+## The machine and what else ran
+
+* Apple M3 Max (14 CPUs given to Docker's VM, 8 GiB); macOS host; the load generator, the
+  in-process DL/I runs and the protocol server run on the host, PostgreSQL and the OliviaDB
+  container in Docker's VM (4 CPUs, 2 GiB each, named volumes on the same VM disk).
+* Other things on the machine: three unrelated containers (about 10 to 65 % of a core between
+  them) and, during the day, another job's builds (rustc, 10 to 12 cores for tens of minutes).
+  A first attempt of the series ran into those builds (load averages up to 185) and was thrown
+  away whole. In the final series every measured run waited for the rest of the machine to be
+  quiet (under 1.5 cores in three samples 5 s apart: `bench/quiet.sh`, longest wait 97 s); the
+  waits and the load averages are in the `.load.jsonl` files.
+* **Sync cost of the data volumes** (the fsync probe: 300 writes of 8 KiB with `oflag=dsync`
+  on each volume, the same for both): 0.80 s PostgreSQL and 0.90 s OliviaDB before the DL/I
+  run; 0.19 and 0.14 s before round 1 and 0.08 and 0.09 s before round 2 of the PostgreSQL
+  comparison. The two volumes always agree with each other and move together over the day by a
+  factor of 10, which is why round 1 of `payment` (PostgreSQL 1,233 a second, OliviaDB over
+  HTTP 487) is not comparable with round 2 (6,549 and 9,246) and both are shown.
+* The host's own full flush (`F_FULLFSYNC`, what Rust's `sync_data` does on macOS) takes 4.9 ms
+  an 8 KiB write; a plain `fsync` 0.09 ms. In-process and host-side runs therefore pay 50
+  times the sync cost of the containers per commit. The comparison tables say where this
+  matters.
+
+## The fair commit comparison
+
+Both engines in containers on the same Linux VM disk, PostgreSQL with
+`wal_sync_method=fdatasync` (stated in `bench/postgres/postgresql.conf`; the Linux default)
+and OliviaDB syncing its log with `sync_data` (fdatasync on Linux), the probe above recorded
+in each `.env`. The rows that carry it are the committed writes of the PostgreSQL comparison
+(`payment`, `remember`, `counter`) and the DL/I server against the adapter (`online-mix`,
+`batch-update`). Round 2, where both volumes synced fast (0.09 s probe), is the clean one:
+native `payment` 7,297 a second against PostgreSQL's 6,549 (1.1 times, p99 4.8 against 3.7 ms),
+HTTP 9,246 (1.4 times); `remember` over HTTP 5,247 against 6,507 (0.8 times); through the DL/I
+server `online-mix` at 16 programs 11,166 against the adapter's 17,196 (0.65 times) and
+`batch-update` 1,907 against 4,005 (0.5 times). Group commit of sync points is in `main`
+(5bd2f63); this series does not isolate its effect. The batch update commits once per 1,000
+updates, so its loss is not the commit: it is the round trips of the calls (probable, see
+below).
+
+## Native protocol and HTTP against PostgreSQL
+
+`bench/run.sh` with `TARGETS="pg olivia olivia-native"` (round 1) and again with `ORDER=alt`
+(round 2: targets and workloads reversed), 10,000 customers, 16 clients, 20 s closed loops and
+the open-loop sweep, image `oliviadb:bench-6e810d2`. The headline is the native protocol; the
+summary and chart are in [OliviaDB against PostgreSQL](performance.md). All closed-loop
+rows (round 1 then round 2): `bench/published/2026-12-08/native-http-vs-pg-r1.jsonl`, `-r2.jsonl`
+(`python3 bench/table.py --summary` prints them).
+
+Notes on the comparison:
+
+* **HTTP `dossier` ran at 3.4 to 3.9 thousand reads a second** and HTTP `page` at 14.3 to
+  16.4 thousand. The 2 December figures previously cited as a baseline were from the
+  native-protocol column, not HTTP, so they do not show an HTTP regression. The native
+  protocol ran the dossier at 10.4 to 13.0 thousand reads a second in this series.
+* The HTTP dossier's 44 ms p99 came from Nagle's algorithm interacting with delayed ACKs
+  when the server wrote the response head and body separately. Commit `76fe70f` enabled
+  `TCP_NODELAY` on accepted HTTP connections. In a separate A/B rerun, dossier p99 fell to
+  11.7–12.7 ms; dossier throughput and the page read were unchanged.
+* Over the native protocol the `remember` and `counter` workloads do not exist (agent state and
+  memory are HTTP and MCP APIs).
+
+## DL/I programs and the adapter, second run (2026-12-08)
+
+`bench/dli-jdbc/run.sh`: 50,000 customers, programs 1 and 16, two rounds, image
+`oliviadb:bench-6e810d2`, JNI library from the same source, all call checksums equal on the
+three targets. Every row, with the server CPU per operation where the harness can read
+the server's process (one program):
+
+| Round | Workload | Programs | Target | ops/s | p50 µs | p99 µs | p99.9 µs | server CPU µs/op | client process CPU µs/op | calls/op |
+|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | batch-update | 1 | olivia-local | 58,337 | 11.8 | 22.6 | 4047.8 |  | 14.6 | 2.0 |
+| 1 | batch-update | 1 | olivia-server | 1,910 | 506.5 | 743.3 | 2502.2 | 95.0 | 56.0 | 2.0 |
+| 1 | batch-update | 1 | pg | 3,910 | 239.5 | 844.9 | 1181.2 | 38.6 | 38.3 | 2.0 |
+| 1 | gn-sweep | 1 | olivia-local | 215,549 | 4.4 | 6.7 | 15.8 |  | 4.8 | 1.0 |
+| 1 | gn-sweep | 1 | olivia-server | 73,426 | 4.3 | 543.1 | 678.6 | 3.7 | 6.2 | 1.0 |
+| 1 | gn-sweep | 1 | pg | 88,177 | 0.1 | 656.2 | 1132.3 | 2.4 | 5.7 | 1.0 |
+| 1 | gn-sweep | 16 | olivia-local | 1,323,757 | 7.6 | 18.7 | 753.1 |  | 9.0 | 1.0 |
+| 1 | gn-sweep | 16 | olivia-server | 252,061 | 1.6 | 2627.6 | 8329.7 | 5.2 | 2.4 | 1.0 |
+| 1 | gn-sweep | 16 | pg | 852,794 | 0.0 | 987.8 | 1723.5 |  | 3.1 | 1.0 |
+| 1 | gnp-dossier | 1 | olivia-local | 8,430 | 119.5 | 146.9 | 177.5 |  | 131.9 | 24.0 |
+| 1 | gnp-dossier | 1 | olivia-server | 1,403 | 683.8 | 1045.0 | 1773.4 | 176.4 | 151.9 | 24.0 |
+| 1 | gnp-dossier | 1 | pg | 1,568 | 618.9 | 982.5 | 1673.2 | 93.7 | 181.3 | 24.0 |
+| 1 | gnp-dossier | 16 | olivia-local | 50,718 | 233.7 | 1068.6 | 3754.0 |  | 244.8 | 24.0 |
+| 1 | gnp-dossier | 16 | olivia-server | 5,341 | 2691.5 | 7414.0 | 9304.0 |  | 100.2 | 24.0 |
+| 1 | gnp-dossier | 16 | pg | 12,309 | 1247.5 | 2416.0 | 5718.0 |  | 117.9 | 24.0 |
+| 1 | gu | 1 | olivia-local | 112,679 | 8.0 | 16.6 | 22.8 |  | 10.4 | 1.0 |
+| 1 | gu | 1 | olivia-server | 4,052 | 240.1 | 359.0 | 612.0 | 34.5 | 31.3 | 1.0 |
+| 1 | gu | 1 | pg | 4,047 | 240.7 | 359.5 | 604.6 | 38.8 | 46.0 | 1.0 |
+| 1 | gu | 16 | olivia-local | 600,451 | 17.0 | 235.3 | 1001.3 |  | 18.6 | 1.0 |
+| 1 | gu | 16 | olivia-server | 22,181 | 687.7 | 1338.7 | 1734.2 |  | 29.1 | 1.0 |
+| 1 | gu | 16 | pg | 27,508 | 563.0 | 1012.6 | 1636.7 |  | 35.2 | 1.0 |
+| 1 | online-mix | 1 | olivia-local | 1,110 | 54.5 | 4678.8 | 7424.8 |  | 160.5 | 5.8 |
+| 1 | online-mix | 1 | olivia-server | 2,163 | 242.0 | 1553.6 | 2896.9 | 82.6 | 67.0 | 5.8 |
+| 1 | online-mix | 1 | pg | 2,500 | 242.1 | 966.3 | 1324.7 | 59.1 | 90.4 | 5.8 |
+| 1 | online-mix | 16 | olivia-local | 3,566 | 186.4 | 25780.0 | 36055.5 |  | 241.2 | 5.8 |
+| 1 | online-mix | 16 | olivia-server | 10,866 | 865.2 | 5158.0 | 6575.2 |  | 46.4 | 5.8 |
+| 1 | online-mix | 16 | pg | 17,061 | 622.6 | 2476.1 | 3958.3 |  | 59.4 | 5.8 |
+| 2 | batch-update | 1 | olivia-local | 50,345 | 13.7 | 23.5 | 4285.5 |  | 18.8 | 2.0 |
+| 2 | batch-update | 1 | olivia-server | 1,907 | 509.3 | 734.8 | 2479.5 | 102.5 | 54.9 | 2.0 |
+| 2 | batch-update | 1 | pg | 4,005 | 235.6 | 832.9 | 1242.3 | 37.5 | 37.3 | 2.0 |
+| 2 | gn-sweep | 1 | olivia-local | 209,223 | 4.5 | 6.5 | 14.9 |  | 4.9 | 1.0 |
+| 2 | gn-sweep | 1 | olivia-server | 77,627 | 3.5 | 523.8 | 659.0 | 3.5 | 5.5 | 1.0 |
+| 2 | gn-sweep | 1 | pg | 83,868 | 0.1 | 646.3 | 1182.5 | 2.4 | 6.1 | 1.0 |
+| 2 | gn-sweep | 16 | olivia-local | 1,578,178 | 6.3 | 65.1 | 170.2 |  | 8.4 | 1.0 |
+| 2 | gn-sweep | 16 | olivia-server | 298,565 | 1.8 | 2185.5 | 6879.8 | 4.7 | 2.4 | 1.0 |
+| 2 | gn-sweep | 16 | pg | 862,978 | 0.0 | 967.0 | 1745.2 |  | 3.2 | 1.0 |
+| 2 | gnp-dossier | 1 | olivia-local | 8,027 | 123.7 | 152.5 | 200.2 |  | 143.3 | 24.0 |
+| 2 | gnp-dossier | 1 | olivia-server | 1,350 | 696.7 | 1088.5 | 1817.2 | 177.4 | 170.1 | 24.0 |
+| 2 | gnp-dossier | 1 | pg | 1,620 | 608.4 | 840.7 | 1603.8 | 97.3 | 184.4 | 24.0 |
+| 2 | gnp-dossier | 16 | olivia-local | 66,972 | 175.8 | 699.8 | 1294.2 |  | 192.7 | 24.0 |
+| 2 | gnp-dossier | 16 | olivia-server | 5,883 | 2484.5 | 6571.4 | 8523.5 |  | 97.3 | 24.0 |
+| 2 | gnp-dossier | 16 | pg | 12,242 | 1252.2 | 2717.1 | 4752.3 |  | 115.6 | 24.0 |
+| 2 | gu | 1 | olivia-local | 89,861 | 11.0 | 23.1 | 43.7 |  | 23.2 | 1.0 |
+| 2 | gu | 1 | olivia-server | 4,004 | 241.6 | 360.9 | 612.5 | 38.3 | 38.6 | 1.0 |
+| 2 | gu | 1 | pg | 4,089 | 235.8 | 361.0 | 593.0 | 37.5 | 48.0 | 1.0 |
+| 2 | gu | 16 | olivia-local | 715,770 | 16.6 | 144.4 | 399.5 |  | 18.0 | 1.0 |
+| 2 | gu | 16 | olivia-server | 22,033 | 687.7 | 1425.8 | 2457.8 |  | 28.5 | 1.0 |
+| 2 | gu | 16 | pg | 27,675 | 560.5 | 1014.8 | 1513.7 |  | 36.5 | 1.0 |
+| 2 | online-mix | 1 | olivia-local | 1,088 | 60.0 | 4728.0 | 5623.8 |  | 166.7 | 5.8 |
+| 2 | online-mix | 1 | olivia-server | 2,209 | 238.8 | 1362.3 | 2559.6 | 85.4 | 63.7 | 5.8 |
+| 2 | online-mix | 1 | pg | 2,859 | 224.5 | 935.8 | 1361.3 | 58.4 | 84.0 | 5.8 |
+| 2 | online-mix | 16 | olivia-local | 2,028 | 177.4 | 67903.2 | 102973.4 |  | 225.7 | 5.8 |
+| 2 | online-mix | 16 | olivia-server | 11,166 | 832.4 | 4984.0 | 6874.5 |  | 47.9 | 5.8 |
+| 2 | online-mix | 16 | pg | 17,196 | 614.2 | 2427.4 | 3794.0 |  | 56.7 | 5.8 |
+
+Reading it:
+
+* One program: server CPU per GU is 38 µs (PostgreSQL 38 µs; it was 63 against 31 µs on
+  2026-12-05). A dossier costs the server 177 µs against 97 µs of PostgreSQL's: the read-ahead
+  batches cost more CPU than the adapter's keyset query. A batch-update record costs the
+  server 102 µs (two calls) against 38 µs.
+* In process, 16 programs: dossiers 5 to 7 times the adapter's, sweeps 1.7 times, GU 24 times;
+  the online mix with commits 0.2 times (the host's full flush, above).
+* Where the adapter still wins and why: through the server, `batch-update`, `online-mix`
+  and the dossier at 16 programs. Probable causes in order (to be confirmed by profiling, none
+  of the three is measured yet): a round trip per held read (GHN and REPL are not read ahead),
+  the CPU of read-ahead batches for GNP, and the engine's single lock at 16 programs. The next
+  fixes are in the handoff notes of this branch.
+
+## Every protocol of one server (2026-12-08)
+
+`bench/protocols/run.sh`: one server on the host (`oliviadb-server`, every front end on
+loopback with TLS), the bank loaded over HTTP (10,000 customers, native aggregates) and as a
+DL/I database (BANKDB, 10,000 customers), 16 clients, 20 s per run, durability on. Round 1:
+every group in one server, in the order native, MCP, DL/I (TCP, Unix socket), SQL, HTTP,
+Redis, Mem0. Round 2: one fresh server per group, groups in the opposite order. The SQL
+group was measured with the users' `scan_rows` at `"unlimited"` (a separate run of the same
+harness, `SQL_SCAN_ROWS='"unlimited"'`), because at the default limit of 100,000 rows the
+statements below that scan are refused: SQLSTATE 54000, "the scan without a key read more than
+100000 rows (the profile's limit)" (`protocols-r1-sql-default-limit.jsonl`). The operations,
+and which protocol has which, are in `bench/protocols/README.md`.
+
+| protocol | operation | ops/s | p50 ms | p99 ms | p99.9 ms | server CPU µs/op | client CPU µs/op | errors |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| native protocol | get by key (a customer) | 159,464 (157,802 / 161,126) | 0.097 | 0.171 | 0.208 | 25.4 | 18.7 | 0 |
+| native protocol | page (50 customers after one) | 112,691 (115,728 / 109,654) | 0.137 | 0.251 | 0.309 | 42.6 | 37.4 | 0 |
+| native protocol | unique-index lookup (card number) | 126,634 (153,166 / 100,101) | 0.107 | 0.466 | 1.990 | 33.1 | 15.4 | 0 |
+| native protocol | single write (an account), committed | 504 (864 / 145) | 60.889 | 146.383 | 200.423 | 430.8 | 57.4 | 0 |
+| native protocol | small transaction (balance and a new transaction) | 482 (794 / 171) | 43.462 | 396.094 | 535.597 | 425.6 | 62.1 | 0 |
+| MCP (tools/call on POST /mcp) | get by key (a customer) | 84,308 (84,645 / 83,971) | 0.179 | 0.374 | 0.601 | 97.9 | 30.4 | 0 |
+| MCP (tools/call on POST /mcp) | page (50 customers after one) | 34,720 (33,836 / 35,604) | 0.433 | 0.861 | 1.484 | 214.6 | 145.4 | 0 |
+| MCP (tools/call on POST /mcp) | unique-index lookup (card number) | 82,903 (82,128 / 83,677) | 0.184 | 0.355 | 0.492 | 101.1 | 32.8 | 0 |
+| MCP (tools/call on POST /mcp) | agent state: write a document | 723 (714 / 731) | 19.958 | 66.577 | 106.611 | 350.5 | 97.0 | 0 |
+| MCP (tools/call on POST /mcp) | agent state: read a document | 76,673 (67,890 / 85,457) | 0.196 | 0.469 | 0.705 | 108.8 | 35.9 | 0 |
+| MCP (tools/call on POST /mcp) | agent state: atomic increment | 850 (802 / 898) | 17.869 | 45.918 | 62.741 | 372.1 | 94.7 | 0 |
+| MCP (tools/call on POST /mcp) | memory: remember an episode | 735 (797 / 674) | 17.992 | 80.820 | 116.189 | 461.0 | 75.8 | 0 |
+| MCP (tools/call on POST /mcp) | memory: recall within 500 tokens | 4,416 (7,864 / 968) | 8.091 | 28.496 | 60.695 | 1,248.6 | 58.5 | 0 |
+| DL/I through the server, TCP | get by key (a customer) | 98,215 (97,505 / 98,925) | 0.118 | 0.620 | 0.933 | 65.2 | 18.8 | 0 |
+| DL/I through the server, TCP | page (50 customers after one) | 1,697 (1,691 / 1,703) | 9.342 | 13.376 | 15.166 | 2,832.4 | 807.3 | 0 |
+| DL/I through the server, TCP | single write (an account), committed | 1,070 (1,064 / 1,076) | 14.047 | 27.690 | 35.783 | 418.9 | 130.3 | 0 |
+| DL/I through the server, TCP | small transaction (balance and a new transaction) | 937 (913 / 961) | 16.761 | 32.014 | 41.517 | 511.6 | 159.5 | 0 |
+| DL/I through the server, Unix socket | get by key (a customer) | 92,686 (92,247 / 93,125) | 0.052 | 1.183 | 1.887 | 45.2 | 10.7 | 0 |
+| DL/I through the server, Unix socket | page (50 customers after one) | 1,419 (1,409 / 1,430) | 11.121 | 17.860 | 20.394 | 1,982.0 | 416.3 | 0 |
+| DL/I through the server, Unix socket | single write (an account), committed | 1,198 (1,189 / 1,207) | 12.921 | 26.461 | 39.303 | 351.8 | 74.2 | 0 |
+| DL/I through the server, Unix socket | small transaction (balance and a new transaction) | 1,034 (1,013 / 1,056) | 14.396 | 30.216 | 36.888 | 468.2 | 96.4 | 0 |
+| SQL projection, data described by an OliviaDB schema | get by key (a customer) | 87,468 (84,460 / 90,476) | 0.159 | 0.377 | 0.749 | 119.8 | 16.7 | 0 |
+| SQL projection, data described by an OliviaDB schema | page (50 customers after one) | 11 (10 / 11) | 1,351.945 | 2,530.174 | 2,549.021 | 1,082,977.6 | 67.5 | 0 |
+| SQL projection, data described by an OliviaDB schema | unique-index lookup (card number) | 12 (11 / 12) | 1,330.883 | 1,908.112 | 2,030.224 | 1,003,631.6 | 41.5 | 0 |
+| SQL projection, data described by a DBD/PSB | get by key (a customer) | 108,520 (107,806 / 109,233) | 0.128 | 0.416 | 0.582 | 53.6 | 18.7 | 0 |
+| SQL projection, data described by a DBD/PSB | page (50 customers after one) | 106 (107 / 106) | 148.319 | 176.248 | 295.636 | 11,302.3 | 37.5 | 0 |
+| HTTP API | get by key (a customer) | 146,621 (147,479 / 145,763) | 0.104 | 0.194 | 0.236 | 33.8 | 21.9 | 0 |
+| HTTP API | page (50 customers after one) | 79,451 (81,707 / 77,194) | 0.191 | 0.358 | 0.455 | 68.1 | 73.6 | 0 |
+| HTTP API | unique-index lookup (card number) | 134,584 (136,842 / 132,327) | 0.113 | 0.214 | 0.266 | 44.4 | 22.1 | 0 |
+| HTTP API | single write (an account), committed | 853 (862 / 844) | 19.119 | 33.659 | 40.287 | 470.3 | 94.3 | 0 |
+| HTTP API | small transaction (balance and a new transaction) | 789 (763 / 815) | 20.135 | 35.724 | 42.876 | 503.0 | 98.0 | 0 |
+| HTTP API | agent state: write a document | 761 (754 / 769) | 20.199 | 46.113 | 62.575 | 351.0 | 86.6 | 0 |
+| HTTP API | agent state: read a document | 80,782 (90,098 / 71,466) | 0.182 | 0.484 | 0.748 | 109.2 | 26.9 | 0 |
+| HTTP API | agent state: atomic increment | 832 (827 / 837) | 19.635 | 37.763 | 46.948 | 409.2 | 86.8 | 0 |
+| HTTP API | memory: remember an episode | 917 (1,026 / 808) | 15.454 | 45.566 | 56.751 | 451.7 | 55.2 | 0 |
+| HTTP API | memory: recall within 500 tokens | 7,283 (6,306 / 8,261) | 1.932 | 7.418 | 28.470 | 1,660.6 | 52.9 | 0 |
+| Redis facade | get by key (a customer) | 87,859 (86,633 / 89,084) | 0.161 | 0.487 | 0.757 | 105.2 | 18.5 | 0 |
+| Redis facade | single write (an account), committed | 879 (880 / 879) | 17.344 | 32.435 | 38.731 | 405.9 | 64.2 | 0 |
+| Redis facade | small transaction (balance and a new transaction) | 796 (776 / 815) | 20.147 | 33.480 | 40.185 | 575.5 | 180.5 | 0 |
+| Mem0-compatible routes | add a memory | 259 (246 / 271) | 63.596 | 99.762 | 118.820 | 1,000.4 | 118.7 | 0 |
+| Mem0-compatible routes | search memories | 217 (214 / 220) | 73.165 | 104.272 | 152.889 | 5,877.2 | 53.9 | 0 |
+
+Column notes: ops/s is the mean of the two rounds with each round in brackets; server CPU is
+the server process's CPU time over the run per operation (user and system, all threads), client
+CPU the load generator's.
+
+What the table shows, in the project's order:
+
+* **Native protocol**: 159,000 gets a second at 25 µs of server CPU, p99 0.17 ms; page of 50
+  at 113,000 and 43 µs; lookup at 127,000. Its committed writes are 145 to 864 a second: the
+  host's full flush (4.9 ms) and, in round 2, other work on the disk (p99 146 ms).
+* **MCP**: 84,000 gets, 35,000 pages (an envelope costs about 75 µs of server CPU against the
+  native protocol's and the page's 50-node JSON result 170 µs), 83,000 lookups; agent state
+  reads 77,000, writes 723; recall 7,864 in round 1 and 968 in round 2 (the second was run
+  with the disk busy; not explained further).
+* **DL/I through the server**: get 98,000 (TCP) and 93,000 (Unix socket); page 1,700 and
+  1,400 (50 round trips: 2.8 and 2.0 ms of server CPU); writes about 1,070 and 1,200.
+* **SQL**: get by key 87,000 (OliviaDB schema) and 109,000 (DBD/PSB). **Page and lookup are
+  full scans**: 11 and 12 statements a second at about 1 s of server CPU each on the
+  OliviaDB-schema tables, 106 a second on BANKDB. `docs/sql.md` states why: a table is read by
+  key only when equalities fix its leading key columns, and lookup indexes are not used by
+  plans. This is a loss and it is open.
+* **HTTP**: 147,000 gets and 79,000 pages (native: 159,000 and 113,000), lookup 135,000.
+* **Redis facade**: 88,000 gets, 880 writes. **Mem0-compatible routes**: 260 adds and 217
+  searches a second (search costs 5.9 ms of server CPU).

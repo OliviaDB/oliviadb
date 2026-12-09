@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The layout of a declared node type and its codec (`spec/schema.md` 4.1, "Layouts of
 //! the schema language"). The expected bytes are written out by hand from the encoding
 //! table (UTF-8 padded with spaces, big-endian binary, packed decimal with sign nibble

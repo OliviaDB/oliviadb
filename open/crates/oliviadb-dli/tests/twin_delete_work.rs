@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Regression for issue #12: iterator work counts include keys skipped by MVCC
 //! and transaction merges, not just segments returned to the call engine.
 

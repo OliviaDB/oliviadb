@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! DL/I programs through the server (spec/dli-programs.md): the frames 0x30 to 0x38 on the
 //! native protocol, over TCP and on the Unix socket, driven by a client written here from the
 //! spec. Each outcome comes from the spec's rules and the DBD below, never from an earlier

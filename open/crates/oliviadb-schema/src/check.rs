@@ -1,7 +1,7 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
-//! `oliviadb profile check`: every granted path must have a cheap plan (a key prefix, an
-//! index, the text index or the change stream); a path that would read a whole
-//! aggregate passes only when the grant says `scan`.
+// SPDX-License-Identifier: Apache-2.0
+//! `oliviadb profile check`: show each grant's plan. A path that would read a whole
+//! aggregate without a cheap plan passes only when the grant says `scan`. A `search`
+//! grant already explicitly opts into a ranked text scan.
 
 use crate::ir::*;
 use crate::path::GrantPath;
@@ -13,7 +13,7 @@ pub struct PathPlan {
     pub grant: String,
     /// How it is served (`key`, `key prefix`, `index <name>`, ...), or why it scans.
     pub plan: String,
-    /// The grant reads a whole aggregate (or type) without a key prefix or index.
+    /// The grant needs an explicit `scan` declaration (unlike a `search` grant).
     pub scans: bool,
     /// ... and does not declare `scan`: the check fails.
     pub fails: bool,
@@ -26,7 +26,7 @@ fn first_key_part(n: &NodeType) -> Option<&str> {
 fn plan_of(sc: &Schema, g: &Grant) -> (String, bool) {
     match g.verb {
         Verb::Lookup => return (format!("index {}", g.path), false),
-        Verb::Search => return ("text index".into(), false),
+        Verb::Search => return ("BM25 scan".into(), false),
         Verb::Watch => return ("change stream".into(), false),
         _ => {}
     }
@@ -113,7 +113,7 @@ pub fn to_text(v: &[PathPlan]) -> String {
     }
     let n = v.iter().filter(|p| p.fails).count();
     s.push_str(&if n == 0 {
-        format!("{} paths, all with a cheap plan or a declared scan\n", v.len())
+        format!("{} paths, all with a cheap plan, a search grant or a declared scan\n", v.len())
     } else {
         format!("{n} of {} paths scan without declaring scan\n", v.len())
     });

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The DL/I server's protocol (docs/operations.md, "The DL/I server"): one JSON object per
 //! line each way over TCP, a response for every request, in order. Binary areas (I/O
 //! areas, SSAs, PCB masks) are hexadecimal text.

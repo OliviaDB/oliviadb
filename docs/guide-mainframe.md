@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Guide: migrate from the mainframe (IMS DL/I)
 
 IMS databases are trees of segments in hierarchic sequence. OliviaDB stores trees in that

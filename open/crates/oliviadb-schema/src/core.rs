@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! An aggregate as the engine's tree schema ([`oliviadb_core::schema::Schema`]): node types in
 //! pre-order, their twin rules and key shapes (format 1: raw key bytes; format 2: typed
 //! parts, `spec/path-keys.md`).

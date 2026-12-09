@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! C ABI functions whose implementation is not in this library: Fast Path and HALDB
 //! (`oliviadb_dli::ext`), IMS log capture and IMS unload formats. A library that has them (the
 //! OliviaDB Enterprise DL/I library) registers an [`Extensions`] when it is loaded; without it

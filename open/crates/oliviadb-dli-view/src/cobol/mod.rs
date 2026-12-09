@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Static analysis of COBOL programs for the semantic catalog: source text (reference
 //! format, COPY), a concrete syntax tree from an external parse service, data layouts,
 //! and what the PROCEDURE DIVISION does with the data (DL/I calls, conditions).

@@ -26,7 +26,7 @@
 </g>
 <path class="d-l" d="M450,170 L450,196" marker-end="url(#a)"/>
 <g class="d-g"><rect x="20" y="196" width="860" height="140" rx="6"/></g>
-<text class="d-h" x="34" y="218" font-size="14" font-weight="650">Open core (AGPL-3.0 or commercial)</text>
+<text class="d-h" x="34" y="218" font-size="14" font-weight="650">Open core (Apache-2.0)</text>
 <g class="d-s"><rect x="36" y="230" width="156" height="60" rx="6"/>
 <text x="114.0" y="255.7" font-size="13" text-anchor="middle" font-weight="650">engine</text>
 <text x="114.0" y="272.7" font-size="12" text-anchor="middle">LSM, MVCC, WAL</text>

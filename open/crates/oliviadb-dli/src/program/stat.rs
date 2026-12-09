@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! STAT and SNAP on a full-function DB PCB (Application Programming APIs, IMS 15.5, "SNAP
 //! call" and "STAT call", printed pages 66-71; the statistics formats: Application
 //! Programming, IMS 15.5, "Retrieving database statistics: the STAT call", printed pages

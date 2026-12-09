@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+# SPDX-License-Identifier: Apache-2.0
 # The core's native artifacts for the other repositories' CI (image.yml pushes it as
 # ghcr.io/<owner>/oliviadb:main-native and :sha-<commit>-native): an image FROM scratch that
 # is never run, only copied from (docker create, docker cp). Built for the platform it is
@@ -7,7 +7,7 @@
 #   /oliviadb/bin/oliviadb, oliviadb-lsp, oliviadb-sql-server
 #   /oliviadb/lib/liboliviadb_dli.so (the C ABI), liboliviadb_dli_jni.so (its JNI binding)
 #   /oliviadb/include/oliviadb_dli.h
-#   /oliviadb/LICENSE.md
+#   /oliviadb/LICENSE, LICENSE.md, NOTICE
 #
 #   docker build -f docker/native.Dockerfile -t oliviadb-native:dev .
 #   id=$(docker create oliviadb-native:dev /none) && docker cp "$id:/oliviadb" native && docker rm "$id"
@@ -23,7 +23,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && cp target/release/oliviadb target/release/oliviadb-lsp target/release/oliviadb-sql-server /out/oliviadb/bin/ \
  && cp target/release/liboliviadb_dli.so target/release/liboliviadb_dli_jni.so /out/oliviadb/lib/ \
  && cp open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h /out/oliviadb/include/ \
- && cp LICENSE.md /out/oliviadb/
+ && cp LICENSE LICENSE.md NOTICE /out/oliviadb/
 
 FROM scratch
 COPY --from=build /out/ /

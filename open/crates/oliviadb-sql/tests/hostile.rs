@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Hostile clients of the SQL listener, before authentication: a declared message length it
 //! does not send, a client that sends nothing, more connections than the limit. Each is cut
 //! off by the server within a bounded time instead of holding a thread (and memory) forever.

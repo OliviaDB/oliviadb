@@ -1,7 +1,7 @@
 [package]
 name = "oliviadb-ops"
 description = "OliviaDB: operations utilities (integrity check, online backup and restore, text extract and load, the DL/I server with its statistics and write-freeze commands)"
-license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The local call path of the DL/I server (docs/operations.md, "The local call path"):
 //! programs on the server's node attach over a Unix socket and then make their calls
 //! through a shared-memory call slot ([`oliviadb_shm::Slot`]) instead of TCP.

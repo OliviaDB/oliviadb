@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Reader for the macro statements of database and program specification source
 //! (assembler statement format, as described in the IMS "Database Utilities" and
 //! "System Utilities" manuals for DBDGEN and PSBGEN input):

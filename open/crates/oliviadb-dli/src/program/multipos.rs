@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Multiple positioning (PCB `POS=M`): IMS 15.5 Application Programming, chapter 15 "Current
 //! position in the database after each call", "Multiple positioning" and the sections after
 //! it, printed pages 250-255

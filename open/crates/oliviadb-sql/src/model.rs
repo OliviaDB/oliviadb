@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The tables a session sees: one table per segment type of the served databases, one
 //! view per REDEFINES variant, columns from the segment's layout, under the session's
 //! agent PSB.

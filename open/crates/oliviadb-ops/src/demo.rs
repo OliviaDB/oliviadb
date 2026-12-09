@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The demo database (`oliviadb demo`): a synthetic retail bank, generated from a seed. No
 //! reference or customer data: names, tax ids and amounts are drawn from small invented
 //! lists and a deterministic random source, so the same seed gives the same database.

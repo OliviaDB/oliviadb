@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! OliviaDB's operations utilities (docs/operations.md): the `oliviadb` command.
 //!
 //! * [`backup`]: online backup and restore of stores, consistent at a version.

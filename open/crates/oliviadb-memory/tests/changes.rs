@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The change stream of agent memory (`Memory::changes_as`). Expected records are
 //! derived by hand from the documented operations: a fact asserted is a new claim; a
 //! second value for the same attribute supersedes it (the old claim is rewritten, closed,

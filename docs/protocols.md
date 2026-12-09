@@ -1,5 +1,7 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Protocols
+
+Every feature, with its switches, is toured in [Features](features.md).
 
 One server, several ways in. Every one of them runs under the caller's access profile: the
 same grants, field masks, row rules and transaction scope, whichever protocol carries the

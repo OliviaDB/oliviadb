@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Agent memory
 
 **Agent memory** is the part of OliviaDB that remembers for an AI agent. The agent tells it
@@ -417,7 +417,7 @@ Stop the server with `kill $(cat oliviadb.pid)`; its memory stays in `data/`.
 | **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
 | **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
 
-| Framework | Package | What it stores in OliviaDB | Install (0.2.3) |
+| Framework | Package | What it stores in OliviaDB | Install (0.3.0) |
 |---|---|---|---|
 | LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) | PyPI |
 | LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) | PyPI |
@@ -471,7 +471,7 @@ MCP takes the same members):
 | Route | MCP tool | Profile | Does |
 |---|---|---|---|
 | `/v1/memory/remember` | `memory_remember` | memory | write an episode and its facts |
-| `/v1/memory/recall` | `memory_recall` | read | a pack for a question within a budget; `valid_at`, `known_at`, `thread`, `already` (refs the agent has), `min_ts` (a `wts` the recall must include) |
+| `/v1/memory/recall` | `memory_recall` | read | a pack for a question within a budget; `valid_at`, `known_at`, `thread`, `already` (refs the agent has), `min_ts` (a `wts` the recall must include: a node that has not applied it yet answers 412 `not-yet-visible`, for example a standby or follower right after the write; ask again) |
 | `/v1/memory/expand` | `memory_expand` | read | the full text of one ref of a pack |
 | `/v1/memory/feedback` | `memory_feedback` | memory | the refs an answer used and its outcome |
 | `/v1/memory/facts` | `memory_assert` | memory | a fact without an episode, with evidence; `expected_version` for compare-and-set; private to the caller unless `"visibility": "tenant"` |

@@ -16,7 +16,7 @@ their parent. You read it whole in one call, change it in serializable transacti
 let AI agents use the same data under field-level grants. Programs that call IMS DL/I run
 against it unchanged.
 
-[Get started](get-started.md){ .md-button .md-button--primary } [How it stores data](concepts.md){ .md-button }
+[Get started](get-started.md){ .md-button .md-button--primary } [All features](features.md){ .md-button } [How it stores data](concepts.md){ .md-button }
 
 </div>
 
@@ -30,6 +30,15 @@ against it unchanged.
     Rust, Java, TypeScript or Python. Every step by hand, or through your coding agent.
 
     [:octicons-arrow-right-24: Get started](get-started.md)
+
+-   :material-view-grid-outline:{ .lg } **All features**
+
+    ---
+
+    Every feature in one tour: what it is, why, how it works, and the exact switch to turn it
+    on or off, including your own models.
+
+    [:octicons-arrow-right-24: Features](features.md)
 
 -   :material-robot-happy-outline:{ .lg } **Skills for coding agents**
 

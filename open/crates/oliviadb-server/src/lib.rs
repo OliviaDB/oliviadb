@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! OliviaDB network API: agent memory and layer-1 reads over HTTPS, REST/JSON with
 //! server-sent events for watches. The contract is `spec/oliviadb-api.openapi.json`.
 //!
@@ -347,6 +347,14 @@ impl App {
         Ok(self)
     }
 
+    /// Serve typed native aggregates through an alternate transaction backend.
+    /// This does not replace the memory plane, SQL, or the DL/I provider.
+    pub fn with_native_store(mut self, store: Arc<dyn native::store::Store>) -> Result<App, String> {
+        let ap = self.access.as_ref().ok_or("alternate native storage requires schema profiles")?;
+        self.native = native::Native::open_with_store(self.core.memory(), &ap.profiles.schema, Some(store))?.map(Arc::new);
+        Ok(self)
+    }
+
     /// Where records of calls let through by observe mode go: the audit log, or standard
     /// error without one.
     pub fn observer(&self) -> Arc<dyn Fn(&Value) + Send + Sync> {
@@ -449,14 +457,14 @@ pub struct Problem {
 }
 
 impl Problem {
-    pub(crate) fn new(status: u16, kind: &'static str, detail: impl Into<String>) -> Problem {
+    pub fn new(status: u16, kind: &'static str, detail: impl Into<String>) -> Problem {
         Problem { status, kind, detail: detail.into(), retryable: false, version: None }
     }
 
     /// A write committed on this node but not confirmed (by the local sync or the standby
     /// in time): 504, not retryable, with the version to read it at. Sending it again
     /// blindly could apply it twice (docs/network-api.md, "Errors").
-    pub(crate) fn outcome_unknown(version: Option<u64>, detail: impl Into<String>) -> Problem {
+    pub fn outcome_unknown(version: Option<u64>, detail: impl Into<String>) -> Problem {
         Problem { status: 504, kind: "outcome-unknown", detail: detail.into(), retryable: false, version }
     }
 
@@ -1187,6 +1195,14 @@ pub fn tls_config(cert_pem: &[u8], key_pem: &[u8]) -> Result<Arc<rustls::ServerC
     Ok(Arc::new(cfg))
 }
 
+static NODELAY_CONNECTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Test counter: HTTP connections accepted with TCP_NODELAY set.
+#[doc(hidden)]
+pub fn nodelay_connections() -> u64 {
+    NODELAY_CONNECTIONS.load(Ordering::Relaxed)
+}
+
 /// Accept connections until the listener fails. Without TLS the listener must be on a
 /// loopback address.
 pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, tls: Option<Arc<rustls::ServerConfig>>) -> std::io::Result<()> {
@@ -1218,6 +1234,13 @@ where
     let limits = Arc::new(limits);
     loop {
         let (sock, peer) = listener.accept().await?;
+        // Responses go out as a few small writes (head, body; TLS records): with Nagle's
+        // algorithm the second waits for the ACK of the first, which a peer holds back up to
+        // 40 ms (delayed ACK; Linux tcp(7), TCP_NODELAY): the p99 of a request/response
+        // exchange sat at 44 ms on a keep-alive connection. The native listener does the same.
+        if sock.set_nodelay(true).is_ok() {
+            NODELAY_CONNECTIONS.fetch_add(1, Ordering::Relaxed);
+        }
         // Over a connection limit: closed at once, before TLS, nothing read (spec
         // server-limits.md 8).
         let Ok(slot) = conns.admit(Some(peer.ip()), limits.max_connections, limits.max_connections_per_address) else {

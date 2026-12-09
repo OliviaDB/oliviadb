@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The four tasks of spec/sdk-dsl.md section 5 on the whole-schema crate of bank.olv, over HTTP
 //! and over the native protocol, against the data tests/codegen_rust.rs loads. The expected
 //! values are worked out by hand from that data.

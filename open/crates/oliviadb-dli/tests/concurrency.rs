@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Program isolation under concurrency: several programs scheduled on one system, their
 //! calls interleaved by a seeded scheduler. Each program increments counters with
 //! GHU + REPL, reads them with GU, takes checkpoints and ends normally or abnormally. A

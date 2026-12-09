@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The native typed-node API: trees of node types whose keys are format-2 typed parts
 //! (`spec/path-keys.md`, "Format 2"), stored under a namespace prefix in one OliviaDB tree.
 //! A node is addressed by its path (type name and key values per level, root first); its

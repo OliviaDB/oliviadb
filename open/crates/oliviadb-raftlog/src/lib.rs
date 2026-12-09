@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The node's Raft log: one sequence of segment files for all the Raft groups a node holds,
 //! one sync per written batch, an index per group in memory.
 //!

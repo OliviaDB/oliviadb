@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* ABI version 10: a program's calls through the DL/I server's local call path. The server
  * runs with EBCDIC program storage; this program keeps its own masks. Statuses: II for a
  * duplicate root, GE for a key that is not there (Application Programming, "DL/I status

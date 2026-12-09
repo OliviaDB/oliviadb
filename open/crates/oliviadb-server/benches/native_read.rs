@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Native reads in process, without HTTP: `native::handle` for a page of 100 records
 //! (`GET /v1/aggregates/Customer?limit=100`) and for one record's subtree (a customer with
 //! 10 accounts of 10 transactions each), each answer serialized as the server sends it

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! JNI binding of the DL/I C ABI for the Java DL/I API (`com.oliviadb.dli.jni.Native`). Thin on
 //! purpose: each native method is one C ABI call; no DL/I logic lives here. Java byte
 //! arrays are copied in and out around a call (the program's storage stays on the Java

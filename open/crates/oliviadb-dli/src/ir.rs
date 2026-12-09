@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! DBDGEN and PSBGEN definitions in the schema IR (`spec/schema.md` 5), and back.
 //!
 //! A DBD becomes an aggregate: its segments node types (the sequence field a format-1

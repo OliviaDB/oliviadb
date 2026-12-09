@@ -5,22 +5,22 @@
 # A line goes away when its comment cites the public manual, or when a decision removes the rule.
 oliviadb-dli/src/check.rs  3d6561ad9079  no-source  -  # Parentage: every ancestor is the segment last seen at its level; every segment u
 oliviadb-dli/src/dbd.rs  d9a2836bb4d1  no-source  D-083  # REL=NO: non-terminal-related, the key is the sequence field in the segment.
-oliviadb-dli/src/ebcdic.rs  dc65d187cbc9  no-source  -  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/ebcdic.rs  b2fe7eb00788  no-source  -  # SPDX-License-Identifier: Apache-2.0 Code page 037 (EBCDIC, US/Canada) 
 oliviadb-dli/src/enforce.rs  e9bfe95a1582  no-source  -  # PROCOPT letters taken away (`G`, `I`, `R`, `D`).
 oliviadb-dli/src/enforce.rs  b1278d9d73cd  no-source  -  # Letters (`I`, `R`, `D`) taken from some segments only, given as their SENSEG PRO
 oliviadb-dli/src/enforce.rs  51dee1cef74b  no-source  D-045  # The PROCOPT letter a verb belongs to.
 oliviadb-dli/src/enforce.rs  390b5a4f85a4  no-source  D-045  # A PROCOPT without `letters` (`A` written out as GIRD first; `K` goes with G).
 oliviadb-dli/src/enforce.rs  5b5a93b74740  no-source  -  # Options taken from some segments only: their own SENSEG PROCOPT.
-oliviadb-dli/src/index.rs  5ec8c7c56d5d  no-source  D-039  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/index.rs  725e9eab9a89  no-source  D-039  # SPDX-License-Identifier: Apache-2.0 Secondary indexes (IMS "Database A
 oliviadb-dli/src/index.rs  e8cccd92e85f  no-source  D-044  # Bytes of the source segment's concatenated key (`/CK`).
 oliviadb-dli/src/index.rs  59666fd6e84e  no-source  D-039  # Bytes of the search fields (what key feedback and XDFLD qualifications see).
-oliviadb-dli/src/ir.rs  a1ff0d257f91  no-source  D-045,D-092  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
-oliviadb-dli/src/lib.rs  85d260ff37b5  no-source  -  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/ir.rs  3b53214f6a30  no-source  D-045,D-092  # SPDX-License-Identifier: Apache-2.0 DBDGEN and PSBGEN definitions in t
+oliviadb-dli/src/lib.rs  3f541d740a75  no-source  -  # SPDX-License-Identifier: Apache-2.0 OliviaDB enterprise layer: DL/I co
 oliviadb-dli/src/lock.rs  8c2a7a5f45fc  no-source  D-055  # Programs that issued INIT STATUS GROUPB (they can take a BC).
 oliviadb-dli/src/lock.rs  6e72a8e9d453  no-source  D-052  # The victim: a waiting program of the cycle prepared for BC; without one, the req
 oliviadb-dli/src/lock.rs  6c7aecc51118  no-source  -  # Both changed a record and wait for each other: the waiting program prepared for 
-oliviadb-dli/src/meta.rs  95d133e4e0d3  no-source  -  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
-oliviadb-dli/src/pcb.rs  ee376629b5e8  no-source  D-134,D-136  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/meta.rs  b97a46bd9390  no-source  -  # SPDX-License-Identifier: Apache-2.0 Version headers of stored segments
+oliviadb-dli/src/pcb.rs  3885e89a69ca  no-source  D-134,D-136  # SPDX-License-Identifier: Apache-2.0 The PCB masks a program sees, laid
 oliviadb-dli/src/pcb.rs  fbf4ac045585  no-source  D-136  # The key feedback length the mask shows now.
 oliviadb-dli/src/pcb.rs  9f6812278d7e  no-source  D-136  # Write `key` at `off` in the key feedback area, clipped to KEYLEN.
 oliviadb-dli/src/pcb.rs  3e0e1fdfc65c  no-source  D-136  # Set `len` bytes of the key feedback area from `off` to binary zeros.
@@ -50,15 +50,15 @@ oliviadb-dli/src/program.rs  fd1d49b2a14d  no-source  P-102  # The key feedback 
 oliviadb-dli/src/program.rs  4c0a229c0338  no-source  P-144  # GSAM calls (from the GSAM sections of the DL/I application programming manuals):
 oliviadb-dli/src/program.rs  aa13afb7329c  no-source  P-164  # Logical parents with delete rule V.
 oliviadb-dli/src/randomizer.rs  4b29f868c609  no-source  D-095,D-096  # As [`Randomizer::randomize`], for modules that can fail (the call then fails wit
-oliviadb-dli/src/ssa.rs  dd9d8bfdd4fd  no-source  D-001  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/ssa.rs  e65a2f4715f0  no-source  D-001  # SPDX-License-Identifier: Apache-2.0 Segment search arguments, as descr
 oliviadb-dli/src/ssa.rs  f320db708a04  no-source  -  # Length of the concatenated key down to this type (for command code C).
 oliviadb-dli/src/ssa.rs  3b802ed52548  no-source  -  # Command codes (ISO-8859-1 letters, `-` for the null command code).
 oliviadb-dli/src/ssa.rs  be6ca84d6e4f  no-source  D-006  # With command code C: the concatenated key given instead of a qualification.
 oliviadb-dli/src/ssa.rs  fed1619c5f39  no-source  D-006  # DEDB subset pointer command codes with their pointer numbers (R, S, Z, W, M).
 oliviadb-dli/src/ssa.rs  cdb75d5fde48  no-source  D-001,D-009  # How many bytes of an SSA the parser will read when the segment's fields are not known: the 9th byte decides (blank: 9 by
-oliviadb-dli/src/stats.rs  c7c6bb1c2765  no-source  -  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/stats.rs  dca59e9a0697  no-source  -  # SPDX-License-Identifier: Apache-2.0 Call statistics of a DL/I system (
 oliviadb-dli/src/stats.rs  fe77620fec30  no-source  -  # Status code -> calls (`" "` for blank, `WAIT` for a lock wait).
-oliviadb-dli/src/status.rs  3effab5528ec  no-source  D-138,D-139  # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commerci
+oliviadb-dli/src/status.rs  392a8e1f611a  no-source  D-138,D-139  # SPDX-License-Identifier: Apache-2.0 DL/I status codes (two characters,
 oliviadb-dli/src/status.rs  fe6317980017  no-source  D-141,D-142,D-143  # GNP without parentage, or with an SSA at or above the parent's level.
 oliviadb-dli/src/status.rs  085975f2179f  no-source  D-145,D-146,D-147  # ISRT of a logical child whose logical parent does not exist (or violates the ins
 oliviadb-dli/src/status.rs  f9efd8d1300c  no-source  D-146,D-147,D-148  # DLET of a segment whose logical relationship delete rule forbids it.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The readers of source system formats a build has: change logs ([`LogReader`], applied
 //! by `System::apply_changes`) and unloaded databases or data sets ([`UnloadReader`]).
 //! The open build has none; a build that reads a source system's formats registers its

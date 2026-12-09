@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The `.olv` language to the IR. The grammar is in `spec/schema.md` 7; every error
 //! names the line and column where the text stops making sense.
 

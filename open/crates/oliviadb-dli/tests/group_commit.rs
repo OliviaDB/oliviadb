@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Group commit of DL/I sync points (`oliviadb_dli::gsync`): programs write their units of
 //! work without syncing the log, one sync makes every commit before it durable, and a
 //! program's locks are kept until its commit is durable.

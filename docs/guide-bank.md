@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Guide: a banking application
 
 This guide builds the core of a bank on OliviaDB end to end: customers, accounts, cards,

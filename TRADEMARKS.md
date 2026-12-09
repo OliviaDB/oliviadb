@@ -1,18 +1,24 @@
 # Trademark policy (DRAFT)
 
-**Draft, 2026-12-01, for the Licensor's review; not in force.** The name is settled:
+_Plain-words summary: build on OliviaDB, fork it, sell it, say that you use it; do not call
+a modified version OliviaDB, do not use the logo for your own product, do not suggest we
+endorse you._
+
+**Draft for the Licensor's and a lawyer's review; not in force until the Licensor adopts it (intended with the Apache-2.0 release).** The name is settled:
 "OliviaDB", with the domain olivia-db.com and the logo in `docs/assets/logo.png`. Before
 this policy takes effect the Licensor's lawyer checks the name and the logo for conflicts
 and registers them where needed (see "Open for the Licensor"). The Licensor is The OliviaDB
-Authors (`LICENSE.md`).
+Authors (`LICENSE`, `NOTICE`).
 
 ## Why
 
-The code licences (`LICENSE.md`: AGPL-3.0-only or commercial for `open/`, Apache-2.0 for
-`spec/` and the client repositories, proprietary for the `oliviadb-enterprise` repository) give rights to the code, not to the
-name; the Apache License 2.0 says so explicitly in its section 6 ("Trademarks"). This
-policy says what may be done with the name, so that users can tell the Licensor's
-releases from modified ones.
+The open core, the specifications and the client libraries are licensed under the Apache
+License 2.0 (`LICENSE`), and OliviaDB Enterprise under a commercial licence. Apache-2.0 lets
+anyone use, change, fork and sell the code, but its section 6 ("Trademarks") says that it
+gives no right to use the name, the logo or other marks of the licensor, except to
+describe where the work comes from. This policy says in plain words what
+may be done with the name and the logo, so that users can tell the Licensor's releases from
+modified ones and a fork is never taken for OliviaDB.
 
 ## The marks
 
@@ -33,6 +39,9 @@ names of the database, its releases and its services. Below, "the name".
 
 ## Not allowed without written permission
 
+* **Using the name or the logo for a fork, a derivative or a product that includes modified
+  OliviaDB code.** Apache-2.0 lets you fork the code; it does not let you call the fork
+  OliviaDB or give it the logo.
 * **Calling a modified version or a fork "OliviaDB"**, or a name that contains it or is
   confusingly similar ("OliviaDB Plus", "OpenOlivia", "OliviaDB-ng"). A fork must take another name
   and may say "based on OliviaDB".

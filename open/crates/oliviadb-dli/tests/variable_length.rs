@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The size field (LL) of variable-length segments in ISRT, REPL and DLET, from the
 //! manuals:
 //! * Messages and Codes, Volume 4 (GC19-4243-03), "V1" (PDF p.157; the same text in IMS 10,

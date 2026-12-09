@@ -22,11 +22,29 @@ can be changed in the server's configuration.
 | Time to connect and send a request | TLS handshake 10 s, request head 10 s, body 60 s; a connection idle 60 s is closed (native protocol: handshake 10 s, idle 300 s) | HTTP 408 `request-timeout`, or the connection closed | `http_limits`: `handshake_timeout_ms`, `header_timeout_ms`, `body_timeout_ms`, `idle_timeout_ms`; `native_limits` |
 | Request rate | 1,000 requests a second from one client address (bursts of 2,000), 500 a second from one caller (bursts of 1,000) | HTTP 429 `rate-limited` with `Retry-After`: wait that long and send again | `http_limits`: `requests_per_second_per_address`, `burst_per_address`, `requests_per_second_per_caller`, `burst_per_caller` (0: no limit) |
 | Requests worked on at a time | 256; a request waits at most 5 s for a place | HTTP 503 `busy`: send again later | `http_limits`: `max_blocking`, `blocking_wait_ms` |
-| Request body | 1 MiB | HTTP 413 | fixed |
+| HTTP request body | 1 MiB, including for `POST /v1/txn` and `POST /mcp` | HTTP 413 `body-too-large` | fixed |
+| Incoming native-protocol frame | 1 MiB, including the frame header | native `ERROR 413` (`P08`); connection closed | `native_limits.max_frame` |
 | A page of a list | `limit` 1 to 1,000 entries; `offset` at most 10,000 | HTTP 422 | past 10,000 entries, page on with the cursor: pass the page's `next` as `after` (no depth limit) |
-| A transaction (unit of work) | one commit up to 4 GiB of changes, held in memory until it commits | `invalid: commit too large ...`; nothing is written | fixed; commit in smaller units long before memory runs short |
+| A write transaction on aggregates | 4 MiB of buffered writes and a server ceiling of 256 aggregate records, even for a single-write route | 413 `txn-too-large`; nothing is written | `txn_limits.max_bytes`, `txn_limits.max_records` |
+| A profile's transaction scope | one aggregate record unless the profile says `txn scope cross`; cross scope allows 16 records unless the profile specifies `max N records` | 403 outside the allowed scope; 413 `txn-too-large` over the cross-scope record count | the profile, `txn_limits.default_records` and `cross_txn` |
 | Context packs of agent memory | kept 24 hours, the newest 256 per principal, 16,384 per server | HTTP 404 on `memory_expand` of a dropped pack | fixed |
 | A DL/I call waiting for a lock (server) | `oliviadb serve`: 30 s; the network server: no limit unless set | `oliviadb serve`: a refusal the client retries; the network server: the program ends with U3310, backed out | `oliviadb serve --lock-wait`; the `dli` section's `programs.lock_timeout_s` |
+
+The aggregate write limits use the same handler for HTTP (including `POST /v1/txn`),
+`TXN` and `WRITE` on the native protocol, MCP's `aggregate_txn`, and Redis facade writes.
+HTTP returns the problem status directly; the native protocol sends it in an `ERROR` frame,
+MCP returns a tool error, and Redis returns `ERR` for a limit violation.
+The record count is the number of distinct (aggregate, root key) pairs written, including
+cascades and reference rules. The write-byte count is the sum of buffered storage keys and
+values, including internal writes such as index entries; a delete counts its key. Neither
+count measures the incoming request. An explicit `max N records` above the server ceiling,
+or a service or agent profile with cross scope when `cross_txn` is false, prevents startup.
+Agents cannot directly write across records even with cross scope.
+
+The storage engine has a separate, fixed ceiling of 4,294,967,295 bytes (4 GiB minus one byte)
+for the **encoded WAL payload** of a commit. It also applies to DL/I units of work and
+embedded commits, which do not use the aggregate API's `txn_limits`. See the unit-of-work row
+below for the exact encoding and error.
 
 !!! agent "Ask your agent"
     ```text
@@ -52,7 +70,8 @@ A value that would silently wrap is refused with an error naming it.
 | Ordinal (twins without a unique key) | no limit; grows by one byte per 254 appends at one end | `spec/path-keys.md`, `pathkey.rs` | |
 | Path key (HPK) length | native aggregates (format 2): at most 4,096 bytes of encoded key parts per level and 8,192 bytes per path key, refused before anything is written with an error naming the bound (`spec/path-keys.md`, format 2, "Decisions"); DL/I databases (format 1): no limit (lengths are varints in the log and tables) | `oliviadb-server/src/native/keys.rs` (`MAX_KEY_PARTS`, `MAX_PATH_KEY`), `spec/storage-format.md` | a bound for format-1 path keys |
 | Segment / value size | no limit (DBD `BYTES=` is read as a machine word; values are varint-length) | `dbd.rs`, `spec/storage-format.md` | an explicit bound; values larger than a block are stored but not measured |
-| Unit of work (commit) size | one commit is one write-ahead log record: its payload (8-byte version, op count, and per operation a kind byte and varint-length key and value) is at most 4 294 967 295 bytes (`wal::MAX_PAYLOAD`, the `u32` length field). A larger commit is refused before anything is written (`invalid: commit too large ...`); the engine is not poisoned and the commit has no effect. Manifest edit batches have the same bound | `open/crates/oliviadb-core/src/wal.rs`, `manifest.rs`, `db.rs` (`commit_at`) | the unit of work is buffered in memory until commit, so memory runs out well before that on most machines; a lower, configurable bound with the same error is open. Recovery need not tell an over-long record from a torn tail: none is ever written |
+| Unit of work (commit) size | one commit is one write-ahead log record: its payload (8-byte version, varint operation count, and per operation a kind byte, a length-prefixed key and, for puts, a length-prefixed value; both lengths are varints) is at most 4 294 967 295 bytes (`wal::MAX_PAYLOAD`, the `u32` length field). A larger commit is refused before anything is written (`invalid: commit too large ...`); the engine is not poisoned and the commit has no effect. Manifest edit batches have the same bound | `open/crates/oliviadb-core/src/wal.rs`, `manifest.rs`, `db.rs` (`commit_at`) | the unit of work is buffered in memory until commit, so memory can run out well before that; this is a storage-format ceiling, not the aggregate write limit enforced by the server. Recovery need not tell an over-long record from a torn tail: none is ever written |
+| Aggregate write transaction | 4 MiB of buffered keys and values and 256 aggregate records by default, both configurable; profile scope imposes a separate record bound (above) | `open/crates/oliviadb-server/src/native/write.rs` (`Native::write`), `open/crates/oliviadb-core/src/otx.rs` (`OTx::write_bytes`) | |
 | Load mode | commits every 4 096 inserts (load programs have no backout) | `open/crates/oliviadb-dli/src/program.rs` (`LOAD_COMMIT_EVERY`) | |
 | Reload of an unload | commits every 10 000 records | `open/crates/oliviadb-dli/src/unload.rs` | |
 | SENSEG PROCOPT | G, I, R, D, A per sensitive segment, overriding the PCB's PROCOPT (ISRT, REPL, DLET of a segment without I, R, D: AM; a path REPL leaves a segment without R that comes back unchanged and gets AM when it changed). Refused when the program is scheduled: K, N or T on a SENSEG, a SENSEG PROCOPT under PCB PROCOPT L or LS, letters other than G, I, R, D, A and P that differ from the PCB's, sensitive segments of one PCB that do not agree on G | `open/crates/oliviadb-dli/src/program.rs` (`segment_options`, `sopt`) | key sensitivity (K); a GN passing over a segment without G (the manuals do not say); a path REPL through a logical database of a segment without R (refused with an error); which options are "compatible" (the SENSEG statement's words) is not defined on the page. A DLET deletes dependents whatever their own PROCOPT (as the reference runs do) |

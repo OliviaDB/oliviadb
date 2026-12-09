@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Format-2 path-key parts: typed keys (`spec/path-keys.md`, "Format 2"). A node type of
 //! format 2 has one or more key parts, each with a type and a direction; their encodings
 //! are self-delimiting and prefix-free, so a component splits unambiguously and byte order

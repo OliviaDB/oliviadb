@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! A Redis-protocol facade over native aggregates (`docs/facades.md`): RESP2 and RESP3
 //! (the Redis serialization protocol, redis.io/docs/latest/develop/reference/protocol-spec)
 //! on its own listener. A key is a path of the native API (`Customer/C1/Account/A1`), a
@@ -514,6 +514,9 @@ impl Conn {
                     self.watched.clear();
                     Reply::ok()
                 }
+            }
+            "WATCH" if args.len() >= 2 && self.app.native.as_ref().is_some_and(|n| n.external()) => {
+                Reply::err("ERR WATCH is not supported by alternate native storage")
             }
             "WATCH" if args.len() >= 2 => {
                 if self.multi.is_some() {

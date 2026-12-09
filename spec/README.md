@@ -51,3 +51,9 @@ This repository is the source of truth for these documents. The core repository 
 keeps a copy under `spec/` pinned to one commit of this repository (`spec.pin`), and its
 check fails when the copy differs from that commit. `./check.sh` checks the documents
 (JSON well-formed, the example against the core's schema checker and the JSON Schema).
+
+## Licence
+
+Apache-2.0 (`LICENSE`, `NOTICE`). The OliviaDB core is Apache-2.0 too; OliviaDB Enterprise is a
+separate commercial product. The Apache License does not give rights to the name or the logo
+"OliviaDB" (its section 6): see `TRADEMARKS.md` of the core repository.

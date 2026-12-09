@@ -1,7 +1,7 @@
 [package]
 name = "oliviadb-lsp"
 description = "Language server of the OliviaDB schema language (.olv): diagnostics, completion, hover with the IMS equivalent, go to definition, formatting"
-license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

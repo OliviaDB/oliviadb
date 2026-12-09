@@ -13,6 +13,8 @@ from collections import OrderedDict
 GROUPS = OrderedDict([
     ('native', 'native protocol'), ('mcp', 'MCP (tools/call on POST /mcp)'),
     ('dli-tcp', 'DL/I through the server, TCP'), ('dli-unix', 'DL/I through the server, Unix socket'),
+    ('sql', 'SQL projection, data described by an OliviaDB schema'),
+    ('sql-dli', 'SQL projection, data described by a DBD/PSB'),
     ('http', 'HTTP API'), ('redis', 'Redis facade'), ('mem0', 'Mem0-compatible routes'),
 ])
 OPS = {

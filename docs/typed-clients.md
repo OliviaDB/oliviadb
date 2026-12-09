@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Typed clients
 
 What it does: `oliviadb codegen` reads a schema and writes, for Rust, Java, TypeScript or

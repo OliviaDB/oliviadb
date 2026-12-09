@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Deterministic simulation of storage. [`SimVfs`] keeps files in memory and models what
 //! a real disk and OS may do: data appended but not synced is lost or torn at a crash,
 //! new files whose creation was never made durable disappear, writes and syncs can fail,

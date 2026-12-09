@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Access profiles in the DL/I call path (`oliviadb serve --schema`, spec/schema.md 6).
 //!
 //! The expected results are derived by hand from the definitions below:

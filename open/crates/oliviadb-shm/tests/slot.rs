@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The call slot: two mappings of one file exchange requests and responses; lengths that
 //! do not fit are refused before anything is decoded; malformed messages are refused.
 

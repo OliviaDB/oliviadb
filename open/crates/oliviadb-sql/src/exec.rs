@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Executing statements of a session: planning (a key lookup when the leading key
 //! columns are fixed by equalities, else a scan within the profile's limits), nested-loop
 //! joins (the inner side planned again for every outer row, so a join on the foreign key
@@ -6,7 +6,7 @@
 
 use crate::data::{Data, WriteOp};
 use crate::model::{Table, TableKind};
-use crate::scan::{Budget, Fixed};
+use crate::scan::{Budget, Fixed, Hint, Lower};
 use crate::sql::{AsOf, Expr, FromItem, Item, JoinKind, Select, Stmt};
 use crate::value::{Dec, SqlType, Val};
 use oliviadb_dli_view::replica::ReplicaSource;
@@ -65,6 +65,9 @@ pub struct Session {
     /// A statement of the transaction block failed: statements are refused until its end
     /// (SQLSTATE 25P02, as PostgreSQL does).
     pub failed: bool,
+    /// Entries the last SELECT read from the data (the budget's `read`): what a plan that
+    /// reads by key keeps small (tests assert it).
+    pub last_read: Cell<u64>,
 }
 
 /// An error with its SQLSTATE: `CODE:message`.
@@ -739,6 +742,7 @@ impl Session {
             pid: 1,
             in_txn: false,
             failed: false,
+            last_read: Cell::new(0),
         }
     }
 
@@ -1201,6 +1205,106 @@ impl Session {
         Ok(Some(out))
     }
 
+    /// What the conditions on source `i` tell the data about the rows it will be asked for
+    /// beyond the fixed key prefix (see [`Hint`]).
+    #[allow(clippy::too_many_arguments)]
+    fn hint(
+        &self,
+        sc: &Scope,
+        i: usize,
+        t: &Table,
+        fixed: &[Fixed],
+        keys: &HashMap<usize, Expr>,
+        conds: &[Expr],
+        want: Option<usize>,
+        val: &mut dyn FnMut(&Expr) -> Result<Val, String>,
+    ) -> Hint {
+        let mut h = Hint { want, ..Hint::default() };
+        let mut cols: Vec<usize> = keys.keys().copied().filter(|&c| t.columns[c].plain() && ordered_type(&t.columns[c].ty)).collect();
+        cols.sort();
+        for c in cols {
+            if let Ok(v) = val(&keys[&c])
+                && !v.is_null()
+                && let Some(x) = v.as_text()
+            {
+                h.eq.push((c, x));
+            }
+        }
+        // A bound on the key column of the first level the fixed prefix leaves open.
+        let l = fixed.len();
+        let prefix_ok = fixed.iter().enumerate().all(|(lv, f)| f.key.is_some() && (t.unique[lv] || f.nth.is_some()));
+        if !prefix_ok || l >= t.path.len() || t.key_parts[l] != 1 {
+            return h;
+        }
+        let kcs = t.key_cols(l);
+        let [kc] = kcs[..] else { return h };
+        if !t.columns[kc].plain() || !ordered_type(&t.columns[kc].ty) {
+            return h;
+        }
+        for c in conds {
+            let Expr::Bin(o, a, b) = c else { continue };
+            let (col, other, inclusive) = match (o.as_str(), &**a, &**b) {
+                (">", Expr::Col(..), _) => (&**a, &**b, false),
+                (">=", Expr::Col(..), _) => (&**a, &**b, true),
+                ("<", _, Expr::Col(..)) => (&**b, &**a, false),
+                ("<=", _, Expr::Col(..)) => (&**b, &**a, true),
+                _ => continue,
+            };
+            let Expr::Col(q, n) = col else { continue };
+            let Ok((si, slot)) = sc.resolve(q, n) else { continue };
+            if si != i || slot - sc.srcs[i].offset != kc {
+                continue;
+            }
+            let mut r = vec![];
+            if refs(other, sc, &mut r).is_err() || !r.iter().all(|&s| s < i) || has_agg(other) {
+                continue;
+            }
+            if let Ok(v) = val(other)
+                && !v.is_null()
+                && let Some(text) = v.as_text()
+            {
+                h.lower = Some(Lower { col: kc, text, inclusive });
+                break;
+            }
+        }
+        h
+    }
+
+    /// Whether a one-table statement's ORDER BY is the order its rows come in from a data
+    /// source that reads in key order: ascending key columns (text, integers), from the
+    /// first one that no equality fixes, in the order of the key. Its first rows are then
+    /// the first rows read.
+    fn ordered_by_key(&self, s: &Select, sc: &Scope, post: &[Vec<Expr>]) -> bool {
+        let [b] = &sc.srcs[..] else { return false };
+        let Source::User(ti) = &b.source else { return false };
+        let t = &self.tables[*ti];
+        if !self.data.key_ordered() || s.order.is_empty() || t.kind != TableKind::Base {
+            return false;
+        }
+        let Ok(keys) = self.key_exprs(sc, 0, &post[0]) else { return false };
+        // The key columns in key order; a level whose key a column does not show ends it.
+        let mut seq: Vec<usize> = vec![];
+        for lvl in 0..t.path.len() {
+            let cols = t.key_cols(lvl);
+            if cols.len() != t.key_parts[lvl] {
+                break;
+            }
+            seq.extend(cols);
+        }
+        let mut want = vec![];
+        for (e, desc) in &s.order {
+            let Expr::Col(q, n) = e else { return false };
+            let Ok((0, slot)) = sc.resolve(q, n) else { return false };
+            if *desc {
+                return false;
+            }
+            want.push(slot - b.offset);
+        }
+        let skip = seq.iter().take_while(|c| keys.contains_key(c) && !want.contains(c)).count();
+        let rest = &seq[skip..];
+        want.len() <= rest.len() && rest[..want.len()] == want[..] && want.iter().all(|&c| t.columns[c].plain() && ordered_type(&t.columns[c].ty))
+    }
+
     fn budget(&self) -> Budget {
         let set: Option<u64> = self.vars.get("statement_timeout").and_then(|v| v.parse().ok()).filter(|&v| v > 0);
         let ms = match (self.limits.timeout_ms, set) {
@@ -1322,8 +1426,10 @@ impl Session {
             }
         };
         let (limit, offset) = (lim(&s.limit)?, lim(&s.offset)?.unwrap_or(0));
-        let stop = if !aggregate && s.order.is_empty() && !s.distinct { limit.map(|l| l + offset) } else { None };
+        let first_rows = !aggregate && !s.distinct && (s.order.is_empty() || self.ordered_by_key(s, &sc, &post));
+        let stop = if first_rows { limit.map(|l| l + offset) } else { None };
         let rows = if stop == Some(0) { vec![] } else { self.rows(&sc, &on, &post, &versions, params, stop, &budget)? };
+        self.last_read.set(budget.read.get());
         // Groups: every row its own, or by the GROUP BY values.
         let groups: Vec<Vec<Vec<Val>>> = if aggregate {
             let mut g: Vec<(Vec<Val>, Vec<Vec<Val>>)> = vec![];
@@ -1676,7 +1782,13 @@ impl Levels<'_> {
                 if let Some(fixed) = fixed {
                     let budget = self.budget;
                     let version = self.versions[i];
-                    s.data.rows(t, version, &fixed, budget, &mut |cand| {
+                    let hint = {
+                        let snapshot = row.clone();
+                        let params = self.params;
+                        let mut val = |e: &Expr| Ctx { sc, row: &snapshot, group: None, params, session: s }.eval(e);
+                        s.hint(sc, i, t, &fixed, &keys, conds, self.stop, &mut val)
+                    };
+                    s.data.rows_hinted(t, version, &fixed, &hint, budget, &mut |cand| {
                         let more = self.emit(i, cand, row, true, &mut matched)?;
                         go = more;
                         Ok(more)
@@ -1693,6 +1805,12 @@ impl Levels<'_> {
         }
         Ok(true)
     }
+}
+
+/// Key columns whose order in the key is the order SQL gives their values: text (by bytes)
+/// and integers.
+fn ordered_type(t: &SqlType) -> bool {
+    matches!(t, SqlType::Varchar(_) | SqlType::Text | SqlType::Int2 | SqlType::Int4 | SqlType::Int8)
 }
 
 pub fn parse_as_of(v: &str) -> Result<AsOf, String> {

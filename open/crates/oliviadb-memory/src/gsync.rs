@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Group commit for a tree opened without `sync`: writers commit under the tree's lock and
 //! then wait here until a log sync covers their commit. One waiter syncs (without the
 //! tree's lock, so others keep committing) while the rest wait; one sync acknowledges

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Typed models and queries in Python (`spec/sdk-dsl.md`): a package on the Python SDK, whose
 //! module `oliviadb.dsl` makes every request. Per node type: the model (a frozen dataclass) with
 //! its `key`/`all` steps (aggregate roots), its `Patch` and `New` classes; the path classes,

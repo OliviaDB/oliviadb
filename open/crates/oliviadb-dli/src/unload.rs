@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Portable unload and reload of a database (format in `spec/unload-format.md`): the
 //! segments in hierarchic sequence, each with its level, name and data as stored. A
 //! reload rebuilds keys from the data (sequence fields, the randomizer for HDAM roots,

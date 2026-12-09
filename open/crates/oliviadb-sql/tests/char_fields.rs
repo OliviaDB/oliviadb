@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Character fields of a DBD in the SQL projection are `character(n)` (issue #6). The
 //! expectations are PostgreSQL's rules for that type (PostgreSQL documentation 8.3
 //! "Character Types", https://www.postgresql.org/docs/current/datatype-character.html):

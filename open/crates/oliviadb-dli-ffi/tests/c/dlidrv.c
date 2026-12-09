@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* A single-PCB call driver in C: reads a call
  * script (C function, S SSA, D I/O area, X execute, * comment), calls CBLTDLI with
  * program storage in EBCDIC, prints what the driver prints. Bytes of the 13-byte key

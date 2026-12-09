@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! ISRT through a field-sensitive view, as Database Administration (SC19-3652-04),
 //! "Inserting segments using field-level sensitivity" (PDF p.407) gives it: a field the
 //! program is not sensitive to gets the fill value of its TYPE= (X binary zeros, P packed

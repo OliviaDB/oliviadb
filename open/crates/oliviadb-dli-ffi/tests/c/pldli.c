@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* The call sequences of two PL/I programs, made through PLITDLI
  * (parmcount, function, address of the PCB pointer, I/O area, SSAs) with program storage
  * in EBCDIC, printing what the programs print (PUT EDIT with A, A(10) and F(2) formats;

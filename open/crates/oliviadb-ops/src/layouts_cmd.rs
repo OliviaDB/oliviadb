@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb layouts`: the layout registry of a store (`spec/schema.md` 4.2), read only, and
 //! a COBOL copybook from a layout ([`oliviadb_core::copybook`]). Layouts are registered by the
 //! programs and clients that use them (a host's call site, the semantic catalog, the Java

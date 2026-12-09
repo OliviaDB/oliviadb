@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+# SPDX-License-Identifier: Apache-2.0
 """Must not type-check: a customer's key is a string."""
 
 from bank import Customer

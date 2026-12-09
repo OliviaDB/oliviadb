@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Units of work. A [`Txn`] buffers its writes and reads through them: it sees its own
 //! uncommitted changes on top of the committed state, and its changes become visible to
 //! others, atomically, only at commit. Dropping it without committing discards them.

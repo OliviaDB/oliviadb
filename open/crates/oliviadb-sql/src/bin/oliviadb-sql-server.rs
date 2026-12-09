@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb-sql-server --config FILE`: the SQL projection of a replica on one node (a single
 //! node or a standby that applies the change stream itself), over the PostgreSQL wire
 //! protocol. `oliviadb-sql-server --scram` reads a password from standard input (its first line)

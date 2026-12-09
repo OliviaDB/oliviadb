@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Agent memory under the write freeze: with every sync of its trees failing (injected by
 //! the storage simulator), writes are refused with the retryable `Unavailable` (the
 //! network API answers 503 with `retryable`), reads go on.

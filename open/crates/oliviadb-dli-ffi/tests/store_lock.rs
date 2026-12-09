@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The store lock through the C ABI (spec/storage-format.md, "Store lock"): opening a system
 //! whose store another opener holds returns no system, and scheduling a PSB whose database
 //! is mapped to a held store returns no program; `oliviadb_last_error` says the store is in

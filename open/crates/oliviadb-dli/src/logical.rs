@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Logical databases (ACCESS=LOGICAL): a view over physical databases joined by logical
 //! relationships, built from the DBD descriptions of the IMS Version 15 Database
 //! Administration and Application Programming manuals.

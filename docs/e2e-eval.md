@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # End-to-end answer accuracy (LLM-judged)
 
 Retrieval metrics (docs/benchmarks.md) say whether the evidence is in the context. Published

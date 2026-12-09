@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! A write that replication does not confirm in time is done on this node: memory and the
 //! agent-state store answer `Unconfirmed` (outcome unknown, with the version it is in),
 //! never the retryable `Unavailable`, which means "not done" (docs/ha.md, "Outcome

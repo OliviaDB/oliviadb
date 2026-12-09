@@ -1,7 +1,7 @@
 [package]
 name = "oliviadb-memory"
 description = "OliviaDB agent memory: remember, recall under a token budget, feedback, consolidate, forget with crypto-shredding"
-license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

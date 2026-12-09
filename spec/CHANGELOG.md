@@ -6,6 +6,12 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+### Changed
+
+- The OliviaDB core is now licensed under Apache-2.0, like these specifications. No interface changes.
+
 ## [0.2.3] - 2026-12-07
 
 Version alignment with OliviaDB 0.2.3. No specification or interface changes.

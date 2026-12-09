@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Field layouts of segments: where each field is, how its bytes encode a value, and how
 //! a value is shown as text. The default layout of a segment comes from its DBD FIELD
 //! statements (TYPE= C, P, Z, X, H, F); a semantic catalog built from COBOL copybooks

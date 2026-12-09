@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! OliviaDB's own regression tests of the DL/I layer on a synthetic bank database. They pin
 //! engineering properties (ordering, persistence, deletes of subtrees, insert rules,
 //! typed qualifications, runtimes).

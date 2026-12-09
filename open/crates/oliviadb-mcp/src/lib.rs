@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! OliviaDB MCP server, protocol revision 2026-07-28 (stateless: `server/discover`,
 //! `resultType` on every result, explicit handles, multi round-trip requests,
 //! `subscriptions/listen`).

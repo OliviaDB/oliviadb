@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The layout functions of ABI version 6 through the C ABI: register (the same layout gives
 //! the same number), a default, registration refused on a node that may not register, a
 //! program name and a layout for the next call accepted.

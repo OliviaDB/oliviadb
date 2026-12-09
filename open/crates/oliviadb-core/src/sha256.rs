@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! SHA-256 (FIPS 180-4), no dependencies: the content address of layouts in the layout
 //! registry (`spec/schema.md` 4.2).
 

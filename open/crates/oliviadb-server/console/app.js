@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 // The OliviaDB console: read-only. Data is fetched with the operator's key through the
 // authenticated routes; nothing is written, and values are put into the page as text.
 "use strict";

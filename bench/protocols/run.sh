@@ -10,8 +10,8 @@
 #   ONLY="native mcp" bench/protocols/run.sh        # some groups only
 #
 # Groups, in this order (the project's order of protocols): native, mcp (the two primary
-# protocols), dli (DL/I programs through the server over TCP and the Unix socket), http,
-# redis, mem0. Results: bench/protocols/results/<date>.jsonl (one JSON object per run, the
+# protocols), dli (DL/I programs through the server over TCP and the Unix socket), sql (the
+# SQL projection over the PostgreSQL protocol, both schema kinds), http, redis, mem0. Results: bench/protocols/results/<date>.jsonl (one JSON object per run, the
 # group in "group"), the environment in <date>.env; table.py prints the table.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -21,7 +21,7 @@ mkdir -p results
 CONC=${CONCURRENCY:-16}
 SECS=${SECONDS_EACH:-20}
 CUST=${CUSTOMERS:-10000}
-ONLY=${ONLY:-"native mcp dli http redis mem0"}
+ONLY=${ONLY:-"native mcp dli sql http redis mem0"}
 TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
 BIN=$TARGET/release
 if [ -z "${NO_BUILD:-}" ]; then
@@ -41,6 +41,9 @@ cat > "$W/server.json" <<JSON
  "native_listen": "127.0.0.1:${NATIVE_PORT:-57655}", "resp_listen": "127.0.0.1:${REDIS_PORT:-56380}", "cache_mb": 512,
  "dli": {"store": "dli", "library": "$ROOT/bench/dli-jdbc/lib", "runtime": "ascii-le",
          "programs": {"grants": {"bench": ["BANKPSB"]}, "unix": "$SOCK"}},
+ "sql": {"listen": "127.0.0.1:${SQL_PORT:-55433}",
+         "users": [{"name": "bench", "password": "plain:$KEY", "tenant": "bench", "principal": "bench", "scan_rows": ${SQL_SCAN_ROWS:-100000}},
+                   {"name": "bench-dli", "password": "plain:$KEY", "psb": "$ROOT/bench/protocols/BANKVIEW.psb", "scan_rows": ${SQL_SCAN_ROWS:-100000}}]},
  "http_limits": {"requests_per_second_per_address": 0, "requests_per_second_per_caller": 0},
  "tls": {"cert": "tls/server.pem", "key": "tls/server.key"},
  "api_keys": [{"sha256": "$DIGEST", "tenant": "bench", "principal": "bench", "profiles": ["read", "memory"]}]}
@@ -59,13 +62,14 @@ SPID=$(pgrep -P $PID oliviadb-server || echo $PID)
 } > "$OUT.env"
 cat "$OUT.env"
 A=(--olivia "127.0.0.1:${HTTP_PORT:-58443}" --native "127.0.0.1:${NATIVE_PORT:-57655}" --redis "127.0.0.1:${REDIS_PORT:-56380}"
-   --ca "$W/tls/server.pem" --key "$KEY" --customers "$CUST")
+   --ca "$W/tls/server.pem" --key "$KEY" --customers "$CUST" --sql "127.0.0.1:${SQL_PORT:-55433}")
 DLI="127.0.0.1:${NATIVE_PORT:-57655}"
 # group target workloads...: closed loops at $CONC for $SECS s, the server's CPU per op.
 run() {
   local g=$1 t=$2; shift 2
   for w in "$@"; do
-    echo "{\"group\":\"$g\",\"target\":\"$t\",\"workload\":\"$w\",\"host_load\":\"$(uptime | sed 's/.*load average[s]*: //')\"}" >> "$OUT.load.jsonl"
+    q=$(../quiet.sh)   # waits for a quiet machine; recorded with the load
+    echo "{\"group\":\"$g\",\"target\":\"$t\",\"workload\":\"$w\",\"host_load\":\"$(uptime | sed 's/.*load average[s]*: //')\",\"quiet\":\"$q\"}" >> "$OUT.load.jsonl"
     "$BIN/oliviadb-bench" run --target "$t" --workload "$w" --concurrency "$CONC" --seconds "$SECS" --server-pid "$SPID" "${A[@]}" --dli "$DLI" --out /dev/null \
       | python3 -I -c 'import json,sys; g=sys.argv[1]
 for l in sys.stdin:
@@ -78,13 +82,17 @@ has() { case " $ONLY " in *" $1 "*) return 0 ;; esac; return 1; }
 # The data: the bank over HTTP (native aggregates, every protocol but DL/I reads them) and
 # the DL/I bank database through the DL/I server.
 "$BIN/oliviadb-bench" load --target olivia "${A[@]}" --episodes "${EPISODES:-500}" --concurrency 16
-if has dli; then "$BIN/oliviadb-bench" load --target olivia-dli "${A[@]}" --dli "$DLI" --episodes 0 --concurrency 16; fi
+if has dli || has sql; then "$BIN/oliviadb-bench" load --target olivia-dli "${A[@]}" --dli "$DLI" --episodes 0 --concurrency 16; fi
 # Agent state read by state-get: written first by state-put (keys s0..s99).
 if has native; then run native olivia-native get page lookup write payment; fi
-if has mcp; then run mcp olivia-mcp state-put state-get counter remember recall; fi
+if has mcp; then run mcp olivia-mcp get page lookup state-put state-get counter remember recall; fi
 if has dli; then
   run dli-tcp olivia-dli get page write txn
   DLI="unix:$SOCK" run dli-unix olivia-dli get page write txn
+fi
+if has sql; then
+  run sql olivia-sql get page lookup
+  run sql-dli olivia-sql-dli get page
 fi
 if has http; then run http olivia get page lookup write payment state-put state-get counter remember recall; fi
 if has redis; then run redis olivia-redis get write payment; fi

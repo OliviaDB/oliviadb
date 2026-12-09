@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* C ABI 13: the DL/I entry called the way a caller that does not use the variadic
  * convention calls it (a GnuCOBOL CALL): through a fixed-arity prototype of the exported
  * CBLTDLI symbol itself, with a parmcount, then with oliviadb_set_argc. A GU with six SSAs

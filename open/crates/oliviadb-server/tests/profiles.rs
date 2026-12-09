@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Access profiles enforced by the network API (spec/schema.md 6) on operational data
 //! over real sockets: undeclared paths refused (403), granted ones served with their
 //! field grants, limits and token budgets of grants, consistency against what the node

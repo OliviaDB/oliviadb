@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Exercises the C ABI: load through CBLTDLI with a NULL-terminated argument list,
  * retrieval with a parmcount, with oliviadb_set_argc, through PLITDLI and AIBTDLI. Data in
  * ASCII, big-endian binary. Prints "ok" and exits 0 when every check holds. */

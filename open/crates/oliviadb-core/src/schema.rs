@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Tree schemas: the node types of a namespace, their parent/child structure and the
 //! shape of their path-key components.
 

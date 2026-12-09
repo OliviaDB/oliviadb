@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # The container image
 
 One container that runs OliviaDB with nothing else to install: the network API, the native
@@ -6,7 +6,7 @@ protocol, MCP for agents and the web console (`oliviadb-server`), and the SQL pr
 (`oliviadb-sql-server`), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd64` and
-`arm64`, tagged by release (`0.2`, `0.2.3`).
+`arm64`, tagged by release (`0.2`, `0.3.0`).
 
 <figure class="olv-diagram" markdown>
 
@@ -81,8 +81,14 @@ the container.
 | `OLIVIADB_ADMIN_PRINCIPAL` | `admin` | the operator key's principal, in the same tenant | |
 | `OLIVIADB_NATIVE` | `0` | `1`: the native protocol on port 7655, TLS with the same certificate | `0` |
 | `OLIVIADB_SCHEMA` | none | a schema file (a path in the container, mounted): its aggregates are served under its access profiles ([schemas](schemas.md)) | unset |
+| `OLIVIADB_CROSS_TXN` | `1` | `0` sets `cross_txn: false`: refuse startup with a service or agent profile that declares `txn scope cross` | `0` |
+| `OLIVIADB_MCP_DATA` | `1` | `0` sets `mcp_data: false`: remove aggregate and DL/I tools from MCP, leaving memory, state and the other protocols available | `0` |
+| `OLIVIADB_TXN_DEFAULT_RECORDS` | `16` | `txn_limits.default_records`: records allowed for `txn scope cross` without `max N records` | |
+| `OLIVIADB_TXN_MAX_RECORDS` | `256` | `txn_limits.max_records`: server ceiling for records written in one aggregate transaction | |
+| `OLIVIADB_TXN_MAX_BYTES` | `4194304` (4 MiB) | `txn_limits.max_bytes`: buffered write bytes per aggregate transaction, not the incoming body size ([limits](limits.md)) | |
 | `OLIVIADB_CACHE_MB` | none: 64 MiB per tree | one block cache of that many MiB for every tree | unset |
 | `OLIVIADB_RECALL_INDEX_MB` | 256 | the agent memory's recall index budget in MiB | |
+| `OLIVIADB_HTTP_LIMITS` | on | `off` removes the HTTP listener's request-rate limits ([limits](limits.md)); for measuring behind Docker's one gateway address | |
 | `OLIVIADB_MODELS` | none: the lexical embedder, no model | the directory in the container with the built-in models' weights (a volume filled by `tools/fetch-models.sh --server`) ([built-in models](models.md)) | unset |
 | `OLIVIADB_MODELS_EMBEDDER` | `bge-small-en-v1.5` | with `OLIVIADB_MODELS`: `bge-small-en-v1.5`, `all-MiniLM-L6-v2` or `lexical` | `lexical` |
 | `OLIVIADB_MODELS_RERANKER`, `OLIVIADB_MODELS_GUARD`, `OLIVIADB_MODELS_MASKER` | `1` | with `OLIVIADB_MODELS`: the reranker, the prompt-injection guard, the personal-data masker | `0` each |
@@ -103,6 +109,10 @@ the container.
 | `OLIVIADB_DLI_DATABASES` | none | databases kept in stores of their own, `DBD=directory,...` | |
 | `OLIVIADB_DLI_RUNTIME` | `ebcdic` | the DL/I data's representation: `ebcdic`, `ascii-be` or `ascii-le` | |
 | `OLIVIADB_DLI_RANDOMIZERS` | none: an HDAM or PHDAM database is refused, naming its module | the installation's randomizing modules, `MODULE=VALUE,...`: `MODULE` the DBD's `RMNAME=` module name, or `*` for every module not named; `VALUE` `OLVHASH1` (OliviaDB's own order of roots) or the path in the container of a shared library that exports `oliviadb_randomizer` ([HDAM and PHDAM root order](integration.md#hdam-and-phdam-root-order-your-own-randomizing-routine)) | unset |
+
+The `OLIVIADB_TXN_*` limits take positive decimal integers without leading zeros. Unset
+or empty values keep the server defaults independently; the effective default record count
+must not exceed the effective maximum record count.
 
 A value the entrypoint cannot use stops the container with a message naming the variable
 (for example `OLIVIADB_DLI_STORE needs OLIVIADB_DLI_LIBRARY`); `docker logs oliviadb` shows it.
@@ -235,7 +245,7 @@ clone), and, to rebuild it yourself, check that commit out and build with
 
 3. Check: `/readyz` answers, and `GET /v1/admin/check` reports `"result":"clean"`.
 
-A tag such as `0.2` moves to the newest 0.2 release; pin `0.2.3` to choose when you move.
+A tag such as `0.2` moves to the newest 0.2 release; pin `0.3.0` to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: `docker run --rm --entrypoint oliviadb-server -v

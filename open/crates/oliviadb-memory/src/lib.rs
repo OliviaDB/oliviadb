@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! OliviaDB agent memory: memory trees per tenant on the OliviaDB engine, with
 //! REMEMBER (deduplicated, race-free, read-your-writes), RECALL (context under a token
 //! budget with level-of-detail choice), FEEDBACK (learned weights), CONSOLIDATE,

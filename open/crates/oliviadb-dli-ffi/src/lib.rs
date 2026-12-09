@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! DL/I entry points with a C ABI (see `include/oliviadb_dli.h` for the contract).
 //!
 //! The Rust API of `oliviadb-dli` (`System`, `Program::call`) is the primary interface for

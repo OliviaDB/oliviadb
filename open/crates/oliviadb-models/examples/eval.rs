@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Accuracy and latency of the built-in models against public test sets (external
 //! oracles: the published scores of the same models). Files: `tools/fetch-models.sh`,
 //! test sets in `$OLIVIADB_EVAL` (default ~/.cache/oliviadb-eval):

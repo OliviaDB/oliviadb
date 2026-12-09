@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb-raft-sim [--seed N | --seeds N [--from S]] [--nodes K] [--ticks T] [--lease]
 //! [--no-pre-vote] [--no-check-quorum] [--no-faults] [--no-membership] [--no-compaction]
 //! [--mutation NAME] [--trace]`

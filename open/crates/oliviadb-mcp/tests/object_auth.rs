@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Authorisation between principals of one tenant, in the memory and state domain (so the
 //! same rules hold over HTTP, MCP and embedded use): Alice and Bob share tenant `acme`, both
 //! with the read and memory profiles; Carol is in tenant `globex`; Dana is an admin of

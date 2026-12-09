@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-OliviaDB-Commercial
+# SPDX-License-Identifier: Apache-2.0
 # Packages the all-in-one image may hold (Debian main, trixie): the base image's and
 # those docker/Dockerfile installs. tools/docker-test.sh fails on any package not listed.
 # Generated from a build and reviewed; licences in docs/docker.md.

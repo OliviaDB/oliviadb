@@ -7,6 +7,34 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+### Changed
+
+- Licensed under Apache-2.0. The open core, tools and documentation are covered;
+  OliviaDB Enterprise remains commercial.
+
+### Added
+
+- A feature tour with diagrams, configuration switches and links to examples.
+- SQL key pushdown on schema-described data for eligible keyset pages and index
+  lookups, avoiding scans for those reads.
+- A storage backend interface for typed native aggregate operations.
+- Container environment variables: `OLIVIADB_CROSS_TXN`, `OLIVIADB_MCP_DATA`,
+  and `OLIVIADB_TXN_*` for transaction limits.
+
+### Fixed
+
+- Enable `TCP_NODELAY` on accepted HTTP connections to avoid delayed-ACK latency.
+- Grant waiting DL/I lock requests in arrival order.
+- Make `oliviadb profile check` explain which grants need an explicit `scan`;
+  a `search` grant already opts into a ranked text scan.
+- Apply transaction limits consistently and reduce native frame and MCP data
+  tool overhead.
+- Fix Windows socket timeouts, backup and configuration file handling, and
+  Windows test portability, including writable handles for file resizing and
+  Visual Studio discovery in CI.
+
 ## [0.2.3] - 2026-12-07
 
 ### Fixed

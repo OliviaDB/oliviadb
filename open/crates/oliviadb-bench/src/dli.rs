@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! DL/I programs through OliviaDB's DL/I server (`--target olivia-dli`, the native
 //! protocol's DL/I frames over TLS; `olivia-dli-unix`, the same frames on the server's Unix
 //! socket): the bank database of `bench/dli-jdbc` (DBD BANKDB, PSB BANKPSB, the same keys and

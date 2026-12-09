@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The store lock (spec/storage-format.md, "Store lock"): a tree has one opener at a time.
 //! A second process that opens a held store fails at once, naming the holder's process id;
 //! a forcibly killed holder leaves no lock behind; within one process a second open

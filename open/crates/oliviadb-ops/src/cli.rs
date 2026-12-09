@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The `oliviadb` command (docs/operations.md). Exit codes: 0 done (check: clean), 1 check found
 //! warnings, 2 check found errors, 3 the command failed (usage, I/O, a refused request).
 

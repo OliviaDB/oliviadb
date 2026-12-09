@@ -480,7 +480,7 @@ The first product to sell is **one node with a warm standby and a witness** (pha
 built: `docs/ha.md`), not a development mode: on it run the IMS replica for agents, the SQL
 projection and agent memory. Multi-Raft (phase 2) is its growth, for databases and loads
 that do not fit one node; it is in development for OliviaDB Enterprise (the single-node engine
-stays AGPL-3.0 or commercial). Nothing below is built unless "What works" above says so. Work
+stays Apache-2.0). Nothing below is built unless "What works" above says so. Work
 in this order:
 
 1. **Schema foundation.** One intermediate representation for `aggregate` (the modern DBD)

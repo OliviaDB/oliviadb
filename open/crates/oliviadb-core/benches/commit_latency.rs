@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Commit latency of one tree with memtable flushes and compactions in the committing
 //! thread (`background: false`) and on background threads (`background: true`), on the
 //! operating system's file system (docs/benchmarks.md, "Write stalls").

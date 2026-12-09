@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The master key and the key files are readable by their owner only whatever the umask
 //! (security review 2026-12-04, SEC-03: a direct start under umask 0022 made master.key
 //! 0644). One test in its own binary: the umask is the process's.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Simulator seeds: every seed checks Election Safety, Log Matching, Leader Completeness,
 //! State Machine Safety (\[R\] Figure 3), liveness after the faults end, and the
 //! linearizability of the clients' history. Then the mutation tests: for each property a

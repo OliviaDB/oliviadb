@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! MCP over HTTP (`POST /mcp`, Streamable HTTP of revision 2026-07-28) over a real
 //! socket. Expected statuses and error codes are the transport specification's
 //! (`basic/transports/streamable-http.mdx`: header validation 400 / -32020, unsupported

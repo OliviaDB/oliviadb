@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The language server over its protocol: the binary is started and spoken to as an editor
 //! does (LSP 3.17, `Content-Length` framing). Expected positions are counted by hand in
 //! the documents below (0-based lines, UTF-16 columns); hover texts are the IMS

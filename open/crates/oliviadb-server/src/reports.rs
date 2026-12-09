@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The operator reports of the open server (`GET /v1/admin/stats`, `GET /v1/admin/check`,
 //! admin profile) over the storage it serves: the trees of agent memory (durable, session)
 //! and of agent state and native aggregates (state). A provider with reports of its own

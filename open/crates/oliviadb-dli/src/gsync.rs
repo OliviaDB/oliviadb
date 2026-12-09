@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Group commit of DL/I sync points. A program whose host opts in
 //! ([`crate::program::Program::set_group_commit`]) writes its unit of work to the store's log
 //! under the system's lock without syncing it, keeps its locks, and the host waits here

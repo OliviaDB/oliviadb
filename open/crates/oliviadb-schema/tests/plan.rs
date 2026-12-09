@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Schema evolution plans (spec/schema.md 4.5) and profile checks, on cases derived by
 //! hand from the rules.
 

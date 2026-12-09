@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Models behind a network service (src/models_external.rs, docs/models.md "Your own models"),
 //! against an in-process service that answers as the OpenAI embeddings API and the Cohere
 //! rerank API do (request and answer shapes: platform.openai.com/docs/api-reference/embeddings,

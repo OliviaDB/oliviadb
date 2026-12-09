@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Status codes that docs/dli-coverage.md lists as produced and no other test asserts.
 //! Expected results from Messages and Codes, Volume 4, IMS 15.5, "DL/I status codes"
 //! (printed pages): LB, LC, LD, LE (p.160-161), RA (p.165), BA (p.147); Application

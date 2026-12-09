@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The `.olv` language: canonical JSON derived by hand from spec/schema.md 3 and the
 //! JSON Schema, round trips through the formatter and JSON, errors with positions.
 

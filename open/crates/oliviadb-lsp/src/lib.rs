@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Language server of the OliviaDB schema language (`.olv`, `spec/schema.md` 7), over the
 //! Language Server Protocol 3.17 (JSON-RPC 2.0 with `Content-Length` framing on stdin and
 //! stdout; https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/).

@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+# SPDX-License-Identifier: Apache-2.0
 # spec/ is a copy of the oliviadb-spec repository at the commit named in spec.pin, whose second
 # field is that commit's tree hash. This check fails when the copy's tree differs from the
 # recorded tree, and, with oliviadb-spec at hand, when the recorded tree is not the commit's. A

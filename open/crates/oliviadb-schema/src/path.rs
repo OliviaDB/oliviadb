@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Access paths of grants (`Customer/{id}/Account/*/Txn/**`) and their resolution
 //! against the aggregates.
 

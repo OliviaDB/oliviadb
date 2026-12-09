@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The SQL server: a listener for the PostgreSQL wire protocol, one thread per
 //! connection, at most [`ConnLimits::max_connections`] of them. Each user authenticates with SCRAM-SHA-256 (optionally over TLS) and gets
 //! a session under the agent PSB configured for it, with its user attributes (ROWS) and
@@ -358,6 +358,7 @@ impl Server {
             pid,
             in_txn: false,
             failed: false,
+            last_read: std::cell::Cell::new(0),
         };
         if let Some(a) = get("application_name") {
             sess.vars.insert("application_name".into(), a);

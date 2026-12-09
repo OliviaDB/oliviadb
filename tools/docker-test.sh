@@ -6,7 +6,8 @@
 # network), operator reports, data kept across a restart, and the image's packages
 # against docker/packages.txt; its provenance labels (the commit built) and that it holds no
 # setuid or setgid file; the container runs with the hardened flags of docs/docker.md
-# (read-only root file system, no capabilities, no new privileges); a server whose embedder is
+# (read-only root file system, no capabilities, no new privileges); aggregate transaction
+# limits and MCP data tools configured by the environment; a server whose embedder is
 # behind a service (OLIVIADB_MODELS_BLOCK, against tools/models-mock.py in a python image,
 # OLIVIADB_PYTHON_IMAGE); a DL/I program through the server's socket on an HDAM database whose
 # randomizing module OLIVIADB_DLI_RANDOMIZERS registers (tools/docker-dli: the program, built
@@ -73,7 +74,7 @@ start() {
   # The hardened run line of docs/docker.md: only /data (the volume) and /tmp are writable.
   docker run -d --name "$C" --network "$NET" -v "$VOL:/data" --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
     --cap-drop ALL --security-opt no-new-privileges \
-    -e OLIVIADB_DEMO_CUSTOMERS=$CUSTOMERS -e OLIVIADB_DEMO_DAYS=30 "$IMAGE" >/dev/null
+    -e OLIVIADB_DEMO_CUSTOMERS=$CUSTOMERS -e OLIVIADB_DEMO_DAYS=30 "$@" "$IMAGE" >/dev/null
   i=0
   until [ "$(docker inspect -f '{{.State.Health.Status}}' "$C")" = "healthy" ]; do
     i=$((i + 1)); [ $i -lt 120 ] || fail "not healthy after 120 s"
@@ -137,6 +138,25 @@ curlc -H "authorization: Bearer $KEY" -H 'content-type: application/json' -d '{"
   "https://$C:8443/v1/memory/recall" | grep -q 'Oslo' || fail "memory lost across a restart"
 [ "$(psqlc 'SELECT count(*) FROM bankdb.cust')" = "$CUSTOMERS" ] || fail "SQL data lost across a restart"
 ok "restart: same key, same memory and data"
+
+# Run with a schema that grants aggregate writes but does not declare cross scope.
+docker rm -f "$C" >/dev/null
+start -e OLIVIADB_SQL=0 -e OLIVIADB_PRINCIPAL=app -v "$ROOT/tools/release-smoke/bank.olv:/bank.olv:ro" -e OLIVIADB_SCHEMA=/bank.olv \
+  -e OLIVIADB_CROSS_TXN=0 -e OLIVIADB_MCP_DATA=0 \
+  -e OLIVIADB_TXN_DEFAULT_RECORDS=2 -e OLIVIADB_TXN_MAX_RECORDS=3 -e OLIVIADB_TXN_MAX_BYTES=1
+docker exec "$C" grep -q '"cross_txn": false' /data/server.json || fail "OLIVIADB_CROSS_TXN not in server.json"
+docker exec "$C" grep -q '"txn_limits": {"default_records": 2, "max_records": 3, "max_bytes": 1}' /data/server.json ||
+  fail "OLIVIADB_TXN_* not in server.json"
+OUT=$(curlc -H "authorization: Bearer $KEY" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+  -H 'mcp-protocol-version: 2026-07-28' -H 'mcp-method: tools/list' -d "$MCP" "https://$C:8443/mcp")
+printf '%s' "$OUT" | grep -q 'memory_recall' || fail "memory tools missing with OLIVIADB_MCP_DATA=0"
+if printf '%s' "$OUT" | grep -q 'aggregate_'; then fail "aggregate tools listed with OLIVIADB_MCP_DATA=0"; fi
+# The HTTP write route still works, but even one insert buffers more than one byte.
+OUT=$(curlc -H "authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"ops":[{"op":"insert","path":"Customer/C1","fields":{"name":"Ann","branch":"B1"}}]}' "https://$C:8443/v1/txn")
+printf '%s' "$OUT" | grep -q '"status":413' || fail "aggregate transaction did not return 413: $OUT"
+printf '%s' "$OUT" | grep -q 'txn_limits.max_bytes is 1' || fail "aggregate transaction byte limit: $OUT"
+ok "aggregate transaction limits and MCP data switch from the environment"
 
 # Models behind a service (OLIVIADB_MODELS_BLOCK, docs/models.md "Your own models"): the
 # server's container shares the network of a container running tools/models-mock.py (the

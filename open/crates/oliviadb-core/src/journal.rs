@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The change journal of a tree: for each commit, the keys it changed, written under a
 //! key prefix in the same atomic batch ([`crate::Db::set_change_journal`]). A change
 //! stream reads it after a version and takes each key's value before and after from the

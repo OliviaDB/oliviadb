@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! OliviaDB core: the single-node storage engine.
 //!
 //! * [`pathkey`] and [`schema`]: trees of typed nodes stored under hierarchical path keys,

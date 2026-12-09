@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Shared by the memory benchmarks: cached embedder, dataset time parsing, the plain
 //! retrieval baselines, memory construction.
 #![allow(dead_code)]

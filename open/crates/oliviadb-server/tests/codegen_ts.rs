@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Typed models and queries in TypeScript (`spec/sdk-dsl.md`, `oliviadb_schema::codegen::dsl`)
 //! against a live server: `spec/schema/examples/bank.olv` generated whole and for its `teller`
 //! profile, on the TypeScript SDK's `@olivia-db/client/dsl` runtime, type-checked with

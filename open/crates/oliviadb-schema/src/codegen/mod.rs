@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Typed models and queries (`spec/sdk-dsl.md`, docs/typed-clients.md).
 //!
 //! [`model`] works out, from the schema and a profile, what the server will show: the

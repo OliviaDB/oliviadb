@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # 4. Write a schema
 
 A schema is one `.olv` file: the aggregates (what the data is), indexes, and the profiles
@@ -95,9 +95,9 @@ The rules are the specification's [schema evolution](spec/schema.md#45-schema-ev
 
 ## Check it and deploy it
 
-`oliviadb schema check` validates the file; `oliviadb profile check` verifies that every
-path a profile grants is served by a key range or an index rather than a scan. Deploying is
-naming the file in the configuration and restarting:
+`oliviadb schema check` validates the file; `oliviadb profile check` reports how each grant
+is served and flags undeclared scans on non-search grants. Deploy by naming the file in
+the configuration and restarting:
 
 <!-- test: start/05-schema.sh -->
 ```sh

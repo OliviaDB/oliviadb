@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! `oliviadb-sim [--seed N | --seeds N [--from S]] [--steps M] [--no-faults]`
 
 fn main() {

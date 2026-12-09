@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The change stream (CDC) of operational data over the network API and into files.
 //!
 //! * `GET /v1/changes?path=P[&path=Q...][&from=POS][&limit=N]`: the changes under the

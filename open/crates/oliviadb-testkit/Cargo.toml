@@ -1,7 +1,7 @@
 [package]
 name = "oliviadb-testkit"
 description = "Test-only helpers of the OliviaDB workspace: key material for tests, derived at run time from a label. A dev-dependency only; never built into any product."
-license = "AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial"
+license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

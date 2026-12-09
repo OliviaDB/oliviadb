@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Source text for the parse service: fixed-form reference format (sequence area in
 //! columns 1-6, indicator in column 7, areas A and B in columns 8-72; Enterprise COBOL
 //! Language Reference, "Reference format") reduced to the program text, and COPY

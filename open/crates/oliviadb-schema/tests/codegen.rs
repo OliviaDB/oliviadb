@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! What a generated client offers, worked out from the schema language's example
 //! (`spec/schema/examples/bank.olv`) by hand: one method per grant (a proposal none),
 //! the fields each profile shows (`fields(...)`, `except`, masks and `pii masked` turning

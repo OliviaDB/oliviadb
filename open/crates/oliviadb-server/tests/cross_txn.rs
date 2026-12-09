@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Transactions across records over real sockets (`spec/schema.md` 6.2, `spec/server-limits.md`
 //! 7): a transfer between two customers is one transaction, all or none; concurrent transfers
 //! keep the total; `max N records`, `on (...)`, the server's default bound and its byte limit

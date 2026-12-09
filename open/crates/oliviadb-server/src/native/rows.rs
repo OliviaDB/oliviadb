@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Reads answered in row form (spec/native-protocol.md sections 5-7): each node as its stored
 //! key component and value bytes, described by type descriptors that a connection receives
 //! once. The fast path is one copy of key and value per node; a grant that hides or masks
@@ -619,7 +619,7 @@ impl Native {
         &self,
         out: &mut RowsOut,
         v: &View,
-        src: &mut Snap,
+        src: &mut super::keys::ReadView<'_>,
         agg: &Agg,
         steps: &mut Vec<Step>,
         key: &[u8],
@@ -647,11 +647,7 @@ impl Native {
         }
         let depth0 = steps.len();
         let mut stack = vec![Open { key: key.to_vec(), lists: l, cur: None }];
-        let txn = Txn::new(src.txn.read_ts);
-        let db = src.db;
-        let mut it = txn.iter(db);
-        it.set_upper_bound(oliviadb_core::pathkey::prefix_successor(key));
-        it.seek(&oliviadb_core::pathkey::key_successor(key)).map_err(internal)?;
+        let mut it = src.cursor(&oliviadb_core::pathkey::key_successor(key), oliviadb_core::pathkey::prefix_successor(key))?;
         let res = (|| -> Result<(), Problem> {
             while let Some(top) = stack.last_mut() {
                 if out.cancelled {
@@ -670,7 +666,7 @@ impl Native {
                 let at = top.key.len() - ns;
                 let c = oliviadb_core::pathkey::comp_at(&agg.core, body, at, Some(ptype)).map_err(internal)?;
                 if c.end != body.len() {
-                    it.next().map_err(internal)?;
+                    it.advance()?;
                     continue;
                 }
                 let type_end = ns + c.start + 2;
@@ -707,12 +703,12 @@ impl Native {
                         let p = k.to_vec();
                         seek_past(&mut it, &p)?;
                     } else {
-                        it.next().map_err(internal)?;
+                        it.advance()?;
                     }
                     continue;
                 }
                 let o = Open { key: k.to_vec(), lists: l, cur: None };
-                it.next().map_err(internal)?;
+                it.advance()?;
                 stack.push(o);
             }
             Ok(())

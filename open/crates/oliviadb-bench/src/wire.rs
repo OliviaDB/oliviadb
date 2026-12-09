@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! What a run moves over its sockets, counted the same way for every target that uses it:
 //! a wrapper under TLS on the TCP stream, so bytes are what goes over the wire (TLS records
 //! included) and reads and writes are the socket calls that moved data (each a `recv` or

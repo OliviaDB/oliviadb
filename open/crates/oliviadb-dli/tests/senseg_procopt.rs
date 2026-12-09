@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Processing options on SENSEG statements. Every expected result is derived by hand
 //! from the manuals' rules:
 //!

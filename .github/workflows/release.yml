@@ -81,7 +81,7 @@ jobs:
                    target/release/liboliviadb_dli_jni.so target/release/liboliviadb_dli_jni.dylib; do
             if [ -f "$f" ]; then cp "$f" "dist/$name/"; fi
           done
-          cp open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h LICENSE.md THIRD_PARTY.md README.md "dist/$name/"
+          cp open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h LICENSE LICENSE.md NOTICE THIRD_PARTY.md README.md "dist/$name/"
           # macOS: relocatable libraries, so programs linked against the archive's copies find
           # them by their own run path (build.rs of oliviadb-dli-lib and oliviadb-dli-jni).
           for f in "dist/$name"/*.dylib; do

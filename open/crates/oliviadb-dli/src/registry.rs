@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The layout registry (`spec/schema.md` 4.2): layouts kept inside the database, in the
 //! catalog of the store that holds the node type's database.
 //!

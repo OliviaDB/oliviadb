@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Secondary indexes, references, `lookup` and `search` of native aggregates.
 //!
 //! Entries live under `x <tenant> 0x00` in the agent-state tree, next to the nodes:
@@ -208,6 +208,7 @@ impl Native {
         q: &BTreeMap<String, String>,
         mut rows: Option<&mut super::rows::RowsOut>,
     ) -> Result<Value, Problem> {
+        self.local_only("index lookup")?;
         let v = self.view(app, caller)?;
         let name = super::keys::unpct(name)?;
         let ix =
@@ -338,6 +339,7 @@ impl Native {
         body: &BTreeMap<String, Json>,
         mut rows: Option<&mut super::rows::RowsOut>,
     ) -> Result<Value, Problem> {
+        self.local_only("search")?;
         let v = self.view(app, caller)?;
         let aname = super::keys::unpct(aname)?;
         let agg = self.agg(&aname)?;

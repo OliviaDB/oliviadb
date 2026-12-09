@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+# SPDX-License-Identifier: Apache-2.0
 # Start of the core image (docs/docker.md). Everything lives under /data:
 #   /data/demo        the demo bank (generated at the first start unless OLIVIADB_DEMO=0)
 #   /data/tls         server.pem and server.key (self-signed at the first start unless
@@ -78,9 +78,41 @@ fi
 if [ -n "${OLIVIADB_CACHE_MB:-}" ]; then
   SCHEMA="$SCHEMA, \"cache_mb\": $OLIVIADB_CACHE_MB"
 fi
+# OLIVIADB_HTTP_LIMITS=off: no request-rate limits on the HTTP listener (the defaults, 1 000 requests
+# a second from one address, would answer 429 to a load generator or a benchmark behind Docker's one gateway
+# address); only for measuring or when a gateway in front of the server limits instead.
+if [ "${OLIVIADB_HTTP_LIMITS:-}" = off ]; then
+  SCHEMA="$SCHEMA, \"http_limits\": {\"requests_per_second_per_address\": 0, \"requests_per_second_per_caller\": 0}"
+fi
 # The agent memory's recall index budget (OLIVIADB_RECALL_INDEX_MB); else 256 MiB.
 if [ -n "${OLIVIADB_RECALL_INDEX_MB:-}" ]; then
   SCHEMA="$SCHEMA, \"recall_index_mb\": $OLIVIADB_RECALL_INDEX_MB"
+fi
+# Switches for cross-record transactions and MCP data tools (1 on, 0 off; server defaults on).
+config_switch() { # environment name, JSON key, value
+  case "$3" in
+    "") return 0 ;;
+    0) SCHEMA="$SCHEMA, \"$2\": false" ;;
+    1) SCHEMA="$SCHEMA, \"$2\": true" ;;
+    *) echo "$1: 1 or 0" >&2; exit 2 ;;
+  esac
+}
+config_switch OLIVIADB_CROSS_TXN cross_txn "${OLIVIADB_CROSS_TXN:-}"
+config_switch OLIVIADB_MCP_DATA mcp_data "${OLIVIADB_MCP_DATA:-}"
+# Override only the transaction limits given; the server supplies the rest.
+TXN_LIMITS=""
+txn_limit() { # environment name, JSON key, value
+  case "$3" in
+    "") return 0 ;;
+    0*|*[!0-9]*) echo "$1: a positive decimal integer without leading zeros" >&2; exit 2 ;;
+  esac
+  TXN_LIMITS="$TXN_LIMITS${TXN_LIMITS:+, }\"$2\": $3"
+}
+txn_limit OLIVIADB_TXN_DEFAULT_RECORDS default_records "${OLIVIADB_TXN_DEFAULT_RECORDS:-}"
+txn_limit OLIVIADB_TXN_MAX_RECORDS max_records "${OLIVIADB_TXN_MAX_RECORDS:-}"
+txn_limit OLIVIADB_TXN_MAX_BYTES max_bytes "${OLIVIADB_TXN_MAX_BYTES:-}"
+if [ -n "$TXN_LIMITS" ]; then
+  SCHEMA="$SCHEMA, \"txn_limits\": {$TXN_LIMITS}"
 fi
 # DL/I databases served read only over GET /v1/dli/... and native route 0x07 (docs/network-api.md,
 # "DL/I databases"): OLIVIADB_DLI_STORE (the DL/I system's directory), OLIVIADB_DLI_LIBRARY (DBD and

@@ -15,8 +15,8 @@ any part of this repository.
    by the Licensor a perpetual, worldwide, non-exclusive, no-charge, royalty-free,
    irrevocable licence to reproduce, prepare derivative works of, publicly display,
    publicly perform, sublicense and distribute Your Contributions and such derivative
-   works, under any licence terms, including the GNU AGPL-3.0, the Apache-2.0 licence and
-   proprietary commercial licences.
+   works, under any licence terms, including the Apache-2.0 licence and commercial licences
+   (such as that of OliviaDB Enterprise).
 
 3. **Patent licence.** You grant the Licensor and recipients of software distributed by
    the Licensor a perpetual, worldwide, non-exclusive, no-charge, royalty-free,

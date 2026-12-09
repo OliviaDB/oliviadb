@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! SQL writes as DL/I calls (docs/sql.md, "Writes as DL/I calls"), in the server that holds
 //! the store for its DL/I programs. Every expectation comes from a manual or PostgreSQL's
 //! documentation, never from an earlier answer of OliviaDB:

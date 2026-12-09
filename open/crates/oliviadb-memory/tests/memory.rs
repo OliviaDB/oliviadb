@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Agent memory: remember, recall, feedback, consolidate, forget, classes, time.
 
 use oliviadb_core::clock::{Clock, ManualClock};

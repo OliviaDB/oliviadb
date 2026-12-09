@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Models behind a network service: an embedder that speaks the OpenAI embeddings API
 //! (OpenAI, a LiteLLM proxy in front of Amazon Bedrock, Azure or Vertex, Ollama, vLLM, text
 //! embeddings inference) and a reranker that speaks the Cohere rerank API (Cohere, a LiteLLM

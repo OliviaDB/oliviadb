@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! spec/oliviadb-api.openapi.json is the generated document (OLIVIADB_WRITE_OPENAPI=1 rewrites it).
 
 #[test]

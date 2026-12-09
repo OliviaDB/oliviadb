@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
-//! Every third-party crate and model must carry a licence compatible with AGPL-3.0
+// SPDX-License-Identifier: Apache-2.0
+//! Every third-party crate and model must carry a licence compatible with Apache-2.0
 //! distribution, and THIRD_PARTY.md must be current (tools/licenses.py).
 
 #[test]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Logical relationships (level 5), delete rules L and B and path inserts through
 //! logical databases, OliviaDB's own tests.
 

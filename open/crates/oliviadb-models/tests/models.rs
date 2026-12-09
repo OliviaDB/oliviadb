@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The CPU models inside memory (skipped with a message without tools/fetch-models.sh).
 
 use oliviadb_memory::*;

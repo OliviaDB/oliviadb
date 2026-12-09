@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! The in-memory write buffer: entries ordered by (key ascending, version descending).
 
 use std::cmp::Reverse;

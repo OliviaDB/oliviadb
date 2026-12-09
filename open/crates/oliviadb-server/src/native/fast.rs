@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! Nodes written as JSON straight from their stored bytes.
 //!
 //! [`Native::render_into`] decodes a node's data into a `Vec` of named [`Json`] values, then
@@ -385,7 +385,7 @@ profile some for service "some" {
             let d = Decision { allowed: true, observed: false, reason: String::new(), fields: None, except: vec![], status: 200 };
             mem.state.native_read(|db, vis| {
                 for root in ["D0", "D1", "D2"] {
-                    let mut src = Snap { db, txn: Txn::new(vis) };
+                    let mut src = super::keys::ReadView::Tree(Snap { db, txn: Txn::new(vis) });
                     let (_, ps, _) = native.parse(&format!("Doc/{root}"), false).unwrap();
                     let (steps, _) = agg.resolve(&mut src, "t1", &ps, false).unwrap();
                     let k = agg.key("t1", &steps).unwrap();

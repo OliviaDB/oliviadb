@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-OliviaDB-Commercial -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Embedding the DL/I layer in a host runtime
 
 This page is for the people who build a runtime for migrated programs: a COBOL or PL/I
@@ -721,6 +721,11 @@ calls to the server when told to.
   another program holds waits in the server until it is granted (never -3); a deadlock gives
   BC (INIT STATUS GROUPB) or ends the program with U0777 (-2); the server's lock wait limit,
   when set, ends it with U3310 (-2).
+* Group commit of sync points, in process and through the server, always on (no switch): a sync
+  point writes its unit of work to the log without syncing it and the program keeps its locks;
+  one log sync, made without the system's lock, makes every commit written before it durable;
+  the call returns, and the locks go, only once its commit is durable. A sync point across
+  several stores and the end of a program still sync before they return.
 * GN and GNP read ahead (`spec/dli-programs.md` 3.6): after a GN or GNP that returned a
   segment, the server runs the same call again, up to 64 times, and sends the results with
   the answer; the program's next identical calls (same PCB, function, SSAs, PCB mask and I/O

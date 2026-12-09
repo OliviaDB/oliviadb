@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! A DL/I system: the catalog of database and program descriptions (the analogue of an
 //! ACB library, built from DBDGEN and PSBGEN source) and the databases themselves, kept
 //! in one OliviaDB key space (one LSM tree on this node), one namespace per database.
