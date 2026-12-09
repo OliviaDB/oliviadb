@@ -67,6 +67,11 @@ async fn start(name: &str) -> (std::net::SocketAddr, Arc<App>) {
         .with_profiles(AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap())
         .with_native_data()
         .unwrap();
+    // The test loads its rows with many quick HTTP calls from one address and caller; the
+    // request-rate limits (on by default, docs/limits.md) are not what it measures.
+    let mut app = app;
+    app.http.rate_per_address = oliviadb_server::limits::Rate { per_second: 0, burst: 0 };
+    app.http.rate_per_caller = oliviadb_server::limits::Rate { per_second: 0, burst: 0 };
     let app = Arc::new(app);
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a = l.local_addr().unwrap();
