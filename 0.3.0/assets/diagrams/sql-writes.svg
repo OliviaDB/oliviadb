@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 360" role="img" aria-label="An SQL write becomes DL/I calls: INSERT an ISRT under the parent its key columns name, UPDATE a GHU and a REPL, DELETE a GHU and a DLET that removes the subtree; they run under the user's profile PSB as one more program of the server's DL/I engine, beside the batch programs, under the same program isolation, and the unit of work commits or backs out as a whole"><title>An SQL write becomes DL/I calls: INSERT an ISRT under the parent its key columns name, UPDATE a GHU and a REPL, DELETE a GHU and a DLET that removes the subtree; they run under the user's profile PSB as one more program of the server's DL/I engine, beside the batch programs, under the same program isolation, and the unit of work commits or backs out as a whole</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="190" height="110" rx="6"/>
+<text x="115.0" y="72.5" font-size="13" text-anchor="middle">psql, JDBC</text>
+<text x="115.0" y="92.5" font-size="12" text-anchor="middle">BEGIN; INSERT ...;</text>
+<text x="115.0" y="110.5" font-size="12" text-anchor="middle">UPDATE ...; DELETE ...;</text>
+<text x="115.0" y="128.5" font-size="12" text-anchor="middle">COMMIT or ROLLBACK</text>
+</g>
+<path class="d-l" d="M210,95 L290,95" marker-end="url(#a)"/>
+<g class="d-s"><rect x="290" y="30" width="300" height="130" rx="6"/>
+<text x="440.0" y="54.5" font-size="13" text-anchor="middle" font-weight="650">oliviadb-server, sql section</text>
+<text x="440.0" y="74.5" font-size="12" text-anchor="middle">"writes": true, profile PSB with I, R, D or A</text>
+<text x="440.0" y="98.5" font-size="12" text-anchor="middle">INSERT: ISRT under the parent the key columns name</text>
+<text x="440.0" y="117.5" font-size="12" text-anchor="middle">UPDATE: GHU + REPL (key fields cannot change)</text>
+<text x="440.0" y="136.5" font-size="12" text-anchor="middle">DELETE: GHU + DLET (the whole subtree)</text>
+</g>
+<path class="d-l" d="M440,160 L440,210" marker-end="url(#a)"/>
+<text class="d-n" x="452" y="190" font-size="12">one unit of work per statement or per BEGIN ... COMMIT</text>
+<g class="d-s"><rect x="290" y="210" width="300" height="90" rx="6"/>
+<text x="440.0" y="238.5" font-size="13" text-anchor="middle" font-weight="650">the DL/I engine</text>
+<text x="440.0" y="258.5" font-size="12" text-anchor="middle">program isolation, deadlocks, sync points</text>
+<text x="440.0" y="276.5" font-size="12" text-anchor="middle">secondary indexes and logical relationships</text>
+<text x="440.0" y="292.5" font-size="12" text-anchor="middle">kept by the DL/I rules; one store</text>
+</g>
+<g class="d-g"><rect x="680" y="210" width="200" height="90" rx="6"/>
+<text x="780.0" y="245.5" font-size="13" text-anchor="middle">DL/I programs</text>
+<text x="780.0" y="265.5" font-size="12" text-anchor="middle">(COBOL, PL/I, C, Java)</text>
+</g>
+<path class="d-l" d="M680,255 L590,255" marker-end="url(#a)"/>
+<text class="d-n" x="450" y="340" font-size="12" text-anchor="middle">writes bypass the programs' own validation: test data, small corrections, migration checks</text>
+</svg>

@@ -1,0 +1,4888 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://docs.olivia-db.com/0.3.0/integration/">
+      
+      
+        <link rel="prev" href="../semantic-catalog/">
+      
+      
+        <link rel="next" href="../fastpath-haldb/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/mark.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Embedding the DL/I layer - OliviaDB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Schibsted+Grotesk:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Schibsted Grotesk";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#embedding-the-dli-layer-in-a-host-runtime" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-header__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            OliviaDB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Embedding the DL/I layer
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../features/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Features
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../get-started/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Get started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guide-bank/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../concepts/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../sdks/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Build
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../ai-agents/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  AI agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../legacy/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Legacy & DL/I
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operate/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../schema-language/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../performance/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../release-notes/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Release notes
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-nav__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    OliviaDB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Get started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../get-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1. Run the server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2. Connect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../databases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3. Databases and tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schemas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4. Write a schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../applications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5. Connect an application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills for coding agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-bank/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-relational/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from a relational database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-mainframe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from the mainframe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How OliviaDB stores data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../platforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platforms and languages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../protocols/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocols
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Build
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client libraries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../typed-clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Typed clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../http-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP API by example
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../facades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocol facades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../editors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editor support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Legacy & DL/I
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Legacy & DL/I
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../semantic-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-versions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI versions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rust-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rust API
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hdam-and-phdam-root-order-your-own-randomizing-routine" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HDAM and PHDAM root order: your own randomizing routine
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 2
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="C ABI version 2">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#logical-relationships-across-stores" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Logical relationships across stores
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-3-online-use" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 3: online use
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-4-replica-of-an-ims-database" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 4: replica of an IMS database
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-5-haldb" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 5: HALDB
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fast-path-and-haldb-are-extensions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fast Path and HALDB are extensions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-6-layouts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 6: layouts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-7-bko-and-the-log-of-a-batch-step" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 7: BKO= and the log of a batch step
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-8-extensions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 8: extensions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-9-oliviadb-names" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 9: OliviaDB names
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-10-the-local-call-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 10: the local call path
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-11-exit-routines-named-in-a-dbd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 11: exit routines named in a DBD
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-12-the-aib" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 12: the AIB
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="C ABI version 12: the AIB">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#inqy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        INQY
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stat-and-snap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        STAT and SNAP
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-13-callers-that-do-not-use-the-variadic-convention" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 13: callers that do not use the variadic convention
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-14-client-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 14: client mode
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-15-bmps-and-the-partition-order-of-an-exit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 15: BMPs and the partition order of an exit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-16-the-layout-of-a-call-sites-io-area" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 16: the layout of a call site's I/O area
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-dli-backend-interface-for-an-existing-runtime" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A DL/I backend interface for an existing runtime
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#interface-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Interface changes
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../licensing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schema-language/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/native-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/dli-programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/path-keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/storage-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/unload-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unload format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/COMPATIBILITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specification changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Against PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lab notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../e2e-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    End-to-end answer accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in models: evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory cost of many trees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi-raft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Distributed: multi-Raft plan (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../considered/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designs considered
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-versions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI versions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rust-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rust API
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hdam-and-phdam-root-order-your-own-randomizing-routine" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HDAM and PHDAM root order: your own randomizing routine
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 2
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="C ABI version 2">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#logical-relationships-across-stores" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Logical relationships across stores
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-3-online-use" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 3: online use
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-4-replica-of-an-ims-database" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 4: replica of an IMS database
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-5-haldb" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 5: HALDB
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fast-path-and-haldb-are-extensions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fast Path and HALDB are extensions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-6-layouts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 6: layouts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-7-bko-and-the-log-of-a-batch-step" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 7: BKO= and the log of a batch step
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-8-extensions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 8: extensions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-9-oliviadb-names" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 9: OliviaDB names
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-10-the-local-call-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 10: the local call path
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-11-exit-routines-named-in-a-dbd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 11: exit routines named in a DBD
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-12-the-aib" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 12: the AIB
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="C ABI version 12: the AIB">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#inqy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        INQY
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stat-and-snap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        STAT and SNAP
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-13-callers-that-do-not-use-the-variadic-convention" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 13: callers that do not use the variadic convention
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-14-client-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 14: client mode
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-15-bmps-and-the-partition-order-of-an-exit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 15: BMPs and the partition order of an exit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-16-the-layout-of-a-call-sites-io-area" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 16: the layout of a call site's I/O area
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-dli-backend-interface-for-an-existing-runtime" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A DL/I backend interface for an existing runtime
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#interface-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Interface changes
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<h1 id="embedding-the-dli-layer-in-a-host-runtime">Embedding the DL/I layer in a host runtime<a class="headerlink" href="#embedding-the-dli-layer-in-a-host-runtime" title="Permanent link">&para;</a></h1>
+<p>This page is for the people who build a runtime for migrated programs: a COBOL or PL/I
+compiler with its own run time, an emulator that executes mainframe object code, a batch
+scheduler that runs DL/I steps. Their programs call <code>CBLTDLI</code>; this page says how the
+runtime hands those calls to OliviaDB in process, and every function it can use. To run a
+COBOL program first, start with <a href="../dli-quickstart/">Start: a COBOL DL/I program</a>.</p>
+<p><strong>When you need it</strong></p>
+<ul>
+<li>Your runtime already parses <code>CALL 'CBLTDLI'</code> and has its own DL/I emulation: replace it
+  with OliviaDB behind one seam (last section).</li>
+<li>Your runtime keeps program storage itself and wants the PCB masks there (C ABI version 2,
+  host-owned masks).</li>
+<li>You need the installation's HDAM randomizing routine, exit routines, data sets (GSAM,
+  HSAM), or databases kept in the data sets your job's DD statements name.</li>
+</ul>
+<h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="A host runtime passes each DL/I call from program storage through the C ABI or the Rust API to the DL/I engine, which keeps the databases in stores; in client mode the library sends the calls to oliviadb-server instead; the host may register randomizers, exits and a resolver"><title>A host runtime passes each DL/I call from program storage through the C ABI or the Rust API to the DL/I engine, which keeps the databases in stores; in client mode the library sends the calls to oliviadb-server instead; the host may register randomizers, exits and a resolver</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="50" width="190" height="64" rx="6"/>
+<text x="115.0" y="78.0" font-size="13" text-anchor="middle">Host runtime</text>
+<text x="115.0" y="95.0" font-size="13" text-anchor="middle">program storage, PCBs</text>
+</g>
+<g class="d-s"><rect x="240" y="50" width="190" height="64" rx="6"/>
+<text x="335.0" y="78.0" font-size="13" text-anchor="middle">C ABI or Rust API</text>
+<text x="335.0" y="95.0" font-size="13" text-anchor="middle">oliviadb_call, CBLTDLI</text>
+</g>
+<g class="d-s"><rect x="460" y="50" width="190" height="64" rx="6"/>
+<text x="555.0" y="78.0" font-size="13" text-anchor="middle">DL/I engine</text>
+<text x="555.0" y="95.0" font-size="13" text-anchor="middle">PSB, locks, commits</text>
+</g>
+<g class="d-o"><rect x="680" y="50" width="180" height="64" rx="6"/>
+<text x="770.0" y="78.0" font-size="13" text-anchor="middle">Stores</text>
+<text x="770.0" y="95.0" font-size="13" text-anchor="middle">directories</text>
+</g>
+<g class="d-g"><rect x="460" y="200" width="190" height="64" rx="6"/>
+<text x="555.0" y="228.1" font-size="13" text-anchor="middle">Callbacks</text>
+<text x="555.0" y="245.1" font-size="13" text-anchor="middle">randomizers, exits</text>
+</g>
+<g class="d-g"><rect x="240" y="200" width="190" height="64" rx="6"/>
+<text x="335.0" y="228.1" font-size="13" text-anchor="middle">oliviadb-server</text>
+<text x="335.0" y="245.1" font-size="13" text-anchor="middle">client mode</text>
+</g>
+<path class="d-l" d="M210,82.0 L240,82.0" marker-end="url(#a)"/>
+<path class="d-l" d="M430,82.0 L460,82.0" marker-end="url(#a)"/>
+<path class="d-l" d="M650,82.0 L680,82.0" marker-end="url(#a)"/>
+<path class="d-l" d="M555.0,200 L555.0,114" marker-end="url(#a)"/>
+<path class="d-l" d="M335.0,114 L335.0,200" marker-end="url(#a)"/>
+<text class="d-n" x="345" y="160" font-size="12" text-anchor="start">OLIVIADB_DLI_SERVER</text>
+</svg></p>
+<figcaption>The host owns program storage; OliviaDB owns the databases. In client mode the same calls go to a server</figcaption>
+</figure>
+<p>The host owns program storage (byte slices), OliviaDB owns the databases. Two interfaces,
+same semantics: the Rust API (<code>oliviadb-dli</code>) and the C ABI (<code>oliviadb-dli-ffi</code>,
+<code>liboliviadb_dli</code>, header <code>open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h</code>; <code>cargo build
+--release -p oliviadb-dli-lib</code> builds <code>target/release/liboliviadb_dli.dylib</code>, <code>.so</code> or <code>.a</code>).
+A program step is: open a system (a store), load the DBD and PSB library, schedule the PSB,
+pass each call with its PCB, I/O area and SSAs, then terminate (commit) or abort (back out).</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, replace the DL/I emulation of our runtime (the code
+behind CALL 'CBLTDLI' in runtime/dli/) with liboliviadb_dli through the C ABI: schedule
+the PSB at step start, oliviadb_call for each call with the masks in our storage,
+terminate or abort at step end. Keep our DL/I tests and show they pass unchanged.
+</code></pre></div>
+</div>
+<h2 id="c-abi-versions">C ABI versions<a class="headerlink" href="#c-abi-versions" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_abi_version()</code> returns 16. Versions only add: a host built against an older version
+keeps working. Each version's section below says what it added: 2 host-owned masks, calls
+with lengths, randomizers with context, mapped databases, data sets, unload and reload; 3
+online use (several programs and threads); 4 the replica; 5 HALDB; 6 layouts; 7 BKO= and the
+batch log; 8 extensions; 9 OliviaDB names; 10 the local call path; 11 exit routines; 12 the
+AIB, INQY, STAT and SNAP; 13 callers without the variadic convention; 14 client mode; 15 BMPs
+and the partition order of a selection exit.</p>
+<p>The sections below are the reference, interface by interface and version by version.</p>
+<h2 id="rust-api">Rust API<a class="headerlink" href="#rust-api" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="k">use</span><span class="w"> </span><span class="n">oliviadb_dli</span><span class="p">::{</span><span class="n">System</span><span class="p">,</span><span class="w"> </span><span class="n">Runtime</span><span class="p">,</span><span class="w"> </span><span class="n">PcbRef</span><span class="p">,</span><span class="w"> </span><span class="n">Status</span><span class="p">};</span>
+<span class="k">use</span><span class="w"> </span><span class="n">oliviadb_core</span><span class="p">::{</span><span class="n">Options</span><span class="p">,</span><span class="w"> </span><span class="n">vfs</span><span class="p">::</span><span class="n">OsVfs</span><span class="p">};</span>
+
+<span class="c1">// One System per set of databases (an OliviaDB key space on this node).</span>
+<span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">sys</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">System</span><span class="p">::</span><span class="n">open</span><span class="p">(</span><span class="n">OsVfs</span><span class="p">::</span><span class="n">arc</span><span class="p">(),</span><span class="w"> </span><span class="s">"/var/lib/oliviadb/bank"</span><span class="p">,</span><span class="w"> </span><span class="n">Options</span><span class="p">::</span><span class="n">default</span><span class="p">())</span><span class="o">?</span><span class="p">;</span>
+<span class="n">sys</span><span class="p">.</span><span class="n">load_library</span><span class="p">(</span><span class="n">Path</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="s">"/src/dbdpsb"</span><span class="p">))</span><span class="o">?</span><span class="p">;</span><span class="w">          </span><span class="c1">// *.dbd, *.psb: DBDGEN/PSBGEN source</span>
+<span class="c1">// or sys.define_dbd(text)?, sys.define_psb(text)?</span>
+
+<span class="c1">// Optional: the installation's HDAM randomizing modules, by the name DBDs use.</span>
+<span class="n">sys</span><span class="p">.</span><span class="n">randomizers</span><span class="p">.</span><span class="n">register</span><span class="p">(</span><span class="s">"MYRAND"</span><span class="p">,</span><span class="w"> </span><span class="n">Arc</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="n">MyRandomizer</span><span class="p">));</span>
+
+<span class="c1">// Program start (a batch DL/I step): schedule with the PSB.</span>
+<span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">prog</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">sys</span><span class="p">.</span><span class="n">schedule</span><span class="p">(</span><span class="s">"PAYPSB"</span><span class="p">,</span><span class="w"> </span><span class="n">Runtime</span><span class="p">::</span><span class="n">EBCDIC</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="c1">// PCB masks live in host storage: allocate and initialize them.</span>
+<span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">io_pcb</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="fm">vec!</span><span class="p">[</span><span class="mi">0</span><span class="k">u8</span><span class="p">;</span><span class="w"> </span><span class="n">prog</span><span class="p">.</span><span class="n">mask_len</span><span class="p">(</span><span class="n">PcbRef</span><span class="p">::</span><span class="n">Io</span><span class="p">)];</span>
+<span class="n">prog</span><span class="p">.</span><span class="n">init_mask</span><span class="p">(</span><span class="n">PcbRef</span><span class="p">::</span><span class="n">Io</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="n">io_pcb</span><span class="p">);</span>
+<span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">pcbs</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">Vec</span><span class="o">&lt;</span><span class="kt">u8</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="mi">0</span><span class="o">..</span><span class="n">prog</span><span class="p">.</span><span class="n">pcb_count</span><span class="p">()).</span><span class="n">map</span><span class="p">(</span><span class="o">|</span><span class="n">i</span><span class="o">|</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">m</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="fm">vec!</span><span class="p">[</span><span class="mi">0</span><span class="k">u8</span><span class="p">;</span><span class="w"> </span><span class="n">prog</span><span class="p">.</span><span class="n">mask_len</span><span class="p">(</span><span class="n">PcbRef</span><span class="p">::</span><span class="n">Db</span><span class="p">(</span><span class="n">i</span><span class="p">))];</span>
+<span class="w">    </span><span class="n">prog</span><span class="p">.</span><span class="n">init_mask</span><span class="p">(</span><span class="n">PcbRef</span><span class="p">::</span><span class="n">Db</span><span class="p">(</span><span class="n">i</span><span class="p">),</span><span class="w"> </span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="n">m</span><span class="p">);</span>
+<span class="w">    </span><span class="n">m</span>
+<span class="p">}).</span><span class="n">collect</span><span class="p">();</span>
+
+<span class="c1">// Each CALL 'CBLTDLI' USING func, pcb, io, ssa...:</span>
+<span class="c1">//   func, io and the SSAs are slices of program storage; the host maps the PCB address</span>
+<span class="c1">//   the program passed to the index of the mask it allocated.</span>
+<span class="kd">let</span><span class="w"> </span><span class="n">st</span><span class="p">:</span><span class="w"> </span><span class="nc">Status</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">prog</span><span class="p">.</span><span class="n">call</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="n">sys</span><span class="p">,</span><span class="w"> </span><span class="n">func</span><span class="p">,</span><span class="w"> </span><span class="n">PcbRef</span><span class="p">::</span><span class="n">Db</span><span class="p">(</span><span class="n">i</span><span class="p">),</span><span class="w"> </span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="n">pcbs</span><span class="p">[</span><span class="n">i</span><span class="p">],</span><span class="w"> </span><span class="n">io</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="p">[</span><span class="n">ssa1</span><span class="p">,</span><span class="w"> </span><span class="n">ssa2</span><span class="p">]);</span>
+
+<span class="c1">// Program end: commit (normal end) or discard (abnormal end).</span>
+<span class="n">prog</span><span class="p">.</span><span class="n">terminate</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="n">sys</span><span class="p">)</span><span class="o">?</span><span class="p">;</span><span class="w">   </span><span class="c1">// or prog.abort()</span>
+</code></pre></div>
+<ul>
+<li><code>func</code>: the 4-byte function code as the program holds it.</li>
+<li>PCB mask: written as the program sees it (status, level, segment name, key feedback
+  length and area); fields a call does not change keep their bytes. Layout in
+  <code>oliviadb_dli::pcb</code>.</li>
+<li>I/O area: OliviaDB writes the segment's bytes (fixed length, or LL bytes for variable-length
+  segments) and nothing else; ISRT/REPL/DLET read the segment's length from it (a size
+  field over the DBD's maximum or short of the end of the sequence field: V1; in a path
+  call the segments lie back to back, each by its own length).
+  <code>prog.io_size(pcb)</code> is the most a call can touch.</li>
+<li>SSAs: slices; OliviaDB reads only as far as the SSA goes (<code>oliviadb_dli::ssa::extent</code> tells how
+  far that is when the host only has an address).</li>
+<li>The returned <code>Status</code> is also in the PCB.</li>
+<li><code>Runtime</code>: <code>EBCDIC</code> (code page 037, big-endian binary: data byte for byte as on the
+  source system), <code>ASCII_BE</code>, <code>ASCII_LE</code>. Keys are stored as the program's bytes, so an
+  EBCDIC database must be used by EBCDIC programs to keep its order.</li>
+<li>Several PCBs on the same database share the program's unit of work: each sees the
+  others' uncommitted changes.</li>
+</ul>
+<p>System service calls go to the I/O PCB: <code>prog.call(&amp;mut sys, func, PcbRef::Io, &amp;mut
+io_pcb, io, &amp;[token])</code> for calls that only read their extra arguments, or
+<code>prog.call_io(&amp;mut sys, func, &amp;mut io_pcb, &amp;mut [args...])</code> when the call writes into them
+(XRST restores save areas). <code>args</code> are the arguments after the PCB exactly as the program
+passes them: CHKP <code>[checkpoint-id]</code> (basic) or <code>[io-length, io-area, area-length, area,
+...]</code> (symbolic), XRST likewise, SETS/SETU/ROLS <code>[io-area, token]</code>, LOG/INIT/DEQ
+<code>[io-area]</code>, ROLL/ROLB/SYNC <code>[]</code> or <code>[io-area]</code>.</p>
+<p>A call can end the program abnormally (ROLL: U0778; the victim of a deadlock: U0777):
+<code>prog.abend_code()</code> is then <code>Some(code)</code>, the unit of work has been backed out, and the
+host ends the step with <code>prog.abort()</code>.</p>
+<p>Threading and isolation: a <code>System</code> and its programs are used by one thread at a time
+(wrap them in a mutex to share). Several programs scheduled on one system are isolated by
+record locks (program isolation): when a call needs a lock another program holds it
+changes nothing and returns <code>Status::WAIT</code> (not an IMS status, never written to the PCB);
+the host runs another program and retries the call later. A program whose wait would
+close a deadlock cycle is the victim: it gets BC (after INIT STATUS GROUPB) or ends
+abnormally with U0777 (<code>Status::DEADLOCK</code> is returned and <code>abend_code()</code> says U0777).
+PROCOPT=GO reads take no locks.</p>
+<p>Several systems (or other trees) on one node can share block cache, open files and a
+memtable budget: <code>Options { node: Some(Node::new(cache_bytes, max_open_files,
+mem_budget)), .. }</code>.</p>
+<h2 id="c-abi">C ABI<a class="headerlink" href="#c-abi" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">"oliviadb_dli.h"</span>
+
+<span class="n">oliviadb_system</span><span class="w"> </span><span class="o">*</span><span class="n">sys</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">oliviadb_open</span><span class="p">(</span><span class="s">"/var/lib/oliviadb/bank"</span><span class="p">,</span><span class="w"> </span><span class="cm">/*sync=*/</span><span class="mi">1</span><span class="p">);</span>
+<span class="n">oliviadb_load_library</span><span class="p">(</span><span class="n">sys</span><span class="p">,</span><span class="w"> </span><span class="s">"/src/dbdpsb"</span><span class="p">);</span>
+<span class="n">oliviadb_program</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">oliviadb_schedule</span><span class="p">(</span><span class="n">sys</span><span class="p">,</span><span class="w"> </span><span class="s">"PAYPSB"</span><span class="p">,</span><span class="w"> </span><span class="n">OLIVIADB_RUNTIME_EBCDIC</span><span class="p">);</span>
+<span class="n">oliviadb_set_current</span><span class="p">(</span><span class="n">p</span><span class="p">);</span><span class="w">                         </span><span class="cm">/* entry-point calls of this thread go to p */</span>
+<span class="kt">void</span><span class="w"> </span><span class="o">*</span><span class="n">iopcb</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">oliviadb_pcb_address</span><span class="p">(</span><span class="n">p</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">),</span><span class="w"> </span><span class="o">*</span><span class="n">dbpcb</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">oliviadb_pcb_address</span><span class="p">(</span><span class="n">p</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="cm">/* pass iopcb, dbpcb, ... to the program as its PCB list */</span>
+<span class="n">CBLTDLI</span><span class="p">(</span><span class="n">func</span><span class="p">,</span><span class="w"> </span><span class="n">dbpcb</span><span class="p">,</span><span class="w"> </span><span class="n">ioarea</span><span class="p">,</span><span class="w"> </span><span class="n">ssa1</span><span class="p">,</span><span class="w"> </span><span class="nb">NULL</span><span class="p">);</span><span class="w">   </span><span class="cm">/* or with a parmcount, or oliviadb_set_argc(n) */</span>
+<span class="n">oliviadb_terminate</span><span class="p">(</span><span class="n">p</span><span class="p">);</span><span class="w">                           </span><span class="cm">/* commit and free; oliviadb_abort(p) discards */</span>
+<span class="n">oliviadb_close</span><span class="p">(</span><span class="n">sys</span><span class="p">);</span>
+</code></pre></div>
+<p>Here OliviaDB owns the PCB storage (as IMS does) and resolves the PCB address a call passes.
+Entry points: <code>CBLTDLI</code>, <code>CEETDLI</code>, <code>ASMTDLI</code> (function, PCB, I/O area, SSAs), <code>PLITDLI</code>
+(parmcount, function, address of a PCB pointer, ...), <code>AIBTDLI</code> (function, AIB, ...; the
+PCB is found by the AIB's resource name). Argument counts: a leading parmcount (as IMS
+allows), else <code>oliviadb_set_argc</code>, else a NULL-terminated list. <code>oliviadb_dli_call(p, argc, argv)</code>
+takes an explicit argument vector. Return value: 0 for a blank status, else the two
+status characters, -1 when the call cannot be attributed (<code>oliviadb_last_error()</code>).</p>
+<p>System service calls through the entry points take their argument sizes from the call's
+own length fields (symbolic CHKP/XRST lengths, the LL of SETS/ROLS/LOG/INIT I/O areas).
+Return values beyond phase 0: -2 when the call ended the program abnormally
+(<code>oliviadb_abend_code(p)</code>; end it with <code>oliviadb_abort(p)</code>), -3 when the call must be retried after
+another program releases a lock.</p>
+<p>Randomizers from C: <code>oliviadb_register_randomizer(sys, "MYRAND", fn)</code> before the DBD's first
+use.</p>
+<p>A store has one opener at a time, across processes (<code>spec/storage-format.md</code>, "Store lock").
+<code>oliviadb_open</code> on a store another process (or another system of this process) holds returns
+NULL, and scheduling a PSB whose database is mapped (<code>oliviadb_map_database</code>) to a held store
+returns NULL; <code>oliviadb_last_error()</code> then reads <code>in use: store DIR is open in process PID; one
+process opens a store at a time</code>. Nothing waits: the host decides whether to retry, end the
+step or report the database unavailable. The lock is released by <code>oliviadb_close</code> or when the
+process ends, however it ends. A server that serves DL/I databases over the network API holds
+their stores while it runs (<a href="../network-api/">network API</a>, "DL/I databases").</p>
+<h2 id="hdam-and-phdam-root-order-your-own-randomizing-routine">HDAM and PHDAM root order: your own randomizing routine<a class="headerlink" href="#hdam-and-phdam-root-order-your-own-randomizing-routine" title="Permanent link">&para;</a></h2>
+<p>The order in which an unqualified GN visits the roots of an HDAM or PHDAM database (and of
+a DEDB) is the order the database's randomizing routine gives: by block, then root anchor
+point, then key within an anchor point. That routine is the installation's (the <code>RMNAME=</code>
+module of the DBD). OliviaDB does not include, reconstruct or imitate any vendor's module.</p>
+<p><strong>When the module is not registered.</strong> A DBD that names a module that is not registered is
+refused when the database is first used: the call fails (AO) and the error names the module
+(<code>randomizing module X is not registered</code>). IMS does not run an HDAM database without its
+module, and another module would give another order. An installation that accepts
+OliviaDB's order registers <code>OLVHASH1</code> under the name <code>*</code> (<code>oliviadb_register_olvhash1(sys, "*")</code>, C ABI 15, or <code>System::randomizers.register("*", Arc::new(OlvHash1))</code>
+in Rust), which serves every module not registered itself. <code>OLVHASH1</code> takes the FNV-1a hash of the root key's bytes (64-bit offset
+basis X'CBF29CE484222325', prime X'00000100000001B3'), <code>h</code>; the relative block is
+<code>1 + h mod blocks</code> and the anchor point <code>1 + (h / blocks) mod anchors</code>, with blocks and anchor
+points from the DBD's <code>RMNAME=</code>. An unqualified GN then visits roots by relative block, then
+anchor point, then ascending key within an anchor point (the order IMS keeps within an
+anchor point: Database Administration, SC19-4214-02, "When not enough root storage room
+exists", p.156). This order is deterministic and the same on every node and every run; it
+is OliviaDB's behaviour, and it differs from the source system's, whose module computes other
+blocks and anchor points. Everything else (which roots exist, GU by key, the order of
+dependents, a GN qualified on the root key) does not depend on it.</p>
+<p>To get the source system's root order, register the installation's own routine under the
+name its DBDs use, before the database is first used:</p>
+<ul>
+<li><strong>Rust:</strong> implement <code>oliviadb_dli::randomizer::Randomizer</code> (<code>randomize</code>, or
+  <code>try_randomize</code> for a routine that can fail: the call then gets AO) and
+  <code>sys.randomizers.register("MYRAND", Arc::new(MyRandomizer))</code>. The routine gets the root
+  key and the DBD's RMNAME= parameters (<code>Rmname</code>: anchor points per block, blocks, bytes)
+  and returns the relative block number and anchor point, both 1-based.</li>
+<li><strong>C ABI:</strong> <code>oliviadb_register_randomizer2(sys, "MYRAND", fn, ctx)</code> (above: key, module
+  name, all RMNAME parameters; non-zero return for a failure) or the version 1
+  <code>oliviadb_register_randomizer</code>. The name <code>*</code> serves every module not registered itself.
+  A host that runs the installation's original load module (a runtime that executes
+  mainframe object code) registers a callback that calls it.</li>
+<li>
+<p><strong>A routine you write again:</strong> an installation that wrote its own routine can
+  reimplement the same computation in Rust or C from its own source and register it as
+  above; it must give the same block and anchor point for every key, or roots are not
+  found where the migrated data put them. A vendor-supplied module is used as the module
+  itself (through a host that runs it), never rebuilt from its tables or by probing it.</p>
+</li>
+<li>
+<p><strong>A standalone server:</strong> <code>oliviadb serve --randomizer NAME=LIB</code> loads the routine from a
+  shared library the installation builds, which exports <code>oliviadb_randomizer</code> with the
+  callback signature of <code>oliviadb_register_randomizer2</code> (its <code>ctx</code> is NULL); <code>NAME</code> is the
+  module name of RMNAME= or <code>*</code>. A library that cannot be loaded, or exports no such
+  function, stops the server from starting (<code>docs/operations.md</code>).</p>
+</li>
+<li><strong>The network server:</strong> <code>"randomizers"</code> in its <code>dli</code> section, the same pairs as a JSON
+  object: <code>{"*": "OLVHASH1", "CUSTRAND": "lib/libcustrand.so"}</code> (paths relative to the
+  configuration file; spec <code>dli-programs.md</code>, section 4). A database the server serves is
+  refused when its store is first opened if its module is registered neither way; an entry
+  whose library cannot be loaded stops the server from starting.</li>
+</ul>
+<h2 id="c-abi-version-2">C ABI version 2<a class="headerlink" href="#c-abi-version-2" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_abi_version()</code> returns 2; every version 1 function keeps working. Version 2 adds:</p>
+<ul>
+<li><strong>Host-owned masks.</strong> <code>oliviadb_mask_len(p, i)</code> (I/O PCB 48, DB PCB 36 + KEYLEN),
+  <code>oliviadb_mask_init(p, i, mask, len)</code> fills a mask in host storage; <code>oliviadb_register_mask(p, i,
+  mask, len)</code> lets <code>CBLTDLI</code> and the other entry points accept that address as PCB <code>i</code>.</li>
+<li><strong>Calls with lengths.</strong> <code>oliviadb_call(p, pcb, func, mask, mask_len, args, nargs)</code>: PCB by
+  index (0 = I/O PCB), the mask in host storage (or NULL for the library's), and
+  <code>oliviadb_arg {ptr, len}</code> for every argument after the PCB: I/O area and SSAs, or the
+  argument areas of a system service call. Nothing is read or written beyond the given
+  lengths (a zero length means "as far as the call needs", as for the entry points).</li>
+<li><strong>Randomizers with context.</strong> <code>oliviadb_register_randomizer2(sys, name, fn, ctx)</code>: the
+  callback gets <code>ctx</code>, the module name the DBD uses, the key and all RMNAME parameters
+  (anchors, blocks, bytes), and returns non-zero for a failure (the call gets status AO,
+  <code>oliviadb_last_error()</code> says why). The name <code>*</code> serves every module not registered itself.</li>
+<li><strong>Definitions by name.</strong> <code>oliviadb_set_resolver(sys, fn, ctx)</code>: when a PSB, a database, an
+  index database or a related database is needed and not defined, the callback supplies
+  its DBDGEN/PSBGEN source.</li>
+<li><strong>Where data lives.</strong> <code>oliviadb_map_database(sys, dbd, path)</code> keeps a database (and its
+  secondary indexes) in the store at <code>path</code>, e.g. the data set a step's DD names; maps are
+  set before the database is first used. A database not mapped itself but related to a
+  mapped one (logical parent or child, source of a logical DBD, index database) goes into
+  that database's store. A unit of work spanning several stores commits atomically
+  (before-images in each store, decision in the system store; an interrupted commit is
+  rolled back when a store is next opened). Logically related databases may be mapped to
+  different stores (see "Logical relationships across stores" below).</li>
+<li><strong>Abend code.</strong> <code>oliviadb_abend_code(prog)</code> is exported (the header declared it before; a
+  test now checks that every header function is exported).</li>
+<li><strong>Sequential data sets as records.</strong> HSAM/SHSAM data sets hold one record per segment in
+  hierarchic sequence (segment code, 1-based in DBD order, then the data; OliviaDB's layout,
+  not the IMS physical block format): a program reading the database rebuilds it from the
+  data set, a load writes the data set at the end of the program, so the host reads and
+  writes them with the data set calls. <code>oliviadb_dataset_write_v</code> / <code>oliviadb_dataset_read_v</code> take
+  and give variable-length records in RDW form. GSAM data sets with
+  RECFM=V, VB or U must go through these two calls: their records keep their own lengths.
+  Scheduling such a PCB on an input data set given with <code>oliviadb_dataset_write</code> (fixed-length,
+  each record padded to one length) fails with an error naming <code>oliviadb_dataset_write_v</code>, and
+  <code>oliviadb_dataset_read</code> of such a PCB's output returns -1 when a record's length differs from
+  the length asked for.</li>
+<li><strong>Data sets (GSAM, HSAM, SHSAM).</strong> <code>oliviadb_set_dd(sys, dd, dataset)</code> (NULL: dummy),
+  <code>oliviadb_clear_dds</code>, <code>oliviadb_dataset_write</code> / <code>oliviadb_dataset_read</code> for fixed-length records. GSAM
+  input reads DD1 and output rewrites DD2; an HSAM load writes DD2, other HSAM PCBs read DD1.
+  Settings apply to programs scheduled afterwards.</li>
+<li><strong>Unload and reload.</strong> <code>oliviadb_export(sys, dbd, path)</code> and <code>oliviadb_import(sys, dbd, path,
+  runtime)</code> in the portable format of <code>spec/unload-format.md</code>.</li>
+</ul>
+<p>The Rust API has the same: <code>System::map_database</code>, <code>System::set_resolver</code>,
+<code>System::export_database</code> / <code>import_database</code>, <code>System::set_dd</code> / <code>clear_dds</code> /
+<code>put_dataset</code> / <code>dataset</code>, <code>Randomizer::try_randomize</code> (with
+<code>Rmname.bytes</code>), <code>Program::last_error</code>.</p>
+<p>Main storage databases (ACCESS=MSDB) start from an MSDBINIT data set:
+<code>System::load_msdbinit(bytes, runtime)</code> (enterprise crate <code>oliviadb-dli-migrate</code>, trait
+<code>Migrate</code>) takes its records one after the other (LL,
+X'0000', DBD name, count, type, key length, key, segment) and replaces the contents of
+each MSDB it names. MSDB and DEDB PCBs also take the FLD call (function code <code>FLD</code>, the
+field search arguments in the I/O area, at most one SSA).</p>
+<h3 id="logical-relationships-across-stores">Logical relationships across stores<a class="headerlink" href="#logical-relationships-across-stores" title="Permanent link">&para;</a></h3>
+<p>A logical relationship links segment types "in the same or different databases" (IMS 15.5
+Database Administration, Chapter 17 "Creating logical relationships", "Bidirectional
+virtually paired logical relationship", p.234), so databases mapped to different stores may be
+logically related, and a logical DBD may draw its segments from databases in several stores.
+Nothing a program sees depends on the mapping:</p>
+<ul>
+<li><strong>Where things are kept.</strong> Each segment stays in its own database's store. The entries that
+  lead from a logical parent to its logical children (OliviaDB's form of the logical child
+  pointers) are kept in the logical child's store, under that store's namespace; a segment
+  deleted from its physical path but still reached through a relationship is kept aside in
+  its own database's store. Namespace numbers are per store, so a key is always read in the
+  store of the database it belongs to.</li>
+<li><strong>Opening.</strong> Opening a database opens the databases it is related to (logical parents,
+  logical children, the sources of a logical DBD), each in the store it is mapped to; a
+  related database that is not mapped itself goes into the store of the one that names it.</li>
+<li><strong>Reading.</strong> A call through a logical DBD reads every segment of a concatenated segment,
+  and every virtual logical child, in the store of its database, within the program's unit
+  of work (it sees the program's own uncommitted changes in every store).</li>
+<li><strong>Rules.</strong> The insert, replace and delete rules apply as in one store (Database
+  Administration, Chapter 17, "Insert rules" p.267, "Replace rules" p.271, "Delete rules"
+  p.277): an ISRT checks the logical parent in its store (IX), a physically paired logical
+  child is inserted, replaced and deleted with its pair in the other store, delete rules P,
+  L, V and B look at the logical children in their store.</li>
+<li><strong>Locks.</strong> Lock names carry the store, so equal keys in two stores do not collide. A call
+  through a logical DBD locks every physical database record on the path of the segment it
+  reaches (the logical root's, and each concatenated segment's logical child and destination
+  parent), in its own store, under the name a physical PCB of that database uses; an insert,
+  replace or delete of a physically paired logical child locks the record of its pair too.
+  Two programs reaching one record through different paths are kept apart, as IMS keeps them
+  (Database Administration, "Locking to provide program isolation").</li>
+<li><strong>Commit.</strong> A unit of work that changed several stores commits them as one (spec
+  storage-format.md, "Units of work across trees"); after a crash at any step its writes
+  stand in every store or are rolled back in every store when the stores are next opened.</li>
+<li><strong>Check.</strong> <code>oliviadb check</code> reads each logical child's logical parent in the parent's store.</li>
+</ul>
+<p>A host that runs each step against the data sets its DD statements name maps each physical
+database to its data set; a logical DBD has no data set of its own (DATASET LOGICAL) and needs
+none mapped.</p>
+<h2 id="c-abi-version-3-online-use">C ABI version 3: online use<a class="headerlink" href="#c-abi-version-3-online-use" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_abi_version()</code> returns 3; version 1 and 2 functions are unchanged.</p>
+<ul>
+<li><strong>One system, several programs, several host threads.</strong> Each call holds the system's
+  lock for its duration and never waits inside. A call that needs a lock another program
+  holds returns -3 with nothing done: the host retries it (after other tasks ran). A
+  deadlock is detected on the wait-for graph: the victim gets BC after INIT STATUS GROUPB
+  (its unit of work backed out, the program still scheduled), otherwise it ends abnormally
+  (-2, <code>oliviadb_abend_code</code> U0777). A program is used by one thread at a time; callbacks
+  (resolver, randomizers) run under the lock and must not call the library.</li>
+<li><strong>Sync point and backout that keep the program scheduled.</strong> <code>oliviadb_sync(prog)</code> commits
+  (atomically across stores), releases locks, resets positions (as after SYNC);
+  <code>oliviadb_backout(prog)</code> discards uncommitted updates, releases locks, resets positions. No
+  terminate/schedule or system reopen per SYNCPOINT.</li>
+<li><strong>Online region.</strong> <code>oliviadb_set_online(sys, 1)</code>: a ROLB call backs out and goes on.</li>
+<li><strong>Lock granularity.</strong> <code>oliviadb_set_lock_level(sys, 1)</code>: segment-level locks, the segment
+  in the call's mode with its ancestors shared. Readers and holders of different
+  dependents of one record proceed together; a hold on (or delete of) a segment waits for
+  readers of its dependents. Default 0: database record (program isolation).</li>
+<li>
+<p><strong>Unavailable data.</strong> <code>oliviadb_set_unavailable(sys, dbd, 1)</code>: calls on the database get BA
+  after INIT STATUS GROUPA or GROUPB (the call does nothing); without INIT the program ends
+  abnormally (U3303) and is backed out.</p>
+</li>
+<li>
+<p><strong>Uncommitted inserts.</strong> An inserted segment is locked exclusively until the
+  inserter's sync point; another program whose call would reach it (a direct read of its
+  key, or a sequential read passing its place) gets -3 and retries; after the inserter's
+  sync point it sees the segment, after its backout it does not. This follows IMS program
+  isolation as described in <em>IMS Locking with Program Isolation or the IRLM</em> (IBM
+  Techdocs, R. Lewis, version 8/26/2011), sections "Database Record Locks" (locks on a
+  database record holding updates are kept until a sync point; inserting a root also locks
+  its key) and "Segment Locks" (a program reaching an updated, uncommitted dependent
+  segment waits), and IBM's definition of program isolation in the IMS documentation ("separates all the activity of an application program from any other
+  active application program until that application program indicates, using a
+  synchronization point, that the data it has modified or created is consistent").
+  Through secondary-index and logical views the wait is not checked yet (the insert is
+  simply not visible until committed).</p>
+</li>
+</ul>
+<p>Tests: <code>oliviadb-dli-ffi/tests/online.rs</code>. Four threads × 25 read-modify-write units of work on
+one record, with waits retried, give exactly 100 increments. A deadlock between two
+programs gives BC to the GROUPB program, and the other continues. Backout and sync keep
+programs scheduled. Segment level is checked against record level, and BA against U3303.</p>
+<h2 id="c-abi-version-4-replica-of-an-ims-database">C ABI version 4: replica of an IMS database<a class="headerlink" href="#c-abi-version-4-replica-of-an-ims-database" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_abi_version()</code> returns 4; earlier functions are unchanged. A read-only copy of IMS
+databases is built and kept current with no program running on the source system:</p>
+<ul>
+<li><strong>Initial load.</strong> <code>oliviadb_load_hd_unload(sys, dbd, data, len, runtime)</code> loads a database
+  from the data set an HD Reorganization Unload wrote (records with their record
+  descriptor words, as a binary transfer with RDWs gives them); the database's previous
+  contents are replaced. <code>oliviadb_load_msdbinit(sys, data, len, runtime)</code> loads main storage
+  databases from MSDBINIT records.</li>
+<li><strong>Change capture.</strong> <code>oliviadb_apply_capture_log(sys, data, len, runtime, &amp;pending)</code> applies
+  the committed units of work found in IMS log records with data capture records, one OliviaDB
+  commit per unit; changes after the last commit point stay pending, backed-out work is
+  dropped, a log applied twice changes nothing the second time. This needs data capture
+  logging on the source: the customer's database administrator adds
+  <code>EXIT=(*,KEY,DATA,LOG)</code> to the DBD statement of each database to replicate (IMS System
+  Utilities, "DBD statement"; no exit routine is involved) and runs DBDGEN and ACBGEN;
+  IMS then writes changed-data records (type X'99') to its log, from which log extracts
+  are taken.</li>
+<li><strong>As of.</strong> <code>oliviadb_version_at(sys, dbd, time, &amp;version)</code> gives the OliviaDB version that holds
+  the database as it was at a source time (store clock of the log);
+  <code>oliviadb_schedule_at(sys, psb, runtime, version)</code> schedules a read-only program that sees
+  that version (updates get AM, no locks); <code>oliviadb_retain_versions_from(sys, version)</code> lets
+  older versions go.</li>
+</ul>
+<p>The Rust API: <code>System::load_hd_unload</code>, <code>System::load_msdbinit</code> (trait
+<code>oliviadb_dli_migrate::Migrate</code>), <code>System::apply_changes</code> with a <code>capture::ChangeSource</code>
+(<code>oliviadb_dli_capture::DataCaptureLog</code> for IMS logs; other sources implement the same trait), <code>System::version_at</code>,
+<code>System::schedule_at</code>, <code>System::retain_versions_from</code>.</p>
+<h2 id="c-abi-version-5-haldb">C ABI version 5: HALDB<a class="headerlink" href="#c-abi-version-5-haldb" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_abi_version()</code> returns 5; earlier functions are unchanged.</p>
+<ul>
+<li><strong>Partitions.</strong> <code>oliviadb_define_partitions(sys, text, runtime)</code> takes the DBRC commands
+  that define a HALDB in RECON (<code>INIT.DB DBD(name) TYPHALDB [HIKEY | PARTSEL(exit)]</code>,
+  <code>INIT.PART DBD(name) PART(name) KEYSTRNG(...) [RANDOMZR() ANCHOR() HIBLOCK() BYTES()]</code>;
+  other commands and keywords are ignored), before the database is first used. The
+  store keeps them; a later different definition is refused.</li>
+<li><strong>Partition selection exits.</strong> <code>oliviadb_register_partition_selector(sys, name, fn, ctx)</code>:
+  the callback gets the root key and sets the partition ID (1, 2, ... in INIT.PART
+  order), 0 for none (the call gets FM). Used when RECON names PARTSEL or the DBD names
+  PSNAME and RECON does not say HIKEY.</li>
+<li><strong>HALDB control statements.</strong> <code>oliviadb_set_haldb_control(sys, text)</code>: the DFSHALDB data
+  set (<code>HALDB PCB=(nnn,partition)</code>, nnn counting the PSB's database PCBs, or the PCB
+  label) for programs scheduled afterwards.</li>
+</ul>
+<p>Rust: <code>System::define_partitions_dbrc</code> / <code>define_partitions</code>,
+<code>System::register_partition_selector</code> (<code>oliviadb_dli_fp::haldb::PartitionSelector</code>),
+<code>System::set_haldb_control</code> (trait <code>oliviadb_dli_fp::HaldbSystem</code>), <code>Program::restrict_pcb</code>.</p>
+<h2 id="fast-path-and-haldb-are-extensions">Fast Path and HALDB are extensions<a class="headerlink" href="#fast-path-and-haldb-are-extensions" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb-dli</code> parses DEDB, MSDB, PHDAM, PHIDAM and PSINDEX DBDs like every other, but uses
+such a database only when the extension for it is registered on the <code>System</code>
+(<code>oliviadb_dli::ext</code>: trait <code>FastPath</code> for MSDB calls, FLD, DEDB subset pointers and the end
+of a BMP; trait <code>Haldb</code> for partitions and control statements). Without it, opening the
+database's store or scheduling a PSB with a PCB on it fails with an error that names the
+missing extension ("... need the Fast Path extension, which is not registered"), and the
+FLD call ends with AO and that reason in the last error. The enterprise crate
+<code>oliviadb-dli-fp</code> implements both; <code>oliviadb_dli_fp::install(&amp;mut sys)</code> registers them (the C
+library does so for every system it opens).</p>
+<h2 id="c-abi-version-6-layouts">C ABI version 6: layouts<a class="headerlink" href="#c-abi-version-6-layouts" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_abi_version()</code> returns 6; earlier functions are unchanged. Layouts and the writer's
+layout id are described in <code>spec/schema.md</code> 4; what is implemented is listed there.</p>
+<ul>
+<li><strong>Registry.</strong> <code>oliviadb_register_layout(sys, dbd, json, len)</code> registers a layout (its JSON
+  form, with or without <code>source</code>) for a segment type of <code>dbd</code> in the store's layout
+  registry and returns its local number (the same for the same layout; a new source is
+  kept as metadata). <code>oliviadb_set_segment_layout(sys, NULL, dbd, segment, n)</code> makes it the
+  segment type's default; with a program name it binds it to that program's writes.
+  <code>oliviadb_set_layout_registration(sys, 0)</code> refuses registration on this node (a standby,
+  or a standby promoted to primary, until registration is replicated).</li>
+<li><strong>Writer layout.</strong> Every version of a segment stored in a database created from this
+  version on carries the layout its writer used, outside the segment bytes: I/O areas,
+  key feedback and unloads in the source's formats are unchanged. The writer's layout is the one set for the next call
+  (<code>oliviadb_set_write_layout(prog, segment, n, variant)</code>), else the program's binding
+  (<code>oliviadb_set_program_name(prog, name)</code>; the PSB name by default), else the segment type's
+  default, else none. A database created before keeps its format.</li>
+<li><strong>JSON export.</strong> <code>oliviadb_export_json(sys, dbd, version, path)</code>: the database as of a
+  version, one JSON document per database record, each segment decoded by its writer's
+  layout.</li>
+</ul>
+<p>Rust: <code>System::register_layout</code>, <code>layout_by_digest</code>, <code>layout_by_number</code>,
+<code>set_default_layout</code>, <code>bind_layout</code>, <code>writer_layout</code>, <code>export_json</code>,
+<code>Program::set_program_name</code>, <code>Program::set_write_layout</code>, <code>registry::Registration</code>;
+<code>oliviadb_dli_view::catalog::SemanticCatalog::register_layouts</code> registers the copybook layouts of
+a semantic catalog and binds them to the programs that write the segments.</p>
+<h2 id="c-abi-version-7-bko-and-the-log-of-a-batch-step">C ABI version 7: BKO= and the log of a batch step<a class="headerlink" href="#c-abi-version-7-bko-and-the-log-of-a-batch-step" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_abi_version()</code> returns 7; earlier functions are unchanged, but a program scheduled
+with <code>oliviadb_schedule</code> now runs as BKO=N (before, dynamic backout was on by default).
+<code>oliviadb_schedule_batch(sys, psb, runtime, bko, disk_log)</code> schedules the program of a DL/I batch step with its BKO= setting (nonzero:
+BKO=Y) and whether its log data set is on disk (nonzero). Dynamic backout needs both, as
+IMS's (System Definition, "BKO= parameter for procedures": the default is N; Y applies only
+if the log data set is on DASD). With it a ROLB without an I/O area backs out to the last
+commit point and returns, and SETS and ROLS work; without it they get AL. A ROLB with an
+I/O area gets AD either way (Application Programming, "Backing out to a prior commit
+point", Batch programs; Messages and Codes, "AL"). In Rust, <code>Program::set_dynamic_backout</code> (default <code>System::dynamic_backout</code>, off); in Java,
+<code>OliviaDbSystem.scheduleBatch(psb, runtime, bko, diskLog)</code>. A host passes what the step's JCL
+says: the BKO= value (the procedure parameter, or its position in the PARM= of
+DFSRRC00) and whether the log DD (IEFRDER) is a disk data set. The same setting decides
+a deadlock victim in batch after INIT STATUS GROUPB: BC when it changed nothing or has
+dynamic backout, otherwise the 777 pseudoabend (-2, <code>oliviadb_abend_code</code> U0777); its changes
+are backed out either way (Application Programming APIs, "INIT call", INIT STATUS GROUPB).</p>
+<h2 id="c-abi-version-8-extensions">C ABI version 8: extensions<a class="headerlink" href="#c-abi-version-8-extensions" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_abi_version()</code> returns 8; the functions are those of version 7 plus
+<code>oliviadb_extensions()</code>. Two libraries implement this C ABI with the same functions:</p>
+<ul>
+<li><code>liboliviadb_dli</code> (crate <code>oliviadb-dli-ffi</code>, built as a library by <code>oliviadb-dli-lib</code>): the full-function DL/I layer. <code>oliviadb_extensions()</code>
+  returns 0. <code>oliviadb_load_msdbinit</code>, <code>oliviadb_load_hd_unload</code>, <code>oliviadb_apply_capture_log</code>,
+  <code>oliviadb_define_partitions</code>, <code>oliviadb_set_haldb_control</code> and <code>oliviadb_register_partition_selector</code>
+  return -1 and <code>oliviadb_last_error()</code> names what is missing; a DEDB, MSDB, PHDAM, PHIDAM or
+  PSINDEX database is refused when first used (<code>oliviadb_schedule</code> returns NULL with the reason).
+  Before version 8 these were part of the one library.</li>
+<li><code>liboliviadb_dli_enterprise</code> (enterprise crate <code>oliviadb-dli-ffi-ent</code>): every function of
+  <code>liboliviadb_dli</code> plus Fast Path, HALDB, IMS log capture and IMS unload formats, registered when
+  the shared library is loaded; <code>oliviadb_extensions()</code> returns 15 (<code>OLIVIADB_EXT_FAST_PATH |
+  OLIVIADB_EXT_HALDB | OLIVIADB_EXT_CAPTURE | OLIVIADB_EXT_IMS_UNLOAD</code>). A host that links it statically
+  calls <code>oliviadb_enterprise_init()</code> first.</li>
+</ul>
+<p>The JNI libraries follow the same split: <code>liboliviadb_dli_jni</code> (crate <code>oliviadb-dli-jni</code>) and
+<code>liboliviadb_dli_jni_enterprise</code> (enterprise crate <code>oliviadb-dli-jni-ent</code>; Java loads it with
+<code>-Doliviadb.jni.lib=&lt;file&gt;</code>). In Rust, a library registers its functions with
+<code>oliviadb_dli_ffi::ext::register</code> (trait <code>oliviadb_dli_ffi::ext::Extensions</code>).</p>
+<p>The JNI binding gives Java opaque handle numbers, never the C ABI's pointers: a number that was
+not given out, one of the other kind, or one already closed is refused (-1, 0 for a new handle)
+with the reason in <code>lastError</code>; closing twice does nothing the second time, and a close waits
+for calls in progress on that handle. The C ABI checks every length a caller gives (and the
+product <code>reclen * count</code> of <code>oliviadb_dataset_write</code>) against <code>isize::MAX</code> before it reads
+through a pointer, and refuses a larger one with -1.</p>
+<h2 id="c-abi-version-9-oliviadb-names">C ABI version 9: OliviaDB names<a class="headerlink" href="#c-abi-version-9-oliviadb-names" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_abi_version()</code> returns 9. Version 9 is version 8 with every name changed to the
+product's name OliviaDB; arguments, results and behaviour are those of version 8.</p>
+<table>
+<thead>
+<tr>
+<th>version 8</th>
+<th>version 9</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>libhdbdli</code> (<code>.dylib</code>, <code>.so</code>, <code>.a</code>)</td>
+<td><code>liboliviadb_dli</code> (package <code>oliviadb-dli-lib</code>)</td>
+</tr>
+<tr>
+<td><code>libhdbdli_enterprise</code></td>
+<td><code>liboliviadb_dli_enterprise</code> (enterprise package <code>oliviadb-dli-ffi-ent</code>)</td>
+</tr>
+<tr>
+<td><code>libhdbdli_jni</code>, <code>libhdbdli_jni_enterprise</code></td>
+<td><code>liboliviadb_dli_jni</code>, <code>liboliviadb_dli_jni_enterprise</code></td>
+</tr>
+<tr>
+<td>header <code>hdb_dli.h</code></td>
+<td>header <code>oliviadb_dli.h</code></td>
+</tr>
+<tr>
+<td>functions <code>hdb_*</code> (<code>hdb_open</code>, <code>hdb_call</code>, ...)</td>
+<td>functions <code>oliviadb_*</code> (<code>oliviadb_open</code>, <code>oliviadb_call</code>, ...)</td>
+</tr>
+<tr>
+<td>types <code>hdb_system</code>, <code>hdb_program</code>, <code>hdb_arg</code>, <code>hdb_rmname</code>, <code>hdb_*_fn</code></td>
+<td><code>oliviadb_system</code>, <code>oliviadb_program</code>, <code>oliviadb_arg</code>, <code>oliviadb_rmname</code>, <code>oliviadb_*_fn</code></td>
+</tr>
+<tr>
+<td>macros <code>HDB_RUNTIME_*</code>, <code>HDB_EXT_*</code></td>
+<td><code>OLIVIADB_RUNTIME_*</code>, <code>OLIVIADB_EXT_*</code></td>
+</tr>
+<tr>
+<td><code>hdb_enterprise_init()</code></td>
+<td><code>oliviadb_enterprise_init()</code></td>
+</tr>
+<tr>
+<td>Java property <code>-Dhdb.jni.lib</code>, package <code>dev.hdb.dli.jni</code></td>
+<td><code>-Doliviadb.jni.lib</code>, <code>com.oliviadb.dli.jni</code></td>
+</tr>
+</tbody>
+</table>
+<p>The IMS entry points (<code>CBLTDLI</code>, <code>CEETDLI</code>, <code>ASMTDLI</code>, <code>PLITDLI</code>, <code>AIBTDLI</code>) keep their
+names. The old names are gone: no library <code>libhdbdli</code> is built any more and no <code>hdb_*</code>
+symbol is exported (the temporary forwarding package <code>hdb-dli-ffi</code> has been removed). A
+host still linked against <code>libhdbdli</code> or calling <code>hdb_*</code> must switch to the names of
+version 9 above.</p>
+<h2 id="c-abi-version-10-the-local-call-path">C ABI version 10: the local call path<a class="headerlink" href="#c-abi-version-10-the-local-call-path" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_abi_version()</code> returns 10. Version 10 adds a client of the DL/I server's local call
+path (<code>oliviadb serve --local SOCKET</code>, <code>docs/operations.md</code>, "The local call path"): the
+host's program makes its calls through a shared-memory call slot to the server on its node,
+instead of running DL/I in the host's process, so a stray store of the program cannot
+reach the server's buffers. Every function of version 9 keeps working.</p>
+<table>
+<thead>
+<tr>
+<th>function</th>
+<th>does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>oliviadb_local_connect(socket, mode)</code></td>
+<td>attach; <code>OLIVIADB_LOCAL_WAKE</code> (sleep between calls) or <code>OLIVIADB_LOCAL_POLL</code> (spin: the lowest latency)</td>
+</tr>
+<tr>
+<td><code>oliviadb_local_schedule(c, psb)</code></td>
+<td>schedule a program; returns the number of PCBs (I/O PCB first)</td>
+</tr>
+<tr>
+<td><code>oliviadb_local_mask_len(c, i)</code>, <code>oliviadb_local_mask_init(c, i, mask, len)</code></td>
+<td>masks in host storage, as <code>oliviadb_mask_len</code> / <code>oliviadb_mask_init</code></td>
+</tr>
+<tr>
+<td><code>oliviadb_local_call(c, pcb, func, mask, mask_len, args, nargs)</code></td>
+<td>a call, as <code>oliviadb_call</code>: the I/O area and the SSAs (or a system service call's areas) with their lengths; the I/O area and the mask are copied back</td>
+</tr>
+<tr>
+<td><code>oliviadb_local_sync(c)</code>, <code>oliviadb_local_term(c)</code>, <code>oliviadb_local_backout(c)</code></td>
+<td>sync point, normal end, back out</td>
+</tr>
+<tr>
+<td><code>oliviadb_local_reconnect(c)</code>, <code>oliviadb_local_outcome(c)</code></td>
+<td>after the server's death: attach again (same session; schedule again), and whether the sync point that went unanswered committed (1) or not (0)</td>
+</tr>
+<tr>
+<td><code>oliviadb_local_close(c)</code></td>
+<td>detach (a program still scheduled is backed out)</td>
+</tr>
+</tbody>
+</table>
+<p>Return values are those of <code>oliviadb_call</code> (0, the status characters, -1; -3 when a lock was
+not granted within the server's <code>--lock-wait</code>: nothing was done) and <code>OLIVIADB_LOCAL_LOST</code>
+(-5) when the server died: the unit of work since the last sync point, the positions and the
+locks are gone (<code>oliviadb_last_error()</code> says what was in flight). Program storage is in the
+server's character set (<code>oliviadb serve --ascii</code> or EBCDIC); the function code is passed as
+the program has it. Evidence: <code>oliviadb-dli-lib/tests/c_abi.rs</code> <code>local_call_path</code> (a C
+program in both modes against a server with EBCDIC storage).</p>
+<h2 id="c-abi-version-11-exit-routines-named-in-a-dbd">C ABI version 11: exit routines named in a DBD<a class="headerlink" href="#c-abi-version-11-exit-routines-named-in-a-dbd" title="Permanent link">&para;</a></h2>
+<p>Version 11 adds (<code>oliviadb_abi_version()</code> returns 12 since version 12, below):</p>
+<ul>
+<li><strong>Index maintenance exit routines</strong> (XDFLD <code>EXTRTN=</code>, Exit Routines, SC19-4217-02,
+  "Secondary Index Database Maintenance exit routine", p.107-110):
+  <code>oliviadb_register_index_exit(sys, name, fn, ctx)</code> before the database is first used. The
+  routine is called when an ISRT, REPL or DLET changes an index source segment, after the
+  NULLVAL test passes, with <code>ctx</code>, its name, the indexed segment's and the XDFLD's names,
+  the index entry (the search fields then the subsequence fields: OliviaDB's form of the
+  manual's indexing segment, which also has constant, duplicate data and symbolic pointer)
+  and the index source segment. It returns 0 to keep the entry and 4 to suppress it (a sparse
+  index); any other value fails the call that changed the source with AO and the call has no
+  effect. In Rust: <code>System::register_index_exit</code> with an <code>oliviadb_dli::index::IndexExit</code>.
+  A database whose routine is not registered is not opened (the routine is loaded when the
+  database is opened, p.108).</li>
+<li><strong>Compression-only edit routines</strong> (SEGM <code>COMPRTN=</code>):
+  <code>oliviadb_declare_compression_only(sys, name)</code>. A routine that only compresses changes
+  nothing a program sees, so OliviaDB stores the segments as programs see them (and
+  compresses its own blocks). A routine not declared refuses its database: edit routines
+  that change data are not supported yet.</li>
+</ul>
+<p>Data Capture exit routines (<code>EXIT=name</code>) refuse their database; <code>EXIT=*</code> (logging only) is
+accepted. Evidence: <code>oliviadb-dli/tests/exits.rs</code>, <code>oliviadb-dli-lib/tests/c_abi.rs</code>
+<code>index_exit_from_c</code>.</p>
+<h2 id="c-abi-version-12-the-aib">C ABI version 12: the AIB<a class="headerlink" href="#c-abi-version-12-the-aib" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_abi_version()</code> returns 12. <code>AIBTDLI</code> reads and sets the AIB fields at the offsets of
+the AIB mask (Application Programming, IMS 15.5, "Specifying the AIB mask", Table 36) and
+answers with the AIB return and reason codes of Messages and Codes, Volume 4, IMS 15.5,
+chapter 19, "AIB return and reason codes" (page numbers: that manual's PDF). This table is the
+one list a host that handles <code>AIBTDLI</code> itself should answer by too:</p>
+<table>
+<thead>
+<tr>
+<th>field</th>
+<th style="text-align: right;">offset</th>
+<th>what <code>AIBTDLI</code> does</th>
+<th>AIBRETRN / AIBREASN</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AIBID</td>
+<td style="text-align: right;">0</td>
+<td>must be <code>DFSAIB</code> and two blanks, else the call is refused (-1)</td>
+<td>not set</td>
+<td>AIB mask, Table 36</td>
+</tr>
+<tr>
+<td>AIBLEN</td>
+<td style="text-align: right;">8</td>
+<td>below 128: no call</td>
+<td>X'104' / X'228'</td>
+<td>PDF p.324</td>
+</tr>
+<tr>
+<td>AIBSFUNC</td>
+<td style="text-align: right;">12</td>
+<td>not blank on a call that takes no subfunction (every call but INQY): no call; INQY's, below</td>
+<td>X'104' / X'218'</td>
+<td>PDF p.323</td>
+</tr>
+<tr>
+<td>AIBRSNM1</td>
+<td style="text-align: right;">20</td>
+<td>the PCB name (<code>IOPCB</code> for the I/O PCB); not found: no call</td>
+<td>X'104' / X'208'</td>
+<td>PDF p.322</td>
+</tr>
+<tr>
+<td>AIBOALEN</td>
+<td style="text-align: right;">44</td>
+<td>the I/O area's length; zero or negative on a call that returns data (GU, GHU, GN, GHN, GNP, GHNP): no call</td>
+<td>X'104' / X'210'</td>
+<td>PDF p.323</td>
+</tr>
+<tr>
+<td>AIBOAUSE</td>
+<td style="text-align: right;">48</td>
+<td>set to the length of the data the call returned (0 for a call that returns none or ends with a status)</td>
+<td></td>
+<td>AIB mask, Table 36</td>
+</tr>
+<tr>
+<td>AIBRETRN, AIBREASN</td>
+<td style="text-align: right;">64, 68</td>
+<td>0/0 for a blank status; any other status: the status is in the PCB, the reason code is left as it was</td>
+<td>X'000' / X'000'; X'900' / unchanged</td>
+<td>PDF p.338 (0900)</td>
+</tr>
+<tr>
+<td>AIBERRXT</td>
+<td style="text-align: right;">72</td>
+<td>not set (the manual ties it to codes OliviaDB does not return)</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>AIBRSA1</td>
+<td style="text-align: right;">76</td>
+<td>a PCB token, see below</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p><strong>AIBRSA1 on a 64-bit host.</strong> IMS returns the PCB's address in AIBRSA1, a 4-byte field. A
+64-bit host's address does not fit, so OliviaDB returns a token instead: the PCB's number in
+the PSB's PCB list plus 1 (the I/O PCB is 1, the first DB PCB 2), a fullword in the program's
+byte order. <code>oliviadb_pcb_address(p, token - 1)</code> gives the PCB's address; 0 is never a
+token. A program that uses AIBRSA1 as an address works only where the host maps it back (a
+31-bit run time that keeps PCBs below the line can store the address itself); the token
+keeps the field's meaning, "which PCB the call used", on every host.</p>
+<h3 id="inqy">INQY<a class="headerlink" href="#inqy" title="Permanent link">&para;</a></h3>
+<p><code>AIBTDLI</code> serves INQY (Application Programming APIs, IMS 15.5, "INQY call", printed pages
+47-59 and 129-143; codes from Messages and Codes, Volume 4, IMS 15.5, printed pages). In
+Rust it is <code>Program::inquire(sys, sfunc, pcb, io)</code>, which returns an <code>Inquiry</code> (status, the PCB
+to write it to, AIBRETRN/AIBREASN, the lengths, AIBRSA1/AIBRSA2); <code>oliviadb_dli::inqy</code> has the
+ENVIRON layout and <code>System::environment</code> the values only the host knows. INQY through the PCB
+interface (CBLTDLI and the others) gets AD (p.48).</p>
+<table>
+<thead>
+<tr>
+<th>subfunction (AIBSFUNC)</th>
+<th>PCB (AIBRSNM1)</th>
+<th>what OliviaDB returns</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>not in the manual's list</td>
+<td>any</td>
+<td>X'104'/X'218', no call</td>
+<td>0104/0218, p.315</td>
+</tr>
+<tr>
+<td>any but FIND</td>
+<td>not the I/O PCB (null: not the I/O PCB or an alternate PCB)</td>
+<td>AD in the named PCB, X'900'</td>
+<td>Table 22, p.59; AD, p.137-138</td>
+</tr>
+<tr>
+<td>ENVIRON, ENVIRON2, PROGRAM</td>
+<td>I/O PCB, no I/O area address</td>
+<td>X'104'/X'610', no call</td>
+<td>0104/0610, p.320</td>
+</tr>
+<tr>
+<td>the same</td>
+<td>AIBOALEN zero or negative</td>
+<td>X'104'/X'210', no call</td>
+<td>0104/0210, p.315</td>
+</tr>
+<tr>
+<td>ENVIRON</td>
+<td>I/O PCB</td>
+<td>108 bytes: the table in <code>oliviadb_dli::inqy</code></td>
+<td>Table 18, p.50-52</td>
+</tr>
+<tr>
+<td>ENVIRON2</td>
+<td>I/O PCB</td>
+<td>160 bytes: ENVIRON's, then ENVIRON2's fields</td>
+<td>Table 19, p.52-53</td>
+</tr>
+<tr>
+<td>PROGRAM</td>
+<td>I/O PCB</td>
+<td>the program name (<code>oliviadb_set_program_name</code>, else the PSB name), 8 bytes</td>
+<td>p.59</td>
+</tr>
+<tr>
+<td>ENVIRON, ENVIRON2, PROGRAM</td>
+<td>AIBOALEN shorter than the output</td>
+<td>the part that fits, AG in the I/O PCB, X'100'/X'00C', AIBOALEN the length returned, AIBOAUSE the length needed</td>
+<td>p.48-49; AG, p.139; 0100/000C, p.311</td>
+</tr>
+<tr>
+<td>DBQUERY</td>
+<td>I/O PCB</td>
+<td>NA or blank in each DB PCB (GSAM PCBs are left; DEDB and MSDB are always blank); in the I/O PCB BJ (no DB PCB, or none available), BK (some NA) or blank; X'900' unless blank</td>
+<td>p.49</td>
+</tr>
+<tr>
+<td>FIND</td>
+<td>any named PCB</td>
+<td>AIBRSA1 the PCB token (as for every AIB call, above); no PCB is changed</td>
+<td>p.55</td>
+</tr>
+<tr>
+<td>LERUNOPT</td>
+<td>I/O PCB, online</td>
+<td>AIBRSA2 0: OliviaDB keeps no Language Environment overrides</td>
+<td>p.58, p.143</td>
+</tr>
+<tr>
+<td>LERUNOPT</td>
+<td>I/O PCB, batch</td>
+<td>AD (the manual names the online environments only, p.143; the status is OliviaDB's choice)</td>
+<td>p.143</td>
+</tr>
+<tr>
+<td>null, MSGINFO</td>
+<td>I/O PCB</td>
+<td>AQ: both report on messages and destinations, and OliviaDB has no transaction manager</td>
+<td>AQ, p.143; p.130</td>
+</tr>
+</tbody>
+</table>
+<p>NA marks a PCB whose database the host marked unavailable (<code>oliviadb_set_unavailable</code>): the
+same test that gives a call on the PCB BA (after INIT STATUS GROUPA) or ends the program
+U3303. OliviaDB marks a database unavailable as a whole, never for update only, so it does not
+return NU. The same statuses come from INIT DBQUERY (with the database organization in each
+DB PCB's segment-name field, p.42-43) and are in the masks from the start when a database is
+unavailable at schedule ("Automatic INIT DBQUERY", p.43). DBQUERY changes other PCBs' masks
+than the one in the call: the library writes them into the masks a host registered with
+<code>oliviadb_register_mask</code>, else into its own; in Rust they come from
+<code>Program::take_mask_updates</code> and <code>Program::write_status</code>.</p>
+<h3 id="stat-and-snap">STAT and SNAP<a class="headerlink" href="#stat-and-snap" title="Permanent link">&para;</a></h3>
+<p>STAT and SNAP on a full-function DB PCB (Application Programming APIs, IMS 15.5, "STAT
+call" and "SNAP call", printed pages 66-71; the statistics formats: Application Programming,
+IMS 15.5, "Retrieving database statistics: the STAT call", printed pages 139-150). OliviaDB
+has one buffer pool, the storage engine's block cache: STAT reports it as the OSAM pool
+(DBAS, DBES) and as one VSAM data subpool (VBAS, VBES). Which OliviaDB counter fills which
+field is the table at the top of <code>oliviadb-dli/src/program/stat.rs</code>; fields without a
+counterpart are 0.</p>
+<table>
+<thead>
+<tr>
+<th>case</th>
+<th>OliviaDB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DBASF/U/S, DBESF/U/S/O, VBASF/U/S, VBESF/U/S, <code>E1</code> with DBESF/O/U</td>
+<td>the statistics; unformatted (U) by the manual's word lists, formatted (F, S, O) as records of the documented number and length with OliviaDB's <code>LABEL value</code> text (the manual shows them as figures without byte positions)</td>
+</tr>
+<tr>
+<td>DBES, VBAS, VBES: the second call of a series</td>
+<td>the totals (BSIZ <code>ALL</code>) and GA; the next call starts over, as does any other call on the PCB</td>
+</tr>
+<tr>
+<td>a function the manual does not define, <code>E1</code> elsewhere</td>
+<td>AC</td>
+</tr>
+<tr>
+<td>the I/O PCB, a GSAM or Fast Path PCB</td>
+<td>AD</td>
+</tr>
+<tr>
+<td>an I/O area below the function's minimum</td>
+<td>AO (OliviaDB's choice for a short I/O area)</td>
+</tr>
+<tr>
+<td>SNAP without an I/O area</td>
+<td>AB</td>
+</tr>
+<tr>
+<td>SNAP</td>
+<td>blank; the destination, identification and options (by the LL of Table 26, defaults LOG, NOTGIVEN, YYYN) and OliviaDB's text of the PCB's state are kept for the host (<code>System::take_snaps</code>, at most 1000); no SNAP dump is written</td>
+</tr>
+</tbody>
+</table>
+<p><code>CBLTDLI</code> and the other entry points that get addresses only take the I/O area's length from
+the stat function (<code>oliviadb_dli::program::stat_io_len</code>) and SNAP's from its LL.</p>
+<h2 id="c-abi-version-13-callers-that-do-not-use-the-variadic-convention">C ABI version 13: callers that do not use the variadic convention<a class="headerlink" href="#c-abi-version-13-callers-that-do-not-use-the-variadic-convention" title="Permanent link">&para;</a></h2>
+<p><code>CBLTDLI</code>, <code>CEETDLI</code>, <code>ASMTDLI</code>, <code>PLITDLI</code> and <code>AIBTDLI</code> are declared variadic, but most
+callers of DL/I are not C: a GnuCOBOL <code>CALL 'CBLTDLI' USING ...</code> passes its arguments as to a
+function with that many parameters. On Linux (x86-64, aarch64) and on macOS x86-64 both kinds
+of caller put the arguments in the same registers and stack slots, and the entries stay as
+they were. On Apple arm64 they differ (variadic arguments go on the stack, fixed ones in
+x0-x7 first), so there:</p>
+<ul>
+<li><code>CBLTDLI</code> and the others take eight fixed parameters and the rest variadically: what a
+  caller that does not use the variadic convention passes.</li>
+<li>Each has a plainly variadic twin, <code>oliviadb_CBLTDLI_va</code> (and <code>oliviadb_CEETDLI_va</code>,
+  <code>oliviadb_ASMTDLI_va</code>, <code>oliviadb_PLITDLI_va</code>, <code>oliviadb_AIBTDLI_va</code>; exported on every
+  platform), and <code>oliviadb_dli.h</code> maps the names to the twins there, so C sources keep calling
+  <code>CBLTDLI(...)</code>. C programs built for Apple arm64 against an older header must be rebuilt.</li>
+</ul>
+<p>The argument count rules do not change (a parmcount first, else <code>oliviadb_set_argc</code>, else up
+to the first NULL), and the library takes no argument past the count they give: an argument
+slot a caller did not pass is never read. <code>oliviadb_abi_version()</code> returns 13. Tests:
+<code>oliviadb-dli-lib/tests/c_abi.rs</code> <code>fixed_arity_callers</code> (<code>tests/c/fixed.c</code>: calls through
+fixed-arity prototypes, ten arguments, and the twin) and the GnuCOBOL program of
+<a href="../dli-quickstart/">DL/I from COBOL, C, Rust, Java and Python</a> (<code>tools/docs-snippets.py</code>, on Linux and on
+Apple arm64).</p>
+<h2 id="c-abi-version-14-client-mode">C ABI version 14: client mode<a class="headerlink" href="#c-abi-version-14-client-mode" title="Permanent link">&para;</a></h2>
+<p>Many DL/I programs (GnuCOBOL and C programs, the Rust, Java and Python bindings) and network
+clients can work on the same databases at once through one <code>oliviadb-server</code>, which holds the
+stores and runs the calls (<code>spec/dli-programs.md</code>; the server's side: <a href="../network-api/">the network
+API</a>, "DL/I programs"). The programs do not change: the library sends their
+calls to the server when told to.</p>
+<table>
+<thead>
+<tr>
+<th>setting</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OLIVIADB_DLI_SERVER</code></td>
+<td><code>host:port</code> (the native protocol over TLS, ALPN <code>oliviadb/1</code>) or <code>unix:/path</code> (a Unix socket of the server's host)</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_KEY</code>, <code>OLIVIADB_DLI_KEY_FILE</code></td>
+<td>the API key; the file form keeps it out of child processes' environments</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_CA_FILE</code>, <code>OLIVIADB_DLI_SERVER_NAME</code></td>
+<td>TLS: a CA file instead of the platform's roots; the name the certificate must carry</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_STORE</code></td>
+<td>the store, when the server serves several</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_READ_AHEAD</code></td>
+<td>the most GN/GNP calls the server may run ahead of a program (default 64; <code>0</code> off)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><code>oliviadb_open(dir, sync)</code> returns a system bound to the server (<code>dir</code> and <code>sync</code> are not
+  used); <code>oliviadb_connect(address, options)</code> does the same with an address and a JSON object
+  of the settings (<code>key</code>, <code>key_file</code>, <code>ca_file</code>, <code>server_name</code>, <code>store</code>, <code>read_ahead</code>; NULL: the
+  environment's). <code>oliviadb_is_remote(sys)</code> says which kind a system is. A server that cannot
+  be reached, or refuses the credential, fails the open (NULL, the reason in
+  <code>oliviadb_last_error()</code>); the library never opens the store itself instead.</li>
+<li><code>oliviadb_define</code> and <code>oliviadb_load_library</code> check the definitions against the server's
+  library: the same source hash, or -1 naming the member. The library keeps the server's
+  definitions in memory for what the C ABI works out in the host (mask lengths, SSA and I/O
+  area lengths of calls given by address only, the AIB's PCB names).</li>
+<li>Calls, <code>oliviadb_terminate</code> (commit), <code>oliviadb_abort</code> (back out), <code>oliviadb_sync</code>,
+  <code>oliviadb_backout</code> and <code>oliviadb_abend_code</code> behave as in process. A call that needs a lock
+  another program holds waits in the server until it is granted (never -3); a deadlock gives
+  BC (INIT STATUS GROUPB) or ends the program with U0777 (-2); the server's lock wait limit,
+  when set, ends it with U3310 (-2).</li>
+<li>Group commit of sync points, in process and through the server, always on (no switch): a sync
+  point writes its unit of work to the log without syncing it and the program keeps its locks;
+  one log sync, made without the system's lock, makes every commit written before it durable;
+  the call returns, and the locks go, only once its commit is durable. A sync point across
+  several stores and the end of a program still sync before they return.</li>
+<li>GN and GNP read ahead (<code>spec/dli-programs.md</code> 3.6): after a GN or GNP that returned a
+  segment, the server runs the same call again, up to 64 times, and sends the results with
+  the answer; the program's next identical calls (same PCB, function, SSAs, PCB mask and I/O
+  area length) are answered from them without a round trip. Any other call of the program,
+  an update among them, ends the read-ahead first, and the server puts the program back to
+  the last result it was given. Isolation is as without it: the server takes the locks the
+  program's own calls would take and stops at a record another program holds for update or
+  an uncommitted insert instead of waiting, so a result is never older than the program's own
+  call would see. Another program never waits for a record the program has not reached: when
+  it needs one a read-ahead holds (or inserts where its calls looked), the server asks the
+  library on a second connection of the same session to take the read-ahead back; a thread of
+  the library answers at once with how many results the program was given, and the program
+  holds only the record it is on, as without read-ahead. Without that second connection
+  nothing is read ahead. PROCOPT=GO, Fast Path, GSAM and POS=M PCBs are not read ahead.</li>
+<li>Functions that act on the local engine (randomizers, index exits, resolvers, data sets,
+  <code>oliviadb_map_database</code>, layouts, export and import, replicas, HALDB control, reads at a
+  version) return -1 naming the function: the server's configuration holds those.</li>
+<li><code>OLIVIADB_LOST</code> (-5): the connection ended during the call. The server backs the unit of
+  work since the last commit point out. When the call was a commit point (CHKP, SYNC,
+  <code>oliviadb_sync</code>, <code>oliviadb_terminate</code>), <code>oliviadb_outcome(sys)</code> connects again with the same
+  session and answers 1 when it committed, 0 when it did not; the program restarts from its
+  last checkpoint (XRST) as after an abnormal end. The library repeats no call by itself.</li>
+</ul>
+<p><code>oliviadb_abi_version()</code> returns 14; every function of version 13 keeps its behaviour when no
+server is named. Tests: <code>oliviadb-dli-lib/tests/c_abi_client.rs</code> (the C programs of
+<code>tests/c</code> against a server, and the client mode's own cases).</p>
+<h2 id="c-abi-version-15-bmps-and-the-partition-order-of-an-exit">C ABI version 15: BMPs and the partition order of an exit<a class="headerlink" href="#c-abi-version-15-bmps-and-the-partition-order-of-an-exit" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>A program run as a BMP.</strong> <code>oliviadb_set_bmp(prog, 1)</code> after <code>oliviadb_schedule</code>: the
+  program may use DEDBs and MSDBs, and one that ends with Fast Path calls after its last
+  sync point ends abnormally (<code>oliviadb_terminate</code> returns -1 and <code>oliviadb_last_error()</code>
+  names U1008; its changes since then are backed out). A program that is neither a BMP nor
+  in an online system (<code>oliviadb_set_online</code>) is a DB batch program, and IMS gives a DB
+  batch program no access to DEDBs or MSDBs (Application Programming, "DB batch
+  processing"): its calls on them get AO and <code>oliviadb_last_error()</code> says why. Not in
+  client mode.</li>
+<li>
+<p><strong>The partition order of a selection exit.</strong>
+  <code>oliviadb_register_partition_selector2(sys, name, select, next, ctx)</code> is
+  <code>oliviadb_register_partition_selector</code> with a second callback: <code>next(ctx, id, &amp;next_id)</code>
+  sets the partition processed after partition <code>id</code> (asked with 0 for the first) and 0 at
+  the end. IMS asks the exit for the first and the next partition, and sequential
+  processing visits the partitions in that order (Database Administration, "Partition
+  selection using a partition selection exit routine"); with
+  <code>oliviadb_register_partition_selector</code> they are visited in partition ID order. An order
+  that leaves a partition out or names one twice is refused when the database is first
+  used.</p>
+</li>
+<li>
+<p><strong>OliviaDB's own randomizing module.</strong> <code>oliviadb_register_olvhash1(sys, name)</code> registers
+  <code>OLVHASH1</code> under <code>name</code> (<code>"*"</code>: every module not registered by its own name). A DBD whose
+  <code>RMNAME=</code> module is registered neither way is refused when its database is first used.</p>
+</li>
+</ul>
+<p><code>oliviadb_abi_version()</code> returns 15 for these.</p>
+<h2 id="c-abi-version-16-the-layout-of-a-call-sites-io-area">C ABI version 16: the layout of a call site's I/O area<a class="headerlink" href="#c-abi-version-16-the-layout-of-a-call-sites-io-area" title="Permanent link">&para;</a></h2>
+<p>A host that compiles the program knows the record layout of the I/O area at each call site:
+the copybook of <code>CALL 'CBLTDLI' USING function, pcb, io-area</code> or the <code>INTO</code>/<code>FROM</code> area of
+<code>EXEC DLI</code>. It passes it before the call, with the copybook's text:</p>
+<div class="highlight"><pre><span></span><code><span class="kt">int64_t</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">oliviadb_call_layout</span><span class="p">(</span><span class="n">prog</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="cm">/* database PCB 1 */</span><span class="p">,</span><span class="w"> </span><span class="n">json</span><span class="p">,</span><span class="w"> </span><span class="n">strlen</span><span class="p">(</span><span class="n">json</span><span class="p">),</span><span class="w"> </span><span class="mi">-1</span><span class="w"> </span><span class="cm">/* no variant */</span><span class="p">);</span>
+</code></pre></div>
+<p><code>json</code> is a layout (spec/schema.md 4.1: <code>node_type</code> the segment, <code>length</code>, <code>fields</code> with
+<code>offset</code>, <code>length</code>, <code>encoding</code>) whose <code>source</code> names the copybook and carries its text:
+<code>{"kind": "copybook", "name": "ACCTREC", "text": "       01 ACCT-REC. ..."}</code>. The layout is
+registered in the database's layout registry (the same layout keeps its number; the text is
+kept once, under its SHA-256) and the next call's ISRT or REPL of that segment records it in
+the version header, so the change stream, the JSON export and the SQL projection decode that
+version with it. The result is the layout's number, or -1 with <code>oliviadb_last_error()</code> (no
+such PCB, a layout that does not parse or fit the segment, a segment the database does not
+have). It works the same in client mode: the server registers the layout (one extra round
+trip, before writes only). The registered layouts and their texts are listed by
+<code>GET /v1/admin/layouts</code> and the <code>oliviadb layouts</code> command (<a href="../layouts/">layouts</a>).</p>
+<p><code>oliviadb_abi_version()</code> returns 16.</p>
+<h2 id="a-dli-backend-interface-for-an-existing-runtime">A DL/I backend interface for an existing runtime<a class="headerlink" href="#a-dli-backend-interface-for-an-existing-runtime" title="Permanent link">&para;</a></h2>
+<p>A runtime that already parses <code>CALL 'CBLTDLI'</code> and has its own DL/I emulation can switch to
+OliviaDB behind one trait-shaped seam:</p>
+<table>
+<thead>
+<tr>
+<th>runtime event</th>
+<th>OliviaDB call</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>job step with a PSB starts</td>
+<td><code>sys.schedule(psb, runtime)</code>, <code>init_mask</code> for each PCB</td>
+</tr>
+<tr>
+<td><code>CALL 'CBLTDLI'</code> / <code>'PLITDLI'</code> / <code>'AIBTDLI'</code></td>
+<td><code>prog.call(&amp;mut sys, func, pcb_index, pcb_mask, io_area, ssas)</code></td>
+</tr>
+<tr>
+<td>step ends normally / abends</td>
+<td><code>prog.terminate(&amp;mut sys)</code> / <code>prog.abort()</code></td>
+</tr>
+<tr>
+<td>DBD/PSB libraries</td>
+<td><code>sys.load_library(dir)</code> or <code>define_dbd</code> / <code>define_psb</code></td>
+</tr>
+<tr>
+<td>data sets of a database</td>
+<td>one <code>System</code> directory holds all databases of a key space</td>
+</tr>
+</tbody>
+</table>
+<p>Served: DL/I levels 1 to 5 (calls, command codes C D F L N P Q U V -, path calls, system
+service calls CHKP XRST ROLL ROLB ROLS SETS SETU SYNC INIT LOG DEQ, secondary indexes
+with PROCSEQ, index databases read as databases, field sensitivity, logical
+relationships with logical databases), GSAM and HSAM/SHSAM. Not served yet (the call
+returns a status rather than pretending): POS (AD or AJ); GSCD (AD: no IMS control blocks);
+GUR (AD through a PCB, AIB X'104'/X'248': no IMS catalog database); INIT VERSION (BF: no
+database versioning). See <code>docs/status.md</code> and <code>docs/dli-coverage.md</code>.</p>
+<h2 id="interface-changes">Interface changes<a class="headerlink" href="#interface-changes" title="Permanent link">&para;</a></h2>
+<p>C ABI 14: additive (client mode: <code>oliviadb_connect</code>, <code>oliviadb_is_remote</code>, <code>oliviadb_outcome</code>,
+<code>OLIVIADB_LOST</code>); <code>oliviadb_open</code> binds to a DL/I server when <code>OLIVIADB_DLI_SERVER</code> is set.</p>
+<p>C ABI 13: on Apple arm64 <code>CBLTDLI</code>, <code>CEETDLI</code>, <code>ASMTDLI</code>, <code>PLITDLI</code> and <code>AIBTDLI</code> take calls
+that do not use the variadic convention, and C callers reach the variadic twins
+<code>oliviadb_&lt;NAME&gt;_va</code> through the header: C programs built there against an older header must
+be rebuilt. Other platforms: no change.</p>
+<p>Since 1c2b105: dynamic backout off by default (<code>System::dynamic_backout</code> false; it was
+on), per program (<code>Program::set_dynamic_backout</code>); C ABI version 7 <code>oliviadb_schedule_batch</code>.</p>
+<p>Since L2-L4: C ABI version 2 (above); <code>Store::bucket</code> and <code>Store::key_prefix</code> return
+<code>Result</code> (a randomizer can fail); <code>Randomizer::try_randomize</code> has a default, so existing
+implementations keep compiling; <code>FnRandomizer</code> wraps a fallible function.</p>
+<p>Since phase 0:</p>
+<p>All phase-0 signatures are unchanged. Added: <code>Program::call_io</code>, <code>Program::abend_code</code>,
+<code>Status::WAIT</code>, <code>Status::DEADLOCK</code>, <code>Status::RA</code>, <code>Status::BC</code>, <code>Options::node</code> and
+<code>Node</code>; <code>prog.call(.., PcbRef::Io, ..)</code> now executes system service calls (phase 0
+returned AD); <code>Program::io_size</code> now covers a path call through every segment of the
+view. C ABI: <code>oliviadb_abend_code</code>, return values -2 and -3.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../semantic-catalog/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Semantic catalog from COBOL">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Semantic catalog from COBOL
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../fastpath-haldb/" class="md-footer__link md-footer__link--next" aria-label="Next: Fast Path and HALDB (Enterprise)">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Fast Path and HALDB (Enterprise)
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      OliviaDB contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/OliviaDB" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "navigation.instant", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/diagram-zoom.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 330" role="img" aria-label="Where the built-in models act: the guard and the masker when text is written, the embedder on both paths, the reranker at the end of recall"><title>Where the built-in models act: the guard and the masker when text is written, the embedder on both paths, the reranker at the end of recall</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="22" font-size="13" text-anchor="start" font-weight="650">write (remember)</text>
+<g class="d-g"><rect x="20" y="36" width="150" height="44" rx="6"/>
+<text x="95.0" y="62.9" font-size="14" text-anchor="middle">episode text</text>
+</g>
+<g class="d-s"><rect x="210" y="36" width="170" height="44" rx="6"/>
+<text x="295.0" y="54.2" font-size="12" text-anchor="middle" font-weight="650">guard</text>
+<text x="295.0" y="70.2" font-size="12" text-anchor="middle">injection risk</text>
+</g>
+<g class="d-s"><rect x="410" y="36" width="170" height="44" rx="6"/>
+<text x="495.0" y="54.2" font-size="12" text-anchor="middle" font-weight="650">masker</text>
+<text x="495.0" y="70.2" font-size="12" text-anchor="middle">personal data</text>
+</g>
+<g class="d-s"><rect x="610" y="36" width="130" height="44" rx="6"/>
+<text x="675.0" y="54.2" font-size="12" text-anchor="middle" font-weight="650">embedder</text>
+<text x="675.0" y="70.2" font-size="12" text-anchor="middle">vector</text>
+</g>
+<g class="d-o"><rect x="770" y="36" width="110" height="44" rx="6"/>
+<text x="825.0" y="62.9" font-size="14" text-anchor="middle">index</text>
+</g>
+<path class="d-l" d="M170,58.0 L210,58.0" marker-end="url(#a)"/>
+<path class="d-l" d="M380,58.0 L410,58.0" marker-end="url(#a)"/>
+<path class="d-l" d="M580,58.0 L610,58.0" marker-end="url(#a)"/>
+<path class="d-l" d="M740,58.0 L770,58.0" marker-end="url(#a)"/>
+<text class="d-h" x="20" y="132" font-size="13" text-anchor="start" font-weight="650">read (recall)</text>
+<g class="d-g"><rect x="20" y="146" width="150" height="44" rx="6"/>
+<text x="95.0" y="172.9" font-size="14" text-anchor="middle">question</text>
+</g>
+<g class="d-s"><rect x="210" y="146" width="170" height="44" rx="6"/>
+<text x="295.0" y="164.2" font-size="12" text-anchor="middle" font-weight="650">embedder</text>
+<text x="295.0" y="180.2" font-size="12" text-anchor="middle">query vector</text>
+</g>
+<g class="d-o"><rect x="410" y="146" width="330" height="120" rx="6"/>
+<text x="575.0" y="178.2" font-size="12" text-anchor="middle" font-weight="650">five channels</text>
+<text x="575.0" y="194.2" font-size="12" text-anchor="middle">entities named · words (BM25)</text>
+<text x="575.0" y="210.2" font-size="12" text-anchor="middle">vectors · thread · one hop</text>
+<text x="575.0" y="226.2" font-size="12" text-anchor="middle"></text>
+<text x="575.0" y="242.2" font-size="12" text-anchor="middle">fused by rank</text>
+</g>
+<g class="d-s"><rect x="770" y="146" width="110" height="56" rx="6"/>
+<text x="825.0" y="170.2" font-size="12" text-anchor="middle" font-weight="650">reranker</text>
+<text x="825.0" y="186.2" font-size="12" text-anchor="middle">best 80</text>
+</g>
+<g class="d-o"><rect x="770" y="222" width="110" height="44" rx="6"/>
+<text x="825.0" y="248.9" font-size="14" text-anchor="middle">pack</text>
+</g>
+<path class="d-l" d="M170,168.0 L210,168.0" marker-end="url(#a)"/>
+<path class="d-l" d="M380,168.0 L410,168" marker-end="url(#a)"/>
+<path class="d-l" d="M740,174 L770,174" marker-end="url(#a)"/>
+<path class="d-l" d="M825.0,202 L825.0,222" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M825,80 L825,110 L575,110 L575,146" marker-end="url(#a)"/>
+<text class="d-n" x="20" y="300" font-size="12" text-anchor="start">Without models: the lexical embedder (word hashing), no reranker, no guard, rules only for personal data. Every box runs on the CPU, in the server.</text>
+</svg>

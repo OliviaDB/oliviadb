@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 345" role="img" aria-label="Threads of one process share one client: each request travels on a stream of its own over one connection, and its answer comes back on that stream"><title>Threads of one process share one client: each request travels on a stream of its own over one connection, and its answer comes back on that stream</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="20" width="560" height="310" rx="6"/></g>
+<text class="d-h" x="40" y="44" font-size="14" font-weight="650">Your process</text>
+<g class="d-g"><rect x="40" y="100" width="150" height="34" rx="6"/>
+<text x="115.0" y="122.0" font-size="13" text-anchor="middle">thread 1</text>
+</g>
+<g class="d-g"><rect x="40" y="146" width="150" height="34" rx="6"/>
+<text x="115.0" y="168.0" font-size="13" text-anchor="middle">thread 2</text>
+</g>
+<g class="d-g"><rect x="40" y="192" width="150" height="34" rx="6"/>
+<text x="115.0" y="214.0" font-size="13" text-anchor="middle">thread 3</text>
+</g>
+<g class="d-g"><rect x="40" y="238" width="150" height="34" rx="6"/>
+<text x="115.0" y="260.0" font-size="13" text-anchor="middle">thread N</text>
+</g>
+<g class="d-o"><rect x="250" y="56" width="300" height="230" rx="6"/></g>
+<text class="d-w" x="400" y="82" font-size="14" text-anchor="middle" font-weight="650">one client, shared</text>
+<g class="d-s"><rect x="270" y="102" width="260" height="30" rx="6"/>
+<text x="400.0" y="122.0" font-size="12" text-anchor="middle">stream 3</text>
+</g>
+<path class="d-l" d="M190,117 L270,117" marker-end="url(#a)"/>
+<g class="d-s"><rect x="270" y="148" width="260" height="30" rx="6"/>
+<text x="400.0" y="168.0" font-size="12" text-anchor="middle">stream 5</text>
+</g>
+<path class="d-l" d="M190,163 L270,163" marker-end="url(#a)"/>
+<g class="d-s"><rect x="270" y="194" width="260" height="30" rx="6"/>
+<text x="400.0" y="214.0" font-size="12" text-anchor="middle">stream 7</text>
+</g>
+<path class="d-l" d="M190,209 L270,209" marker-end="url(#a)"/>
+<g class="d-s"><rect x="270" y="240" width="260" height="30" rx="6"/>
+<text x="400.0" y="260.0" font-size="12" text-anchor="middle">stream …</text>
+</g>
+<path class="d-l" d="M190,255 L270,255" marker-end="url(#a)"/>
+<text class="d-n" x="300" y="306" font-size="11" text-anchor="middle">Rust Native · Java NativeClient · TS NativeClient · Python NativeClient</text>
+<text class="d-n" x="300" y="322" font-size="11" text-anchor="middle">(or the HTTP client: a pool of HTTPS connections it keeps itself)</text>
+<g class="d-o"><rect x="650" y="140" width="230" height="60" rx="6"/>
+<text x="765.0" y="175.0" font-size="14" text-anchor="middle" font-weight="650">oliviadb-server</text>
+</g>
+<path class="d-l" d="M550,164 L650,164" marker-end="url(#a)"/>
+<path class="d-l" d="M650,176 L550,176" marker-end="url(#a)"/>
+<text class="d-n" x="600" y="152" font-size="11" text-anchor="middle">one connection</text>
+<text class="d-n" x="600" y="194" font-size="11" text-anchor="middle">answers by stream</text>
+<text class="d-n" x="765" y="226" font-size="11" text-anchor="middle">up to max_streams (1024)</text>
+<text class="d-n" x="765" y="242" font-size="11" text-anchor="middle">requests in flight</text>
+</svg>

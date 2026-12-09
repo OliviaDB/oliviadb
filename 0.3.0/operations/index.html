@@ -1,0 +1,4619 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://docs.olivia-db.com/0.3.0/operations/">
+      
+      
+        <link rel="prev" href="../docker/">
+      
+      
+        <link rel="next" href="../ha/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/mark.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Operations - OliviaDB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Schibsted+Grotesk:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Schibsted Grotesk";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#operations" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-header__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            OliviaDB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Operations
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../features/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Features
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../get-started/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Get started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guide-bank/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../concepts/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../sdks/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Build
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../ai-agents/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  AI agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../legacy/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Legacy & DL/I
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../operate/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../schema-language/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../performance/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../release-notes/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Release notes
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-nav__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    OliviaDB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Get started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../get-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1. Run the server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2. Connect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../databases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3. Databases and tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schemas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4. Write a schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../applications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5. Connect an application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills for coding agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-bank/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-relational/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from a relational database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-mainframe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from the mainframe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How OliviaDB stores data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../platforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platforms and languages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../protocols/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocols
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Build
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client libraries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../typed-clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Typed clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../http-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP API by example
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../facades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocol facades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../editors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editor support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Legacy & DL/I
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Legacy & DL/I
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../semantic-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../licensing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#a-server-to-work-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A server to work on
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#monitor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Monitor
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#check-the-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check the storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#back-up-and-restore" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Back up and restore
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rotate-keys-and-certificates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rotate keys and certificates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-audit-log" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The audit log
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#write-freeze-what-to-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Write freeze: what to do
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upgrade-a-version" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrade a version
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dli-stores" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DL/I stores
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reference-the-oliviadb-command" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: the oliviadb command
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#integrity-check-oliviadb-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: integrity check (oliviadb check)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#backup-and-restore-oliviadb-backup-oliviadb-restore" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: backup and restore (oliviadb backup, oliviadb restore)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#text-extract-and-load-oliviadb-extract-oliviadb-load" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: text extract and load (oliviadb extract, oliviadb load)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ims-unloads-and-data-sets-oliviadb-migrate-load-format" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: IMS unloads (oliviadb-migrate load --format)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#write-freeze" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: write freeze
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#statistics-oliviadb-stats" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: statistics (oliviadb stats)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-dli-server-oliviadb-serve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: the DL/I server (oliviadb serve)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reference: the DL/I server (oliviadb serve)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-installations-randomizing-routines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The installation's randomizing routines
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-local-call-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The local call path
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#programs-under-access-profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Programs under access profiles
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-the-server-process-dies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: when the DL/I server process dies
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schemas-and-profiles-oliviadb-schema-oliviadb-profile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: schemas and profiles (oliviadb schema, oliviadb profile)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schema-language/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/native-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/dli-programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/path-keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/storage-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/unload-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unload format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/COMPATIBILITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specification changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Against PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lab notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../e2e-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    End-to-end answer accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in models: evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory cost of many trees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi-raft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Distributed: multi-Raft plan (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../considered/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designs considered
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#a-server-to-work-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A server to work on
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#monitor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Monitor
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#check-the-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check the storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#back-up-and-restore" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Back up and restore
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rotate-keys-and-certificates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rotate keys and certificates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-audit-log" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The audit log
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#write-freeze-what-to-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Write freeze: what to do
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upgrade-a-version" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrade a version
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dli-stores" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DL/I stores
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reference-the-oliviadb-command" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: the oliviadb command
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#integrity-check-oliviadb-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: integrity check (oliviadb check)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#backup-and-restore-oliviadb-backup-oliviadb-restore" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: backup and restore (oliviadb backup, oliviadb restore)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#text-extract-and-load-oliviadb-extract-oliviadb-load" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: text extract and load (oliviadb extract, oliviadb load)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ims-unloads-and-data-sets-oliviadb-migrate-load-format" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: IMS unloads (oliviadb-migrate load --format)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#write-freeze" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: write freeze
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#statistics-oliviadb-stats" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: statistics (oliviadb stats)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-dli-server-oliviadb-serve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: the DL/I server (oliviadb serve)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reference: the DL/I server (oliviadb serve)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-installations-randomizing-routines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The installation's randomizing routines
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-local-call-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The local call path
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#programs-under-access-profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Programs under access profiles
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-the-server-process-dies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: when the DL/I server process dies
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schemas-and-profiles-oliviadb-schema-oliviadb-profile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference: schemas and profiles (oliviadb schema, oliviadb profile)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<h1 id="operations">Operations<a class="headerlink" href="#operations" title="Permanent link">&para;</a></h1>
+<p>Day-to-day tasks for the person who runs OliviaDB, one section each: when you need it, the
+exact command, what it prints, and what to do when it fails. The first sections are about
+<code>oliviadb-server</code> and its data directory; the later ones about DL/I stores. Sizing,
+monitoring and upgrades at a glance: <a href="../operate/">Operate</a>.</p>
+<table>
+<thead>
+<tr>
+<th>When</th>
+<th>Task</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a load balancer or Prometheus needs a target</td>
+<td><a href="#monitor">Monitor</a></td>
+</tr>
+<tr>
+<td>you suspect damage, after a crash, before and after an upgrade</td>
+<td><a href="#check-the-storage">Check the storage</a></td>
+</tr>
+<tr>
+<td>every night, and before any change</td>
+<td><a href="#back-up-and-restore">Back up and restore</a></td>
+</tr>
+<tr>
+<td>a key leaked, a person left, a certificate expires</td>
+<td><a href="#rotate-keys-and-certificates">Rotate keys and certificates</a></td>
+</tr>
+<tr>
+<td>someone asks who read or changed what</td>
+<td><a href="#the-audit-log">The audit log</a></td>
+</tr>
+<tr>
+<td>writes are refused with "frozen"</td>
+<td><a href="#write-freeze-what-to-do">Write freeze</a></td>
+</tr>
+<tr>
+<td>a new release</td>
+<td><a href="#upgrade-a-version">Upgrade a version</a></td>
+</tr>
+<tr>
+<td>moving DL/I data, checking DL/I stores, DL/I call statistics</td>
+<td><a href="#dli-stores">DL/I stores</a></td>
+</tr>
+</tbody>
+</table>
+<p>Every command block below is run in CI, in order, in one directory (<code>tools/docs-snippets.py</code>,
+group <code>guide-ops</code>), with the server on <code>127.0.0.1:8080</code> over plain HTTP to keep them short;
+in production use TLS as in <a href="../run/">run the server</a>.</p>
+<h2 id="a-server-to-work-on">A server to work on<a class="headerlink" href="#a-server-to-work-on" title="Permanent link">&para;</a></h2>
+<p>An operator key (profiles <code>read</code>, <code>memory</code> and <code>admin</code>; <code>admin</code> is what operator reports
+need), a configuration with an audit log, two helper scripts the later steps use to start and
+stop the server, and one fact in agent memory to protect:</p>
+<!-- test: guide-ops/01-start.sh -->
+<div class="highlight"><pre><span></span><code><span class="c1"># An operator key (profiles read, memory, admin): you keep the key, the server gets its hash.</span>
+<span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">077</span><span class="p">;</span><span class="w"> </span>openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">24</span><span class="w"> </span>&gt;<span class="w"> </span>ops-key<span class="o">)</span>
+cat<span class="w"> </span>&gt;<span class="w"> </span>config.json<span class="w"> </span><span class="s">&lt;&lt;EOF</span>
+<span class="s">{"listen": "127.0.0.1:8080", "dir": "data", "audit_log": "audit.log",</span>
+<span class="s"> "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")",</span>
+<span class="s">               "tenant": "acme", "principal": "ops", "profiles": ["read", "memory", "admin"]}]}</span>
+<span class="s">EOF</span>
+<span class="c1"># start.sh starts the server and waits until it is ready; stop.sh stops it.</span>
+cat<span class="w"> </span>&gt;<span class="w"> </span>start.sh<span class="w"> </span><span class="s">&lt;&lt;'EOF'</span>
+<span class="s">oliviadb-server --config config.json &gt;&gt; server.log 2&gt;&amp;1 &amp;</span>
+<span class="s">echo $! &gt; oliviadb.pid</span>
+<span class="s">for i in $(seq 150); do curl -fsS http://127.0.0.1:8080/readyz &gt;/dev/null 2&gt;&amp;1 &amp;&amp; exit 0; sleep 0.2; done</span>
+<span class="s">echo "the server did not start: see server.log" &gt;&amp;2; exit 1</span>
+<span class="s">EOF</span>
+cat<span class="w"> </span>&gt;<span class="w"> </span>stop.sh<span class="w"> </span><span class="s">&lt;&lt;'EOF'</span>
+<span class="s">kill "$(cat oliviadb.pid)"</span>
+<span class="s">for i in $(seq 150); do kill -0 "$(cat oliviadb.pid)" 2&gt;/dev/null || exit 0; sleep 0.2; done</span>
+<span class="s">echo "the server did not stop" &gt;&amp;2; exit 1</span>
+<span class="s">EOF</span>
+sh<span class="w"> </span>start.sh
+<span class="c1"># Something to protect: a fact in agent memory.</span>
+curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="k">$(</span>cat<span class="w"> </span>ops-key<span class="k">)</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>http://127.0.0.1:8080/v1/memory/remember<span class="w"> </span>-d<span class="w"> </span><span class="s1">'{"step_id": "s1", "thread": "t1",</span>
+<span class="s1">  "text": "Ann Lee moved to Lyon.", "entities": ["Ann Lee"],</span>
+<span class="s1">  "facts": [{"entity": "Ann Lee", "attr": "city", "value": "Lyon"}]}'</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
+</code></pre></div>
+<h2 id="monitor">Monitor<a class="headerlink" href="#monitor" title="Permanent link">&para;</a></h2>
+<p><strong>When</strong>: always. A load balancer asks <code>/readyz</code>, a supervisor <code>/healthz</code>, Prometheus scrapes
+<code>/metrics</code>.</p>
+<!-- test: guide-ops/02-health.sh -->
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/healthz<span class="p">;</span><span class="w"> </span><span class="nb">echo</span>
+curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/readyz<span class="p">;</span><span class="w"> </span><span class="nb">echo</span>
+curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="k">$(</span>cat<span class="w"> </span>ops-key<span class="k">)</span><span class="s2">"</span><span class="w"> </span>http://127.0.0.1:8080/metrics<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span><span class="s1">'^oliviadb_http_requests_total'</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>{"status":"ok"}
+{"status":"ok"}
+oliviadb_http_requests_total{route="/healthz",status="200"} 1
+oliviadb_http_requests_total{route="/readyz",status="200"} 2
+oliviadb_http_requests_total{route="/v1/memory/remember",status="200"} 1
+</code></pre></div>
+<ul>
+<li><code>/healthz</code> and <code>/readyz</code> need no key. On a single server both answer as soon as it
+  listens; on an HA node <code>/readyz</code> is 503 unless the node is the primary and its storage is
+  not frozen (<a href="../ha/">high availability</a>).</li>
+<li><code>/metrics</code> needs a key with the <code>admin</code> profile (403 otherwise). It gives
+  <code>oliviadb_http_requests_total</code> by route and status, <code>oliviadb_http_in_flight</code>, and the
+  transaction counters <code>oliviadb_txn_commits_total</code>, <code>oliviadb_txn_attempts_total</code>,
+  <code>oliviadb_txn_pessimistic_total</code> (labels <code>records="one"|"several"</code>),
+  <code>oliviadb_txn_records_total</code> and <code>oliviadb_txn_refused_total</code> (<code>status="403"|"413"</code>).</li>
+<li><strong>Alert on</strong>: <code>/readyz</code> failing; a rising share of 5xx statuses; <code>"frozen": true</code> in
+  <code>/v1/admin/stats</code> (below); disk space of the data directory.</li>
+<li><strong>If it fails</strong>: no answer at all means the process is down or not listening: read its
+  standard error (the server prints why it stopped or did not start: a configuration
+  error, a store held by another process, a port in use).</li>
+</ul>
+<h2 id="check-the-storage">Check the storage<a class="headerlink" href="#check-the-storage" title="Permanent link">&para;</a></h2>
+<p><strong>When</strong>: after a crash or a disk incident, before and after an upgrade, and on a schedule
+(weekly is plenty: every block also checks itself when it is read).</p>
+<!-- test: guide-ops/03-check.sh -->
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="k">$(</span>cat<span class="w"> </span>ops-key<span class="k">)</span><span class="s2">"</span><span class="w"> </span>http://127.0.0.1:8080/v1/admin/check<span class="w"> </span>&gt;<span class="w"> </span>check.json
+grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'"result":"clean"'</span><span class="w"> </span>check.json<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"storage check: clean"</span>
+curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="k">$(</span>cat<span class="w"> </span>ops-key<span class="k">)</span><span class="s2">"</span><span class="w"> </span>http://127.0.0.1:8080/v1/admin/stats<span class="w"> </span>&gt;<span class="w"> </span>stats.json
+grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'"frozen":false'</span><span class="w"> </span>stats.json<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"writes: not frozen"</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>storage check: clean
+writes: not frozen
+</code></pre></div>
+<p><code>GET /v1/admin/check</code> reads every block of every tree at one version, beside the running
+server, and answers the report of <code>oliviadb check</code> (<code>result</code>: <code>clean</code>, or the findings with
+their codes, listed in "Reference: integrity check" below). <code>GET /v1/admin/stats</code> gives per
+tree its commits, bytes logged, flushed and compacted, last version, block cache hits and
+misses, and <code>frozen</code>.</p>
+<p><strong>If it fails</strong>: findings with severity <code>error</code> mean damaged data. Stop writing to it
+(take the server out of the load balancer), keep the directory as it is for analysis,
+restore the last good backup into a new directory (next section) and check that.</p>
+<h2 id="back-up-and-restore">Back up and restore<a class="headerlink" href="#back-up-and-restore" title="Permanent link">&para;</a></h2>
+<p><strong>When</strong>: every night, before an upgrade, before any manual change to the data directory.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 250" role="img" aria-label="One command backs up the server&#x27;s data directory while it runs: the trees at one version, then the keys and the master key; restore into a new directory, stop the server, put the copy in place and start"><title>One command backs up the server&#x27;s data directory while it runs: the trees at one version, then the keys and the master key; restore into a new directory, stop the server, put the copy in place and start</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-o"><rect x="20" y="40" width="210" height="70" rx="6"/>
+<text x="125.0" y="63.2" font-size="12" text-anchor="middle">data/</text>
+<text x="125.0" y="79.2" font-size="12" text-anchor="middle">memory/durable, session,</text>
+<text x="125.0" y="95.2" font-size="12" text-anchor="middle">state; keys; master.key</text>
+</g>
+<g class="d-g"><rect x="330" y="40" width="210" height="70" rx="6"/>
+<text x="435.0" y="63.2" font-size="12" text-anchor="middle">backup/</text>
+<text x="435.0" y="79.2" font-size="12" text-anchor="middle">0, 1, 2: the trees</text>
+<text x="435.0" y="95.2" font-size="12" text-anchor="middle">keys/, master.key</text>
+</g>
+<g class="d-g"><rect x="640" y="40" width="220" height="70" rx="6"/>
+<text x="750.0" y="63.2" font-size="12" text-anchor="middle">restored/</text>
+<text x="750.0" y="79.2" font-size="12" text-anchor="middle">the trees at the backup&#x27;s</text>
+<text x="750.0" y="95.2" font-size="12" text-anchor="middle">version, keys, master.key</text>
+</g>
+<g class="d-s"><rect x="640" y="160" width="220" height="56" rx="6"/>
+<text x="750.0" y="184.2" font-size="12" text-anchor="middle">the server</text>
+<text x="750.0" y="200.2" font-size="12" text-anchor="middle">started on the copy</text>
+</g>
+<path class="d-l" d="M230,75.0 L330,75.0" marker-end="url(#a)"/>
+<text class="d-n" x="280" y="66" font-size="12" text-anchor="middle">1. backup</text>
+<text class="d-n" x="280" y="100" font-size="11" text-anchor="middle">--server-dir</text>
+<path class="d-l" d="M540,75.0 L640,75.0" marker-end="url(#a)"/>
+<text class="d-n" x="590" y="66" font-size="12" text-anchor="middle">2. restore</text>
+<text class="d-n" x="590" y="100" font-size="11" text-anchor="middle">--server-dir</text>
+<path class="d-l" d="M750.0,110 L750.0,160" marker-end="url(#a)"/>
+<text class="d-n" x="760" y="140" font-size="12" text-anchor="start">3. stop, swap, start</text>
+</svg></p>
+<figcaption>One command copies the trees while the server runs, then the keys and the master key; a restore goes to a new directory, which the server is started on</figcaption>
+</figure>
+<p>The server's data directory holds three trees (<code>memory/durable</code>, <code>memory/session</code>,
+<code>memory/state</code>: agent memory, agent state and native aggregates), the per-tenant keys
+(<code>memory/keys</code>) and the master key (<code>master.key</code>) that wraps them. <code>oliviadb backup
+--server-dir</code> takes all of it in one command while the server writes: the trees consistent
+at one version, then the keys (so every key the copied data needs is in the backup), then
+the master key; it checks that every key opens with that master key:</p>
+<!-- test: guide-ops/04-backup.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>backup<span class="w"> </span>--server-dir<span class="w"> </span>data<span class="w"> </span>--out<span class="w"> </span>backup
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>tree data/memory/durable -&gt; backup/0: 0 tables, 25 entries, last version 117729148226568192
+tree data/memory/session -&gt; backup/1: 0 tables, 1 entries, last version 117729148213460992
+tree data/memory/state -&gt; backup/2: 0 tables, 0 entries, last version 0
+keys -&gt; backup/keys: 3 files (0 destroyed); master key -&gt; backup/master.key
+backup of data at version 117729148231155711 in 2 ms
+</code></pre></div>
+<p>The backup is checked as it is taken (<code>BACKUP.json</code> records its version and any problem; a
+backup with problems is refused by <code>restore</code>). Keep it on another disk or site.</p>
+<p><strong>Restore</strong> into a new directory (<code>oliviadb restore --server-dir</code> refuses one that exists),
+then stop the server, put the copy in place and start:</p>
+<!-- test: guide-ops/05-restore.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>restore<span class="w"> </span>--backup<span class="w"> </span>backup<span class="w"> </span>--server-dir<span class="w"> </span>restored
+<span class="c1"># Put the restored copy in place of the server's directory and start on it.</span>
+sh<span class="w"> </span>stop.sh
+mv<span class="w"> </span>data<span class="w"> </span>data.old<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>mv<span class="w"> </span>restored<span class="w"> </span>data
+sh<span class="w"> </span>start.sh
+curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="k">$(</span>cat<span class="w"> </span>ops-key<span class="k">)</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>http://127.0.0.1:8080/v1/memory/recall<span class="w"> </span>-d<span class="w"> </span><span class="s1">'{"query": "Where does Ann Lee live?", "budget": 200}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-o<span class="w"> </span><span class="s1">'Ann Lee location: Lyon'</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>restored restored/memory/durable at version 117729148231155711 (0 newer versions left out)
+restored restored/memory/session at version 117729148231155711 (0 newer versions left out)
+restored restored/memory/state at version 117729148231155711 (0 newer versions left out)
+restored 3 key files and the master key into restored
+Ann Lee location: Lyon
+</code></pre></div>
+<p>The backup and the restored directory keep the keys readable by their owner only (files 0600
+in directories 0700, whatever the umask). Run the backup as the server's user, so the copies
+belong to it.</p>
+<p><code>--at VERSION</code> restores an older version than the backup's, as far as the trees kept
+history.</p>
+<ul>
+<li><strong>The keys and erasure.</strong> Erasing a data subject destroys its key, which makes every copy
+  of its data unreadable, in backups too, as long as no backup of the keys still holds that
+  key. Keep the keys' backups no longer than your erasure promise allows (for example 30
+  days), and the master key apart from the data, readable only by the operators.</li>
+<li><strong>If it fails</strong>: <code>the copy failed its check</code> names the tree or the key and the problem. A
+  tree's problem: the source has damage; check it (previous section) and use an older backup.
+  <code>key ...: does not open with the master key</code>: <code>master.key</code> in the data directory is not the
+  one the keys were wrapped with (it was replaced); find the right one before anything else,
+  as a server started with the wrong one cannot read personal data. <code>... exists</code> on restore:
+  restore into a new directory. <code>not a server's data directory</code>: <code>--server-dir</code> names the
+  server's <code>dir</code> (in the container image <code>/data/state</code>).</li>
+<li><strong>Trees only</strong>: <code>oliviadb backup --store DIR [--map NAME=DIR]...</code> copies stores without
+  keys (DL/I stores, below); <code>oliviadb restore --store</code> restores them.</li>
+<li><strong>Not built yet</strong>: point-in-time recovery beyond the history the trees keep, incremental
+  backups.</li>
+</ul>
+<h2 id="rotate-keys-and-certificates">Rotate keys and certificates<a class="headerlink" href="#rotate-keys-and-certificates" title="Permanent link">&para;</a></h2>
+<p><strong>When</strong>: a key may have leaked, a person or service no longer needs access, a certificate
+nears its expiry, or on your regular schedule.</p>
+<p><strong>API keys.</strong> The server keeps the hashes of the keys in <code>api_keys</code>; a key is replaced by
+adding the new one beside the old, restarting, moving the callers, then removing the old one
+and restarting again:</p>
+<!-- test: guide-ops/06-rotate.sh -->
+<div class="highlight"><pre><span></span><code><span class="c1"># A new key next to the old one; restart; move the callers; remove the old one; restart.</span>
+<span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">077</span><span class="p">;</span><span class="w"> </span>openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">24</span><span class="w"> </span>&gt;<span class="w"> </span>ops-key.new<span class="o">)</span>
+python3<span class="w"> </span>-<span class="w"> </span><span class="s">&lt;&lt;'EOF'</span>
+<span class="s">import json, subprocess</span>
+<span class="s">c = json.load(open("config.json"))</span>
+<span class="s">new = subprocess.run(["oliviadb-server", "--hash-key", open("ops-key.new").read().strip()],</span>
+<span class="s">                     capture_output=True, text=True, check=True).stdout.strip()</span>
+<span class="s">c["api_keys"].append(dict(c["api_keys"][0], sha256=new))</span>
+<span class="s">json.dump(c, open("config.json", "w"), indent=1)</span>
+<span class="s">EOF</span>
+sh<span class="w"> </span>stop.sh<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>sh<span class="w"> </span>start.sh
+curl<span class="w"> </span>-fsS<span class="w"> </span>-o<span class="w"> </span>/dev/null<span class="w"> </span>-w<span class="w"> </span><span class="s1">'new key: %{http_code}\n'</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="k">$(</span>cat<span class="w"> </span>ops-key.new<span class="k">)</span><span class="s2">"</span><span class="w"> </span>http://127.0.0.1:8080/v1/admin/stats
+python3<span class="w"> </span>-<span class="w"> </span><span class="s">&lt;&lt;'EOF'</span>
+<span class="s">import json</span>
+<span class="s">c = json.load(open("config.json"))</span>
+<span class="s">c["api_keys"] = c["api_keys"][1:]</span>
+<span class="s">json.dump(c, open("config.json", "w"), indent=1)</span>
+<span class="s">EOF</span>
+sh<span class="w"> </span>stop.sh<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>sh<span class="w"> </span>start.sh
+curl<span class="w"> </span>-sS<span class="w"> </span>-o<span class="w"> </span>/dev/null<span class="w"> </span>-w<span class="w"> </span><span class="s1">'old key: %{http_code}\n'</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="k">$(</span>cat<span class="w"> </span>ops-key<span class="k">)</span><span class="s2">"</span><span class="w"> </span>http://127.0.0.1:8080/v1/admin/stats
+mv<span class="w"> </span>ops-key.new<span class="w"> </span>ops-key
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>new key: 200
+old key: 401
+</code></pre></div>
+<p>The configuration is read at start, so each change needs a restart (a few milliseconds of
+refused connections; clients retry). A key sent wrongly is answered 401 after a growing
+pause per address.</p>
+<p><strong>A rotation that ends by itself.</strong> Give each key an <code>id</code> and the old one an <code>expires</code>
+(RFC 3339): <code>{"id": "2026-q3", "sha256": "…", "expires": "2026-12-31T00:00:00Z", …}</code> beside
+<code>{"id": "2026-q4", "sha256": "…", …}</code>. Both work until the expiry, then the old one is
+refused with 401 (<code>API key 2026-q3 expired</code>) without a restart; remove it at the next
+restart. The audit log names the key by its <code>id</code> (<code>"key": "2026-q4"</code>), never by the key, so
+you see which callers still use the old one. Ids are unique; an <code>expires</code> that is not a
+timestamp stops the server from starting (spec <code>server-limits.md</code> 10). Generate keys with
+<code>openssl rand -hex 24</code> or longer: the configuration holds only their SHA-256, which is safe
+for random keys and not for words a person chose.</p>
+<p><strong>JWT signing keys</strong> (<code>jwt.jwks_file</code>): the file is read again when a second has passed since
+it was last read, so writing a new key set into it rotates or revokes keys without a
+restart.</p>
+<p><strong>TLS certificates</strong> (<code>tls.cert</code>, <code>tls.key</code>; in the image <code>/data/tls</code>): read at start. Put the
+new files in place and restart; check with <code>openssl s_client -connect HOST:8443</code> that the new
+certificate is served. For HA nodes' mutual TLS certificates see <a href="../ha/">high availability</a>.</p>
+<p><strong>The master key</strong> (<code>master.key</code>) wraps every tenant's keys. It cannot be rotated in place
+yet; protect it as you protect the backups, and keep it out of the backups of the data.</p>
+<h2 id="the-audit-log">The audit log<a class="headerlink" href="#the-audit-log" title="Permanent link">&para;</a></h2>
+<p><strong>When</strong>: someone asks who read or changed what, and as evidence for a review.</p>
+<p>With <code>"audit_log": "FILE"</code> in the configuration the server appends one JSON line per
+request: the time (<code>ts_ms</code>), <code>tenant</code>, <code>principal</code>, <code>user</code> (from a JWT), <code>auth</code> (how the
+caller authenticated), <code>key</code> (the API key's <code>id</code>, when it has one), <code>method</code>, <code>path</code>, <code>status</code> and the caller's <code>traceparent</code>. Refused
+requests are logged too, with <code>null</code> identity when the credential did not authenticate:</p>
+<!-- test: guide-ops/07-audit.sh -->
+<div class="highlight"><pre><span></span><code>tail<span class="w"> </span>-n<span class="w"> </span><span class="m">1</span><span class="w"> </span>audit.log
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>{"auth":null,"key":null,"method":"GET","path":"/v1/admin/stats","principal":null,"status":401,"tenant":null,"traceparent":null,"ts_ms":1796404239674,"user":null}
+</code></pre></div>
+<p>Transactions that write several records add a line of their own, and profiles in observe
+mode a line per call they would have refused. Ship the file to your log system and rotate it
+with its tools (<code>copytruncate</code>: the server keeps the file open).</p>
+<h2 id="write-freeze-what-to-do">Write freeze: what to do<a class="headerlink" href="#write-freeze-what-to-do" title="Permanent link">&para;</a></h2>
+<p><strong>When</strong>: writes are refused with a message naming a freeze, <code>/v1/admin/stats</code> shows
+<code>"frozen": true</code>, or the DL/I server printed a freeze line. The node stopped writing after
+an I/O error or a checksum failure, so nothing more is written to a disk that lost data;
+reads go on.</p>
+<ol>
+<li>Read the cause: <code>/v1/admin/stats</code> (<code>frozen</code> per tree: the kind, the file, the error) or
+   <code>oliviadb status --server ADDR</code> for the DL/I server.</li>
+<li>Fix the disk (space, the device, the file system).</li>
+<li>Check the storage (above). Clean: restart the server (the freeze is not kept across a
+   restart), or for the DL/I server <code>oliviadb unfreeze --server ADDR</code>. Not clean: restore.</li>
+</ol>
+<p>Details: "Reference: write freeze" below.</p>
+<h2 id="upgrade-a-version">Upgrade a version<a class="headerlink" href="#upgrade-a-version" title="Permanent link">&para;</a></h2>
+<p><strong>When</strong>: a new release. Read its notes (<a href="../release-notes/">release notes</a>) first.</p>
+<ol>
+<li>Back up (above).</li>
+<li>Stop the server, replace the binaries (or the image), start it.</li>
+<li>Check: <code>/readyz</code>, <code>GET /v1/admin/check</code>, and one read your applications depend on.</li>
+</ol>
+<p>Releases keep the network API (<code>/v1/</code>) and the C ABI compatible
+(<a href="../spec/COMPATIBILITY/">compatibility</a>). When a release needs a step of its own, the
+server refuses to start and names it: for example a recall index built by an older release,
+or built with another embedder, is refused naming <code>oliviadb-server memory-index build</code> or
+<code>memory-index reindex --config FILE</code> (run with the server stopped). <strong>If it fails</strong>: start
+the previous binaries on the backup you took in step 1.</p>
+<h2 id="dli-stores">DL/I stores<a class="headerlink" href="#dli-stores" title="Permanent link">&para;</a></h2>
+<p>DL/I databases live in stores of their own, opened by one process at a time: a DL/I batch
+program, <code>oliviadb-server</code> (its <code>dli</code> section) or the DL/I server <code>oliviadb serve</code>. The
+<code>oliviadb</code> command works on them:</p>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th>Command</th>
+<th>Details</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>check a store</td>
+<td><code>oliviadb check --store DIR --lib DIR [--online] [--ascii]</code></td>
+<td>"Reference: integrity check" below; a run is on <a href="../dli-quickstart/#5-read-the-results-and-check-the-store">the DL/I start page</a></td>
+</tr>
+<tr>
+<td>back up and restore</td>
+<td><code>oliviadb backup --server-dir DIR --out DIR</code> (a server), <code>--store DIR [--map DBD=DIR]...</code> (stores); <code>oliviadb restore</code></td>
+<td>"Reference: backup and restore" below</td>
+</tr>
+<tr>
+<td>extract and load</td>
+<td><code>oliviadb extract ... --out FILE</code>, <code>oliviadb load ... --in FILE</code></td>
+<td><a href="../dli-quickstart/#6-extract-and-load">the DL/I start page</a></td>
+</tr>
+<tr>
+<td>load an IMS unload</td>
+<td><code>oliviadb-migrate load --format hd ...</code> (Enterprise)</td>
+<td>"Reference: IMS unloads" below</td>
+</tr>
+<tr>
+<td>DL/I call statistics</td>
+<td><code>oliviadb stats --server ADDR [--json] [--reset]</code></td>
+<td>"Reference: statistics" below</td>
+</tr>
+</tbody>
+</table>
+<p><code>--online</code> reads a copy beside the store's opener; without it the store must be free. Exit
+codes: 0 done (check: clean), 1 warnings (<code>status</code>: frozen), 2 errors found, 3 the command
+failed.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, write scripts/backup.sh for our OliviaDB server in
+/srv/oliviadb: oliviadb backup --server-dir into a dated directory on /backup, keeping
+30 days. Then test it: restore last night's backup
+into a scratch directory, start a server on it on another port, and run GET
+/v1/admin/check against it.
+</code></pre></div>
+</div>
+<h2 id="reference-the-oliviadb-command">Reference: the <code>oliviadb</code> command<a class="headerlink" href="#reference-the-oliviadb-command" title="Permanent link">&para;</a></h2>
+<p>The <code>oliviadb</code> command (crate <code>open/crates/oliviadb-ops</code>, Apache-2.0) holds the utilities a
+DBA needs on the first day: an online integrity check, online backup and restore, a text
+extract and load, and the DL/I server with its statistics and write-freeze commands. The
+engine parts (table scrub, write freeze) are in the open <code>oliviadb-core</code>.</p>
+<div class="highlight"><pre><span></span><code>oliviadb check   --store DIR [--map DBD=DIR]... --lib DIR... [--at VERSION] [--online] [--json] [--ascii]
+oliviadb backup  --store DIR [--map DBD=DIR]... --out DIR [--json]
+oliviadb backup  --server-dir DIR --out DIR [--json]
+oliviadb restore --backup DIR --store DIR [--map DBD=DIR]... [--at VERSION] [--lib DIR... [--ascii]]
+oliviadb restore --backup DIR --server-dir NEWDIR [--at VERSION]
+oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE]
+oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii]
+            [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
+oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET [--local-allow-uid UID]... [--local-group GID]] [--ascii] [--lock-wait MS]
+            [--schema FILE [--environment production|staging] [--audit FILE]]
+oliviadb stats   --server ADDR [--json] [--reset]
+oliviadb status  --server ADDR
+oliviadb unfreeze --server ADDR
+oliviadb schema  check FILE... | fmt FILE [--write] | json FILE
+oliviadb schema  export --lib DIR... [--name NAME] [--json]
+oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json]
+oliviadb schema  apply FILE --store DIR [--lib DIR...]
+oliviadb profile check FILE [--profile NAME]
+oliviadb layouts list|show ID|copybook ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--json] [--out FILE]
+oliviadb layouts copybook --from FILE|- [--out FILE]
+</code></pre></div>
+<p><code>--store</code> is a DL/I system's directory, <code>--map</code> a database kept in a store of its own (as
+<code>System::map_database</code>), <code>--lib</code> a directory of DBDGEN and PSBGEN sources (<code>*.dbd</code>,
+<code>*.psb</code>; DBDs are not kept in the store). <code>--ascii</code> selects ASCII data (NULLVAL characters,
+the server's call encoding); EBCDIC is the default.</p>
+<p><strong>One opener per store.</strong> A store has one opener at a time, across processes (the store lock,
+<code>spec/storage-format.md</code>, "Store lock": an advisory lock on the store's <code>LOCK</code> file, which
+holds the opener's process id). A command, a DL/I program, <code>oliviadb serve</code> or
+<code>oliviadb-server</code> (its <code>dli</code> section) that finds a store held fails at once with <code>store DIR is
+open in process PID</code>; it does not wait. The lock goes with its process, a killed one too, so
+a crash leaves no lock to clear. <code>check</code>, <code>extract</code> and <code>backup</code> with <code>--online</code> read a copy
+and run beside the store's opener; without <code>--online</code> they need the store free.</p>
+<p>Exit codes: 0 done (check: clean, or information only), 1 the check found warnings
+(<code>status</code>: the node is frozen), 2 the check found errors, 3 the command failed (usage,
+I/O, a refused request).</p>
+<h2 id="integrity-check-oliviadb-check">Reference: integrity check (<code>oliviadb check</code>)<a class="headerlink" href="#integrity-check-oliviadb-check" title="Permanent link">&para;</a></h2>
+<p>Read-only, at one version (an MVCC snapshot). <code>--online</code> first takes a snapshot of the
+live stores (the backup's copy, below, into a temporary directory) and checks it, so it
+runs beside a server or on a standby without touching their files; without it the stores
+are opened directly and must not be in use. <code>--at</code> checks the databases as of an older
+version (above the GC watermark). The report is text, or one JSON object with <code>--json</code>:
+<code>version</code>, <code>result</code>, <code>exit_code</code>, per store its tables, blocks, entries and last version,
+per database its segments, index entries and logical-link entries, and <code>findings</code>, each
+with <code>severity</code>, <code>code</code>, <code>store</code>, <code>database</code>, <code>key</code> (the stored key, hexadecimal) and
+<code>message</code>. At most 100 findings per code and database are listed, the rest counted
+(<code>suppressed</code>).</p>
+<table>
+<thead>
+<tr>
+<th>code</th>
+<th>severity</th>
+<th>what</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>storage</code></td>
+<td>error</td>
+<td>a table's block, index partition or filter partition fails its checksum, entries out of order, a block's last entry differs from its index, entry count, key range or newest version differs from the manifest, tables of a level overlap, a table newer than the tree's last version (<code>Db::check</code>, <code>Table::scrub</code>: every block read from the file, around the cache)</td>
+</tr>
+<tr>
+<td><code>frozen</code></td>
+<td>warning</td>
+<td>the node's writes are frozen (below)</td>
+</tr>
+<tr>
+<td><code>unknown-namespace</code></td>
+<td>error</td>
+<td>data under a namespace the store's catalog does not name</td>
+</tr>
+<tr>
+<td><code>dbd-changed</code></td>
+<td>warning</td>
+<td>the DBD source differs from the one the database's namespace was assigned for</td>
+</tr>
+<tr>
+<td><code>database-unusable</code></td>
+<td>error</td>
+<td>the database cannot be opened by its DBD</td>
+</tr>
+<tr>
+<td><code>bad-path-key</code></td>
+<td>error</td>
+<td>a path key does not parse by the DBD (a component that is not a child of the one before, a type the DBD lacks)</td>
+</tr>
+<tr>
+<td><code>orphan</code></td>
+<td>error</td>
+<td>a segment whose parent (any ancestor) is not stored; every segment under a missing ancestor is reported</td>
+</tr>
+<tr>
+<td><code>key-mismatch</code></td>
+<td>error</td>
+<td>the sequence field in the data differs from the key in the path key</td>
+</tr>
+<tr>
+<td><code>bad-length</code></td>
+<td>error</td>
+<td>a fixed-length segment not of its DBD length; a variable-length one shorter than its size field or longer than its maximum</td>
+</tr>
+<tr>
+<td><code>unknown-layout</code></td>
+<td>error</td>
+<td>a version names a layout number the registry does not hold</td>
+</tr>
+<tr>
+<td><code>index-missing</code>, <code>index-extra</code>, <code>index-wrong-target</code></td>
+<td>error</td>
+<td>secondary indexes both ways: the entries every source segment needs (by the index's search and subsequence fields, NULLVAL suppression) against the stored ones</td>
+</tr>
+<tr>
+<td><code>link-missing</code>, <code>link-extra</code></td>
+<td>error</td>
+<td>logical children's entries under their logical parents both ways (a child kept for its logical path after a physical delete, and a child logically deleted, count as needing theirs)</td>
+</tr>
+<tr>
+<td><code>logical-parent-missing</code></td>
+<td>error</td>
+<td>a logical child whose logical parent's key does not resolve or whose parent is not stored</td>
+</tr>
+<tr>
+<td><code>pair-missing</code></td>
+<td>error</td>
+<td>physical pairing: a logical child A under X pointing to P without the paired B under P pointing to X</td>
+</tr>
+<tr>
+<td><code>pair-one-sided</code></td>
+<td>info</td>
+<td>the same where the paired type's delete rule is L (one side is deleted alone)</td>
+</tr>
+</tbody>
+</table>
+<p>Evidence: faults injected into checked databases are reported with their code and key: an index entry removed, an extra one, one pointing elsewhere, a root
+deleted under its dependents (one orphan per dependent), a changed sequence field, an
+unknown layout number, an unknown namespace, a removed logical-link entry, a deleted
+logical parent. The table scrub and checksum detection: <code>oliviadb-core/tests/freeze.rs</code> (a
+flipped bit in a data block, a damaged index).</p>
+<p>Not checked yet: HSAM, SHSAM, GSAM and MSDB data sets, DEDB subset pointers and
+sequential dependents, HALDB partition boundaries against the partition definitions,
+version headers' variant numbers against the layout's variants, the write-ahead log's
+records beyond what opening the store replays.</p>
+<h2 id="backup-and-restore-oliviadb-backup-oliviadb-restore">Reference: backup and restore (<code>oliviadb backup</code>, <code>oliviadb restore</code>)<a class="headerlink" href="#backup-and-restore-oliviadb-backup-oliviadb-restore" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb backup</code> copies each store while its owner keeps writing, without asking it: tables
+never change once written and are hard-linked (copied where links are impossible), the
+manifest and logs only grow and their bytes are copied (a record cut by the copy is a torn
+tail, dropped when the copy is opened). When the owner replaces what is being copied (a
+compaction removes a table the copied manifest names, a flush retires the log the copy
+needs, the manifest is rotated), the copy is redone, keeping the tables already linked (at
+most 100 attempts). The copy is then opened, recovered like a store after a crash, and
+checked (<code>Db::check</code>); <code>BACKUP.json</code> records the backup's version, each store's last
+version and GC watermark, and the problems the check found (a backup with problems is
+refused by <code>restore</code>).</p>
+<p>Consistency is at a version: a store's copy holds every commit up to its last version and
+none after it. Every commit acknowledged before the backup started is in it; a commit in
+flight may be (as after a crash). With several stores (mapped databases) the copies are
+taken one after the other, so the backup's version is the time the backup started (the
+hybrid logical clock's milliseconds) and <code>restore</code> cuts every store there; units of work
+across stores are made whole by the stores' recovery of interrupted multi-store commits.</p>
+<p>With <code>--server-dir DIR</code> the stores are the server's three trees (<code>DIR/memory/durable</code>,
+<code>session</code>, <code>state</code>, in that order); after them the key directory (<code>DIR/memory/keys</code>: each
+key wrapped by the master key, and the tombstones of keys an erasure destroyed) and
+<code>DIR/master.key</code> are copied into <code>keys/</code> and <code>master.key</code> of the backup, files 0600 in a
+directory 0700. The keys are copied after the trees, so the backup holds every key the
+copied records were sealed with; a key created meanwhile is there unused, and a key an
+erasure destroyed meanwhile stays destroyed (its tombstone is copied). Every copied key is
+opened with the copied master key, and one that does not open is a problem of the backup.
+<code>BACKUP.json</code> names the backup a server's (<code>server</code>: the trees and the number of key
+files). <code>oliviadb restore --server-dir NEWDIR</code> refuses any other backup, checks the key
+files and the master key (regular files, 32 bytes) before it writes, restores the trees
+into <code>NEWDIR/memory/...</code> and the keys and master key beside them (0600 in 0700
+directories), and removes <code>NEWDIR</code> again when a step fails. Evidence
+(<code>oliviadb-ops/tests/server_backup.rs</code>): a backup taken while agent memory keeps writing
+restores into a directory memory opens with the restored master key, reading every fact
+acknowledged before the backup started (personal data included, sealed with the subjects'
+keys); a key that does not open with the master key, a symbolic link among the keys, a
+missing master key, an existing target and a backup of stores are refused.</p>
+<p><code>oliviadb restore</code> puts the copies in new directories (tables hard-linked, logs and manifest
+copied) at the backup's version or, with <code>--at</code>, at an older one: a store with versions
+above the cut is rebuilt from its versions up to it (every key's history as far as the
+store kept it, so <code>--at</code> must not be below a copy's GC watermark). With <code>--lib</code> the
+restored databases are verified: <code>oliviadb check</code>, then each database's JSON export equal to
+the backup's at the restored version.</p>
+<p>Evidence (<code>oliviadb-ops/tests/backup.rs</code>): five backups taken under a writer that commits,
+flushes and compacts continuously hold exactly the commits a model of the acknowledged
+commits has at the backup's version; restores at the backup's version and 50 commits
+earlier give the model's state at those versions; two stores restored at the backup's
+start hold each store's model state there; a flipped bit in a source table is found by the
+backup's check and the restore refuses it.</p>
+<p>Not built: an archive of the write-ahead log (point-in-time recovery beyond the versions a
+store keeps), incremental backups, a cut that streams (the rebuild holds the store's
+versions in memory).</p>
+<h2 id="text-extract-and-load-oliviadb-extract-oliviadb-load">Reference: text extract and load (<code>oliviadb extract</code>, <code>oliviadb load</code>)<a class="headerlink" href="#text-extract-and-load-oliviadb-extract-oliviadb-load" title="Permanent link">&para;</a></h2>
+<p>The extract is the JSON export (<code>spec/schema.md</code> 4.6) as lines: a header
+<code>{"dbd":..,"oliviadb_extract":1,"version":".."}</code>, each layout's definition on a line of its own
+(<code>{"layout":"sha256:..","definition":{..}}</code>) before the first record that uses it, then
+one line per database record, its segments nested, each decoded by the layout its writer
+recorded (else the segment type's default at that version). It is lossless: a segment
+whose fields do not give back its bytes exactly (bytes outside every field, a sign or zone
+the encoder writes differently) also carries <code>data</code> (<code>x:</code> and hexadecimal), and one whose
+length differs from its DBD's carries <code>length</code>; a segment without a layout carries only
+<code>data</code>. Decimal values are written as JSON numbers with their scale.</p>
+<p><code>oliviadb load</code> registers the layouts the extract defines (one already held keeps its number),
+builds each segment's data from its fields by its layout (character fields padded with
+blanks, packed and zoned decimal and binary from the numbers; bytes outside every field
+filled with the layout's blank) or takes <code>data</code>, and loads the database like an unload:
+keys rebuilt from the data, secondary indexes and logical-relationship entries rebuilt,
+every segment recording its layout and variant.</p>
+<p>Limits: the load holds the database in memory (as the unload's reload does); field values
+must fit their fields (an error names the field).</p>
+<h2 id="ims-unloads-and-data-sets-oliviadb-migrate-load-format">Reference: IMS unloads (<code>oliviadb-migrate load --format</code>)<a class="headerlink" href="#ims-unloads-and-data-sets-oliviadb-migrate-load-format" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb load</code> reads OliviaDB's own text format (<code>--format text</code>, the default) in every build;
+other formats are read by the build's readers (<code>oliviadb_dli::ingest</code>), which the open <code>oliviadb</code>
+command does not have (it refuses them). The enterprise command <code>oliviadb-migrate</code> (crate
+<code>oliviadb-dli-migrate</code>) is <code>oliviadb</code> with the IMS readers: <code>oliviadb-migrate load --format FORMAT --dbd
+NAME --in FILE</code> (FORMAT <code>hd</code>, <code>hisam</code>, <code>shisam</code> or <code>dedb</code>) replaces database NAME with the
+contents of an IMS file (library: <code>oliviadb_dli_migrate</code>, trait <code>Migrate</code> on <code>System</code>). Keys, secondary
+indexes and logical-relationship entries are rebuilt as by the unload reload; versions get
+the default layout (<code>spec/schema.md</code> 4.6). The command prints the segments and roots
+loaded, the segments dropped as deleted and the control records skipped.</p>
+<table>
+<thead>
+<tr>
+<th>format</th>
+<th>input</th>
+<th>from</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hd</code></td>
+<td>an HD Reorganization Unload data set with its RDWs</td>
+<td>the HD Reorganization Unload record layout (status.md, "Replica")</td>
+</tr>
+<tr>
+<td><code>hisam</code></td>
+<td><code>--in</code>: the primary data set's logical records, <code>--lrecl</code> bytes each; <code>--overflow</code>: the overflow data set, the logical record at RBA r being bytes r to r + <code>--overflow-lrecl</code></td>
+<td>IMS 13 Database Administration (SC19-3652-04), "How a HISAM record is stored", Figure 25, "Deleting segments", "Bits in the delete byte"</td>
+</tr>
+<tr>
+<td><code>shisam</code></td>
+<td>the KSDS's records, <code>--lrecl</code> bytes each</td>
+<td>the same manual, "SHISAM databases"</td>
+</tr>
+<tr>
+<td><code>dedb</code></td>
+<td>the unloaded segment records (DBT format) with their RDWs</td>
+<td>IMS High Performance Fast Path Utilities User's Guide (SC27-9536-28), "Unloaded segment records layout", Tables 207-213</td>
+</tr>
+</tbody>
+</table>
+<p>A HISAM data set is read logical record by logical record: the 4-byte pointer to the
+next logical record of the database record (an RBA in the overflow data set, zeros in the
+last), the segments (segment code, delete byte, data; a variable-length segment's length
+from its size field), segment code 0. A segment marked deleted (delete byte X'80') is
+dropped with its dependents, a database record marked deleted (X'40') whole; the root
+with a key of all X'FF' that ends the database is skipped. A DEDB unload is sorted by its
+records' sort key part (area, RAP, root key, segment code and sequence number per level),
+as the reload's sort step does, so the file may come in any order; sequential dependents
+keep their entry sequence, and the subset pointers each segment's USRPFLG2 marks are set.</p>
+<p>Refused, each with an error naming it: the HISAM Reorganization Unload utility's output
+(the manuals do not lay out its header and statistics records), HISAM segments in
+logical relationships, a HISAM delete byte with bits other than 0 to 2, DEDB records in
+the TFMT format, with SDEP=PHYSICAL, compressed, or with insert limit counts, and any
+record whose fields contradict the DBD (segment code, level, parent, length, root key).</p>
+<p>Evidence: hand-built HISAM chains, deleted segments and DEDB unloads with their DL/I
+results derived by hand, and every refusal (in OliviaDB Enterprise, which holds the
+readers).</p>
+<h2 id="write-freeze">Reference: write freeze<a class="headerlink" href="#write-freeze" title="Permanent link">&para;</a></h2>
+<p>After an I/O error on a log, table or manifest (append or sync), or a block read back that
+fails its checksum, the node stops writing: every tree of the node (every store of a DL/I
+system, all trees of an HA node) refuses writes with <code>Error::Poisoned</code>, which is
+retryable; reads go on. A failed sync is not retried: after a failed fsync a later
+successful one does not prove the data reached the disk, so the files are not written
+again until someone has looked at them. The first cause is kept (<code>Freeze</code>: kind <code>write</code>,
+<code>sync</code> or <code>checksum</code>, the file and error, the time, the number of errors since).</p>
+<ul>
+<li>The DL/I server prints one loud line on standard error when it freezes and answers every
+  sync point with a refusal marked <code>retryable</code> and <code>frozen</code> (the unit of work is backed
+  out); <code>oliviadb status</code> shows the freeze (and exits 1); <code>oliviadb check</code> reports it.</li>
+<li>Agent memory refuses writes with <code>Unavailable</code> (the network API: 503, retryable: not
+  done); recall
+  goes on, without keeping the record of the pack it returns (feedback on such a pack finds
+  nothing).</li>
+<li>Clearing: after checking the storage (<code>oliviadb check --online</code>), <code>oliviadb unfreeze</code> reopens every
+  store whose own write failed (its log's tail is recovered like a crash's: the commit
+  whose sync failed may or may not be there; agent memory told its caller the outcome
+  is unknown: <code>Unconfirmed</code>, 504 on the network API) and lifts
+  the freeze. If a store cannot be reopened the freeze stays. <code>Db::reopen</code>,
+  <code>Node::clear_freeze</code> and <code>System::clear_freeze</code> are the API.</li>
+</ul>
+<p>Evidence: <code>oliviadb-core/tests/freeze.rs</code> (a failed log sync, a failed table write freezing a
+second tree of the node, a checksum failure, each with the simulator's fault injection;
+clearing and reopening), <code>oliviadb-ops/tests/server.rs</code> (writes failing under the server:
+retryable refusals, <code>status</code>, reads, <code>unfreeze</code>, the failed units of work absent),
+<code>oliviadb-memory/tests/freeze.rs</code>. The deterministic simulators run with read corruption and
+write and sync errors and now freeze on each.</p>
+<p>On an HA pair a frozen primary gives up its role: it stops renewing its lease and
+heartbeating, the standby takes over within about the lease, and the frozen node stops
+once it has lost the role (<code>docs/ha-internals.md</code>, "A primary whose storage freezes").</p>
+<p>Open: the freeze is not persisted (a restart starts unfrozen, after recovery).</p>
+<h2 id="statistics-oliviadb-stats">Reference: statistics (<code>oliviadb stats</code>)<a class="headerlink" href="#statistics-oliviadb-stats" title="Permanent link">&para;</a></h2>
+<p>Every DL/I call is counted per program (PSB), PCB (<code>IO</code>, or its number and database) and
+function: the number of calls, the status codes they ended with (<code>WAIT</code> for a call that
+had to wait for a lock and was repeated), and the latency (a histogram with four buckets
+per power of two: percentiles are the upper bound of their bucket, at most 25 % above the
+true value; the maximum and mean are exact). Programs scheduled are counted per PSB.
+<code>oliviadb stats --server ADDR</code> prints a table, <code>--json</code> the server's answer (<code>programs</code> with
+<code>rows</code>: <code>pcb</code>, <code>func</code>, <code>calls</code>, <code>status</code>, <code>latency_us</code> with <code>p50</code>, <code>p95</code>, <code>p99</code>, <code>max</code>,
+<code>mean</code>; also <code>block_cache</code> hits and misses and <code>frozen</code>); <code>--reset</code> starts afresh. In a
+process that embeds OliviaDB the counters are <code>System::stats</code>.</p>
+<p>Evidence: <code>oliviadb-dli</code> unit tests (every value in exactly one bucket; percentiles of a known
+distribution within their bound), <code>oliviadb-ops/tests/server.rs</code> (the counts and statuses of the
+calls a test made, over the network and in the CLI's table).</p>
+<p>Open: time spent waiting for locks, block reads per call (cache or disk), OpenTelemetry
+export, the counters in the C ABI and the Java binding (the Spring starter's
+<code>oliviadb.dli.calls</code> counts calls on the Java side).</p>
+<h2 id="the-dli-server-oliviadb-serve">Reference: the DL/I server (<code>oliviadb serve</code>)<a class="headerlink" href="#the-dli-server-oliviadb-serve" title="Permanent link">&para;</a></h2>
+<p>One DL/I system per process; clients connect over TCP and each connection schedules one
+program. The protocol is one JSON object per line each way (I/O areas, SSAs and PCB masks
+in hexadecimal): <code>hello</code> (the client's session id; the answer names the server's run),
+<code>schedule</code>, <code>call</code> (function, PCB number, 0 for the I/O PCB, I/O area, SSAs; the answer
+carries the status code, the I/O area and the PCB mask), <code>sync</code> and <code>term</code> (with the
+client's sequence number of the unit of work), <code>rollback</code>, <code>outcome</code>, <code>status</code>, <code>stats</code>,
+<code>unfreeze</code>. A call that has to wait for a lock waits up to <code>--lock-wait</code> (30 s by default),
+then is refused retryably. The Rust client is <code>oliviadb_ops::client::Client</code>.</p>
+<h3 id="the-installations-randomizing-routines">The installation's randomizing routines<a class="headerlink" href="#the-installations-randomizing-routines" title="Permanent link">&para;</a></h3>
+<p>HDAM, PHDAM and DEDB root order is the installation's randomizing routine's
+(<code>docs/integration.md</code>, "HDAM and PHDAM root order"). <code>--randomizer NAME=LIB</code> (repeatable)
+loads one from a shared library that exports</p>
+<div class="highlight"><pre><span></span><code><span class="kt">int</span><span class="w"> </span><span class="nf">oliviadb_randomizer</span><span class="p">(</span><span class="kt">void</span><span class="w"> </span><span class="o">*</span><span class="n">ctx</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">module</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">key</span><span class="p">,</span><span class="w"> </span><span class="kt">size_t</span><span class="w"> </span><span class="n">len</span><span class="p">,</span>
+<span class="w">                        </span><span class="k">const</span><span class="w"> </span><span class="n">oliviadb_rmname</span><span class="w"> </span><span class="o">*</span><span class="n">rm</span><span class="p">,</span><span class="w"> </span><span class="kt">uint32_t</span><span class="w"> </span><span class="o">*</span><span class="n">block</span><span class="p">,</span><span class="w"> </span><span class="kt">uint32_t</span><span class="w"> </span><span class="o">*</span><span class="n">anchor</span><span class="p">);</span>
+</code></pre></div>
+<p>(<code>ctx</code> is NULL; <code>rm</code> holds the RMNAME= anchor points per block, blocks and bytes; return 0
+with the relative block number and the anchor point, both from 1, or non-zero for a failure,
+which gives the call AO). <code>NAME</code> is the module name DBDs give in RMNAME=, or <code>*</code> for every
+module not named; <code>LIB</code> may be <code>OLVHASH1</code>, OliviaDB's own module (<code>--randomizer '*=OLVHASH1'</code>
+accepts OliviaDB's root order for every module not registered). A database whose DBD names a
+module that is registered neither by name nor as <code>*</code> is refused when first used: the call
+gets AO and the error names the module. The server does not start when a library cannot be
+loaded or does not export the function. Evidence: <code>oliviadb-ops/tests/randomizer_lib.rs</code> (the order of an
+unqualified GN follows the routine: block, anchor point, then key).</p>
+<h3 id="the-local-call-path">The local call path<a class="headerlink" href="#the-local-call-path" title="Permanent link">&para;</a></h3>
+<p>Programs on the server's node can skip TCP: <code>oliviadb serve --local SOCKET</code> also listens on
+a Unix socket, and a program that attaches there makes its calls through a shared-memory
+call slot (<code>oliviadb-shm</code>), as the design's process model has it: the program never maps
+the server's data, only its own slot, so a bad pointer in the program cannot touch the
+buffer pool, and the PSB is checked in the server.</p>
+<p>Who may attach: the socket (mode 0600), the slot directory <code>SOCKET.slots/</code> (0700) and the
+slots (0600) belong to the server's user alone, whatever the umask, and the server checks
+each connection's peer credentials (<code>getpeereid</code>, <code>SO_PEERCRED</code>) before reading from it:
+the server's own user may attach, and so may the users named with <code>--local-allow-uid UID</code>
+(repeatable) and the processes whose primary group is <code>--local-group GID</code>. With a group the
+socket and the slots are given to it (0660, directory 0750). Anyone else is refused with an
+error naming their user id.</p>
+<ul>
+<li>Attach: the program sends <code>{"op":"attach","session":...,"mode":"poll"|"wake"}</code> on the
+  socket (the first line; it also does what <code>hello</code> does); the answer names the slot file
+  (in <code>SOCKET.slots/</code>), which the program maps. Every request then goes through the slot:
+  DL/I calls in a binary form (function, PCB number, I/O area, SSAs; the answer: status,
+  I/O area, PCB mask, frozen, error, observe finding), everything else as the JSON object of
+  the line protocol. The Rust client is <code>Client::connect_local(path, mode)</code>, the C ABI's <code>oliviadb_local_connect</code>
+  (<code>docs/integration.md</code>, "C ABI version 10"); the <code>schedule</code> answer carries the PCB masks
+  as the program starts (<code>masks</code>) and the attach answer the character set of program
+  storage (<code>charset</code>).</li>
+<li>A slot has room for one request and one answer (256 KiB each): a DL/I program has one
+  call in flight, so the design's ring has depth one. The server copies a request out of
+  the slot (the length read once and checked against the area) before it decodes it, so a
+  program that rewrites the slot meanwhile changes nothing the server checked; a request
+  whose lengths do not add up is refused and the server goes on.</li>
+<li><code>wake</code>: the program writes a byte on the socket after each request and sleeps until the
+  server writes one back. <code>poll</code>: no bytes; one polling thread of the server serves every
+  polling slot in turn, and the program spins on the slot. The poller spins while calls
+  come; after 2 ms without one it sleeps 50 µs between passes, after 100 ms 1 ms, so the
+  first call after a pause waits up to that long. A call that waits for a lock stays in its
+  slot and is tried again every millisecond (up to <code>--lock-wait</code>), without holding up the
+  other programs. Choose per program: <code>poll</code> for batch, <code>wake</code> for occasional calls.</li>
+<li>The socket is the guard: a program whose socket ends is backed out and its locks
+  released (its slot file is removed); a program sees the server's death as the socket's
+  end at once (in <code>poll</code> mode it looks every 256 spins) and gets the errors of the table
+  below, as over TCP.</li>
+</ul>
+<p>Nine DL/I workloads on each path, checked call by call against PostgreSQL, are in
+<a href="../benchmarks/#dli-calls-on-every-call-path-checked-against-postgresql">benchmarks</a>.
+Measured (<code>cargo bench -p oliviadb-ops --bench call_paths</code>: GU of a root by key, random
+keys over 20 000 cached roots, 100 000 calls per path, each timed; Apple M3 Max, macOS
+27.2, release build, 2026-12-02; the machine was not otherwise idle, so the tails are
+indicative):</p>
+<table>
+<thead>
+<tr>
+<th>path</th>
+<th style="text-align: right;">p50</th>
+<th style="text-align: right;">p99</th>
+<th style="text-align: right;">p99.9</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>in process (no hop)</td>
+<td style="text-align: right;">1.50 µs</td>
+<td style="text-align: right;">2.33 µs</td>
+<td style="text-align: right;">6.54 µs</td>
+</tr>
+<tr>
+<td>local, poll</td>
+<td style="text-align: right;">1.96 µs</td>
+<td style="text-align: right;">5.21 µs</td>
+<td style="text-align: right;">7.96 µs</td>
+</tr>
+<tr>
+<td>local, wake</td>
+<td style="text-align: right;">7.25 µs</td>
+<td style="text-align: right;">19.8 µs</td>
+<td style="text-align: right;">51.3 µs</td>
+</tr>
+<tr>
+<td>TCP, loopback (JSON lines)</td>
+<td style="text-align: right;">30.8 µs</td>
+<td style="text-align: right;">54.4 µs</td>
+<td style="text-align: right;">77.5 µs</td>
+</tr>
+</tbody>
+</table>
+<p>The poll path costs about 0.5 µs per call over the in-process call (the design's target
+is about 1 µs); the wake path is in the design's 5 to 10 µs.</p>
+<p>Evidence: <code>oliviadb-shm/tests/slot.rs</code> (two mappings exchanging calls, lengths beyond the
+area refused before decoding, malformed messages), <code>oliviadb-ops/tests/local.rs</code> (calls and
+their statuses in both modes, a lock wait in the poller's queue while another program is
+served, a program that dies backed out, <code>kill -9</code> of the server seen at once with the unit
+of work reported lost, a corrupted slot refused).</p>
+<h3 id="programs-under-access-profiles">Programs under access profiles<a class="headerlink" href="#programs-under-access-profiles" title="Permanent link">&para;</a></h3>
+<p>With <code>--schema FILE</code> (<code>.olv</code> or JSON) each program whose PSB has a profile in the schema
+(<code>profile NAME for program "PSB"</code>, as <code>oliviadb schema export</code> writes an imported PSB) runs
+under it (<code>spec/schema.md</code> 6, <code>oliviadb_dli::enforce</code>). An imported PSB's profile reproduces
+the PSB; a profile may keep fewer of its grants, never more. What it takes away narrows the
+PSB the program is scheduled with, so a call the profile does not grant gets the status a
+PSB without it gives: a segment the profile grants nothing of is not sensitive (an SSA
+naming it gets AC, an unqualified GN passes over it), an option it takes from every
+segment of a PCB leaves the PCB's PROCOPT (G for <code>get</code> and <code>list</code>, I <code>insert</code>, R
+<code>update</code>, D <code>delete</code>; a call it no longer allows gets AM), and I, R or D taken from some
+segments only leaves those segments' SENSEG PROCOPT (an ISRT, REPL or DLET of one of them
+gets AM). The <code>schedule</code> answer names
+the profile and its mode.</p>
+<p>The profiles are checked when the server starts, and it does not start when one asks what a
+PSB cannot express: <code>get</code> and <code>list</code> taken from some segments of a PCB and not the others
+(a PCB whose segments do not agree on G is not scheduled, see <code>docs/limits.md</code>), <code>update</code> or
+<code>delete</code> without <code>get</code>, <code>get</code> without <code>list</code> or the reverse, a segment granted under one
+that is not, every segment of a PCB taken, <code>fields(...)</code> other than the segment's SENFLDs,
+a PROCSEQ PCB's <code>lookup</code> taken, rows, masks, <code>pii masked</code>, quotas, <code>as_of</code>, limits,
+<code>except</code>, <code>by</code>, <code>scan</code>, <code>propose</code>, verbs DL/I has no call for, or a grant the PSB does not
+give.</p>
+<p><code>--environment production</code> (the default) refuses to start with a profile in observe mode
+and schedules no program without a profile. <code>--environment staging</code> schedules a program
+in observe mode under its whole PSB and, for each call the profile would have refused,
+writes a record to the audit log (<code>--audit FILE</code>, JSON lines; standard error without it):
+<code>observe</code>, <code>profile</code>, <code>purpose</code>, <code>principal</code> (the PSB), <code>path</code> (the DBD and the segments
+the SSAs name) and <code>reason</code>; the call's answer carries the reason as <code>observed</code>. A program
+without a profile is scheduled and recorded (<code>"profile": null</code>).</p>
+<p>Evidence: <code>oliviadb-ops/tests/profiles_dli.rs</code> (a narrowing profile against the narrowed
+PSB written out by hand; the statuses and the GN sequence derived by hand from it; observe
+records; what is refused at start).</p>
+<h2 id="when-the-server-process-dies">Reference: when the DL/I server process dies<a class="headerlink" href="#when-the-server-process-dies" title="Permanent link">&para;</a></h2>
+<p>The design's answer to "what happens if the server process dies",
+built for the DL/I server:</p>
+<table>
+<thead>
+<tr>
+<th>what was going on</th>
+<th>what the client gets</th>
+<th>what happens to the data</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a database call, or a rollback, in flight; or the next request after the death</td>
+<td><code>ServerLost</code> with <code>UnitOfWork { updates }</code> (retryable)</td>
+<td>the unit of work since the last sync point is rolled back (its changes were only in the server's memory); positions and locks are gone. The program reconnects (<code>reconnect</code>: waits for the server, schedules again) and restarts from its last checkpoint</td>
+</tr>
+<tr>
+<td>a sync point (or the program's end) without its answer</td>
+<td>the client reconnects, asks <code>outcome</code> for its session, and reports <code>SyncCommitted</code> or <code>UnitOfWork</code></td>
+<td>each sync point that commits writes the session's sequence number in the same atomic commit, so the restarted server knows whether it committed</td>
+</tr>
+<tr>
+<td>a program (client) dies</td>
+<td>nothing (other programs go on)</td>
+<td>the server sees the connection close, backs the unit of work out and releases its locks</td>
+</tr>
+</tbody>
+</table>
+<p>Nothing acknowledged is lost: a sync point is answered after its commit is synced. No call
+is repeated by the client on its own (the positions are gone). Calls never wait for ever
+on a dead server: the connection's end is seen at once. The exact abnormal-end code a
+COBOL program should get for a unit of work lost this way is to be taken from the IMS
+manuals and is open; the Rust client reports the error kind.</p>
+<p>Restart time, measured (<code>oliviadb-ops/tests/server.rs</code>, this machine, release build): a store of
+63 MiB of tables and a 7.3 MiB log tail (just under the default memtable, replayed whole):
+the system opens in 4 ms and the server listens 6 ms after it is started; a supervisor that
+restarts it at once makes it available again in milliseconds. A database of the design's
+size (thousands of trees per node) opens in about 0.2 to 0.4 ms per tree
+(<code>docs/memory-model.md</code>), so seconds per node.</p>
+<p>Evidence (<code>oliviadb-ops/tests/server.rs</code>, three processes of <code>oliviadb serve</code> killed with SIGKILL):
+an idle program with an open unit of work and four programs inserting and syncing every
+five inserts; after <code>kill -9</code> and a restart every acknowledged insert is there, every
+insert of an unacknowledged unit of work is not, each program's error is retryable and
+names what was lost, and the store checks clean online beside the restarted server.
+Deaths placed right before and right after a sync point's commit (<code>OLIVIADB_SERVE_ABORT</code>) give
+<code>UnitOfWork</code> and <code>SyncCommitted</code>, with the insert absent and present. A client dropped
+with an uncommitted insert leaves neither the insert nor its lock behind.</p>
+<p>Open: the Java binding still runs DL/I in the calling process (the C ABI reaches the server
+through the local call path, <code>docs/integration.md</code>, "C ABI version 10"); the outcome record is one per session and is not removed (a
+few dozen bytes per session ever seen).</p>
+<h2 id="schemas-and-profiles-oliviadb-schema-oliviadb-profile">Reference: schemas and profiles (<code>oliviadb schema</code>, <code>oliviadb profile</code>)<a class="headerlink" href="#schemas-and-profiles-oliviadb-schema-oliviadb-profile" title="Permanent link">&para;</a></h2>
+<p>The schema language (<code>aggregate</code>, the analogue of a DBD; <code>profile</code>, the analogue of a PSB)
+and its JSON form are described in <code>spec/schema.md</code>. <code>oliviadb database</code> and <code>oliviadb psb</code> are
+synonyms.</p>
+<ul>
+<li><code>oliviadb schema check</code> reads <code>.olv</code> or JSON files and prints <code>file:line:col: message</code> per
+  error (exit 2); <code>fmt</code> prints (or with <code>--write</code> rewrites) the file in the formatter's
+  layout; <code>json</code> prints the canonical JSON.</li>
+<li><code>oliviadb schema export --lib DIR...</code> prints the schema of DBDGEN and PSBGEN libraries: a
+  migrated IMS database in the new form (every attribute the IR has no field for is kept in
+  <code>ims</code> members, so nothing is lost).</li>
+<li><code>oliviadb schema plan NEW --against STORE|FILE</code> lists what the new version changes against
+  the schema deployed in the store (or, before the first deployment, the store's DBD and
+  PSB libraries given with <code>--lib</code>; or a schema file) and refuses breaking changes (exit
+  2): a key part's type, order, direction or collation, a field number reused with another
+  type, a field a profile names removed, a fixed segment length shortened, a discriminator
+  changed or a value moved to another variant, a node type removed or moved to another
+  parent, an aggregate removed, placement or partitioning changed, an index made unique.
+  Allowed: new fields, new node types (they take a free code between their siblings'
+  codes), new or redefined indexes (listed to build online), profiles, enum widening.
+  The new version must be numbered above the deployed one.</li>
+<li><code>oliviadb schema apply NEW --store DIR</code> plans and, when nothing breaks, records the schema
+  (with every node type's code) as deployed, kept with the store's layout registry (so it
+  is backed up and replicated like the layouts).</li>
+<li><code>oliviadb profile check</code> gives every granted path its plan (key, key prefix, index,
+  BM25 scan for a search grant, change stream). Other grants that would scan an aggregate
+  fail (exit 2) unless they say <code>scan</code>.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../docker/" class="md-footer__link md-footer__link--prev" aria-label="Previous: The container image">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                The container image
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../ha/" class="md-footer__link md-footer__link--next" aria-label="Next: High availability (Enterprise)">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                High availability (Enterprise)
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      OliviaDB contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/OliviaDB" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "navigation.instant", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/diagram-zoom.js"></script>
+      
+    
+  </body>
+</html>

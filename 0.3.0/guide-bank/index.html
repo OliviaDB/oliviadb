@@ -1,0 +1,4009 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://docs.olivia-db.com/0.3.0/guide-bank/">
+      
+      
+        <link rel="prev" href="../skills/">
+      
+      
+        <link rel="next" href="../guide-relational/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/mark.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>A banking application - OliviaDB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Schibsted+Grotesk:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Schibsted Grotesk";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#guide-a-banking-application" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-header__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            OliviaDB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              A banking application
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../features/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Features
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../get-started/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Get started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="./" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../concepts/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../sdks/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Build
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../ai-agents/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  AI agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../legacy/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Legacy & DL/I
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operate/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../schema-language/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../performance/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../release-notes/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Release notes
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-nav__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    OliviaDB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Get started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../get-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1. Run the server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2. Connect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../databases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3. Databases and tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schemas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4. Write a schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../applications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5. Connect an application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills for coding agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A banking application
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-model-the-aggregates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Model the aggregates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-the-schema-and-the-profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. The schema and the profiles
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-run-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Run it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-the-application" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. The application
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. The application">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#transfers-between-customers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Transfers between customers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#without-generated-code-paths-and-json" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Without generated code: paths and JSON
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-the-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. The tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-where-to-go-from-here" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Where to go from here
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-relational/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from a relational database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-mainframe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from the mainframe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How OliviaDB stores data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../platforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platforms and languages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../protocols/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocols
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Build
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client libraries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../typed-clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Typed clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../http-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP API by example
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../facades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocol facades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../editors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editor support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Legacy & DL/I
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Legacy & DL/I
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../semantic-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../licensing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schema-language/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/native-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/dli-programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/path-keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/storage-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/unload-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unload format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/COMPATIBILITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specification changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Against PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lab notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../e2e-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    End-to-end answer accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in models: evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory cost of many trees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi-raft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Distributed: multi-Raft plan (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../considered/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designs considered
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-model-the-aggregates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Model the aggregates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-the-schema-and-the-profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. The schema and the profiles
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-run-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Run it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-the-application" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. The application
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. The application">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#transfers-between-customers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Transfers between customers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#without-generated-code-paths-and-json" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Without generated code: paths and JSON
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-the-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. The tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-where-to-go-from-here" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Where to go from here
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<h1 id="guide-a-banking-application">Guide: a banking application<a class="headerlink" href="#guide-a-banking-application" title="Permanent link">&para;</a></h1>
+<p>This guide builds the core of a bank on OliviaDB end to end: customers, accounts, cards,
+card payments, transfers between customers and to other banks; the schema with two profiles (the bank's
+core service and a support agent); the application code; and the tests that check it
+against a live server. The application is typed Python generated from the schema, with a
+version on paths and JSON beside it; the calls are the same in every client
+(<a href="../applications/">connect an application</a>). Everything below runs in CI as it stands
+(<code>tools/docs-snippets.py</code>, group <code>guide-bank</code>).</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 532" role="img" aria-label="Two panels. A transfer between customers: the debit and new entry on C1&#x27;s account and the credit and new entry on C2&#x27;s account in one ACID transaction. A transfer to another bank: the debit, its entry and a Transfer record in one transaction, then sending it and marking it sent as later idempotent steps"><title>Two panels. A transfer between customers: the debit and new entry on C1&#x27;s account and the credit and new entry on C2&#x27;s account in one ACID transaction. A transfer to another bank: the debit, its entry and a Transfer record in one transaction, then sending it and marking it sent as later idempotent steps</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="24" font-size="14" text-anchor="start" font-weight="650">A transfer between customers: one transaction</text>
+<rect class="d-l d-dash" x="20" y="38" width="840" height="222" rx="10"/>
+<text class="d-n" x="34" y="58" font-size="12" text-anchor="start" font-weight="600">one ACID transaction (txn scope cross)</text>
+<g class="d-o"><rect x="44" y="72" width="170" height="34" rx="6"/>
+<text x="129.0" y="93.9" font-size="14" text-anchor="middle">Customer C1</text>
+</g>
+<g class="d-s"><rect x="84" y="128" width="270" height="34" rx="6"/>
+<text x="219.0" y="149.6" font-size="13" text-anchor="middle">Account C1-EUR: balance − 25.00</text>
+</g>
+<g class="d-s"><rect x="124" y="184" width="250" height="34" rx="6"/>
+<text x="249.0" y="205.6" font-size="13" text-anchor="middle">new Entry −25.00, ref T-7-D</text>
+</g>
+<g class="d-g"><rect x="244" y="72" width="190" height="34" rx="6"/>
+<text x="339.0" y="93.5" font-size="13" text-anchor="middle">Card 4111…</text>
+</g>
+<path class="d-l" d="M64,106 L64,145.0 L84,145.0" marker-end="url(#a)"/>
+<path class="d-l" d="M104,162 L104,201.0 L124,201.0" marker-end="url(#a)"/>
+<path class="d-l" d="M214,89.0 L244,89.0" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M339.0,106 L339.0,128" marker-end="url(#a)"/>
+<text class="d-n" x="347.0" y="121" font-size="11" text-anchor="start">account: ref ../Account</text>
+<g class="d-o"><rect x="464" y="72" width="170" height="34" rx="6"/>
+<text x="549.0" y="93.9" font-size="14" text-anchor="middle">Customer C2</text>
+</g>
+<g class="d-s"><rect x="504" y="128" width="270" height="34" rx="6"/>
+<text x="639.0" y="149.6" font-size="13" text-anchor="middle">Account C2-EUR: balance + 25.00</text>
+</g>
+<g class="d-s"><rect x="544" y="184" width="250" height="34" rx="6"/>
+<text x="669.0" y="205.6" font-size="13" text-anchor="middle">new Entry +25.00, ref T-7-C</text>
+</g>
+<path class="d-l" d="M484,106 L484,145.0 L504,145.0" marker-end="url(#a)"/>
+<path class="d-l" d="M524,162 L524,201.0 L544,201.0" marker-end="url(#a)"/>
+<text class="d-n" x="440" y="244" font-size="12" text-anchor="middle">both entries and both balances commit together, or neither does</text>
+<text class="d-h" x="20" y="300" font-size="14" text-anchor="start" font-weight="650">A transfer to another bank: a Transfer record, then a saga</text>
+<rect class="d-l d-dash" x="20" y="314" width="440" height="202" rx="10"/>
+<text class="d-n" x="34" y="334" font-size="12" text-anchor="start" font-weight="600">one ACID transaction</text>
+<g class="d-o"><rect x="44" y="348" width="170" height="34" rx="6"/>
+<text x="129.0" y="369.9" font-size="14" text-anchor="middle">Customer C1</text>
+</g>
+<g class="d-s"><rect x="84" y="404" width="270" height="34" rx="6"/>
+<text x="219.0" y="425.6" font-size="13" text-anchor="middle">Account C1-EUR: balance − 40.00</text>
+</g>
+<g class="d-s"><rect x="124" y="460" width="250" height="34" rx="6"/>
+<text x="249.0" y="481.6" font-size="13" text-anchor="middle">new Entry −40.00, ref X-9</text>
+</g>
+<g class="d-o"><rect x="244" y="348" width="196" height="34" rx="6"/>
+<text x="342.0" y="369.6" font-size="13" text-anchor="middle">Transfer X-9: debited</text>
+</g>
+<path class="d-l" d="M64,382 L64,421.0 L84,421.0" marker-end="url(#a)"/>
+<path class="d-l" d="M104,438 L104,477.0 L124,477.0" marker-end="url(#a)"/>
+<g class="d-g"><rect x="520" y="348" width="150" height="34" rx="6"/>
+<text x="595.0" y="369.6" font-size="13" text-anchor="middle">send to the other bank</text>
+</g>
+<g class="d-o"><rect x="520" y="432" width="150" height="34" rx="6"/>
+<text x="595.0" y="453.6" font-size="13" text-anchor="middle">Transfer X-9: sent</text>
+</g>
+<path class="d-l" d="M440,365.0 L520,365.0" marker-end="url(#a)"/>
+<text class="d-n" x="480" y="358" font-size="11" text-anchor="middle">then</text>
+<path class="d-l" d="M595.0,382 L595.0,432" marker-end="url(#a)"/>
+<text class="d-n" x="603" y="404" font-size="11" text-anchor="start">then</text>
+<text class="d-n" x="700" y="360" font-size="12" text-anchor="start">each step idempotent:</text>
+<text class="d-n" x="700" y="378" font-size="12" text-anchor="start">run again after a failure,</text>
+<text class="d-n" x="700" y="396" font-size="12" text-anchor="start">it finishes the transfer</text>
+</svg></p>
+<figcaption>Two kinds of transfer. Between customers: both accounts and both new entries in one ACID transaction. To another bank: the debit and a Transfer record in one transaction, then sending it and marking it sent, each step safe to run again</figcaption>
+</figure>
+<h2 id="1-model-the-aggregates">1. Model the aggregates<a class="headerlink" href="#1-model-the-aggregates" title="Permanent link">&para;</a></h2>
+<p>What this step does: it decides which records belong together. Why first: an aggregate is
+read in one call and is the unit the profiles grant, so everything after it (schema, keys,
+transactions) follows from this choice.</p>
+<p>Decide first what is read and changed together. For a retail bank that is the customer:
+a teller's screen, a statement, an onboarding check all read one customer with its accounts
+and cards, and a payment changes one account of one customer. So:</p>
+<ul>
+<li><strong><code>Customer</code></strong> is the aggregate. Its accounts, each account's entries (newest first) and
+  its cards are children: one customer is one key range, read in one call.</li>
+<li><strong>The balance is a field of the account</strong>, changed in the same transaction as the entry
+  that moves it. A statement is a range of entries; no sum over history at read time.</li>
+<li><strong>Every entry has a <code>ref</code></strong>, the id of the payment or transfer that made it, unique through
+  an index. That makes every posting idempotent: a retried payment finds its ref and stops.</li>
+<li><strong>A transfer between two customers is one transaction</strong>: the debit, the credit and an
+  entry on each account commit together or not at all, serialisable, whichever customers
+  they are. The profile says so with <code>txn scope cross</code> (<a href="#transfers-between-customers">below</a>).</li>
+<li><strong>A transfer to another bank is a record of its own.</strong> The other bank is not in the
+  database, so no transaction can include it: a <code>Transfer</code> record with a state, written in
+  the same transaction as the debit, then sent, then marked sent (a saga, each step
+  idempotent).</li>
+<li><strong>Personal data</strong> is marked <code>pii</code> and sealed per customer (<code>subject id</code>): erasing a
+  customer destroys its key, and every copy of its data becomes unreadable
+  (<a href="../network-api/#native-aggregates">data subjects</a>).</li>
+</ul>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, model a retail bank as OliviaDB aggregates: which records
+are read and changed together, where the balance lives, how a payment stays idempotent, and
+which transfers need one transaction and which need a saga. Explain each choice.
+</code></pre></div>
+</div>
+<h2 id="2-the-schema-and-the-profiles">2. The schema and the profiles<a class="headerlink" href="#2-the-schema-and-the-profiles" title="Permanent link">&para;</a></h2>
+<p>What this step does: it writes the model as a schema (<code>.olv</code>) with two profiles, the bank's
+own service and a support agent. Why: the server serves exactly what the schema declares and
+each caller exactly what its profile grants, so the access rules live next to the data, not in
+the application.</p>
+<!-- test: guide-bank/bank.olv -->
+<div class="highlight"><pre><span></span><code>schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  subject id                                 // personal data sealed per customer, erasable
+  history 7y
+  1 name:   string(80)   pii(name)
+  2 tax_id: string(12)   pii(tax_id)
+  3 branch: string(4)
+
+  child Account [number: string(20)] unique {
+    1 currency: string(3)
+    2 balance:  decimal(18,2)
+    3 status:   enum { open = "O", closed = "C" }
+
+    child Entry [posted: timestamp desc, seq: int32] {
+      1 amount: decimal(18,2)
+      2 ref:    string(32)                   // payment or transfer id: one entry per ref
+      3 memo:   text
+    }
+  }
+
+  child Card [pan: string(19)] unique {
+    1 account: ref ../Account
+    2 status:  enum { active = "A", blocked = "B" }
+  }
+}
+
+aggregate Transfer {                         // a transfer to another bank
+  key id: string(32)
+  1 from_customer: string(12)
+  2 from_account:  string(20)
+  3 to_bank:       string(11)
+  4 to_account:    string(34)
+  5 amount:        decimal(18,2)
+  6 state:         enum { debited = "D", sent = "S" }
+}
+
+index card_by_pan  on Customer/Card(pan) unique
+index entry_by_ref on Customer/Account/Entry(ref) unique
+
+profile core for service "bank-core" {
+  consistency strong
+  txn scope cross max 4 records on (Customer, Transfer)
+  get    Customer/{id}/**
+  list   Customer/{id}/Account
+  range  Customer/{id}/Account/{n}/Entry by posted limit 100
+  insert Customer
+  insert Customer/{id}/Account
+  insert Customer/{id}/Account/{n}/Entry
+  insert Customer/{id}/Card
+  update Customer/{id}/Account/{n}  fields(balance, status)
+  update Customer/{id}/Card/{pan}   fields(status)
+  lookup card_by_pan -&gt; Customer
+  lookup entry_by_ref -&gt; Customer
+  get    Transfer/{id}
+  insert Transfer
+  update Transfer/{id}              fields(state)
+}
+
+profile support for agent "support" {
+  consistency strong
+  rows Customer where branch = $user.branch
+  mask Customer.tax_id partial(4)
+  get  Customer/{id}/**  except Customer/Account/Entry.memo
+}
+</code></pre></div>
+<ul>
+<li><code>core</code> is the bank's own service: it opens customers, accounts and cards, posts entries
+  and updates balances, and runs transfers. It may update only <code>balance</code> and <code>status</code> of an
+  account and <code>status</code> of a card. One of its transactions may write up to four records of
+  <code>Customer</code> and <code>Transfer</code> (<code>txn scope cross max 4 records on (Customer, Transfer)</code>): a
+  transfer writes two customers; every operation in it still needs its own grant.</li>
+<li><code>support</code> is an AI support agent: it reads customers of the branch of the person it acts
+  for (<code>rows ... where branch = $user.branch</code>, the attribute from its credentials), sees the
+  tax id masked to its last four characters, does not see entry memos, and writes nothing.</li>
+</ul>
+<p><code>oliviadb profile check bank.olv</code> confirms that every granted path is served by a key range
+or an index.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, write bank.olv: Customer with accounts, entries newest
+first, cards and a unique index on entry refs; a Transfer aggregate; profile core that may
+write two customers in one transaction; profile support that reads its branch only with the
+tax id masked. Check it with oliviadb schema check and oliviadb profile check.
+</code></pre></div>
+</div>
+<h2 id="3-run-it">3. Run it<a class="headerlink" href="#3-run-it" title="Permanent link">&para;</a></h2>
+<p>What this step does: it starts a server with the schema and one API key per principal. Why:
+every later step talks to a real server over TLS, as production code does. The support key
+carries the <code>branch</code> attribute its rows rule reads:</p>
+<!-- test: guide-bank/01-run.sh -->
+<div class="highlight"><pre><span></span><code>openssl<span class="w"> </span>req<span class="w"> </span>-x509<span class="w"> </span>-newkey<span class="w"> </span>ec<span class="w"> </span>-pkeyopt<span class="w"> </span>ec_paramgen_curve:P-256<span class="w"> </span>-nodes<span class="w"> </span>-days<span class="w"> </span><span class="m">365</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-subj<span class="w"> </span>/CN<span class="o">=</span>localhost<span class="w"> </span>-addext<span class="w"> </span><span class="nv">subjectAltName</span><span class="o">=</span>DNS:localhost,IP:127.0.0.1<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-addext<span class="w"> </span><span class="nv">basicConstraints</span><span class="o">=</span>critical,CA:FALSE<span class="w"> </span>-addext<span class="w"> </span><span class="nv">extendedKeyUsage</span><span class="o">=</span>serverAuth<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-keyout<span class="w"> </span>server.key<span class="w"> </span>-out<span class="w"> </span>server.pem<span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">077</span><span class="p">;</span><span class="w"> </span>openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">24</span><span class="w"> </span>&gt;<span class="w"> </span>api-key-core<span class="p">;</span><span class="w"> </span>openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">24</span><span class="w"> </span>&gt;<span class="w"> </span>api-key-support<span class="o">)</span>
+cp<span class="w"> </span>api-key-core<span class="w"> </span>api-key
+cat<span class="w"> </span>&gt;<span class="w"> </span>config.json<span class="w"> </span><span class="s">&lt;&lt;EOF2</span>
+<span class="s">{"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",</span>
+<span class="s"> "tls": {"cert": "server.pem", "key": "server.key"}, "schema": "bank.olv",</span>
+<span class="s"> "api_keys": [</span>
+<span class="s">   {"sha256": "$(oliviadb-server --hash-key "$(cat api-key-core)")", "tenant": "bank",</span>
+<span class="s">    "principal": "bank-core", "profiles": ["read", "memory"]},</span>
+<span class="s">   {"sha256": "$(oliviadb-server --hash-key "$(cat api-key-support)")", "tenant": "bank",</span>
+<span class="s">    "principal": "support", "profiles": ["read"], "attrs": {"branch": "B1"}}]}</span>
+<span class="s">EOF2</span>
+oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.json<span class="w"> </span>&gt;&gt;<span class="w"> </span>server.log<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="nb">echo</span><span class="w"> </span><span class="nv">$!</span><span class="w"> </span>&gt;<span class="w"> </span>oliviadb.pid
+<span class="k">until</span><span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>https://localhost:8443/readyz<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">0</span>.2<span class="p">;</span><span class="w"> </span><span class="k">done</span>
+</code></pre></div>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, start a local OliviaDB server for bank.olv with TLS and
+two API keys (principal bank-core; principal support with attribute branch=B1), and show
+that /readyz answers before anything else runs.
+</code></pre></div>
+</div>
+<h2 id="4-the-application">4. The application<a class="headerlink" href="#4-the-application" title="Permanent link">&para;</a></h2>
+<p>What it does: the bank's operations (open a customer, post a card payment, transfer money)
+as functions over the <code>core</code> profile. Why it is written this way: every rule of section 1
+becomes one transaction with preconditions, so the database, not the code's timing, keeps
+balances right under retries and concurrent writers.</p>
+<p>The application is written against code generated from the schema for the <code>core</code> profile
+(<a href="../typed-clients/">typed clients</a>): the account is read as an <code>Account</code>, an entry is an
+<code>Entry.New</code>, and <code>run_txn</code> runs the work again when another writer came first (the 412 of the
+<code>unchanged</code> precondition). An operation the profile does not grant does not type-check (mypy).
+The generated code exists for Rust, Java, TypeScript and Python; this guide shows Python, and
+<a href="../applications/">connect an application</a> shows the same calls in the other languages.</p>
+<!-- test: guide-bank/typed_bank.py -->
+<div class="highlight"><pre><span></span><code><span class="sd">"""A bank's core operations with the code generated for profile core (docs/guide-bank.md):</span>
+<span class="sd">card payments and transfers between customers."""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">datetime</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">decimal</span><span class="w"> </span><span class="kn">import</span> <span class="n">Decimal</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">bank_core</span><span class="w"> </span><span class="kn">import</span> <span class="n">Account</span><span class="p">,</span> <span class="n">AccountStatus</span><span class="p">,</span> <span class="n">Customer</span><span class="p">,</span> <span class="n">Db</span><span class="p">,</span> <span class="n">Entry</span><span class="p">,</span> <span class="n">Index</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.dsl</span><span class="w"> </span><span class="kn">import</span> <span class="n">Txn</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.native</span><span class="w"> </span><span class="kn">import</span> <span class="n">NativeClient</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Refused</span><span class="p">(</span><span class="ne">Exception</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""The bank refuses the operation (account closed, funds insufficient)."""</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">post_all</span><span class="p">(</span><span class="n">db</span><span class="p">:</span> <span class="n">Db</span><span class="p">,</span> <span class="n">legs</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">,</span> <span class="nb">str</span><span class="p">]],</span> <span class="n">memo</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">posted</span><span class="p">:</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Entries on one or more accounts and the balances they change, in one transaction: all or</span>
+<span class="sd">    none, whichever customers the accounts belong to. `legs` are (customer, account, amount,</span>
+<span class="sd">    ref). Returns False when the first leg's ref was applied before."""</span>
+    <span class="k">if</span> <span class="n">db</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span><span class="n">Index</span><span class="o">.</span><span class="n">entry_by_ref</span><span class="p">(</span><span class="n">legs</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">3</span><span class="p">]))</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">False</span>                          <span class="c1"># applied before</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">work</span><span class="p">(</span><span class="n">t</span><span class="p">:</span> <span class="n">Txn</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">amount</span><span class="p">,</span> <span class="n">ref</span> <span class="ow">in</span> <span class="n">legs</span><span class="p">:</span>
+            <span class="n">acct</span> <span class="o">=</span> <span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="n">cid</span><span class="p">)</span><span class="o">.</span><span class="n">account</span><span class="p">(</span><span class="n">number</span><span class="p">)</span>
+            <span class="n">a</span><span class="p">,</span> <span class="n">version</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">acct</span><span class="p">)</span>          <span class="c1"># the account as a model, and the version it was read at</span>
+            <span class="k">if</span> <span class="n">a</span><span class="o">.</span><span class="n">status</span> <span class="o">!=</span> <span class="n">AccountStatus</span><span class="o">.</span><span class="n">OPEN</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2"> is closed"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">a</span><span class="o">.</span><span class="n">balance</span> <span class="o">+</span> <span class="n">amount</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">: insufficient funds"</span><span class="p">)</span>
+            <span class="n">t</span><span class="o">.</span><span class="n">unchanged_since</span><span class="p">(</span><span class="n">acct</span><span class="p">,</span> <span class="n">version</span><span class="p">)</span>  <span class="c1"># 412 if anyone wrote it since: run_txn runs work again</span>
+            <span class="n">t</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">acct</span><span class="o">.</span><span class="n">entries</span><span class="p">(),</span> <span class="n">Entry</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="n">posted</span><span class="o">=</span><span class="n">posted</span><span class="p">,</span> <span class="n">seq</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">amount</span><span class="o">=</span><span class="n">amount</span><span class="p">,</span> <span class="n">ref</span><span class="o">=</span><span class="n">ref</span><span class="p">,</span> <span class="n">memo</span><span class="o">=</span><span class="n">memo</span><span class="p">))</span>
+            <span class="n">t</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">acct</span><span class="p">,</span> <span class="n">Account</span><span class="o">.</span><span class="n">Patch</span><span class="p">(</span><span class="n">add_balance</span><span class="o">=</span><span class="n">amount</span><span class="p">))</span>
+
+    <span class="n">db</span><span class="o">.</span><span class="n">run_txn</span><span class="p">(</span><span class="n">work</span><span class="p">)</span>
+    <span class="k">return</span> <span class="kc">True</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">post</span><span class="p">(</span><span class="n">db</span><span class="p">:</span> <span class="n">Db</span><span class="p">,</span> <span class="n">cid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">number</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">ref</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">memo</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">posted</span><span class="p">:</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""One entry and the balance it changes, once per ref, never below zero."""</span>
+    <span class="k">return</span> <span class="n">post_all</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="p">[(</span><span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">amount</span><span class="p">,</span> <span class="n">ref</span><span class="p">)],</span> <span class="n">memo</span><span class="p">,</span> <span class="n">posted</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">transfer</span><span class="p">(</span><span class="n">db</span><span class="p">:</span> <span class="n">Db</span><span class="p">,</span> <span class="n">tid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">frm</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">],</span> <span class="n">to</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">],</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span>
+             <span class="n">posted</span><span class="p">:</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Money from one customer's account to another customer's: the debit, the credit and both</span>
+<span class="sd">    entries in one transaction (the profile's `txn scope cross`)."""</span>
+    <span class="k">return</span> <span class="n">post_all</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="p">[(</span><span class="n">frm</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">frm</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="o">-</span><span class="n">amount</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">-D"</span><span class="p">),</span> <span class="p">(</span><span class="n">to</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">to</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">amount</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">-C"</span><span class="p">)],</span>
+                    <span class="sa">f</span><span class="s2">"transfer </span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">posted</span><span class="p">)</span>
+
+
+<span class="k">with</span> <span class="n">NativeClient</span><span class="o">.</span><span class="n">connect_tls</span><span class="p">(</span><span class="s2">"localhost"</span><span class="p">,</span> <span class="mi">7655</span><span class="p">,</span> <span class="s2">"token"</span><span class="p">,</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"api-key-core"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()</span><span class="o">.</span><span class="n">strip</span><span class="p">(),</span>
+                              <span class="n">ca_file</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">"OLIVIADB_CA_FILE"</span><span class="p">])</span> <span class="k">as</span> <span class="n">native</span><span class="p">:</span>
+    <span class="n">db</span> <span class="o">=</span> <span class="n">Db</span><span class="p">(</span><span class="n">native</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">cid</span><span class="p">,</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">[(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"Ada Lovelace"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"T2"</span><span class="p">,</span> <span class="s2">"Alan Turing"</span><span class="p">)]:</span>
+        <span class="n">db</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">all</span><span class="p">(),</span> <span class="n">Customer</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="nb">id</span><span class="o">=</span><span class="n">cid</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="n">name</span><span class="p">,</span> <span class="n">tax_id</span><span class="o">=</span><span class="n">cid</span><span class="p">,</span> <span class="n">branch</span><span class="o">=</span><span class="s2">"B1"</span><span class="p">))</span>
+        <span class="n">db</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="n">cid</span><span class="p">)</span><span class="o">.</span><span class="n">accounts</span><span class="p">(),</span>
+                  <span class="n">Account</span><span class="o">.</span><span class="n">New</span><span class="p">(</span><span class="n">number</span><span class="o">=</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">cid</span><span class="si">}</span><span class="s2">-EUR"</span><span class="p">,</span> <span class="n">currency</span><span class="o">=</span><span class="s2">"EUR"</span><span class="p">,</span> <span class="n">balance</span><span class="o">=</span><span class="n">Decimal</span><span class="p">(</span><span class="s2">"20.00"</span><span class="p">),</span> <span class="n">status</span><span class="o">=</span><span class="n">AccountStatus</span><span class="o">.</span><span class="n">OPEN</span><span class="p">))</span>
+    <span class="n">at</span> <span class="o">=</span> <span class="n">datetime</span><span class="o">.</span><span class="n">datetime</span><span class="p">(</span><span class="mi">2026</span><span class="p">,</span> <span class="mi">12</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">9</span><span class="p">,</span> <span class="n">tzinfo</span><span class="o">=</span><span class="n">datetime</span><span class="o">.</span><span class="n">timezone</span><span class="o">.</span><span class="n">utc</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">post</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"-12.50"</span><span class="p">),</span> <span class="s2">"pay-T1-1"</span><span class="p">,</span> <span class="s2">"coffee"</span><span class="p">,</span> <span class="n">at</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="ow">not</span> <span class="n">post</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"-12.50"</span><span class="p">),</span> <span class="s2">"pay-T1-1"</span><span class="p">,</span> <span class="s2">"coffee"</span><span class="p">,</span> <span class="n">at</span><span class="p">)</span>  <span class="c1"># the same ref</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">post</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"-50.00"</span><span class="p">),</span> <span class="s2">"pay-T1-2"</span><span class="p">,</span> <span class="s2">"rent"</span><span class="p">,</span> <span class="n">at</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"overdrawn"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">Refused</span><span class="p">:</span>
+        <span class="k">pass</span>
+    <span class="n">later</span> <span class="o">=</span> <span class="n">at</span> <span class="o">+</span> <span class="n">datetime</span><span class="o">.</span><span class="n">timedelta</span><span class="p">(</span><span class="n">hours</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">transfer</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"TR-1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"T2"</span><span class="p">,</span> <span class="s2">"T2-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"5.00"</span><span class="p">),</span> <span class="n">later</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="ow">not</span> <span class="n">transfer</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"TR-1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"T2"</span><span class="p">,</span> <span class="s2">"T2-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"5.00"</span><span class="p">),</span> <span class="n">later</span><span class="p">)</span>  <span class="c1"># run again</span>
+    <span class="k">try</span><span class="p">:</span>                                      <span class="c1"># 20.00 is not there: neither side changes</span>
+        <span class="n">transfer</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"TR-2"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"T2"</span><span class="p">,</span> <span class="s2">"T2-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="s2">"T1-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"20.00"</span><span class="p">),</span> <span class="n">later</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"overdrawn"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">Refused</span><span class="p">:</span>
+        <span class="k">pass</span>
+    <span class="k">assert</span> <span class="n">db</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"T1"</span><span class="p">)</span><span class="o">.</span><span class="n">account</span><span class="p">(</span><span class="s2">"T1-EUR"</span><span class="p">))</span><span class="o">.</span><span class="n">balance</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"12.50"</span><span class="p">)</span>   <span class="c1"># 20 - 12.50 + 5</span>
+    <span class="k">assert</span> <span class="n">db</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Customer</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="s2">"T2"</span><span class="p">)</span><span class="o">.</span><span class="n">account</span><span class="p">(</span><span class="s2">"T2-EUR"</span><span class="p">))</span><span class="o">.</span><span class="n">balance</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"15.00"</span><span class="p">)</span>   <span class="c1"># 20 - 5</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"typed bank: ok"</span><span class="p">)</span>
+</code></pre></div>
+<!-- test: guide-bank/03-typed.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>codegen<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>python<span class="w"> </span>--profile<span class="w"> </span>core<span class="w"> </span>--out<span class="w"> </span>.
+<span class="nv">OLIVIADB_CA_FILE</span><span class="o">=</span><span class="nv">$PWD</span>/server.pem<span class="w"> </span>python3<span class="w"> </span>typed_bank.py
+</code></pre></div>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, generate the typed Python client for profile core of
+bank.olv with `oliviadb codegen`, write card payments and transfers between customers as
+transactions with unchanged preconditions and unique refs, and run them against the
+local server until a retried payment posts once and an overdraft is refused.
+</code></pre></div>
+</div>
+<p>What makes it correct:</p>
+<ul>
+<li><strong>One transaction per posting</strong>: the entry, the balance change (<code>add</code>, relative: no lost
+  update) and a precondition that the account is <code>unchanged</code> since the version the balance
+  check read. If another payment committed in between, the server answers 412 and the
+  posting reads again: no overdraft can slip between check and write.</li>
+<li><strong>Idempotency by <code>ref</code></strong>: the unique index <code>entry_by_ref</code> refuses a second entry with the
+  same ref, so a retried payment (a timeout, a crash, a 504 <code>outcome-unknown</code>) posts at most
+  once; <code>applied</code> checks it first.</li>
+<li><strong>A transfer between customers is one transaction</strong>: both entries, both balance changes
+  and both <code>unchanged</code> preconditions commit together or not at all. A refusal on either side
+  (a closed account, a balance that would go below zero, another writer first) leaves both
+  accounts as they were.</li>
+<li><strong>A transfer to another bank</strong> is the one place for a saga: the debit and the <code>Transfer</code>
+  record are one transaction, so a transfer is never debited without its record or recorded
+  without its debit; sending it and marking it sent follow, and running <code>transfer_out</code> again
+  after any failure finishes it.</li>
+</ul>
+<h3 id="transfers-between-customers">Transfers between customers<a class="headerlink" href="#transfers-between-customers" title="Permanent link">&para;</a></h3>
+<p>A transaction is all or none and serialisable over any records of the database its profile
+may write (<a href="../concepts/#transactions">concepts</a>). The profile bounds it: <code>txn scope cross</code>
+lets one transaction write several aggregate records, <code>max 4 records</code> caps how many, and
+<code>on (Customer, Transfer)</code> names the aggregates that may be written together. Without
+<code>txn scope cross</code> a profile writes one aggregate record per transaction (403 for a second);
+over the bound the server answers 413 (<a href="../spec/schema/#62-transactions">schema language</a>).</p>
+<p>Contention is the cost to plan for: two transfers that touch the same account conflict, and
+one of them is answered 412 and runs again. A ledger account that every transfer touches is
+a hot spot; keep such totals out of the transfer (a statement sums entries) or split them.</p>
+<h3 id="without-generated-code-paths-and-json">Without generated code: paths and JSON<a class="headerlink" href="#without-generated-code-paths-and-json" title="Permanent link">&para;</a></h3>
+<p>The same operations on paths and JSON, with every request visible: useful for a language
+without generated code, for a script, or to see what the typed code sends. This version also
+has the card lookup and the transfer to another bank (the <code>Transfer</code> record and its saga);
+section 5 tests it.</p>
+<!-- test: guide-bank/bank_app.py -->
+<div class="highlight"><pre><span></span><code><span class="sd">"""A bank's core operations on OliviaDB (docs/guide-bank.md): customers, accounts, cards,</span>
+<span class="sd">card payments and transfers between customers."""</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">decimal</span><span class="w"> </span><span class="kn">import</span> <span class="n">Decimal</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb</span><span class="w"> </span><span class="kn">import</span> <span class="n">OliviaDbError</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.native</span><span class="w"> </span><span class="kn">import</span> <span class="n">NativeClient</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Refused</span><span class="p">(</span><span class="ne">Exception</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""The bank refuses the operation (card blocked, funds insufficient, ...)."""</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Bank</span><span class="p">:</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">db</span><span class="p">:</span> <span class="n">NativeClient</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">db</span> <span class="o">=</span> <span class="n">db</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_write</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">method</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">body</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""A write; an error status raises OliviaDbError (its status and problem document)."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">db</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">method</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">body</span><span class="p">)[</span><span class="mi">1</span><span class="p">]</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">read</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">tree</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""A node (or a tree) as JSON, with the version it was read at."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">db</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="p">{</span><span class="s2">"tree"</span><span class="p">:</span> <span class="s2">"true"</span><span class="p">}</span> <span class="k">if</span> <span class="n">tree</span> <span class="k">else</span> <span class="p">{})</span><span class="o">.</span><span class="n">to_json</span><span class="p">(</span><span class="kc">False</span><span class="p">)</span>
+
+    <span class="c1"># ---- opening ----</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">open_customer</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">cid</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">tax_id</span><span class="p">,</span> <span class="n">branch</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"POST"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"Customer/</span><span class="si">{</span><span class="n">cid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"name"</span><span class="p">:</span> <span class="n">name</span><span class="p">,</span> <span class="s2">"tax_id"</span><span class="p">:</span> <span class="n">tax_id</span><span class="p">,</span> <span class="s2">"branch"</span><span class="p">:</span> <span class="n">branch</span><span class="p">}})</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">open_account</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">currency</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"POST"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"Customer/</span><span class="si">{</span><span class="n">cid</span><span class="si">}</span><span class="s2">/Account/</span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                    <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"currency"</span><span class="p">:</span> <span class="n">currency</span><span class="p">,</span> <span class="s2">"balance"</span><span class="p">:</span> <span class="s2">"0"</span><span class="p">,</span> <span class="s2">"status"</span><span class="p">:</span> <span class="s2">"open"</span><span class="p">}})</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">issue_card</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">cid</span><span class="p">,</span> <span class="n">pan</span><span class="p">,</span> <span class="n">account</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"POST"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"Customer/</span><span class="si">{</span><span class="n">cid</span><span class="si">}</span><span class="s2">/Card/</span><span class="si">{</span><span class="n">pan</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"account"</span><span class="p">:</span> <span class="n">account</span><span class="p">,</span> <span class="s2">"status"</span><span class="p">:</span> <span class="s2">"active"</span><span class="p">}})</span>
+
+    <span class="c1"># ---- posting ----</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">applied</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">ref</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Whether an entry with this payment or transfer id exists (index entry_by_ref)."""</span>
+        <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">db</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span><span class="s2">"entry_by_ref"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"key"</span><span class="p">:</span> <span class="n">ref</span><span class="p">})</span><span class="o">.</span><span class="n">nodes</span><span class="p">())</span> <span class="o">&gt;</span> <span class="mi">0</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">post_all</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">legs</span><span class="p">,</span> <span class="n">memo</span><span class="p">,</span> <span class="n">posted</span><span class="p">,</span> <span class="n">extra</span><span class="o">=</span><span class="p">()):</span>
+<span class="w">        </span><span class="sd">"""Entries on one or more accounts and the balances they change, in one transaction:</span>
+<span class="sd">        all or none, whichever customers the accounts belong to. `legs` are</span>
+<span class="sd">        (customer, account, amount, ref); `extra` are more operations of the same</span>
+<span class="sd">        transaction. A debit is refused when its balance would go below zero, and every</span>
+<span class="sd">        balance read is checked unchanged at commit (412 otherwise: read again and retry).</span>
+<span class="sd">        Returns False when the first leg's ref was applied before."""</span>
+        <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">5</span><span class="p">):</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">applied</span><span class="p">(</span><span class="n">legs</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">3</span><span class="p">]):</span>
+                <span class="k">return</span> <span class="kc">False</span>
+            <span class="n">ops</span> <span class="o">=</span> <span class="p">[]</span>
+            <span class="k">for</span> <span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">amount</span><span class="p">,</span> <span class="n">ref</span> <span class="ow">in</span> <span class="n">legs</span><span class="p">:</span>
+                <span class="n">acct</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"Customer/</span><span class="si">{</span><span class="n">cid</span><span class="si">}</span><span class="s2">/Account/</span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">"</span>
+                <span class="n">node</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">acct</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">node</span><span class="p">[</span><span class="s2">"fields"</span><span class="p">][</span><span class="s2">"status"</span><span class="p">]</span> <span class="o">!=</span> <span class="s2">"open"</span><span class="p">:</span>
+                    <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2"> is closed"</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">Decimal</span><span class="p">(</span><span class="n">node</span><span class="p">[</span><span class="s2">"fields"</span><span class="p">][</span><span class="s2">"balance"</span><span class="p">])</span> <span class="o">+</span> <span class="n">amount</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+                    <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="sa">f</span><span class="s2">"account </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">: insufficient funds"</span><span class="p">)</span>
+                <span class="n">ops</span> <span class="o">+=</span> <span class="p">[</span>
+                    <span class="p">{</span><span class="s2">"op"</span><span class="p">:</span> <span class="s2">"unchanged"</span><span class="p">,</span> <span class="s2">"path"</span><span class="p">:</span> <span class="n">acct</span><span class="p">,</span> <span class="s2">"since"</span><span class="p">:</span> <span class="n">node</span><span class="p">[</span><span class="s2">"version"</span><span class="p">]},</span>
+                    <span class="p">{</span><span class="s2">"op"</span><span class="p">:</span> <span class="s2">"insert"</span><span class="p">,</span> <span class="s2">"path"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">acct</span><span class="si">}</span><span class="s2">/Entry/</span><span class="si">{</span><span class="n">posted</span><span class="si">}</span><span class="s2">,1"</span><span class="p">,</span>
+                     <span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"amount"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">amount</span><span class="p">),</span> <span class="s2">"ref"</span><span class="p">:</span> <span class="n">ref</span><span class="p">,</span> <span class="s2">"memo"</span><span class="p">:</span> <span class="n">memo</span><span class="p">}},</span>
+                    <span class="p">{</span><span class="s2">"op"</span><span class="p">:</span> <span class="s2">"update"</span><span class="p">,</span> <span class="s2">"path"</span><span class="p">:</span> <span class="n">acct</span><span class="p">,</span> <span class="s2">"add"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"balance"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">amount</span><span class="p">)}},</span>
+                <span class="p">]</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">db</span><span class="o">.</span><span class="n">txn</span><span class="p">({</span><span class="s2">"ops"</span><span class="p">:</span> <span class="n">ops</span> <span class="o">+</span> <span class="nb">list</span><span class="p">(</span><span class="n">extra</span><span class="p">)})</span>
+                <span class="k">return</span> <span class="kc">True</span>
+            <span class="k">except</span> <span class="n">OliviaDbError</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">e</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="mi">409</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">applied</span><span class="p">(</span><span class="n">legs</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">3</span><span class="p">]):</span>
+                    <span class="k">return</span> <span class="kc">False</span>      <span class="c1"># a concurrent retry of the same operation won</span>
+                <span class="k">if</span> <span class="n">e</span><span class="o">.</span><span class="n">status</span> <span class="o">!=</span> <span class="mi">412</span><span class="p">:</span>   <span class="c1"># 412: an account changed since it was read</span>
+                    <span class="k">raise</span>
+        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"post </span><span class="si">{</span><span class="n">legs</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">3</span><span class="p">]</span><span class="si">}</span><span class="s2">: the accounts kept changing"</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">post</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">ref</span><span class="p">,</span> <span class="n">memo</span><span class="p">,</span> <span class="n">posted</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""One entry and the balance it changes, in one transaction."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">post_all</span><span class="p">([(</span><span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">amount</span><span class="p">,</span> <span class="n">ref</span><span class="p">)],</span> <span class="n">memo</span><span class="p">,</span> <span class="n">posted</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">card_payment</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">pan</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">ref</span><span class="p">,</span> <span class="n">merchant</span><span class="p">,</span> <span class="n">posted</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""A card payment: the card found by its number, its account debited."""</span>
+        <span class="n">hits</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">db</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span><span class="s2">"card_by_pan"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"key"</span><span class="p">:</span> <span class="n">pan</span><span class="p">})</span><span class="o">.</span><span class="n">nodes</span><span class="p">()</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">hits</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="s2">"unknown card"</span><span class="p">)</span>
+        <span class="n">card_path</span> <span class="o">=</span> <span class="n">hits</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">hit</span>                 <span class="c1"># Customer/&lt;id&gt;/Card/&lt;pan&gt;</span>
+        <span class="n">cid</span> <span class="o">=</span> <span class="n">card_path</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)[</span><span class="mi">1</span><span class="p">]</span>
+        <span class="n">card</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">card_path</span><span class="p">)[</span><span class="s2">"fields"</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">card</span><span class="p">[</span><span class="s2">"status"</span><span class="p">]</span> <span class="o">!=</span> <span class="s2">"active"</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">Refused</span><span class="p">(</span><span class="s2">"card blocked"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">post</span><span class="p">(</span><span class="n">cid</span><span class="p">,</span> <span class="n">card</span><span class="p">[</span><span class="s2">"account"</span><span class="p">],</span> <span class="o">-</span><span class="n">amount</span><span class="p">,</span> <span class="n">ref</span><span class="p">,</span> <span class="n">merchant</span><span class="p">,</span> <span class="n">posted</span><span class="p">)</span>
+
+    <span class="c1"># ---- transfers ----</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">transfer</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">tid</span><span class="p">,</span> <span class="n">frm</span><span class="p">,</span> <span class="n">to</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">posted</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Money from one customer's account to another customer's: the debit, the credit and</span>
+<span class="sd">        both entries in one transaction. Run again after any failure, it posts nothing twice</span>
+<span class="sd">        (the refs are unique)."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">post_all</span><span class="p">([(</span><span class="n">frm</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">frm</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="o">-</span><span class="n">amount</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">-D"</span><span class="p">),</span> <span class="p">(</span><span class="n">to</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">to</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">amount</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">-C"</span><span class="p">)],</span>
+                             <span class="sa">f</span><span class="s2">"transfer </span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">posted</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">transfer_out</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">tid</span><span class="p">,</span> <span class="n">frm</span><span class="p">,</span> <span class="n">to_bank</span><span class="p">,</span> <span class="n">to_account</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">Decimal</span><span class="p">,</span> <span class="n">posted</span><span class="p">,</span> <span class="n">send</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Money to an account at another bank, which `send` delivers (the other system,</span>
+<span class="sd">        idempotent by the transfer id). The debit and the Transfer record are one transaction;</span>
+<span class="sd">        sending and marking it sent follow. Run again after any failure, it finishes without</span>
+<span class="sd">        debiting twice."""</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">post_all</span><span class="p">([(</span><span class="n">frm</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">frm</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="o">-</span><span class="n">amount</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">-D"</span><span class="p">)],</span> <span class="sa">f</span><span class="s2">"transfer </span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">posted</span><span class="p">,</span> <span class="n">extra</span><span class="o">=</span><span class="p">[</span>
+            <span class="p">{</span><span class="s2">"op"</span><span class="p">:</span> <span class="s2">"insert"</span><span class="p">,</span> <span class="s2">"path"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"Transfer/</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span>
+                <span class="s2">"from_customer"</span><span class="p">:</span> <span class="n">frm</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="s2">"from_account"</span><span class="p">:</span> <span class="n">frm</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="s2">"to_bank"</span><span class="p">:</span> <span class="n">to_bank</span><span class="p">,</span>
+                <span class="s2">"to_account"</span><span class="p">:</span> <span class="n">to_account</span><span class="p">,</span> <span class="s2">"amount"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">amount</span><span class="p">),</span> <span class="s2">"state"</span><span class="p">:</span> <span class="s2">"debited"</span><span class="p">}}])</span>
+        <span class="n">t</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Transfer/</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">)[</span><span class="s2">"fields"</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">t</span><span class="p">[</span><span class="s2">"state"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"debited"</span><span class="p">:</span>
+            <span class="n">send</span><span class="p">(</span><span class="n">tid</span><span class="p">,</span> <span class="n">to_bank</span><span class="p">,</span> <span class="n">to_account</span><span class="p">,</span> <span class="n">amount</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"PATCH"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"Transfer/</span><span class="si">{</span><span class="n">tid</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"state"</span><span class="p">:</span> <span class="s2">"sent"</span><span class="p">}})</span>
+</code></pre></div>
+<h2 id="5-the-tests">5. The tests<a class="headerlink" href="#5-the-tests" title="Permanent link">&para;</a></h2>
+<p>What this step does: it runs the operations against the server and checks the outcome. Why:
+the rules of section 1 (no overdraft, each ref once, a transfer all or none, the agent kept to
+its branch and masks) are only as good as a test that tries to break them. The expected
+balances are worked out by hand from the operations; the support agent's checks follow from
+its profile.</p>
+<!-- test: guide-bank/test_bank.py -->
+<div class="highlight"><pre><span></span><code><span class="sd">"""The bank's operations against a live server (docs/guide-bank.md). Expected balances are</span>
+<span class="sd">worked out by hand from the operations below."""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">decimal</span><span class="w"> </span><span class="kn">import</span> <span class="n">Decimal</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb</span><span class="w"> </span><span class="kn">import</span> <span class="n">OliviaDbError</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.native</span><span class="w"> </span><span class="kn">import</span> <span class="n">NativeClient</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">bank_app</span><span class="w"> </span><span class="kn">import</span> <span class="n">Bank</span><span class="p">,</span> <span class="n">Refused</span>
+
+<span class="n">env</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">environ</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">connect</span><span class="p">(</span><span class="n">key</span><span class="p">):</span>
+    <span class="k">return</span> <span class="n">NativeClient</span><span class="o">.</span><span class="n">connect_tls</span><span class="p">(</span><span class="s2">"localhost"</span><span class="p">,</span> <span class="mi">7655</span><span class="p">,</span> <span class="s2">"token"</span><span class="p">,</span> <span class="n">key</span><span class="p">,</span> <span class="n">ca_file</span><span class="o">=</span><span class="n">env</span><span class="p">[</span><span class="s2">"OLIVIADB_CA_FILE"</span><span class="p">])</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="n">cid</span><span class="p">,</span> <span class="n">number</span><span class="p">):</span>
+    <span class="k">return</span> <span class="n">Decimal</span><span class="p">(</span><span class="n">bank</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Customer/</span><span class="si">{</span><span class="n">cid</span><span class="si">}</span><span class="s2">/Account/</span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">"</span><span class="p">)[</span><span class="s2">"fields"</span><span class="p">][</span><span class="s2">"balance"</span><span class="p">])</span>
+
+
+<span class="k">with</span> <span class="n">connect</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"api-key-core"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()</span><span class="o">.</span><span class="n">strip</span><span class="p">())</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>
+    <span class="n">bank</span> <span class="o">=</span> <span class="n">Bank</span><span class="p">(</span><span class="n">db</span><span class="p">)</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">open_customer</span><span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"Ada Lovelace"</span><span class="p">,</span> <span class="s2">"123456789012"</span><span class="p">,</span> <span class="s2">"B1"</span><span class="p">)</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">open_customer</span><span class="p">(</span><span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"Alan Turing"</span><span class="p">,</span> <span class="s2">"987654321098"</span><span class="p">,</span> <span class="s2">"B2"</span><span class="p">)</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">open_account</span><span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">,</span> <span class="s2">"EUR"</span><span class="p">)</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">open_account</span><span class="p">(</span><span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">,</span> <span class="s2">"EUR"</span><span class="p">)</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">issue_card</span><span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"4111111111111111"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">)</span>
+
+    <span class="k">assert</span> <span class="n">bank</span><span class="o">.</span><span class="n">post</span><span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"100.00"</span><span class="p">),</span> <span class="s2">"dep-1"</span><span class="p">,</span> <span class="s2">"deposit"</span><span class="p">,</span> <span class="s2">"2026-12-01T09:00:00Z"</span><span class="p">)</span>
+    <span class="c1"># A card payment, then the same payment again (a retry): debited once.</span>
+    <span class="k">assert</span> <span class="n">bank</span><span class="o">.</span><span class="n">card_payment</span><span class="p">(</span><span class="s2">"4111111111111111"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"12.50"</span><span class="p">),</span> <span class="s2">"auth-1"</span><span class="p">,</span> <span class="s2">"Coffee Roasters"</span><span class="p">,</span> <span class="s2">"2026-12-01T10:00:00Z"</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="ow">not</span> <span class="n">bank</span><span class="o">.</span><span class="n">card_payment</span><span class="p">(</span><span class="s2">"4111111111111111"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"12.50"</span><span class="p">),</span> <span class="s2">"auth-1"</span><span class="p">,</span> <span class="s2">"Coffee Roasters"</span><span class="p">,</span> <span class="s2">"2026-12-01T10:00:00Z"</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">)</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"87.50"</span><span class="p">)</span>
+    <span class="c1"># More than the balance: refused, nothing written.</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">bank</span><span class="o">.</span><span class="n">card_payment</span><span class="p">(</span><span class="s2">"4111111111111111"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"500.00"</span><span class="p">),</span> <span class="s2">"auth-2"</span><span class="p">,</span> <span class="s2">"Bike Shop"</span><span class="p">,</span> <span class="s2">"2026-12-01T11:00:00Z"</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"an overdraft went through"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">Refused</span><span class="p">:</span>
+        <span class="k">pass</span>
+    <span class="k">assert</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">)</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"87.50"</span><span class="p">)</span>
+    <span class="c1"># A transfer between two customers, run twice (as after a crash): one transaction,</span>
+    <span class="c1"># applied once on each side.</span>
+    <span class="k">assert</span> <span class="n">bank</span><span class="o">.</span><span class="n">transfer</span><span class="p">(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"37.50"</span><span class="p">),</span> <span class="s2">"2026-12-01T12:00:00Z"</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="ow">not</span> <span class="n">bank</span><span class="o">.</span><span class="n">transfer</span><span class="p">(</span><span class="s2">"T1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"37.50"</span><span class="p">),</span> <span class="s2">"2026-12-01T12:00:00Z"</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">)</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"50.00"</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">)</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"37.50"</span><span class="p">)</span>
+    <span class="c1"># All or none: the payee's account is closed, so the payer is not debited either.</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"PATCH"</span><span class="p">,</span> <span class="s2">"Customer/C2/Account/C2-EUR"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"status"</span><span class="p">:</span> <span class="s2">"closed"</span><span class="p">}})</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">bank</span><span class="o">.</span><span class="n">transfer</span><span class="p">(</span><span class="s2">"T2"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"5.00"</span><span class="p">),</span> <span class="s2">"2026-12-01T13:00:00Z"</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"a transfer to a closed account went through"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">Refused</span><span class="p">:</span>
+        <span class="k">pass</span>
+    <span class="k">assert</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">)</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"50.00"</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">bank</span><span class="o">.</span><span class="n">applied</span><span class="p">(</span><span class="s2">"T2-D"</span><span class="p">)</span>
+    <span class="c1"># More than the balance: refused, neither side written.</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">_write</span><span class="p">(</span><span class="s2">"PATCH"</span><span class="p">,</span> <span class="s2">"Customer/C2/Account/C2-EUR"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"status"</span><span class="p">:</span> <span class="s2">"open"</span><span class="p">}})</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">bank</span><span class="o">.</span><span class="n">transfer</span><span class="p">(</span><span class="s2">"T3"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"40.00"</span><span class="p">),</span> <span class="s2">"2026-12-01T14:00:00Z"</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"an overdraft went through"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">Refused</span><span class="p">:</span>
+        <span class="k">pass</span>
+    <span class="k">assert</span> <span class="p">(</span><span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"C2-EUR"</span><span class="p">))</span> <span class="o">==</span> <span class="p">(</span><span class="n">Decimal</span><span class="p">(</span><span class="s2">"50.00"</span><span class="p">),</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"37.50"</span><span class="p">))</span>
+    <span class="c1"># A transfer to another bank, run twice: debited once, sent (the other system dedups by id).</span>
+    <span class="n">sent</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">send</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">tid</span><span class="p">,</span> <span class="n">bank_id</span><span class="p">,</span> <span class="n">account</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="n">sent</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">tid</span><span class="p">)</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">transfer_out</span><span class="p">(</span><span class="s2">"X1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="s2">"OTHERBANKXX"</span><span class="p">,</span> <span class="s2">"DE00123456780000000000"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"20.00"</span><span class="p">),</span> <span class="s2">"2026-12-01T15:00:00Z"</span><span class="p">,</span> <span class="n">send</span><span class="p">)</span>
+    <span class="n">bank</span><span class="o">.</span><span class="n">transfer_out</span><span class="p">(</span><span class="s2">"X1"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">),</span> <span class="s2">"OTHERBANKXX"</span><span class="p">,</span> <span class="s2">"DE00123456780000000000"</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"20.00"</span><span class="p">),</span> <span class="s2">"2026-12-01T15:00:00Z"</span><span class="p">,</span> <span class="n">send</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">balance</span><span class="p">(</span><span class="n">bank</span><span class="p">,</span> <span class="s2">"C1"</span><span class="p">,</span> <span class="s2">"C1-EUR"</span><span class="p">)</span> <span class="o">==</span> <span class="n">Decimal</span><span class="p">(</span><span class="s2">"30.00"</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">bank</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="s2">"Transfer/X1"</span><span class="p">)[</span><span class="s2">"fields"</span><span class="p">][</span><span class="s2">"state"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"sent"</span> <span class="ow">and</span> <span class="n">sent</span> <span class="o">==</span> <span class="p">[</span><span class="s2">"X1"</span><span class="p">]</span>
+
+<span class="c1"># The support agent: its branch only, the tax id masked to its last four characters, no writes.</span>
+<span class="k">with</span> <span class="n">connect</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"api-key-support"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()</span><span class="o">.</span><span class="n">strip</span><span class="p">())</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>
+    <span class="n">ada</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"Customer/C1"</span><span class="p">,</span> <span class="p">{})</span><span class="o">.</span><span class="n">to_json</span><span class="p">(</span><span class="kc">False</span><span class="p">)[</span><span class="s2">"fields"</span><span class="p">]</span>
+    <span class="k">assert</span> <span class="n">ada</span><span class="p">[</span><span class="s2">"tax_id"</span><span class="p">]</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">"9012"</span><span class="p">)</span> <span class="ow">and</span> <span class="s2">"12345678"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">ada</span><span class="p">[</span><span class="s2">"tax_id"</span><span class="p">],</span> <span class="n">ada</span>
+    <span class="c1"># 403: no grant to write; 404: a customer of another branch is not visible.</span>
+    <span class="k">for</span> <span class="n">call</span><span class="p">,</span> <span class="n">want</span> <span class="ow">in</span> <span class="p">[(</span><span class="k">lambda</span><span class="p">:</span> <span class="n">db</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"POST"</span><span class="p">,</span> <span class="s2">"Customer/C9"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"fields"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"name"</span><span class="p">:</span> <span class="s2">"x"</span><span class="p">,</span> <span class="s2">"tax_id"</span><span class="p">:</span> <span class="s2">"x"</span><span class="p">,</span> <span class="s2">"branch"</span><span class="p">:</span> <span class="s2">"B1"</span><span class="p">}}),</span> <span class="mi">403</span><span class="p">),</span>
+                       <span class="p">(</span><span class="k">lambda</span><span class="p">:</span> <span class="n">db</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"Customer/C2"</span><span class="p">,</span> <span class="p">{}),</span> <span class="mi">404</span><span class="p">)]:</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">call</span><span class="p">()</span>
+            <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"the support agent got through"</span><span class="p">)</span>
+        <span class="k">except</span> <span class="n">OliviaDbError</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+            <span class="k">assert</span> <span class="n">e</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="n">want</span><span class="p">,</span> <span class="n">e</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"bank: all checks passed"</span><span class="p">)</span>
+</code></pre></div>
+<!-- test: guide-bank/02-test.sh -->
+<div class="highlight"><pre><span></span><code><span class="nv">OLIVIADB_CA_FILE</span><span class="o">=</span><span class="nv">$PWD</span>/server.pem<span class="w"> </span>python3<span class="w"> </span>test_bank.py
+</code></pre></div>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, write tests for this bank against the local server:
+balances worked out by hand, a retried payment that posts once, an overdraft and a transfer
+that are refused without changing either account, and the support profile refused outside
+its branch and shown only the masked tax id.
+</code></pre></div>
+</div>
+<h2 id="6-where-to-go-from-here">6. Where to go from here<a class="headerlink" href="#6-where-to-go-from-here" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Reads for screens</strong>: <code>GET Customer/C1?tree=true&amp;each=20</code> reads a customer with each
+  account's newest 20 entries in one call; <code>range</code> grants page through older entries
+  (<a href="../network-api/#native-aggregates">native aggregates</a>).</li>
+<li><strong>Events for other systems</strong>: the change stream gives every change of every customer,
+  in order, resumable (<code>GET /v1/changes</code>, <a href="../network-api/#change-stream-cdc">change stream</a>).</li>
+<li><strong>Agents</strong>: the <code>support</code> profile is enforced the same way over MCP
+  (<a href="../mcp/">MCP server</a>).</li>
+<li><strong>Typed code in other languages</strong>: the <code>core</code> profile's models and queries in Rust, Java or
+  TypeScript (<code>oliviadb codegen bank.olv --lang rust|java|ts --profile core</code>,
+  <a href="../typed-clients/">typed clients</a>).</li>
+</ul>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, add standing orders to this bank: a schema change with
+a new child type of Account, a profile grant, the typed code that executes due orders
+idempotently, and tests against a local server.
+</code></pre></div>
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../skills/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Skills for coding agents">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Skills for coding agents
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../guide-relational/" class="md-footer__link md-footer__link--next" aria-label="Next: Migrate from a relational database">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Migrate from a relational database
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      OliviaDB contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/OliviaDB" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "navigation.instant", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/diagram-zoom.js"></script>
+      
+    
+  </body>
+</html>
