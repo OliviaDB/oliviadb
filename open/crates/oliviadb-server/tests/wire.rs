@@ -588,3 +588,44 @@ async fn a_tree_read_cut_by_each_carries_the_next_of_its_listings_in_rows() {
         assert!(got.get("next").is_none(), "each={each}: {got}");
     }
 }
+
+/// A descriptor is sent before any frame that uses it, on whichever stream the frame is (spec
+/// native-protocol.md section 5; a client that receives a node of a descriptor it does not hold
+/// has a broken stream, P10). Stream 3's read registers the descriptor of `Doc` first and, run
+/// on the receiving task, would keep its frames until it ended; the hook holds them back for
+/// 300 ms. Stream 5 reads the same type meanwhile and finds the descriptor registered: its rows
+/// must not reach the client before the DESCRIBE.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_descriptor_reaches_the_client_before_another_streams_rows_that_use_it() {
+    let app = app("describe-order");
+    let a = start(app.clone(), Limits::default()).await;
+    let mut w = Client::ready(a).await;
+    for id in ["D1", "D2"] {
+        w.request(2, route::WRITE, &format!("Doc/{id}"), &[("method", "POST")], json!({"fields": {"title": id}}).to_string().as_bytes()).await;
+        assert_eq!(answer(&w.recv().await.unwrap()).0, 201);
+    }
+    let mut c = Client::ready(a).await;
+    oliviadb_server::wire::HOLD_FIRST_MS.store(300, std::sync::atomic::Ordering::Relaxed);
+    c.request(3, route::GET, "Doc/D1", &[], b"").await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    c.request(5, route::GET, "Doc/D2", &[], b"").await;
+    let mut held = HashMap::new();
+    let mut ended = 0;
+    let mut first = true;
+    while ended < 2 {
+        let f = c.recv().await.unwrap();
+        match f.op {
+            op::DESCRIBE => {
+                let (id, d) = oliviadb_server::native::rows::decode::describe(&f.body);
+                held.insert(id, d);
+            }
+            op::ROWS => {
+                assert!(!held.is_empty(), "rows of stream {} arrived before any DESCRIBE (first frame: {first})", f.stream);
+                ended += usize::from(f.flags & wire::F_MORE == 0);
+            }
+            other => panic!("unexpected frame {other:#x}"),
+        }
+        first = false;
+    }
+    oliviadb_server::wire::HOLD_FIRST_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+}

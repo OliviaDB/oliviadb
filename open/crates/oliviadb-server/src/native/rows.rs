@@ -313,7 +313,11 @@ impl<'a> RowsOut<'a> {
             ds.next += 1;
             ds.by_key.insert(key.clone(), Desc { id, last: now, pins: 1 });
             if !(self.emit)(wire::frame(op::DESCRIBE, self.stream, &body(id))) {
+                // The client never got it: it is not held (the id is not reused), and
+                // no stream may find it registered and send rows that use it.
                 self.cancelled = true;
+                ds.by_key.remove(key);
+                return id;
             }
             id
         };

@@ -256,7 +256,8 @@ lines):
 ```
 
 Remember and recall as usual; the vectors and the reranker's scores now come from the
-service:
+service. A recall answer carries the pack's `text` and, again, each item's text in `items`,
+so the example reads the pack's `text` alone:
 
 <!-- test: guide-models/02-use.sh -->
 ```sh
@@ -265,7 +266,7 @@ api() { curl -fsS -H "Authorization: Bearer $(cat api-key)" -H 'Content-Type: ap
 api /v1/memory/remember '{"thread": "t1", "step_id": "s1", "entities": ["Caroline"],
   "text": "Caroline works at the Lisbon office of Acme."}' >/dev/null
 api /v1/memory/recall '{"query": "Which office does Caroline work at?", "budget": 300}' \
-  | grep -o 'Lisbon office'
+  | jq -r .text | grep -o 'Lisbon office'
 kill "$(cat oliviadb.pid)"
 ```
 

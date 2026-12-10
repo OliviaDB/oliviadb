@@ -25,6 +25,12 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 #[doc(hidden)]
 pub static RELEASE_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Test hook (0 in service): milliseconds by which the first read answered in row form after
+/// the hook is set holds its frames back before sending them, so that a test sees whether a
+/// descriptor it registered reaches the client before another stream's rows that use it.
+#[doc(hidden)]
+pub static HOLD_FIRST_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The protocol version this server speaks.
 pub const VERSION: u16 = 1;
 /// The default port (spec section 1).
@@ -790,10 +796,22 @@ where
                             move |blocking: bool| -> (Vec<Vec<u8>>, u16) {
                                 // Frames as they fill: sent at once from the blocking pool,
                                 // gathered when run on the connection's task.
+                                let queue_full = std::cell::Cell::new(false);
                                 let mut kept: Vec<Vec<u8>> = vec![];
                                 let mut emit = |f: Vec<u8>| -> bool {
                                     if cancel.load(Ordering::Relaxed) {
                                         return false;
+                                    }
+                                    // A descriptor frame goes to the connection at once, even from
+                                    // a read run on the receiving task: the descriptor is on record
+                                    // as held (spec section 5) from the moment it is registered, and
+                                    // another stream may send rows that use it right after, so its
+                                    // frame must already be queued ahead of them. A full queue ends
+                                    // the attempt: the read runs again on the pool, which waits.
+                                    if !blocking && matches!(f.get(4), Some(&op::DESCRIBE) | Some(&op::UNDESCRIBE)) {
+                                        let sent = tx.try_send((f, false)).is_ok();
+                                        queue_full.set(queue_full.get() || !sent);
+                                        return sent;
                                     }
                                     // The result's last frame waits until the stream is no longer in
                                     // flight: a client may use the stream id again once it has it.
@@ -818,6 +836,10 @@ where
                                 let cancelled = out.cancelled;
                                 out.release();
                                 drop(out);
+                                if queue_full.get() {
+                                    // Status 0: not an answer; the caller runs the read again on the pool.
+                                    return (vec![], 0);
+                                }
                                 match r {
                                     _ if cancelled => {
                                         kept.push(frame(op::END, s, &[]));
@@ -831,22 +853,22 @@ where
                                 }
                             }
                         };
-                        let first = if small { Some(crate::native::inline(|| job(false))) } else { None };
-                        let (frames, status) = match first {
-                            Some(Ok(r)) => r,
-                            other => {
-                                if let Some(Err((kept, _))) = other {
-                                    // Went past the budget on this task: the descriptors it
-                                    // issued are on record as sent, so they go out; its rows do
-                                    // not, and the read runs again on the pool.
-                                    for f in kept.into_iter().filter(|f| matches!(f.get(4), Some(&op::DESCRIBE) | Some(&op::UNDESCRIBE))) {
-                                        let _ = tx.send((f, false)).await;
-                                    }
-                                }
-                                tokio::task::spawn_blocking(move || job(true))
-                                    .await
-                                    .unwrap_or_else(|e| (vec![frame(op::ERROR, s, &error_body(500, &crate::join_failed(e).json()))], 500))
+                        let first = if small {
+                            match crate::native::inline(|| job(false)) {
+                                Ok(r) if r.1 != 0 => Some(r),
+                                // Over its budget, or a descriptor frame found the queue full: the
+                                // descriptors it issued are already on their way (or unregistered),
+                                // its rows are not sent, and the read runs again on the pool.
+                                _ => None,
                             }
+                        } else {
+                            None
+                        };
+                        let (frames, status) = match first {
+                            Some(r) => r,
+                            None => tokio::task::spawn_blocking(move || job(true))
+                                .await
+                                .unwrap_or_else(|e| (vec![frame(op::ERROR, s, &error_body(500, &crate::join_failed(e).json()))], 500)),
                         };
                         crate::audit(&app, Some(&caller), &req.method, &req.path, status, None);
                         // Test hook: a late release, so that a test sees a last frame sent
@@ -855,6 +877,10 @@ where
                         let late = RELEASE_DELAY_MS.load(Ordering::Relaxed);
                         if late > 0 {
                             tokio::time::sleep(Duration::from_millis(late)).await;
+                        }
+                        let hold = HOLD_FIRST_MS.swap(0, Ordering::Relaxed);
+                        if hold > 0 {
+                            tokio::time::sleep(Duration::from_millis(hold)).await;
                         }
                         done.lock().unwrap().push(s);
                         for f in frames {
