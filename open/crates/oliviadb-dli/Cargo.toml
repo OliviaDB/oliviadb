@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 oliviadb-core = { path = "../oliviadb-core" }
 oliviadb-schema = { path = "../oliviadb-schema" }
-parking_lot = "0.12"
+parking_lot = "0.13"
 
 [dev-dependencies]
 oliviadb-core = { path = "../oliviadb-core", features = ["test-iterator-work"] }
