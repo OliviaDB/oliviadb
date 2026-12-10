@@ -1,0 +1,4011 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://docs.olivia-db.com/0.4.0/performance/">
+      
+      
+        <link rel="prev" href="../spec/CHANGELOG/">
+      
+      
+        <link rel="next" href="../benchmarks/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/mark.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Against PostgreSQL - OliviaDB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Schibsted+Grotesk:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Schibsted Grotesk";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#oliviadb-against-postgresql" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-header__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            OliviaDB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Against PostgreSQL
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../features/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Features
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../get-started/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Get started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guide-bank/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../concepts/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../sdks/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Build
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../ai-agents/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  AI agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../legacy/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Legacy & DL/I
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operate/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../schema-language/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="./" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../release-notes/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Release notes
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-nav__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    OliviaDB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Get started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../get-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1. Run the server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2. Connect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../databases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3. Databases and tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schemas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4. Write a schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../applications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5. Connect an application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills for coding agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-bank/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-relational/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from a relational database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-mainframe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from the mainframe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How OliviaDB stores data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../platforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platforms and languages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../protocols/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocols
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Build
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client libraries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../typed-clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Typed clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../http-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP API by example
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../facades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocol facades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../editors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editor support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Legacy & DL/I
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Legacy & DL/I
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../semantic-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../licensing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schema-language/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/native-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/dli-programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/path-keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/storage-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/unload-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unload format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/COMPATIBILITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specification changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Against PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Against PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-method-in-plain-words" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The method in plain words
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#results-native-protocol-and-http-against-postgresql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results: native protocol and HTTP against PostgreSQL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#every-protocol-of-one-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Every protocol of one server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dli-programs-oliviadb-and-a-dli-to-jdbc-adapter-on-postgresql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DL/I programs: OliviaDB and a DL/I-to-JDBC adapter on PostgreSQL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-was-measured" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it was measured
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lab notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../e2e-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    End-to-end answer accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in models: evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory cost of many trees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi-raft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Distributed: multi-Raft plan (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../considered/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designs considered
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-method-in-plain-words" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The method in plain words
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#results-native-protocol-and-http-against-postgresql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results: native protocol and HTTP against PostgreSQL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#every-protocol-of-one-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Every protocol of one server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dli-programs-oliviadb-and-a-dli-to-jdbc-adapter-on-postgresql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DL/I programs: OliviaDB and a DL/I-to-JDBC adapter on PostgreSQL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-was-measured" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it was measured
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<h1 id="oliviadb-against-postgresql">OliviaDB against PostgreSQL<a class="headerlink" href="#oliviadb-against-postgresql" title="Permanent link">&para;</a></h1>
+<p>The same bank data and the same operations, run against OliviaDB over its <strong>native binary
+protocol</strong> (the recommended way to use it), over HTTP, and against PostgreSQL over its own
+protocol, on the same machine; then every other protocol of the server, and DL/I programs
+against a DL/I-to-JDBC adapter. Where OliviaDB is level or slower, the tables say so.
+Measured on 2026-12-08 on <code>main</code> (two rounds each, durability on, warm caches); the raw
+records are in <code>bench/published/2026-12-08/</code>.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 612" role="img" aria-label="OliviaDB against PostgreSQL: operations per second, 16 clients, mean of two rounds"><title>OliviaDB against PostgreSQL: operations per second, 16 clients, mean of two rounds</title>
+<rect class="d-c-o" x="270" y="14" width="14" height="14" rx="3"/><text class="d-h" x="290" y="26" font-size="14">OliviaDB, native protocol</text>
+<rect class="d-c-s" x="510" y="14" width="14" height="14" rx="3"/><text class="d-h" x="530" y="26" font-size="14">OliviaDB, HTTP</text>
+<rect class="d-c-p" x="662" y="14" width="14" height="14" rx="3"/><text class="d-h" x="682" y="26" font-size="14">PostgreSQL 16</text>
+<line class="d-grid" x1="270.0" y1="44" x2="270.0" y2="576"/><text class="d-n" x="270.0" y="592" font-size="12" text-anchor="middle">100</text>
+<line class="d-grid" x1="466.7" y1="44" x2="466.7" y2="576"/><text class="d-n" x="466.7" y="592" font-size="12" text-anchor="middle">1k</text>
+<line class="d-grid" x1="663.3" y1="44" x2="663.3" y2="576"/><text class="d-n" x="663.3" y="592" font-size="12" text-anchor="middle">10k</text>
+<line class="d-grid" x1="860.0" y1="44" x2="860.0" y2="576"/><text class="d-n" x="860.0" y="592" font-size="12" text-anchor="middle">100k</text>
+<text class="d-n" x="860" y="608" font-size="12" text-anchor="end">operations per second (log scale)</text>
+<text class="d-h" x="258" y="78" font-size="14" text-anchor="end">Customer with its tree</text>
+<rect class="d-c-o" x="270" y="56" width="406.6" height="14" rx="3"><title>Customer with its tree, olivia-native: 11,685/s</title></rect><text class="d-n" x="682.6" y="68" font-size="12">11,685</text>
+<rect class="d-c-s" x="270" y="74" width="306.6" height="14" rx="3"><title>Customer with its tree, olivia: 3,624/s</title></rect><text class="d-n" x="582.6" y="86" font-size="12">3,624</text>
+<rect class="d-c-p" x="270" y="92" width="357.5" height="14" rx="3"><title>Customer with its tree, pg: 6,573/s</title></rect><text class="d-n" x="633.5" y="104" font-size="12">6,573</text>
+<text class="d-h" x="258" y="142" font-size="14" text-anchor="end">Payment, committed</text>
+<rect class="d-c-o" x="270" y="120" width="351.6" height="14" rx="3"><title>Payment, committed, olivia-native: 6,136/s</title></rect><text class="d-n" x="627.6" y="132" font-size="12">6,136</text>
+<rect class="d-c-s" x="270" y="138" width="331.8" height="14" rx="3"><title>Payment, committed, olivia: 4,867/s</title></rect><text class="d-n" x="607.8" y="150" font-size="12">4,867</text>
+<rect class="d-c-p" x="270" y="156" width="312.7" height="14" rx="3"><title>Payment, committed, pg: 3,891/s</title></rect><text class="d-n" x="588.7" y="168" font-size="12">3,891</text>
+<text class="d-h" x="258" y="206" font-size="14" text-anchor="end">Page of 50 customers</text>
+<rect class="d-c-o" x="270" y="184" width="469.1" height="14" rx="3"><title>Page of 50 customers, olivia-native: 24,266/s</title></rect><text class="d-n" x="745.1" y="196" font-size="12">24,266</text>
+<rect class="d-c-s" x="270" y="202" width="430.1" height="14" rx="3"><title>Page of 50 customers, olivia: 15,378/s</title></rect><text class="d-n" x="706.1" y="214" font-size="12">15,378</text>
+<rect class="d-c-p" x="270" y="220" width="457.8" height="14" rx="3"><title>Page of 50 customers, pg: 21,282/s</title></rect><text class="d-n" x="733.8" y="232" font-size="12">21,282</text>
+<text class="d-h" x="258" y="270" font-size="14" text-anchor="end">Customer by card number</text>
+<rect class="d-c-o" x="270" y="248" width="478.2" height="14" rx="3"><title>Customer by card number, olivia-native: 27,022/s</title></rect><text class="d-n" x="754.2" y="260" font-size="12">27,022</text>
+<rect class="d-c-s" x="270" y="266" width="475.4" height="14" rx="3"><title>Customer by card number, olivia: 26,150/s</title></rect><text class="d-n" x="751.4" y="278" font-size="12">26,150</text>
+<rect class="d-c-p" x="270" y="284" width="480.4" height="14" rx="3"><title>Customer by card number, pg: 27,712/s</title></rect><text class="d-n" x="756.4" y="296" font-size="12">27,712</text>
+<text class="d-h" x="258" y="334" font-size="14" text-anchor="end">One week of transactions</text>
+<rect class="d-c-o" x="270" y="312" width="471.1" height="14" rx="3"><title>One week of transactions, olivia-native: 24,858/s</title></rect><text class="d-n" x="747.1" y="324" font-size="12">24,858</text>
+<rect class="d-c-s" x="270" y="330" width="466.4" height="14" rx="3"><title>One week of transactions, olivia: 23,515/s</title></rect><text class="d-n" x="742.4" y="342" font-size="12">23,515</text>
+<rect class="d-c-p" x="270" y="348" width="473.5" height="14" rx="3"><title>One week of transactions, pg: 25,551/s</title></rect><text class="d-n" x="749.5" y="360" font-size="12">25,551</text>
+<text class="d-h" x="258" y="398" font-size="14" text-anchor="end">Shared counter</text>
+<rect class="d-c-s" x="270" y="394" width="390.2" height="14" rx="3"><title>Shared counter, olivia: 9,636/s</title></rect><text class="d-n" x="666.2" y="406" font-size="12">9,636</text>
+<rect class="d-c-p" x="270" y="412" width="330.9" height="14" rx="3"><title>Shared counter, pg: 4,813/s</title></rect><text class="d-n" x="606.9" y="424" font-size="12">4,813</text>
+<text class="d-h" x="258" y="462" font-size="14" text-anchor="end">Agent memory: recall</text>
+<rect class="d-c-s" x="270" y="458" width="295.7" height="14" rx="3"><title>Agent memory: recall, olivia: 3,187/s</title></rect><text class="d-n" x="571.7" y="470" font-size="12">3,187</text>
+<rect class="d-c-p" x="270" y="476" width="268.1" height="14" rx="3"><title>Agent memory: recall, pg: 2,308/s</title></rect><text class="d-n" x="544.1" y="488" font-size="12">2,308</text>
+<text class="d-h" x="258" y="526" font-size="14" text-anchor="end">Agent memory: remember</text>
+<rect class="d-c-s" x="270" y="522" width="321.3" height="14" rx="3"><title>Agent memory: remember, olivia: 4,301/s</title></rect><text class="d-n" x="597.3" y="534" font-size="12">4,301</text>
+<rect class="d-c-p" x="270" y="540" width="355.8" height="14" rx="3"><title>Agent memory: remember, pg: 6,440/s</title></rect><text class="d-n" x="631.8" y="552" font-size="12">6,440</text>
+</svg></p>
+<figcaption>Operations per second with 16 clients, mean of two rounds; both databases in
+containers with 4 CPUs and 2 GiB each</figcaption>
+</figure>
+<p><strong>In short:</strong> over the native protocol OliviaDB reads a whole customer 1.8 times as fast as
+PostgreSQL, is 1.1 times as fast on pages and level on lookups and ranges; payments are ahead
+(see the note on disk speed below). <strong>Over HTTP three things are slower than PostgreSQL:</strong> the
+customer's whole tree (0.55 times), pages (0.7 times) and storing an agent episode (0.7
+times). HTTP got slower on these since the run of 2 December; the cause is not found yet.</p>
+<h2 id="the-method-in-plain-words">The method in plain words<a class="headerlink" href="#the-method-in-plain-words" title="Permanent link">&para;</a></h2>
+<p>Both databases got the same data (10,000 customers with their accounts, transactions and
+cards), the same machine and the same limits: each ran in its own container with 4 CPUs and
+2 GiB of memory, with TLS on, on the same Docker disk. Sixteen clients each sent one kind of
+request as fast as the answers came back, for 20 seconds, and we counted the answers. Each
+client turned every answer into text, so neither database got credit for an answer nobody
+read. Everything ran twice, the second time in the opposite order, and each measured run
+waited until the rest of the machine was quiet (another job's build is in the numbers
+otherwise). The details are under <a href="#how-it-was-measured">how it was measured</a>.</p>
+<h2 id="results-native-protocol-and-http-against-postgresql">Results: native protocol and HTTP against PostgreSQL<a class="headerlink" href="#results-native-protocol-and-http-against-postgresql" title="Permanent link">&para;</a></h2>
+<p>Throughput in operations per second, 16 clients, rounds 1 and 2. The ratios are the means of
+the two rounds.</p>
+<table>
+<thead>
+<tr>
+<th>Workload</th>
+<th style="text-align: right;">Native: round 1 / 2</th>
+<th style="text-align: right;">PostgreSQL: round 1 / 2</th>
+<th style="text-align: right;">Native ÷ PostgreSQL</th>
+<th style="text-align: right;">HTTP: round 1 / 2</th>
+<th style="text-align: right;">HTTP ÷ PostgreSQL</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Read a customer: accounts, their last 100 transactions, the card (<code>dossier</code>)</td>
+<td style="text-align: right;"><strong>10,359</strong> / <strong>13,011</strong></td>
+<td style="text-align: right;">6,743 / 6,404</td>
+<td style="text-align: right;"><strong>1.78×</strong></td>
+<td style="text-align: right;">3,865 / 3,383</td>
+<td style="text-align: right;">0.55×</td>
+</tr>
+<tr>
+<td>Payment: update a balance and insert a transaction (<code>payment</code>)</td>
+<td style="text-align: right;"><strong>4,976</strong> / <strong>7,297</strong></td>
+<td style="text-align: right;">1,233 / 6,549</td>
+<td style="text-align: right;"><strong>1.58×</strong></td>
+<td style="text-align: right;">487 / 9,246</td>
+<td style="text-align: right;">1.25×</td>
+</tr>
+<tr>
+<td>A page of 50 customers (<code>page</code>)</td>
+<td style="text-align: right;">24,921 / 23,612</td>
+<td style="text-align: right;">18,451 / 24,114</td>
+<td style="text-align: right;">1.14×</td>
+<td style="text-align: right;">14,346 / 16,410</td>
+<td style="text-align: right;">0.72×</td>
+</tr>
+<tr>
+<td>Find a customer by card number (<code>lookup</code>)</td>
+<td style="text-align: right;">28,648 / 25,396</td>
+<td style="text-align: right;">27,958 / 27,465</td>
+<td style="text-align: right;">0.98×</td>
+<td style="text-align: right;">26,136 / 26,163</td>
+<td style="text-align: right;">0.94×</td>
+</tr>
+<tr>
+<td>One week of an account's transactions (<code>range</code>)</td>
+<td style="text-align: right;">24,101 / 25,615</td>
+<td style="text-align: right;">27,506 / 23,595</td>
+<td style="text-align: right;">0.97×</td>
+<td style="text-align: right;">24,064 / 22,966</td>
+<td style="text-align: right;">0.92×</td>
+</tr>
+<tr>
+<td>Shared counter, 16 counters (<code>counter</code>)</td>
+<td style="text-align: right;">–</td>
+<td style="text-align: right;">7,105 / 2,521</td>
+<td style="text-align: right;">–</td>
+<td style="text-align: right;">8,460 / 10,811</td>
+<td style="text-align: right;">2.00×</td>
+</tr>
+<tr>
+<td>Agent memory: recall (<code>recall</code>)</td>
+<td style="text-align: right;">–</td>
+<td style="text-align: right;">2,305 / 2,310</td>
+<td style="text-align: right;">–</td>
+<td style="text-align: right;">3,146 / 3,229</td>
+<td style="text-align: right;">1.38×</td>
+</tr>
+<tr>
+<td>Agent memory: remember, committed (<code>remember</code>)</td>
+<td style="text-align: right;">–</td>
+<td style="text-align: right;">6,374 / 6,507</td>
+<td style="text-align: right;">–</td>
+<td style="text-align: right;">3,355 / 5,247</td>
+<td style="text-align: right;">0.67×</td>
+</tr>
+</tbody>
+</table>
+<p>What the numbers say:</p>
+<ul>
+<li><strong>Reading a whole customer is 1.8 times as fast over the native protocol, and slower
+  than PostgreSQL over HTTP.</strong> The older 2 December OliviaDB figure was from the native
+  protocol, not HTTP. The HTTP run in this table had a 44 ms p99 from Nagle's algorithm and
+  delayed ACKs. Enabling <code>TCP_NODELAY</code> (<code>76fe70f</code>) lowered p99 to 11.7–12.7 ms in an A/B
+  rerun without changing throughput. See the <a href="../benchmarks/#native-protocol-and-http-against-postgresql">benchmark notes</a>.</li>
+<li><strong>Payments depend on how fast the disk syncs, and that changed during the day.</strong> Each
+  commit is a sync of the log. In round 1 the Docker disk was slow while PostgreSQL and
+  OliviaDB over HTTP ran (1,233 and 487 a second, p99 59 and 81 ms) and fast later; in round 2
+  both were fast (6,549 and 9,246). Both databases always saw the same disk in the same
+  minutes, but the table cannot say more than "ahead on a fast disk" (round 2: native 1.1
+  times, HTTP 1.4 times).</li>
+<li><strong>Pages, lookups and ranges are level</strong> over the native protocol (0.97 to 1.14). Over HTTP
+  they are 5 to 28 % behind.</li>
+<li><strong>Counters and agent-memory recall are ahead over HTTP</strong> (2.0 and 1.4 times); storing an
+  episode is behind (0.67 times: p99 23 ms against 4 ms in round 1).</li>
+<li>Change data capture reads 77,000 changes a second against PostgreSQL's logical decoding at
+  24,000 (3.2 times).</li>
+</ul>
+<h2 id="every-protocol-of-one-server">Every protocol of one server<a class="headerlink" href="#every-protocol-of-one-server" title="Permanent link">&para;</a></h2>
+<p>One server on this machine, TLS on every front end, the same bank data, 16 clients, 20 seconds
+a run, two rounds (the second with a fresh server for each group, in the opposite order of
+groups). Throughput is the mean of the two rounds; the full table with latencies and CPU per
+operation is in <a href="../benchmarks/#every-protocol-of-one-server-2026-12-08">the lab notes</a>. The
+native protocol and MCP come first, as everywhere in this documentation.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 410" role="img" aria-label="Operations per second by protocol"><title>Operations per second by protocol, 16 clients</title>
+<line class="d-grid" x1="270.0" y1="30" x2="270.0" y2="374"/><text class="d-n" x="270.0" y="390" font-size="12" text-anchor="middle">100</text>
+<line class="d-grid" x1="417.5" y1="30" x2="417.5" y2="374"/><text class="d-n" x="417.5" y="390" font-size="12" text-anchor="middle">1k</text>
+<line class="d-grid" x1="565.0" y1="30" x2="565.0" y2="374"/><text class="d-n" x="565.0" y="390" font-size="12" text-anchor="middle">10k</text>
+<line class="d-grid" x1="712.5" y1="30" x2="712.5" y2="374"/><text class="d-n" x="712.5" y="390" font-size="12" text-anchor="middle">100k</text>
+<line class="d-grid" x1="860.0" y1="30" x2="860.0" y2="374"/><text class="d-n" x="860.0" y="390" font-size="12" text-anchor="middle">1M</text>
+<text class="d-n" x="860" y="406" font-size="12" text-anchor="end">operations per second (log scale)</text>
+<text class="d-h" x="20" y="52" font-size="14" font-weight="bold">Get a customer by key</text>
+<rect class="d-c-o" x="270" y="62" width="472.4" height="13" rx="3"><title>Native protocol: 159,464/s</title></rect><text class="d-n" x="748.4" y="73" font-size="12">159,464</text>
+<text class="d-h" x="258" y="73" font-size="13" text-anchor="end">Native protocol</text>
+<rect class="d-c-o" x="270" y="79" width="431.6" height="13" rx="3"><title>MCP: 84,308/s</title></rect><text class="d-n" x="707.6" y="90" font-size="12">84,308</text>
+<text class="d-h" x="258" y="90" font-size="13" text-anchor="end">MCP</text>
+<rect class="d-c-s" x="270" y="96" width="441.3" height="13" rx="3"><title>DL/I, TCP: 98,215/s</title></rect><text class="d-n" x="717.3" y="107" font-size="12">98,215</text>
+<text class="d-h" x="258" y="107" font-size="13" text-anchor="end">DL/I, TCP</text>
+<rect class="d-c-s" x="270" y="113" width="437.6" height="13" rx="3"><title>DL/I, Unix socket: 92,686/s</title></rect><text class="d-n" x="713.6" y="124" font-size="12">92,686</text>
+<text class="d-h" x="258" y="124" font-size="13" text-anchor="end">DL/I, Unix socket</text>
+<rect class="d-c-s" x="270" y="130" width="433.9" height="13" rx="3"><title>SQL, OliviaDB schema: 87,468/s</title></rect><text class="d-n" x="709.9" y="141" font-size="12">87,468</text>
+<text class="d-h" x="258" y="141" font-size="13" text-anchor="end">SQL, OliviaDB schema</text>
+<rect class="d-c-s" x="270" y="147" width="447.7" height="13" rx="3"><title>SQL, DBD/PSB: 108,520/s</title></rect><text class="d-n" x="723.7" y="158" font-size="12">108,520</text>
+<text class="d-h" x="258" y="158" font-size="13" text-anchor="end">SQL, DBD/PSB</text>
+<rect class="d-c-s" x="270" y="164" width="467.0" height="13" rx="3"><title>HTTP: 146,621/s</title></rect><text class="d-n" x="743.0" y="175" font-size="12">146,621</text>
+<text class="d-h" x="258" y="175" font-size="13" text-anchor="end">HTTP</text>
+<rect class="d-c-p" x="270" y="181" width="434.2" height="13" rx="3"><title>Redis facade: 87,859/s</title></rect><text class="d-n" x="710.2" y="192" font-size="12">87,859</text>
+<text class="d-h" x="258" y="192" font-size="13" text-anchor="end">Redis facade</text>
+<text class="d-h" x="20" y="214" font-size="14" font-weight="bold">Page of 50 customers</text>
+<rect class="d-c-o" x="270" y="224" width="450.2" height="13" rx="3"><title>Native protocol: 112,691/s</title></rect><text class="d-n" x="726.2" y="235" font-size="12">112,691</text>
+<text class="d-h" x="258" y="235" font-size="13" text-anchor="end">Native protocol</text>
+<rect class="d-c-o" x="270" y="241" width="374.7" height="13" rx="3"><title>MCP: 34,720/s</title></rect><text class="d-n" x="650.7" y="252" font-size="12">34,720</text>
+<text class="d-h" x="258" y="252" font-size="13" text-anchor="end">MCP</text>
+<rect class="d-c-s" x="270" y="258" width="181.4" height="13" rx="3"><title>DL/I, TCP: 1,697/s</title></rect><text class="d-n" x="457.4" y="269" font-size="12">1,697</text>
+<text class="d-h" x="258" y="269" font-size="13" text-anchor="end">DL/I, TCP</text>
+<rect class="d-c-s" x="270" y="275" width="169.9" height="13" rx="3"><title>DL/I, Unix socket: 1,419/s</title></rect><text class="d-n" x="445.9" y="286" font-size="12">1,419</text>
+<text class="d-h" x="258" y="286" font-size="13" text-anchor="end">DL/I, Unix socket</text>
+<rect class="d-c-s" x="270" y="292" width="0.0" height="13" rx="3"><title>SQL, OliviaDB schema: 11/s</title></rect><text class="d-n" x="276.0" y="303" font-size="12">11</text>
+<text class="d-h" x="258" y="303" font-size="13" text-anchor="end">SQL, OliviaDB schema</text>
+<rect class="d-c-s" x="270" y="309" width="3.9" height="13" rx="3"><title>SQL, DBD/PSB: 106/s</title></rect><text class="d-n" x="279.9" y="320" font-size="12">106</text>
+<text class="d-h" x="258" y="320" font-size="13" text-anchor="end">SQL, DBD/PSB</text>
+<rect class="d-c-s" x="270" y="326" width="427.8" height="13" rx="3"><title>HTTP: 79,451/s</title></rect><text class="d-n" x="703.8" y="337" font-size="12">79,451</text>
+<text class="d-h" x="258" y="337" font-size="13" text-anchor="end">HTTP</text>
+<text class="d-h" x="258" y="354" font-size="13" text-anchor="end">Redis facade</text>
+</svg></p>
+<figcaption>Operations per second by protocol, logarithmic axis; the two primary protocols
+are the first two bars of each group</figcaption>
+</figure>
+<table>
+<thead>
+<tr>
+<th>Protocol</th>
+<th style="text-align: right;">Get a customer by key</th>
+<th style="text-align: right;">Page of 50</th>
+<th style="text-align: right;">Unique-index lookup</th>
+<th style="text-align: right;">Committed write</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Native protocol</strong></td>
+<td style="text-align: right;"><strong>159,464</strong></td>
+<td style="text-align: right;"><strong>112,691</strong></td>
+<td style="text-align: right;"><strong>126,634</strong></td>
+<td style="text-align: right;">504 (864 / 145)</td>
+</tr>
+<tr>
+<td><strong>MCP</strong> (<code>tools/call</code>)</td>
+<td style="text-align: right;">84,308</td>
+<td style="text-align: right;">34,720</td>
+<td style="text-align: right;">82,903</td>
+<td style="text-align: right;">agent state 723</td>
+</tr>
+<tr>
+<td>DL/I, TCP</td>
+<td style="text-align: right;">98,215</td>
+<td style="text-align: right;">1,697</td>
+<td style="text-align: right;">–</td>
+<td style="text-align: right;">1,070</td>
+</tr>
+<tr>
+<td>DL/I, Unix socket</td>
+<td style="text-align: right;">92,686</td>
+<td style="text-align: right;">1,419</td>
+<td style="text-align: right;">–</td>
+<td style="text-align: right;">1,198</td>
+</tr>
+<tr>
+<td>SQL, data from an OliviaDB schema</td>
+<td style="text-align: right;">87,468</td>
+<td style="text-align: right;"><strong>11</strong></td>
+<td style="text-align: right;"><strong>12</strong></td>
+<td style="text-align: right;">–</td>
+</tr>
+<tr>
+<td>SQL, data from a DBD/PSB</td>
+<td style="text-align: right;">108,520</td>
+<td style="text-align: right;"><strong>106</strong></td>
+<td style="text-align: right;">–</td>
+<td style="text-align: right;">–</td>
+</tr>
+<tr>
+<td>HTTP</td>
+<td style="text-align: right;">146,621</td>
+<td style="text-align: right;">79,451</td>
+<td style="text-align: right;">134,584</td>
+<td style="text-align: right;">853</td>
+</tr>
+<tr>
+<td>Redis facade</td>
+<td style="text-align: right;">87,859</td>
+<td style="text-align: right;">–</td>
+<td style="text-align: right;">–</td>
+<td style="text-align: right;">879</td>
+</tr>
+</tbody>
+</table>
+<p>What the numbers say:</p>
+<ul>
+<li><strong>The native protocol is the fastest way in</strong> for reads: 159,000 gets a second at 25 µs of
+  server CPU each, p99 0.17 ms. MCP, the second primary protocol, does 84,000 gets a second at
+  about 100 µs of server CPU per call (a JSON-RPC envelope per call), and an agent's page of 50
+  at 35,000 a second.</li>
+<li><strong>Writes are bound by the log sync on every protocol</strong> (about 500 to 1,200 a second here;
+  a full flush of this host's disk costs 4.9 ms). The native protocol's round 2 was 145 a
+  second while the disk was busy with other work (p99 146 ms), which is why its mean is low.</li>
+<li><strong>DL/I through the server: a call is fast, a page is slow.</strong> A get is 98,000 a second; a
+  page of 50 customers is 1,700 (a GU and 49 GN, 2.8 ms of server CPU), because every GN is a
+  round trip.</li>
+<li><strong>SQL reads a customer by key at 87,000 to 108,000 a second, but a page and a lookup
+  scan.</strong> The projection answers equalities on leading key columns by a key read; <code>id &gt; $1
+  ... LIMIT 50</code> and a join through a lookup index read the whole table (11 to 12 statements a
+  second at 1 s of server CPU each; 106 a second on a DBD/PSB). At the default <code>scan_rows</code>
+  limit (100,000) these statements are refused with SQLSTATE 54000; the figures are with
+  <code>"scan_rows": "unlimited"</code>.</li>
+</ul>
+<h2 id="dli-programs-oliviadb-and-a-dli-to-jdbc-adapter-on-postgresql">DL/I programs: OliviaDB and a DL/I-to-JDBC adapter on PostgreSQL<a class="headerlink" href="#dli-programs-oliviadb-and-a-dli-to-jdbc-adapter-on-postgresql" title="Permanent link">&para;</a></h2>
+<p>The usual way to move an IMS application to a relational database is to turn each segment
+type into a table and to emulate the DL/I calls with SQL. We wrote such an adapter as a
+migration team would (prepared statements, keyset reads in batches of 64 for GN and GNP, a
+connection pool) and ran the same Java program, on the same bank database described by a DBD
+(50,000 customers, 1.15 million segments), against it and against OliviaDB: in the
+program's own process, and through OliviaDB's DL/I server in a container with the same
+limits as PostgreSQL's. Every call returned the same status code and the same data on all
+three. Measured on 2026-12-08, two rounds in opposite order.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 460" role="img" aria-label="DL/I programs: operations per second by target"><title>DL/I programs: operations per second by target, round 1</title>
+<rect class="d-c-o" x="270" y="14" width="14" height="14" rx="3"/><text class="d-h" x="290" y="26" font-size="14">OliviaDB in process</text>
+<rect class="d-c-s" x="452" y="14" width="14" height="14" rx="3"/><text class="d-h" x="472" y="26" font-size="14">OliviaDB DL/I server</text>
+<rect class="d-c-p" x="642" y="14" width="14" height="14" rx="3"/><text class="d-h" x="662" y="26" font-size="14">JDBC adapter on PostgreSQL 16</text>
+<line class="d-grid" x1="270.0" y1="44" x2="270.0" y2="424"/><text class="d-n" x="270.0" y="440" font-size="12" text-anchor="middle">100</text>
+<line class="d-grid" x1="388.0" y1="44" x2="388.0" y2="424"/><text class="d-n" x="388.0" y="440" font-size="12" text-anchor="middle">1k</text>
+<line class="d-grid" x1="506.0" y1="44" x2="506.0" y2="424"/><text class="d-n" x="506.0" y="440" font-size="12" text-anchor="middle">10k</text>
+<line class="d-grid" x1="624.0" y1="44" x2="624.0" y2="424"/><text class="d-n" x="624.0" y="440" font-size="12" text-anchor="middle">100k</text>
+<line class="d-grid" x1="742.0" y1="44" x2="742.0" y2="424"/><text class="d-n" x="742.0" y="440" font-size="12" text-anchor="middle">1M</text>
+<line class="d-grid" x1="860.0" y1="44" x2="860.0" y2="424"/><text class="d-n" x="860.0" y="440" font-size="12" text-anchor="middle">10M</text>
+<text class="d-n" x="860" y="456" font-size="12" text-anchor="end">operations per second (log scale)</text>
+<text class="d-h" x="258" y="80" font-size="14" text-anchor="end">GU by key</text>
+<rect class="d-c-o" x="270" y="56" width="445.9" height="14" rx="3"><title>GU by key, olivia-local: 600,451/s</title></rect>
+<text class="d-n" x="721.9" y="68" font-size="12">600,451</text>
+<rect class="d-c-s" x="270" y="74" width="276.8" height="14" rx="3"><title>GU by key, olivia-server: 22,181/s</title></rect>
+<text class="d-n" x="552.8" y="86" font-size="12">22,181</text>
+<rect class="d-c-p" x="270" y="92" width="287.9" height="14" rx="3"><title>GU by key, pg: 27,508/s</title></rect>
+<text class="d-n" x="563.9" y="104" font-size="12">27,508</text>
+<text class="d-h" x="258" y="152" font-size="14" text-anchor="end">Dossier: GU + GNP</text>
+<rect class="d-c-o" x="270" y="128" width="319.2" height="14" rx="3"><title>Dossier: GU + GNP, olivia-local: 50,718/s</title></rect>
+<text class="d-n" x="595.2" y="140" font-size="12">50,718</text>
+<rect class="d-c-s" x="270" y="146" width="203.9" height="14" rx="3"><title>Dossier: GU + GNP, olivia-server: 5,341/s</title></rect>
+<text class="d-n" x="479.9" y="158" font-size="12">5,341</text>
+<rect class="d-c-p" x="270" y="164" width="246.6" height="14" rx="3"><title>Dossier: GU + GNP, pg: 12,309/s</title></rect>
+<text class="d-n" x="522.6" y="176" font-size="12">12,309</text>
+<text class="d-h" x="258" y="224" font-size="14" text-anchor="end">GN sweep (per call)</text>
+<rect class="d-c-o" x="270" y="200" width="486.4" height="14" rx="3"><title>GN sweep (per call), olivia-local: 1,323,757/s</title></rect>
+<text class="d-n" x="762.4" y="212" font-size="12">1,323,757</text>
+<rect class="d-c-s" x="270" y="218" width="401.4" height="14" rx="3"><title>GN sweep (per call), olivia-server: 252,061/s</title></rect>
+<text class="d-n" x="677.4" y="230" font-size="12">252,061</text>
+<rect class="d-c-p" x="270" y="236" width="463.8" height="14" rx="3"><title>GN sweep (per call), pg: 852,794/s</title></rect>
+<text class="d-n" x="739.8" y="248" font-size="12">852,794</text>
+<text class="d-h" x="258" y="296" font-size="14" text-anchor="end">Online mix</text>
+<rect class="d-c-o" x="270" y="272" width="183.2" height="14" rx="3"><title>Online mix, olivia-local: 3,566/s</title></rect>
+<text class="d-n" x="459.2" y="284" font-size="12">3,566</text>
+<rect class="d-c-s" x="270" y="290" width="240.3" height="14" rx="3"><title>Online mix, olivia-server: 10,866/s</title></rect>
+<text class="d-n" x="516.3" y="302" font-size="12">10,866</text>
+<rect class="d-c-p" x="270" y="308" width="263.4" height="14" rx="3"><title>Online mix, pg: 17,061/s</title></rect>
+<text class="d-n" x="539.4" y="320" font-size="12">17,061</text>
+<text class="d-h" x="258" y="368" font-size="14" text-anchor="end">Batch update (1 program)</text>
+<rect class="d-c-o" x="270" y="344" width="326.4" height="14" rx="3"><title>Batch update (1 program), olivia-local: 58,337/s</title></rect>
+<text class="d-n" x="602.4" y="356" font-size="12">58,337</text>
+<rect class="d-c-s" x="270" y="362" width="151.2" height="14" rx="3"><title>Batch update (1 program), olivia-server: 1,910/s</title></rect>
+<text class="d-n" x="427.2" y="374" font-size="12">1,910</text>
+<rect class="d-c-p" x="270" y="380" width="187.9" height="14" rx="3"><title>Batch update (1 program), pg: 3,910/s</title></rect>
+<text class="d-n" x="463.9" y="392" font-size="12">3,910</text>
+</svg></p>
+<figcaption>Operations per second, round 1, 16 programs (the batch run: one program),
+logarithmic axis</figcaption>
+</figure>
+<p><strong>In short:</strong> in the program's own process OliviaDB's key reads are 24 times as fast as the
+adapter's and its batch update 14 times as fast. <strong>Through the DL/I server and in a mix with
+commits the adapter is faster:</strong> the server is level with the adapter on a single key read
+with one program and 0.3 to 0.9 times as fast on everything else, and the in-process mix with
+commits is 0.2 to 0.4 times, because the host's full flush costs 4.9 ms per commit.</p>
+<p>One program, operations a second (round 1 / round 2):</p>
+<table>
+<thead>
+<tr>
+<th>Workload</th>
+<th style="text-align: right;">OliviaDB in process</th>
+<th style="text-align: right;">OliviaDB DL/I server</th>
+<th style="text-align: right;">Adapter on PostgreSQL</th>
+<th style="text-align: right;">Server ÷ adapter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GU of a customer by key</td>
+<td style="text-align: right;"><strong>112,679</strong> / <strong>89,861</strong></td>
+<td style="text-align: right;">4,052 / 4,004</td>
+<td style="text-align: right;">4,047 / 4,089</td>
+<td style="text-align: right;">0.99×</td>
+</tr>
+<tr>
+<td>A customer's dossier: GU and 23 GNP</td>
+<td style="text-align: right;"><strong>8,430</strong> / <strong>8,027</strong></td>
+<td style="text-align: right;">1,403 / 1,350</td>
+<td style="text-align: right;">1,568 / 1,620</td>
+<td style="text-align: right;">0.86×</td>
+</tr>
+<tr>
+<td>GN through the whole database (per call)</td>
+<td style="text-align: right;"><strong>215,549</strong> / <strong>209,223</strong></td>
+<td style="text-align: right;">73,426 / 77,627</td>
+<td style="text-align: right;">88,177 / 83,868</td>
+<td style="text-align: right;">0.88×</td>
+</tr>
+<tr>
+<td>Online mix (60 % GU, 20 % dossier, 20 % update with commit)</td>
+<td style="text-align: right;">1,110 / 1,088</td>
+<td style="text-align: right;">2,163 / 2,209</td>
+<td style="text-align: right;"><strong>2,500</strong> / <strong>2,859</strong></td>
+<td style="text-align: right;">0.82×</td>
+</tr>
+<tr>
+<td>Batch update, commit every 1,000</td>
+<td style="text-align: right;"><strong>58,337</strong> / <strong>50,345</strong></td>
+<td style="text-align: right;">1,910 / 1,907</td>
+<td style="text-align: right;">3,910 / 4,005</td>
+<td style="text-align: right;">0.48×</td>
+</tr>
+</tbody>
+</table>
+<p>16 programs:</p>
+<table>
+<thead>
+<tr>
+<th>Workload</th>
+<th style="text-align: right;">OliviaDB in process</th>
+<th style="text-align: right;">OliviaDB DL/I server</th>
+<th style="text-align: right;">Adapter on PostgreSQL</th>
+<th style="text-align: right;">Server ÷ adapter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GU of a customer by key</td>
+<td style="text-align: right;"><strong>600,451</strong> / <strong>715,770</strong></td>
+<td style="text-align: right;">22,181 / 22,033</td>
+<td style="text-align: right;">27,508 / 27,675</td>
+<td style="text-align: right;">0.80×</td>
+</tr>
+<tr>
+<td>A customer's dossier: GU and 23 GNP</td>
+<td style="text-align: right;"><strong>50,718</strong> / <strong>66,972</strong></td>
+<td style="text-align: right;">5,341 / 5,883</td>
+<td style="text-align: right;">12,309 / 12,242</td>
+<td style="text-align: right;">0.46×</td>
+</tr>
+<tr>
+<td>GN through the whole database (per call)</td>
+<td style="text-align: right;"><strong>1,323,757</strong> / <strong>1,578,178</strong></td>
+<td style="text-align: right;">252,061 / 298,565</td>
+<td style="text-align: right;">852,794 / 862,978</td>
+<td style="text-align: right;">0.32×</td>
+</tr>
+<tr>
+<td>Online mix</td>
+<td style="text-align: right;">3,566 / 2,028</td>
+<td style="text-align: right;">10,866 / 11,166</td>
+<td style="text-align: right;"><strong>17,061</strong> / <strong>17,196</strong></td>
+<td style="text-align: right;">0.64×</td>
+</tr>
+</tbody>
+</table>
+<p>What the numbers say:</p>
+<ul>
+<li><strong>In process OliviaDB reads 24 times as fast as the adapter</strong> with one program (9 µs a GU
+  against 247 µs) and 24 times with 16: no network hop and no SQL. Dossiers are 5 times and
+  sweeps 2 times as fast.</li>
+<li><strong>Through the DL/I server OliviaDB is level with the adapter on a lone GU and slower on
+  everything else.</strong> The server's CPU per GU is now 38 µs against PostgreSQL's 37 µs (it was 63
+  against 31 before the server was changed to answer retrievals on the connection's own task),
+  but each call is still one round trip while the adapter fetches 64 rows per round trip for
+  GN and GNP, and a GNP-heavy dossier costs the server 177 µs against the adapter's 97 µs
+  of PostgreSQL CPU. With 16 programs the gap widens (0.3 to 0.8 times).</li>
+<li><strong>The in-process online mix is slower than the adapter (0.2 to 0.4 times)</strong>, and this
+  comparison is not equal: the in-process store is on the host's disk, where each commit is
+  a full flush (4.9 ms, measured with <code>F_FULLFSYNC</code>), while both containers sync to the Docker
+  VM's disk (0.6 to 2.7 ms for an 8 KiB write in the probes below). Through the server, where
+  both sides use the same VM disk, the mix is 0.8 times at one program and 0.6 at 16. With 16
+  programs the in-process commits do not group well: 3,566 operations a second is about
+  700 commits a second, 3 times one program's, with p99 of 26 ms.</li>
+<li><strong>The batch update is 14 times as fast in process and 0.5 times through the server:</strong> the
+  server answers GHN and REPL each in a round trip (two a record) at 102 µs of server CPU
+  per record against the adapter's 38 µs.</li>
+</ul>
+<p>The next fix, in order of the loss it explains: (1) client-mode read-ahead for held reads
+(GHN/GHNP): the batch update and the update third of the mix wait for one round trip per
+call; (2) the CPU of a GNP-heavy dossier through the server (read-ahead batches cost 177 µs a
+dossier); (3) whether the in-process commit of 16 programs is serialised behind the engine
+lock (3 times, not 16 times, one program's commit rate).</p>
+<p>The exact mapping of every call, the CPU per operation and both rounds are in
+<a href="../benchmarks/#dli-programs-and-a-dli-to-jdbc-adapter-on-postgresql">the lab notes</a>.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, run bench/dli-jdbc/run.sh with a short trial
+(BENCH_CUSTOMERS=400 BENCH_OPS=800 BENCH_PROGRAMS="1 4"), check that compare.py found no
+difference, and tell me which target was fastest for each workload.
+</code></pre></div>
+</div>
+<h2 id="how-it-was-measured">How it was measured<a class="headerlink" href="#how-it-was-measured" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Machine.</strong> Apple M3 Max, 14 CPUs given to Docker's VM (8 GiB); each database in its own
+  container with 4 CPUs and 2 GiB of memory, both with data on named volumes on the same VM
+  disk (PostgreSQL's <code>wal_sync_method</code> is <code>fdatasync</code>, the Linux default, as OliviaDB's log
+  sync). PostgreSQL 16.6; OliviaDB from <code>main</code> plus the benchmark commits of branch
+  <code>bench-final</code>. The load generator and the in-process DL/I runs are on the host.</li>
+<li><strong>A shared machine.</strong> Another job was building on the host during part of the day (load
+  averages up to 180 in the first attempt, which was thrown away). Every measured run of the
+  final series first waited until the rest of the machine used less than 1.5 cores in three
+  samples 5 s apart (<code>bench/quiet.sh</code>; the longest wait was 97 s), and each run records the
+  load average and what it waited for. The Docker disk's sync speed still moved (the
+  fsync probe, 300 synchronous 8 KiB writes on each data volume, took 0.09 to 0.9 s between
+  passes); the probe's result is in each <code>.env</code> file and explains the payment rows.</li>
+<li><strong>Data.</strong> 10,000 customers, 2 accounts each, 100 transactions per account, one card per
+  customer (DL/I: 50,000 customers, 1.15 million segments).</li>
+<li><strong>Fair terms.</strong> TLS on both sides. Both clients turn every field of every row or node
+  into text with the same per-row allocations, so neither skips the work of reading the
+  answer. 16 clients, one connection each, 20 s per run; two rounds in opposite order.
+  OliviaDB's HTTP request-rate limits are off in the container (<code>OLIVIADB_HTTP_LIMITS=off</code>):
+  the load generator is one address.</li>
+<li><strong>Equal answers.</strong> The DL/I runs compare a checksum of every call's status and data on all
+  three targets (<code>bench/dli-jdbc/compare.py</code> fails on a difference; none).</li>
+<li><strong>Statements.</strong> PostgreSQL runs one SQL statement per operation (a <code>LATERAL</code> query for the
+  dossier, keyset paging for pages); OliviaDB runs one request. The exact statements are in
+  <code>bench/postgres/schema.sql</code> and <code>open/crates/oliviadb-bench</code>; the workloads are defined in
+  the <a href="../benchmarks/#the-workloads">lab notes</a>.</li>
+<li><strong>Raw records.</strong> <code>bench/published/2026-12-08/</code> in the repository: one JSON line per
+  run with the client and server CPU per operation, the load before each run, and the
+  environment.</li>
+</ul>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Rerun the OliviaDB against PostgreSQL comparison on this machine with bench/run.sh
+(TARGETS="pg olivia-native", then ORDER=alt for a second round), build the table of
+docs/performance.md from bench/results with bench/table.py, and tell me which ratios
+moved by more than 5 % and whether the host was busy during those runs (the .load.jsonl
+file).
+</code></pre></div>
+</div>
+<p>How the numbers got here, run by run, including the runs where PostgreSQL was ahead and
+what was changed in response, is in the <a href="../benchmarks/">lab notes</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../spec/CHANGELOG/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Specification changes">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Specification changes
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../benchmarks/" class="md-footer__link md-footer__link--next" aria-label="Next: Lab notes">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Lab notes
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      OliviaDB contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/OliviaDB" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "navigation.instant", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/diagram-zoom.js"></script>
+      
+    
+  </body>
+</html>

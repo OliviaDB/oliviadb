@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 360" role="img" aria-label="OliviaDB Enterprise is a layer on the open core: the core's engine, agent memory, network API, native protocol, SQL projection and full-function DL/I, with high availability, Fast Path, HALDB, IMS migration and capture, agent data access and the distributed engine on top"><title>OliviaDB Enterprise is a layer on the open core: the core's engine, agent memory, network API, native protocol, SQL projection and full-function DL/I, with high availability, Fast Path, HALDB, IMS migration and capture, agent data access and the distributed engine on top</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="20" width="860" height="150" rx="6"/></g>
+<text class="d-h" x="34" y="42" font-size="14" font-weight="650">OliviaDB Enterprise (commercial licence)</text>
+<g class="d-o"><rect x="36" y="52" width="156" height="60" rx="6"/>
+<text x="114.0" y="77.7" font-size="13" text-anchor="middle" font-weight="650">HA pair</text>
+<text x="114.0" y="94.7" font-size="12" text-anchor="middle">primary, standby, witness</text>
+</g>
+<g class="d-o"><rect x="204" y="52" width="156" height="60" rx="6"/>
+<text x="282.0" y="77.7" font-size="13" text-anchor="middle" font-weight="650">Fast Path</text>
+<text x="282.0" y="94.7" font-size="12" text-anchor="middle">DEDB, MSDB, FLD</text>
+</g>
+<g class="d-o"><rect x="372" y="52" width="156" height="60" rx="6"/>
+<text x="450.0" y="77.7" font-size="13" text-anchor="middle" font-weight="650">HALDB</text>
+<text x="450.0" y="94.7" font-size="12" text-anchor="middle">PHDAM, PHIDAM, PSINDEX</text>
+</g>
+<g class="d-o"><rect x="540" y="52" width="156" height="60" rx="6"/>
+<text x="618.0" y="77.7" font-size="13" text-anchor="middle" font-weight="650">IMS migration</text>
+<text x="618.0" y="94.7" font-size="12" text-anchor="middle">unload readers, log capture</text>
+</g>
+<g class="d-o"><rect x="708" y="52" width="156" height="60" rx="6"/>
+<text x="786.0" y="77.7" font-size="13" text-anchor="middle" font-weight="650">Agent data access</text>
+<text x="786.0" y="94.7" font-size="12" text-anchor="middle">agent PSBs over MCP, HTTP</text>
+</g>
+<g class="d-s"><rect x="36" y="124" width="828" height="34" rx="6"/>
+<text x="450.0" y="145.2" font-size="12" text-anchor="middle">distributed engine (multi-Raft by key ranges): in development</text>
+</g>
+<path class="d-l" d="M450,170 L450,196" marker-end="url(#a)"/>
+<g class="d-g"><rect x="20" y="196" width="860" height="140" rx="6"/></g>
+<text class="d-h" x="34" y="218" font-size="14" font-weight="650">Open core (Apache-2.0)</text>
+<g class="d-s"><rect x="36" y="230" width="156" height="60" rx="6"/>
+<text x="114.0" y="255.7" font-size="13" text-anchor="middle" font-weight="650">engine</text>
+<text x="114.0" y="272.7" font-size="12" text-anchor="middle">LSM, MVCC, WAL</text>
+</g>
+<g class="d-s"><rect x="204" y="230" width="156" height="60" rx="6"/>
+<text x="282.0" y="255.7" font-size="13" text-anchor="middle" font-weight="650">agent memory</text>
+<text x="282.0" y="272.7" font-size="12" text-anchor="middle">and agent state</text>
+</g>
+<g class="d-s"><rect x="372" y="230" width="156" height="60" rx="6"/>
+<text x="450.0" y="255.7" font-size="13" text-anchor="middle" font-weight="650">network API</text>
+<text x="450.0" y="272.7" font-size="12" text-anchor="middle">native protocol, MCP</text>
+</g>
+<g class="d-s"><rect x="540" y="230" width="156" height="60" rx="6"/>
+<text x="618.0" y="255.7" font-size="13" text-anchor="middle" font-weight="650">SQL projection</text>
+<text x="618.0" y="272.7" font-size="12" text-anchor="middle">PostgreSQL protocol</text>
+</g>
+<g class="d-s"><rect x="708" y="230" width="156" height="60" rx="6"/>
+<text x="786.0" y="255.7" font-size="13" text-anchor="middle" font-weight="650">full-function DL/I</text>
+<text x="786.0" y="272.7" font-size="12" text-anchor="middle">C ABI, DL/I server</text>
+</g>
+<text class="d-n" x="450" y="318" font-size="12" text-anchor="middle">client libraries and specifications: Apache-2.0</text>
+</svg>

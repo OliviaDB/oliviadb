@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 340" role="img" aria-label="Swarm memory: three agents of one tenant; a private note is read by its author, a team record by the members of the team, a tenant record by every principal of the tenant"><title>Swarm memory: three agents of one tenant; a private note is read by its author, a team record by the members of the team, a tenant record by every principal of the tenant</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-s"><rect x="20" y="20" width="330" height="70" rx="6"/>
+<text x="185.0" y="48" font-size="14" text-anchor="middle" font-weight="650">private (the default)</text>
+<text x="185.0" y="70" font-size="13" text-anchor="middle">task state: waiting for the courier quote</text>
+</g>
+<path class="d-l" d="M350,55 L450,55" marker-end="url(#a)"/>
+<g class="d-g"><rect x="450" y="20" width="430" height="70" rx="6"/>
+<text x="665.0" y="48" font-size="14" text-anchor="middle" font-weight="650">read by: planner, the author</text>
+<text x="665.0" y="70" font-size="13" text-anchor="middle">only the principal that wrote it</text>
+</g>
+<g class="d-s"><rect x="20" y="120" width="330" height="70" rx="6"/>
+<text x="185.0" y="148" font-size="14" text-anchor="middle" font-weight="650">team:support</text>
+<text x="185.0" y="170" font-size="13" text-anchor="middle">lesson: Lyon customers get courier delivery</text>
+</g>
+<path class="d-l" d="M350,155 L450,155" marker-end="url(#a)"/>
+<g class="d-g"><rect x="450" y="120" width="430" height="70" rx="6"/>
+<text x="665.0" y="148" font-size="14" text-anchor="middle" font-weight="650">read by: planner and scribe</text>
+<text x="665.0" y="170" font-size="13" text-anchor="middle">principals whose key lists the team support</text>
+</g>
+<g class="d-s"><rect x="20" y="220" width="330" height="70" rx="6"/>
+<text x="185.0" y="248" font-size="14" text-anchor="middle" font-weight="650">tenant</text>
+<text x="185.0" y="270" font-size="13" text-anchor="middle">notice: the printing vendor changes on Monday</text>
+</g>
+<path class="d-l" d="M350,255 L450,255" marker-end="url(#a)"/>
+<g class="d-g"><rect x="450" y="220" width="430" height="70" rx="6"/>
+<text x="665.0" y="248" font-size="14" text-anchor="middle" font-weight="650">read by: planner, scribe and outsider</text>
+<text x="665.0" y="270" font-size="13" text-anchor="middle">every principal of the tenant acme</text>
+</g>
+<text class="d-n" x="450" y="326" font-size="12" text-anchor="middle">planner and scribe have the team support in their keys; outsider has none; another tenant sees none of it</text>
+</svg>

@@ -1,0 +1,5357 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://docs.olivia-db.com/0.4.0/agent-memory/">
+      
+      
+        <link rel="prev" href="../ai-agents/">
+      
+      
+        <link rel="next" href="../framework-adapters/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/mark.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Agent memory - OliviaDB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Schibsted+Grotesk:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Schibsted Grotesk";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#agent-memory" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-header__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            OliviaDB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Agent memory
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../features/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Features
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../get-started/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Get started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guide-bank/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../concepts/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../sdks/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Build
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../ai-agents/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  AI agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../legacy/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Legacy & DL/I
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operate/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../schema-language/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../performance/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../release-notes/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Release notes
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-nav__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    OliviaDB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Get started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../get-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1. Run the server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2. Connect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../databases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3. Databases and tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schemas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4. Write a schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../applications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5. Connect an application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills for coding agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-bank/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-relational/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from a relational database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-mainframe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from the mainframe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How OliviaDB stores data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../platforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platforms and languages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../protocols/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocols
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Build
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client libraries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../typed-clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Typed clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../http-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP API by example
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../facades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocol facades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../editors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editor support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-is-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What it is for
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it works
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="How it works">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#two-times-of-every-fact" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two times of every fact
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#correcting-your-own-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Correcting your own memory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#forgetting-a-person" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Forgetting a person
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#start-remember-recall-correct-ask-the-past-forget" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start: remember, recall, correct, ask the past, forget
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Start: remember, recall, correct, ask the past, forget">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-run-a-server-with-three-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Run a server with three keys
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-remember" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Remember
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-recall" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Recall
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-correct" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Correct
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-ask-the-past" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Ask the past
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-erase-and-confirm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Erase and confirm
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-the-same-from-python-and-typescript" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. The same from Python and TypeScript
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#search-and-read-the-closed-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Search and read: the closed loop
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Search and read: the closed loop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-log-is-the-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The log is the source
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#8-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#9-read-the-window-around-a-hit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Read the window around a hit
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#10-ask-sql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Ask SQL
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#swarm-memory-many-agents-one-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Swarm memory: many agents, one memory
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Swarm memory: many agents, one memory">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-each-call-sees" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What each call sees
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#two-agents-write-the-same-fact" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two agents write the same fact
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step_id-belongs-to-the-principal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        step_id belongs to the principal
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-to-organise-a-swarm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to organise a swarm
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#try-it-two-agents-of-a-team-and-an-outsider" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Try it: two agents of a team and an outsider
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#switches-how-a-key-gets-its-teams" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Switches: how a key gets its teams
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-ways-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The ways in
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The ways in">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#agent-state" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agent state
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits-and-what-is-not-built" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits and what is not built
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Legacy & DL/I
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Legacy & DL/I
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../semantic-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../licensing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schema-language/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/native-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/dli-programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/path-keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/storage-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/unload-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unload format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/COMPATIBILITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specification changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Against PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lab notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../e2e-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    End-to-end answer accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in models: evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory cost of many trees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi-raft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Distributed: multi-Raft plan (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../considered/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designs considered
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-is-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What it is for
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it works
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="How it works">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#two-times-of-every-fact" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two times of every fact
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#correcting-your-own-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Correcting your own memory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#forgetting-a-person" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Forgetting a person
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#start-remember-recall-correct-ask-the-past-forget" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start: remember, recall, correct, ask the past, forget
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Start: remember, recall, correct, ask the past, forget">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-run-a-server-with-three-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Run a server with three keys
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-remember" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Remember
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-recall" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Recall
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-correct" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Correct
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-ask-the-past" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Ask the past
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-erase-and-confirm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Erase and confirm
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-the-same-from-python-and-typescript" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. The same from Python and TypeScript
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#search-and-read-the-closed-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Search and read: the closed loop
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Search and read: the closed loop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-log-is-the-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The log is the source
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#8-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#9-read-the-window-around-a-hit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Read the window around a hit
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#10-ask-sql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Ask SQL
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#swarm-memory-many-agents-one-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Swarm memory: many agents, one memory
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Swarm memory: many agents, one memory">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-each-call-sees" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What each call sees
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#two-agents-write-the-same-fact" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two agents write the same fact
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step_id-belongs-to-the-principal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        step_id belongs to the principal
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-to-organise-a-swarm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to organise a swarm
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#try-it-two-agents-of-a-team-and-an-outsider" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Try it: two agents of a team and an outsider
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#switches-how-a-key-gets-its-teams" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Switches: how a key gets its teams
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-ways-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The ways in
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The ways in">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#agent-state" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agent state
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits-and-what-is-not-built" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits and what is not built
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<h1 id="agent-memory">Agent memory<a class="headerlink" href="#agent-memory" title="Permanent link">&para;</a></h1>
+<p><strong>Agent memory</strong> is the part of OliviaDB that remembers for an AI agent. The agent tells it
+what happened in a conversation (an <strong>episode</strong>) and the facts it took from it ("Ann Lee lives
+in Lyon"); later it asks a question and gets back, within a token budget it names, the facts
+and episodes that answer it, as text ready to put into the model's prompt. Memory keeps every
+version of every fact with two times (when it held, and when memory learned it), and it can
+forget one person completely when the law asks for it.</p>
+<p>It is part of every <code>oliviadb-server</code>: there is nothing to install or switch on. A key with
+the <code>memory</code> profile writes, a key with the <code>read</code> profile recalls.</p>
+<h2 id="what-it-is-for">What it is for<a class="headerlink" href="#what-it-is-for" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>An assistant that remembers a customer across sessions.</strong> A support agent talks to Ann on
+  Monday and again on Friday, maybe in another process or on another machine. On Friday it
+  recalls what Ann said on Monday, instead of asking again.</li>
+<li><strong>Corrections that keep their history.</strong> Ann moves from Lyon to Paris. Memory answers
+  "Paris" from then on, and still knows she lived in Lyon, and since when.</li>
+<li><strong>"What did we know on date X?"</strong> A complaint says the agent sent a card to the wrong city
+  last week. Recall <em>as memory knew it then</em> shows what the agent had in front of it at the
+  time, even though the fact was corrected since.</li>
+<li><strong>Erasing one person.</strong> Ann asks to be forgotten (GDPR article 17). One erasure, confirmed by
+  a second administrator, makes everything about her unreadable: facts, episodes, index
+  entries, and the copies in logs and backups.</li>
+<li><strong>Agents limited by profiles.</strong> A summarising agent may only read; a support agent may read
+  and write; only administrators export or erase. Each API key or OAuth token carries its
+  profiles.</li>
+</ul>
+<h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 300" role="img" aria-label="Agent memory: remember writes an episode and its facts with their index entries in one commit; recall searches the index and returns a pack"><title>Agent memory: remember writes an episode and its facts with their index entries in one commit; recall searches the index and returns a pack</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="20" width="160" height="60" rx="6"/>
+<text x="100.0" y="45.9" font-size="14" text-anchor="middle" font-weight="650">your agent</text>
+<text x="100.0" y="63.9" font-size="14" text-anchor="middle">or application</text>
+</g>
+<g class="d-o"><rect x="240" y="20" width="190" height="60" rx="6"/>
+<text x="335.0" y="45.9" font-size="14" text-anchor="middle" font-weight="650">remember</text>
+<text x="335.0" y="63.9" font-size="14" text-anchor="middle">text, entities, facts</text>
+</g>
+<g class="d-s"><rect x="490" y="20" width="170" height="44" rx="6"/>
+<text x="575.0" y="46.5" font-size="13" text-anchor="middle">episode (what was said)</text>
+</g>
+<g class="d-s"><rect x="490" y="76" width="170" height="44" rx="6"/>
+<text x="575.0" y="102.5" font-size="13" text-anchor="middle">facts (claims), versioned</text>
+</g>
+<g class="d-s"><rect x="720" y="20" width="160" height="100" rx="6"/>
+<text x="800.0" y="57.5" font-size="13" text-anchor="middle" font-weight="650">recall index</text>
+<text x="800.0" y="74.5" font-size="13" text-anchor="middle">words, vectors,</text>
+<text x="800.0" y="91.5" font-size="13" text-anchor="middle">mentions, threads, days</text>
+</g>
+<path class="d-l" d="M180,50.0 L240,50.0" marker-end="url(#a)"/>
+<path class="d-l" d="M430,50.0 L470,50 L470,42 L490,42" marker-end="url(#a)"/>
+<path class="d-l" d="M470,50 L470,98 L490,98" marker-end="url(#a)"/>
+<path class="d-l" d="M660,42.0 L720,42" marker-end="url(#a)"/>
+<path class="d-l" d="M660,98.0 L720,98" marker-end="url(#a)"/>
+<text class="d-n" x="690" y="140" font-size="12" text-anchor="middle">one commit, one log sync</text>
+<g class="d-g"><rect x="20" y="200" width="160" height="60" rx="6"/>
+<text x="100.0" y="225.9" font-size="14" text-anchor="middle" font-weight="650">question</text>
+<text x="100.0" y="243.9" font-size="14" text-anchor="middle">+ token budget</text>
+</g>
+<g class="d-o"><rect x="240" y="200" width="190" height="60" rx="6"/>
+<text x="335.0" y="225.9" font-size="14" text-anchor="middle" font-weight="650">recall</text>
+<text x="335.0" y="243.9" font-size="14" text-anchor="middle">policies, core, 5 channels</text>
+</g>
+<g class="d-s"><rect x="490" y="200" width="390" height="60" rx="6"/>
+<text x="685.0" y="226.1" font-size="13" text-anchor="middle" font-weight="650">recall pack: text with refs [m12]</text>
+<text x="685.0" y="243.1" font-size="13" text-anchor="middle">within the budget; feedback says what was used</text>
+</g>
+<path class="d-l" d="M180,230.0 L240,230.0" marker-end="url(#a)"/>
+<path class="d-l" d="M430,230.0 L490,230.0" marker-end="url(#a)"/>
+<path class="d-l" d="M800,120 L800,170 L335,170 L335,200" marker-end="url(#a)"/>
+<text class="d-n" x="560" y="164" font-size="12" text-anchor="middle">search: by entity, by words, by meaning, by thread, one hop</text>
+</svg></p>
+<figcaption>Remember writes the episode, its facts and their index entries in one commit; recall
+searches the index and returns a pack of text with references.</figcaption>
+</figure>
+<p><strong>Remember.</strong> A call carries the text of an episode, the people or things it is about
+(<code>entities</code>) and the facts the agent took from it (<code>facts</code>: entity, attribute, value). Memory
+checks each fact against the text (its value and entity must appear in it), then decides: a
+new fact, the same value again (it gains support), or a new value (it <strong>supersedes</strong> the old
+one, which is kept with an end date). The episode, the facts and their entries in the recall
+index are written in one commit. A call names a <code>step_id</code>: sending the same step again (a retry
+after a timeout) writes nothing twice and returns the first answer. Steps are the caller's own:
+another principal sending the same <code>step_id</code> writes its own step and learns nothing of the
+first.</p>
+<p><strong>Recall.</strong> A question and a budget in tokens. Memory searches five ways at once: by the
+entities the question names, by its words, by meaning (vectors), by the recent episodes of the
+same conversation thread, and one hop through related entities. It ranks what it finds, fits the
+best of it into the budget, and returns a <strong>pack</strong>: text in which each item carries a reference
+such as <code>[m151488]</code>, the list of items, and a handle for the pack. An agent that tells memory
+which references its answer used (<code>feedback</code>) makes the next recall rank better.</p>
+<p><strong>Who sees what.</strong> Every record belongs to a tenant and is written by a principal (the
+identity of the key or token). A tenant never sees another tenant's records. Inside a tenant,
+a record has one of three visibilities, chosen by the writer with <code>"visibility"</code>:</p>
+<table>
+<thead>
+<tr>
+<th><code>visibility</code></th>
+<th>Read by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>private</code> (the default)</td>
+<td>the principal that wrote it</td>
+</tr>
+<tr>
+<td><code>team:&lt;name&gt;</code></td>
+<td>its author, and every principal whose key lists the team <code>&lt;name&gt;</code> in <code>teams</code></td>
+</tr>
+<tr>
+<td><code>tenant</code></td>
+<td>every principal of the tenant</td>
+</tr>
+</tbody>
+</table>
+<p>A fact is retracted by its author, or by a principal with the <code>admin</code> profile when it can see
+the fact; anyone else gets the answer a missing fact gets. Profiles decide the calls: <code>read</code>
+recalls, expands and navigates; <code>memory</code> also writes (remember, correct, retract, feedback,
+watches, agent state); <code>admin</code> exports and erases data subjects and maintains the index. Several
+agents sharing a memory is the subject of <a href="#swarm-memory-many-agents-one-memory">Swarm memory</a>.</p>
+<h3 id="two-times-of-every-fact">Two times of every fact<a class="headerlink" href="#two-times-of-every-fact" title="Permanent link">&para;</a></h3>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 270" role="img" aria-label="Two times of a fact: when it held (valid time) and when memory recorded it (transaction time)"><title>Two times of a fact: when it held (valid time) and when memory recorded it (transaction time)</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="24" font-size="13" text-anchor="start" font-weight="650">valid time: when it held in the world</text>
+<path class="d-l" d="M60,90 L860,90" marker-end="url(#a)"/>
+<path class="d-l" d="M60,84 L60,96"/>
+<text class="d-n" x="60" y="112" font-size="12" text-anchor="middle">2020</text>
+<path class="d-l" d="M520,84 L520,96"/>
+<text class="d-n" x="520" y="112" font-size="12" text-anchor="middle">March</text>
+<path class="d-l" d="M700,84 L700,96"/>
+<text class="d-n" x="700" y="112" font-size="12" text-anchor="middle">today</text>
+<g class="d-g"><rect x="60" y="40" width="456" height="36" rx="6"/>
+<text x="288.0" y="62.5" font-size="13" text-anchor="middle">Nice  (told last, about the past)</text>
+</g>
+<g class="d-s"><rect x="520" y="40" width="176" height="36" rx="6"/>
+<text x="608.0" y="62.5" font-size="13" text-anchor="middle">Lyon</text>
+</g>
+<g class="d-o"><rect x="700" y="40" width="160" height="36" rx="6"/>
+<text x="780.0" y="62.5" font-size="13" text-anchor="middle">Paris  (active)</text>
+</g>
+<text class="d-h" x="20" y="150" font-size="13" text-anchor="start" font-weight="650">transaction time: when memory recorded it</text>
+<path class="d-l" d="M60,220 L860,220" marker-end="url(#a)"/>
+<path class="d-l" d="M200,214 L200,226"/>
+<text class="d-h" x="200" y="242" font-size="12" text-anchor="middle" font-weight="650">T1</text>
+<g class="d-s"><rect x="120" y="166" width="160" height="36" rx="6"/>
+<text x="200.0" y="188.6" font-size="13" text-anchor="middle">Lyon recorded</text>
+</g>
+<path class="d-l" d="M460,214 L460,226"/>
+<text class="d-h" x="460" y="242" font-size="12" text-anchor="middle" font-weight="650">T2</text>
+<g class="d-s"><rect x="380" y="166" width="160" height="36" rx="6"/>
+<text x="460.0" y="188.6" font-size="13" text-anchor="middle">Paris recorded</text>
+</g>
+<path class="d-l" d="M720,214 L720,226"/>
+<text class="d-h" x="720" y="242" font-size="12" text-anchor="middle" font-weight="650">T3</text>
+<g class="d-s"><rect x="640" y="166" width="160" height="36" rx="6"/>
+<text x="720.0" y="188.6" font-size="13" text-anchor="middle">Nice recorded</text>
+</g>
+<text class="d-n" x="20" y="262" font-size="12" text-anchor="start">valid_at = a moment of valid time: what held then.   known_at = a moment of transaction time (a wts): what memory knew then.</text>
+</svg></p>
+<figcaption>Valid time says when a fact held; transaction time says when memory recorded it. A fact
+told late about the past fills its place in valid time without replacing the current one.</figcaption>
+</figure>
+<ul>
+<li><strong>Valid time</strong> is when a fact held in the world. A fact holds from its <code>valid_from</code> (by
+  default, the moment it was remembered) until the next fact about the same attribute starts.
+  A fact told late about the past (<code>valid_from</code> in 2020) takes its place in that history and
+  does not replace the current value. Ask with <code>valid_at</code>: what held at that moment.</li>
+<li><strong>Transaction time</strong> is when memory recorded a fact. Every write answers its <code>wts</code>, a
+  timestamp of the commit (milliseconds since 1970 times 65 536, plus a counter). Ask with
+  <code>known_at</code>: what memory knew at that moment, as it knew it then.</li>
+</ul>
+<h3 id="correcting-your-own-memory">Correcting your own memory<a class="headerlink" href="#correcting-your-own-memory" title="Permanent link">&para;</a></h3>
+<p>Erasing a person is one thing (below); "this note of mine is wrong, or was a test" is another and
+needs no administrator. A principal can retract its own facts (<code>memory_retract</code>) and its own
+episodes (<code>memory_episode_retract</code>): the record is kept for audit with its reason and is never
+recalled, searched, read or listed again. Episodes cannot be edited or deleted, only retracted.
+<code>memory_list_facts</code>, <code>memory_list_episodes</code> and <code>memory_export</code> list and export everything the
+principal wrote itself, never another principal's records (see <a href="../mcp/">MCP server</a>).</p>
+<h3 id="forgetting-a-person">Forgetting a person<a class="headerlink" href="#forgetting-a-person" title="Permanent link">&para;</a></h3>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 250" role="img" aria-label="Erasing a person: requested by one admin, confirmed by another at the server&#x27;s link, then the person&#x27;s key is destroyed"><title>Erasing a person: requested by one admin, confirmed by another at the server&#x27;s link, then the person&#x27;s key is destroyed</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="30" width="180" height="60" rx="6"/>
+<text x="110.0" y="55.9" font-size="14" text-anchor="middle" font-weight="650">1  request</text>
+<text x="110.0" y="73.9" font-size="14" text-anchor="middle">admin A: erase Ann</text>
+</g>
+<g class="d-o"><rect x="270" y="30" width="200" height="60" rx="6"/>
+<text x="370.0" y="56.0" font-size="13" text-anchor="middle" font-weight="650">202: confirmation link</text>
+<text x="370.0" y="73.0" font-size="13" text-anchor="middle">+ request state (15 min)</text>
+</g>
+<g class="d-g"><rect x="540" y="30" width="340" height="60" rx="6"/>
+<text x="710.0" y="56.0" font-size="13" text-anchor="middle" font-weight="650">2  confirm at the link</text>
+<text x="710.0" y="73.0" font-size="13" text-anchor="middle">admin B, same tenant, another principal: POST</text>
+</g>
+<g class="d-g"><rect x="20" y="150" width="180" height="60" rx="6"/>
+<text x="110.0" y="175.9" font-size="14" text-anchor="middle" font-weight="650">3  repeat</text>
+<text x="110.0" y="193.9" font-size="14" text-anchor="middle">admin A + request state</text>
+</g>
+<g class="d-o"><rect x="270" y="150" width="200" height="60" rx="6"/>
+<text x="370.0" y="176.1" font-size="13" text-anchor="middle" font-weight="650">key destroyed</text>
+<text x="370.0" y="193.1" font-size="13" text-anchor="middle">every sealed copy unreadable</text>
+</g>
+<g class="d-s"><rect x="540" y="150" width="340" height="60" rx="6"/>
+<text x="710.0" y="176.1" font-size="13" text-anchor="middle">records and index entries deleted;</text>
+<text x="710.0" y="193.1" font-size="13" text-anchor="middle">purge: compacted out of live files</text>
+</g>
+<path class="d-l" d="M200,60.0 L270,60.0" marker-end="url(#a)"/>
+<path class="d-l" d="M470,60.0 L540,60.0" marker-end="url(#a)"/>
+<path class="d-l" d="M710.0,90 L710,120 L110,120 L110.0,150" marker-end="url(#a)"/>
+<path class="d-l" d="M200,180.0 L270,180.0" marker-end="url(#a)"/>
+<path class="d-l" d="M470,180.0 L540,180.0" marker-end="url(#a)"/>
+</svg></p>
+<figcaption>An erasure cannot be undone, so a second administrator confirms it at the server's own
+link before it runs.</figcaption>
+</figure>
+<p>Everything memory writes about a person is encrypted under that person's own key. Erasing the
+person destroys the key first, so every copy (in the log, in tables, in backups) becomes
+unreadable at once; then the records and their index entries are deleted, and with <code>purge</code> the
+storage is compacted so no live file still holds them. Because this cannot be undone, the first
+request only answers <code>202</code> with a confirmation link on the server (<code>public_url</code>
+<code>/v1/admin/confirmations/&lt;nonce&gt;</code>, valid 15 minutes). Another principal of the same tenant with
+the <code>admin</code> profile reads it (GET) and confirms it (POST); then the requester repeats the request
+with the <code>request_state</code> it got, and the erasure runs. A data subject's export (GDPR articles
+15 and 20) is one call too.</p>
+<h2 id="start-remember-recall-correct-ask-the-past-forget">Start: remember, recall, correct, ask the past, forget<a class="headerlink" href="#start-remember-recall-correct-ask-the-past-forget" title="Permanent link">&para;</a></h2>
+<p>An agent reaches its memory through the <a href="../mcp/">MCP server</a>: give its MCP client the URL
+<code>https://&lt;server&gt;/mcp</code> and the header <code>Authorization: Token &lt;key&gt;</code>, and it calls the tools
+<code>memory_remember</code>, <code>memory_recall</code> and the others itself (<a href="../mcp/#start">MCP: start</a> runs
+remember and recall that way). The steps below make the same calls over HTTP, one at a time,
+so you can see what each does and check your agent's work; step 7 makes them from Python and
+TypeScript.</p>
+<p>These steps run on your machine in a few minutes. You need <code>oliviadb-server</code> on your <code>PATH</code>
+(<a href="../run/">Run the server</a>), <code>curl</code>, <code>openssl</code> and <code>python3</code>.</p>
+<h3 id="1-run-a-server-with-three-keys">1. Run a server with three keys<a class="headerlink" href="#1-run-a-server-with-three-keys" title="Permanent link">&para;</a></h3>
+<p>One key for the assistant (<code>read</code>, <code>memory</code>), one for the data protection officer
+(<code>read</code>, <code>admin</code>), one for a second administrator who confirms erasures (<code>admin</code>):</p>
+<!-- test: guide-memory/01-run.sh -->
+<div class="highlight"><pre><span></span><code><span class="c1"># A certificate for localhost, as in Get started step 1.</span>
+openssl<span class="w"> </span>req<span class="w"> </span>-x509<span class="w"> </span>-newkey<span class="w"> </span>ec<span class="w"> </span>-pkeyopt<span class="w"> </span>ec_paramgen_curve:P-256<span class="w"> </span>-nodes<span class="w"> </span>-days<span class="w"> </span><span class="m">365</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-subj<span class="w"> </span>/CN<span class="o">=</span>localhost<span class="w"> </span>-addext<span class="w"> </span><span class="nv">subjectAltName</span><span class="o">=</span>DNS:localhost,IP:127.0.0.1<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-addext<span class="w"> </span><span class="nv">basicConstraints</span><span class="o">=</span>critical,CA:FALSE<span class="w"> </span>-addext<span class="w"> </span><span class="nv">extendedKeyUsage</span><span class="o">=</span>serverAuth<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-keyout<span class="w"> </span>server.key<span class="w"> </span>-out<span class="w"> </span>server.pem<span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<span class="c1"># Three API keys: the assistant, the data protection officer, a second administrator.</span>
+<span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">077</span><span class="p">;</span><span class="w"> </span><span class="k">for</span><span class="w"> </span>k<span class="w"> </span><span class="k">in</span><span class="w"> </span>assistant<span class="w"> </span>dpo<span class="w"> </span>security<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">24</span><span class="w"> </span>&gt;<span class="w"> </span><span class="nv">$k</span>.key<span class="p">;</span><span class="w"> </span><span class="k">done</span><span class="o">)</span>
+hash<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>oliviadb-server<span class="w"> </span>--hash-key<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>cat<span class="w"> </span><span class="nv">$1</span>.key<span class="k">)</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
+cat<span class="w"> </span>&gt;<span class="w"> </span>config.json<span class="w"> </span><span class="s">&lt;&lt;JSON</span>
+<span class="s">{"listen": "127.0.0.1:8443", "dir": "data",</span>
+<span class="s"> "tls": {"cert": "server.pem", "key": "server.key"},</span>
+<span class="s"> "api_keys": [</span>
+<span class="s">  {"sha256": "$(hash assistant)", "tenant": "acme", "principal": "assistant", "profiles": ["read", "memory"]},</span>
+<span class="s">  {"sha256": "$(hash dpo)", "tenant": "acme", "principal": "dpo", "profiles": ["read", "admin"]},</span>
+<span class="s">  {"sha256": "$(hash security)", "tenant": "acme", "principal": "security", "profiles": ["admin"]}]}</span>
+<span class="s">JSON</span>
+oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.json<span class="w"> </span>&gt;&gt;<span class="w"> </span>server.log<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="nb">echo</span><span class="w"> </span><span class="nv">$!</span><span class="w"> </span>&gt;<span class="w"> </span>oliviadb.pid
+<span class="k">until</span><span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>https://localhost:8443/readyz<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">0</span>.2<span class="p">;</span><span class="w"> </span><span class="k">done</span>
+<span class="c1"># The settings and two helpers every later step reads.</span>
+cat<span class="w"> </span>&gt;<span class="w"> </span>memory.env<span class="w"> </span><span class="s">&lt;&lt;ENV</span>
+<span class="s">export OLIVIADB_URL=https://localhost:8443 OLIVIADB_CA_FILE=$PWD/server.pem</span>
+<span class="s">export CURL_CA_BUNDLE=$PWD/server.pem SSL_CERT_FILE=$PWD/server.pem NODE_EXTRA_CA_CERTS=$PWD/server.pem</span>
+<span class="s">export OLIVIADB_KEY=\$(cat $PWD/assistant.key)</span>
+<span class="s">ENV</span>
+cat<span class="w"> </span>&gt;&gt;<span class="w"> </span>memory.env<span class="w"> </span><span class="s">&lt;&lt;'ENV'</span>
+<span class="s"># post ROUTE JSON: one call of the HTTP API with the key in $KEY (default: the assistant's).</span>
+<span class="s">post() { curl -fsS -H "Authorization: Token ${KEY:-$OLIVIADB_KEY}" -H 'Content-Type: application/json' \</span>
+<span class="s">  "$OLIVIADB_URL$1" -d "$2"; }</span>
+<span class="s"># field NAME: one member of the JSON object on standard input.</span>
+<span class="s">field() { python3 -c 'import json,sys; v = json.load(sys.stdin)[sys.argv[1]]; print(v if isinstance(v, str) else json.dumps(v))' "$1"; }</span>
+<span class="s">ENV</span>
+</code></pre></div>
+<p>Memory needs no setting of its own: its data lives in <code>dir</code> with everything else. The
+members of <code>api_keys</code> are explained in <a href="../run/#start-the-binary-with-a-configuration">Run the server</a>.</p>
+<h3 id="2-remember">2. Remember<a class="headerlink" href="#2-remember" title="Permanent link">&para;</a></h3>
+<p>The assistant writes what Ann said, and the fact it took from it:</p>
+<!-- test: guide-memory/02-remember.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
+post<span class="w"> </span>/v1/memory/remember<span class="w"> </span><span class="s1">'{</span>
+<span class="s1">  "step_id": "support-ann-1",</span>
+<span class="s1">  "thread": "support-ann",</span>
+<span class="s1">  "text": "Ann Lee called: she moved to Lyon and wants her card sent there.",</span>
+<span class="s1">  "entities": ["Ann Lee"],</span>
+<span class="s1">  "facts": [{"entity": "Ann Lee", "attr": "city", "value": "Lyon"}]}'</span><span class="w"> </span>&gt;<span class="w"> </span>lyon.json
+cat<span class="w"> </span>lyon.json
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Member</th>
+<th>Means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>step_id</code></td>
+<td>the agent's step: the same step sent again is not written twice (required)</td>
+</tr>
+<tr>
+<td><code>thread</code></td>
+<td>the conversation (required); recall favours the recent episodes of the thread you name</td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td>the episode, as said or written</td>
+</tr>
+<tr>
+<td><code>entities</code></td>
+<td>who or what the episode is about: memory links the episode to them (and erases it with them)</td>
+</tr>
+<tr>
+<td><code>facts</code></td>
+<td>what the agent took from the text: <code>entity</code>, <code>attr</code>, <code>value</code>, optional <code>valid_from</code> (ms since 1970). The value must appear in the text</td>
+</tr>
+<tr>
+<td><code>durability</code></td>
+<td><code>durable</code> (default; synced to disk before the answer) or <code>session</code> (no sync per write: a machine crash may lose the last moments)</td>
+</tr>
+<tr>
+<td><code>visibility</code></td>
+<td><code>private</code> (default: the writer only), <code>team:&lt;name&gt;</code> (the writer and the principals whose key lists that team) or <code>tenant</code> (every principal of the tenant). Any other value is refused, and so is a team the writer does not belong to</td>
+</tr>
+</tbody>
+</table>
+<p>The answer names the decision for each fact (<code>New</code>, <code>Reinforce</code>, <code>Supersede</code>, <code>Dispute</code>), the
+episode's id and <code>wts</code>, the transaction time of the write:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"decisions"</span><span class="p">:[{</span><span class="nt">"New"</span><span class="p">:</span><span class="s2">"117728857593151488"</span><span class="p">}],</span><span class="nt">"episode"</span><span class="p">:</span><span class="s2">"117728857592496128"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"replayed"</span><span class="p">:</span><span class="kc">false</span><span class="p">,</span><span class="nt">"wts"</span><span class="p">:</span><span class="s2">"117728857593151488"</span><span class="p">,</span><span class="w"> </span><span class="nt">"text"</span><span class="p">:</span><span class="s2">"remembered episode ..."</span><span class="p">}</span>
+</code></pre></div>
+<p>Ids and times are 64-bit numbers, sent as decimal strings so that JavaScript keeps them exact.</p>
+<h3 id="3-recall">3. Recall<a class="headerlink" href="#3-recall" title="Permanent link">&para;</a></h3>
+<!-- test: guide-memory/03-recall.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
+post<span class="w"> </span>/v1/memory/recall<span class="w"> </span><span class="s1">'{"query": "Where does Ann Lee live?", "budget": 300}'</span><span class="w"> </span>&gt;<span class="w"> </span>recall.json
+field<span class="w"> </span>text<span class="w"> </span>&lt;<span class="w"> </span>recall.json
+field<span class="w"> </span>text<span class="w"> </span>&lt;<span class="w"> </span>recall.json<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'Ann Lee location: Lyon'</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>## Memory
+[m830848] Ann Lee location: Lyon [since 2026-12-04]
+[m306560] 2026-12-04 assistant: Ann Lee called: she moved to Lyon and wants her card sent there.
+</code></pre></div>
+<p><code>text</code> is what you put into the model's prompt. Each line starts with its reference; ask the
+model to cite them, and pass the answer to <code>POST /v1/memory/feedback</code> with the pack handle
+(<code>pack</code>) so that memory learns what helped. A few attribute names are folded into one
+(<code>city</code>, <code>home</code>, <code>residence</code>, <code>lives_in</code> become <code>location</code>; <code>company</code>, <code>workplace</code>, <code>works_at</code>
+become <code>employer</code>), so the same fact told in different words stays one fact. <code>budget</code> is
+a number of tokens (at least 16); the pack never exceeds it.</p>
+<h3 id="4-correct">4. Correct<a class="headerlink" href="#4-correct" title="Permanent link">&para;</a></h3>
+<p>Ann moves again. The new value supersedes the old one:</p>
+<!-- test: guide-memory/04-correct.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
+post<span class="w"> </span>/v1/memory/remember<span class="w"> </span><span class="s1">'{</span>
+<span class="s1">  "step_id": "support-ann-2",</span>
+<span class="s1">  "thread": "support-ann",</span>
+<span class="s1">  "text": "Ann Lee wrote that she has moved again, to Paris.",</span>
+<span class="s1">  "entities": ["Ann Lee"],</span>
+<span class="s1">  "facts": [{"entity": "Ann Lee", "attr": "city", "value": "Paris"}]}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>decisions
+post<span class="w"> </span>/v1/memory/recall<span class="w"> </span><span class="s1">'{"query": "Where does Ann Lee live?", "budget": 300}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>text<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>now.txt
+grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'Ann Lee location: Paris'</span><span class="w"> </span>now.txt
+</code></pre></div>
+<p>The decision is <code>Supersede</code> with the old and the new fact's ids; recall now answers Paris. A
+fact that was simply wrong (not a change in the world) is retracted instead:
+<code>POST /v1/memory/facts/retract</code> with <code>fact_id</code> and <code>reason</code> (by the fact's author, or an
+<code>admin</code> that can see it) keeps it for audit and never
+recalls it again.</p>
+<h3 id="5-ask-the-past">5. Ask the past<a class="headerlink" href="#5-ask-the-past" title="Permanent link">&para;</a></h3>
+<!-- test: guide-memory/05-as-of.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
+<span class="c1"># What memory knew right after the first call: its wts is that moment in transaction time.</span>
+<span class="nv">WTS</span><span class="o">=</span><span class="k">$(</span>field<span class="w"> </span>wts<span class="w"> </span>&lt;<span class="w"> </span>lyon.json<span class="k">)</span>
+post<span class="w"> </span>/v1/memory/recall<span class="w"> </span><span class="s2">"{\"query\": \"Where does Ann Lee live?\", \"budget\": 300, \"known_at\": \"</span><span class="nv">$WTS</span><span class="s2">\"}"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>text<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span><span class="k">then</span>.txt
+grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'Ann Lee location: Lyon'</span><span class="w"> </span><span class="k">then</span>.txt<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>!<span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span>Paris<span class="w"> </span><span class="k">then</span>.txt
+<span class="c1"># A fact about the past: Ann lived in Nice from 1 January 2020 (valid_from, ms since 1970).</span>
+post<span class="w"> </span>/v1/memory/remember<span class="w"> </span><span class="s1">'{</span>
+<span class="s1">  "step_id": "support-ann-3",</span>
+<span class="s1">  "thread": "support-ann",</span>
+<span class="s1">  "text": "Ann Lee mentioned she lived in Nice from 2020 before Lyon.",</span>
+<span class="s1">  "entities": ["Ann Lee"],</span>
+<span class="s1">  "facts": [{"entity": "Ann Lee", "attr": "city", "value": "Nice", "valid_from": 1577836800000}]}'</span><span class="w"> </span>&gt;/dev/null
+<span class="c1"># What held on 1 January 2021 (valid time), and what holds now.</span>
+post<span class="w"> </span>/v1/memory/recall<span class="w"> </span><span class="s1">'{"query": "Where does Ann Lee live?", "budget": 300, "valid_at": 1609459200000}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>text<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span><span class="m">2021</span>.txt
+grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'Ann Lee location: Nice'</span><span class="w"> </span><span class="m">2021</span>.txt
+post<span class="w"> </span>/v1/memory/recall<span class="w"> </span><span class="s1">'{"query": "Where does Ann Lee live?", "budget": 300}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>text<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span><span class="s1">'location'</span>
+<span class="c1"># Every version of the fact, with its valid time:</span>
+curl<span class="w"> </span>-fsS<span class="w"> </span>-G<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/path"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--data-urlencode<span class="w"> </span><span class="s1">'p=ENTITY=Ann Lee/ATTR=location?history=true'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys</span>
+<span class="s1">for f in json.load(sys.stdin)["facts"]: print(f["value"], f["status"], f["valid_from"], f["valid_to"])'</span>
+</code></pre></div>
+<p><code>known_at</code> shows Lyon and no Paris: at that moment memory knew nothing else. <code>valid_at</code> 2021
+shows Nice; without it, Paris still holds, because a fact about the past never replaces a
+later one. The history lists all three, each with the interval it held (<code>valid_to</code> empty:
+until further notice):</p>
+<div class="highlight"><pre><span></span><code>Nice Superseded 1577836800000 1796399904210
+Lyon Superseded 1796399904210 1796399922689
+Paris Active 1796399922689 None
+</code></pre></div>
+<p><code>known_at</code> and <code>valid_at</code> combine: what memory knew at one moment about another.</p>
+<h3 id="6-erase-and-confirm">6. Erase and confirm<a class="headerlink" href="#6-erase-and-confirm" title="Permanent link">&para;</a></h3>
+<!-- test: guide-memory/06-erase.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
+<span class="c1"># 1. The DPO asks; the server answers 202 with a confirmation link and a request state.</span>
+<span class="nv">KEY</span><span class="o">=</span><span class="k">$(</span>cat<span class="w"> </span>dpo.key<span class="k">)</span><span class="w"> </span>post<span class="w"> </span>/v1/admin/subjects/erase<span class="w"> </span><span class="s1">'{"entity": "Ann Lee", "purge": true}'</span><span class="w"> </span>&gt;<span class="w"> </span>erase.json
+<span class="nv">URL</span><span class="o">=</span><span class="k">$(</span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(json.load(sys.stdin)["input_required"]["confirm"]["params"]["url"])'</span><span class="w"> </span>&lt;<span class="w"> </span>erase.json<span class="k">)</span>
+<span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$URL</span><span class="s2">"</span>
+<span class="c1"># 2. Another admin reads what waits at the link, then confirms it (POST).</span>
+curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="k">$(</span>cat<span class="w"> </span>security.key<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$URL</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="nb">echo</span>
+curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="k">$(</span>cat<span class="w"> </span>security.key<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$URL</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>confirmed_by
+<span class="c1"># 3. The DPO repeats the request with the request state: now it is done.</span>
+<span class="nv">RS</span><span class="o">=</span><span class="k">$(</span>field<span class="w"> </span>request_state<span class="w"> </span>&lt;<span class="w"> </span>erase.json<span class="k">)</span>
+<span class="nv">KEY</span><span class="o">=</span><span class="k">$(</span>cat<span class="w"> </span>dpo.key<span class="k">)</span><span class="w"> </span>post<span class="w"> </span>/v1/admin/subjects/erase<span class="w"> </span><span class="s2">"{\"entity\": \"Ann Lee\", \"request_state\": \"</span><span class="nv">$RS</span><span class="s2">\"}"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; r=json.load(sys.stdin); print(r["key_destroyed"], r["claims_deleted"], r["episodes_shredded"])'</span>
+<span class="c1"># Memory has nothing about Ann any more.</span>
+<span class="nb">test</span><span class="w"> </span>-z<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>post<span class="w"> </span>/v1/memory/recall<span class="w"> </span><span class="s1">'{"query": "Where does Ann Lee live?", "budget": 300}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>text<span class="k">)</span><span class="s2">"</span>
+</code></pre></div>
+<p>The link is built from the server's <code>public_url</code> (default: its <code>listen</code> address). The
+confirmation is refused for the requester itself, for a key without <code>admin</code>, and for another
+tenant; it is used once. <code>"purge": true</code> (given with the first request) also compacts the
+storage afterwards. Before erasing, <code>POST /v1/admin/subjects/export</code> with <code>{"entity": ...}</code>
+gives everything memory holds about the person.</p>
+<h3 id="7-the-same-from-python-and-typescript">7. The same from Python and TypeScript<a class="headerlink" href="#7-the-same-from-python-and-typescript" title="Permanent link">&para;</a></h3>
+<p>The clients (<a href="../sdks/">Client libraries</a>) have one method per call. A second customer, from
+each language: remember, correct, and recall now and as memory knew it after the first write.</p>
+<div class="tabbed-set tabbed-alternate" data-tabs="1:2"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">Python</label><label for="__tabbed_1_2">TypeScript</label></div>
+<div class="tabbed-content">
+<div class="tabbed-block">
+<p><!-- test: guide-memory/memory.py -->
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb</span><span class="w"> </span><span class="kn">import</span> <span class="n">OliviaDbClient</span>
+
+<span class="n">db</span> <span class="o">=</span> <span class="n">OliviaDbClient</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">"OLIVIADB_URL"</span><span class="p">],</span> <span class="n">api_key</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">"OLIVIADB_KEY"</span><span class="p">],</span>
+                    <span class="n">ca_file</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"OLIVIADB_CA_FILE"</span><span class="p">))</span>
+<span class="n">question</span> <span class="o">=</span> <span class="s2">"Which plan is Bo Chen on?"</span>
+
+<span class="c1"># Remember: an episode (what was said) and the fact taken from it.</span>
+<span class="n">first</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">remember</span><span class="p">(</span><span class="n">thread</span><span class="o">=</span><span class="s2">"support-bo"</span><span class="p">,</span> <span class="n">step_id</span><span class="o">=</span><span class="s2">"support-bo-1"</span><span class="p">,</span>
+                    <span class="n">text</span><span class="o">=</span><span class="s2">"Bo Chen signed up for the Basic plan."</span><span class="p">,</span> <span class="n">entities</span><span class="o">=</span><span class="p">[</span><span class="s2">"Bo Chen"</span><span class="p">],</span>
+                    <span class="n">facts</span><span class="o">=</span><span class="p">[{</span><span class="s2">"entity"</span><span class="p">:</span> <span class="s2">"Bo Chen"</span><span class="p">,</span> <span class="s2">"attr"</span><span class="p">:</span> <span class="s2">"plan"</span><span class="p">,</span> <span class="s2">"value"</span><span class="p">:</span> <span class="s2">"Basic"</span><span class="p">}])</span>
+<span class="c1"># Correct: a new value for the same fact supersedes the old one, which is kept.</span>
+<span class="n">db</span><span class="o">.</span><span class="n">remember</span><span class="p">(</span><span class="n">thread</span><span class="o">=</span><span class="s2">"support-bo"</span><span class="p">,</span> <span class="n">step_id</span><span class="o">=</span><span class="s2">"support-bo-2"</span><span class="p">,</span>
+            <span class="n">text</span><span class="o">=</span><span class="s2">"Bo Chen upgraded to the Pro plan."</span><span class="p">,</span> <span class="n">entities</span><span class="o">=</span><span class="p">[</span><span class="s2">"Bo Chen"</span><span class="p">],</span>
+            <span class="n">facts</span><span class="o">=</span><span class="p">[{</span><span class="s2">"entity"</span><span class="p">:</span> <span class="s2">"Bo Chen"</span><span class="p">,</span> <span class="s2">"attr"</span><span class="p">:</span> <span class="s2">"plan"</span><span class="p">,</span> <span class="s2">"value"</span><span class="p">:</span> <span class="s2">"Pro"</span><span class="p">}])</span>
+
+<span class="n">now</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">recall</span><span class="p">(</span><span class="n">question</span><span class="p">,</span> <span class="n">budget</span><span class="o">=</span><span class="mi">300</span><span class="p">)</span>
+<span class="n">then</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">recall</span><span class="p">(</span><span class="n">question</span><span class="p">,</span> <span class="n">budget</span><span class="o">=</span><span class="mi">300</span><span class="p">,</span> <span class="n">known_at</span><span class="o">=</span><span class="n">first</span><span class="p">[</span><span class="s2">"wts"</span><span class="p">])</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"now: "</span><span class="p">,</span> <span class="p">[</span><span class="n">line</span> <span class="k">for</span> <span class="n">line</span> <span class="ow">in</span> <span class="n">now</span><span class="p">[</span><span class="s2">"text"</span><span class="p">]</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()</span> <span class="k">if</span> <span class="s2">"plan:"</span> <span class="ow">in</span> <span class="n">line</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"] "</span><span class="p">)[</span><span class="mi">1</span><span class="p">])</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"then:"</span><span class="p">,</span> <span class="p">[</span><span class="n">line</span> <span class="k">for</span> <span class="n">line</span> <span class="ow">in</span> <span class="n">then</span><span class="p">[</span><span class="s2">"text"</span><span class="p">]</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()</span> <span class="k">if</span> <span class="s2">"plan:"</span> <span class="ow">in</span> <span class="n">line</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"] "</span><span class="p">)[</span><span class="mi">1</span><span class="p">])</span>
+</code></pre></div></p>
+<p><!-- test: guide-memory/07-python.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
+python3<span class="w"> </span>memory.py
+</code></pre></div></p>
+</div>
+<div class="tabbed-block">
+<p><!-- test: guide-memory/memory.ts -->
+<div class="highlight"><pre><span></span><code><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@olivia-db/client"</span><span class="p">;</span>
+
+<span class="kd">const</span><span class="w"> </span><span class="nx">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="p">({</span><span class="w"> </span><span class="nx">baseUrl</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_URL</span><span class="o">!</span><span class="p">,</span><span class="w"> </span><span class="nx">apiKey</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_KEY</span><span class="o">!</span><span class="w"> </span><span class="p">});</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">question</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Which plan is Cy Diaz on?"</span><span class="p">;</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">planLine</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="nx">text</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">text</span><span class="p">.</span><span class="nx">split</span><span class="p">(</span><span class="s2">"\n"</span><span class="p">).</span><span class="nx">find</span><span class="p">((</span><span class="nx">l</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">l</span><span class="p">.</span><span class="nx">includes</span><span class="p">(</span><span class="s2">"plan:"</span><span class="p">))</span><span class="o">!</span><span class="p">.</span><span class="nx">split</span><span class="p">(</span><span class="s2">"] "</span><span class="p">)[</span><span class="mf">1</span><span class="p">];</span>
+
+<span class="c1">// Remember: an episode (what was said) and the fact taken from it.</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">remember</span><span class="p">({</span>
+<span class="w">  </span><span class="nx">thread</span><span class="o">:</span><span class="w"> </span><span class="s2">"support-cy"</span><span class="p">,</span><span class="w"> </span><span class="nx">step_id</span><span class="o">:</span><span class="w"> </span><span class="s2">"support-cy-1"</span><span class="p">,</span><span class="w"> </span><span class="nx">text</span><span class="o">:</span><span class="w"> </span><span class="s2">"Cy Diaz signed up for the Basic plan."</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">entities</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"Cy Diaz"</span><span class="p">],</span><span class="w"> </span><span class="nx">facts</span><span class="o">:</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="nx">entity</span><span class="o">:</span><span class="w"> </span><span class="s2">"Cy Diaz"</span><span class="p">,</span><span class="w"> </span><span class="nx">attr</span><span class="o">:</span><span class="w"> </span><span class="s2">"plan"</span><span class="p">,</span><span class="w"> </span><span class="nx">value</span><span class="o">:</span><span class="w"> </span><span class="s2">"Basic"</span><span class="w"> </span><span class="p">}],</span>
+<span class="p">});</span>
+<span class="c1">// Correct: a new value for the same fact supersedes the old one, which is kept.</span>
+<span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">remember</span><span class="p">({</span>
+<span class="w">  </span><span class="nx">thread</span><span class="o">:</span><span class="w"> </span><span class="s2">"support-cy"</span><span class="p">,</span><span class="w"> </span><span class="nx">step_id</span><span class="o">:</span><span class="w"> </span><span class="s2">"support-cy-2"</span><span class="p">,</span><span class="w"> </span><span class="nx">text</span><span class="o">:</span><span class="w"> </span><span class="s2">"Cy Diaz upgraded to the Pro plan."</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">entities</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"Cy Diaz"</span><span class="p">],</span><span class="w"> </span><span class="nx">facts</span><span class="o">:</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="nx">entity</span><span class="o">:</span><span class="w"> </span><span class="s2">"Cy Diaz"</span><span class="p">,</span><span class="w"> </span><span class="nx">attr</span><span class="o">:</span><span class="w"> </span><span class="s2">"plan"</span><span class="p">,</span><span class="w"> </span><span class="nx">value</span><span class="o">:</span><span class="w"> </span><span class="s2">"Pro"</span><span class="w"> </span><span class="p">}],</span>
+<span class="p">});</span>
+
+<span class="kd">const</span><span class="w"> </span><span class="nx">now</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">recall</span><span class="p">({</span><span class="w"> </span><span class="nx">query</span><span class="o">:</span><span class="w"> </span><span class="kt">question</span><span class="p">,</span><span class="w"> </span><span class="nx">budget</span><span class="o">:</span><span class="w"> </span><span class="kt">300</span><span class="w"> </span><span class="p">});</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">then</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">recall</span><span class="p">({</span><span class="w"> </span><span class="nx">query</span><span class="o">:</span><span class="w"> </span><span class="kt">question</span><span class="p">,</span><span class="w"> </span><span class="nx">budget</span><span class="o">:</span><span class="w"> </span><span class="kt">300</span><span class="p">,</span><span class="w"> </span><span class="nx">known_at</span><span class="o">:</span><span class="w"> </span><span class="kt">first.wts</span><span class="w"> </span><span class="kr">as</span><span class="w"> </span><span class="kt">string</span><span class="w"> </span><span class="p">});</span>
+<span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="s2">"now: "</span><span class="p">,</span><span class="w"> </span><span class="nx">planLine</span><span class="p">(</span><span class="nx">now</span><span class="p">.</span><span class="nx">text</span><span class="p">));</span>
+<span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="s2">"then:"</span><span class="p">,</span><span class="w"> </span><span class="nx">planLine</span><span class="p">(</span><span class="nx">then</span><span class="p">.</span><span class="nx">text</span><span class="p">));</span>
+</code></pre></div></p>
+<p><!-- test: guide-memory/08-typescript.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
+node<span class="w"> </span>memory.ts
+</code></pre></div></p>
+<p>Node.js 23.6 or later runs TypeScript directly; the client trusts the test certificate
+through <code>NODE_EXTRA_CA_CERTS</code> from <code>memory.env</code>.</p>
+</div>
+</div>
+</div>
+<p>Both print:</p>
+<div class="highlight"><pre><span></span><code>now:  ... plan: Pro [since ...]
+then: ... plan: Basic [since ...]
+</code></pre></div>
+<p>Stop the server with <code>kill $(cat oliviadb.pid)</code>; its memory stays in <code>data/</code>.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, give my support assistant long-term memory in OliviaDB:
+after each turn call remember with a step id, the turn's text, the customer as entity and
+the facts you extracted; before each answer recall with the question and a 1000-token
+budget, put the pack's text into the prompt and report the refs the answer cites with
+feedback. Check it by remembering a fact, correcting it, and recalling as of the first
+write's wts: the old value must come back.
+</code></pre></div>
+</div>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, add a GDPR erasure flow for agent memory: an admin endpoint
+that exports a customer with /v1/admin/subjects/export, then requests the erasure, shows the
+confirmation link to a second administrator, and completes the erasure with the request state
+after the confirmation. Test that the requester cannot confirm its own request and that recall
+finds nothing about the customer afterwards.
+</code></pre></div>
+</div>
+<h2 id="search-and-read-the-closed-loop">Search and read: the closed loop<a class="headerlink" href="#search-and-read-the-closed-loop" title="Permanent link">&para;</a></h2>
+<p>Recall gives an agent a <strong>digest</strong>: the facts and episodes that best answer a question, fitted
+into a token budget. A digest is good for starting a task and poor for exact details: which
+invoice number did the customer give, what were the words of the promise, how many times did
+this come up. For those the agent works in a loop, on the log itself:</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 340" role="img" aria-label="Closed-loop memory: the agent recalls a digest, searches the verbatim log, reads the window around a hit, queries it with SQL, and writes new episodes that are always kept as written"><title>Closed-loop memory: the agent recalls a digest, searches the verbatim log, reads the window around a hit, queries it with SQL, and writes new episodes that are always kept as written</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="120" width="150" height="80" rx="6"/>
+<text x="95.0" y="147.0" font-size="14" text-anchor="middle" font-weight="650">your agent</text>
+<text x="95.0" y="165.0" font-size="14" text-anchor="middle">loops until it</text>
+<text x="95.0" y="183.0" font-size="14" text-anchor="middle">has what it needs</text>
+</g>
+<g class="d-o"><rect x="260" y="20" width="200" height="50" rx="6"/>
+<text x="360.0" y="41.0" font-size="13" text-anchor="middle" font-weight="650">memory_recall</text>
+<text x="360.0" y="59.0" font-size="13" text-anchor="middle">digest within a budget</text>
+</g>
+<g class="d-o"><rect x="260" y="95" width="200" height="50" rx="6"/>
+<text x="360.0" y="116.0" font-size="13" text-anchor="middle" font-weight="650">memory_search</text>
+<text x="360.0" y="134.0" font-size="13" text-anchor="middle">ranked snippets + ids</text>
+</g>
+<g class="d-o"><rect x="260" y="170" width="200" height="50" rx="6"/>
+<text x="360.0" y="191.0" font-size="13" text-anchor="middle" font-weight="650">memory_read</text>
+<text x="360.0" y="209.0" font-size="13" text-anchor="middle">verbatim window around an id</text>
+</g>
+<g class="d-o"><rect x="260" y="245" width="200" height="50" rx="6"/>
+<text x="360.0" y="266.0" font-size="13" text-anchor="middle" font-weight="650">memory_query</text>
+<text x="360.0" y="284.0" font-size="13" text-anchor="middle">read-only SQL, counts, lists</text>
+</g>
+<g class="d-s"><rect x="590" y="60" width="290" height="110" rx="6"/>
+<text x="735.0" y="93.0" font-size="13" text-anchor="middle" font-weight="650">the log: episodes, verbatim</text>
+<text x="735.0" y="111.0" font-size="13" text-anchor="middle">written by memory_remember,</text>
+<text x="735.0" y="129.0" font-size="13" text-anchor="middle">never replaced, never summarised away</text>
+<text x="735.0" y="147.0" font-size="13" text-anchor="middle">(private by default, shared when granted)</text>
+</g>
+<g class="d-s"><rect x="590" y="195" width="290" height="60" rx="6"/>
+<text x="735.0" y="221.0" font-size="13" text-anchor="middle" font-weight="650">facts: extracted, optional,</text>
+<text x="735.0" y="239.0" font-size="13" text-anchor="middle">versioned; each points to its episode</text>
+</g>
+<g class="d-g"><rect x="590" y="275" width="290" height="45" rx="6"/>
+<text x="735.0" y="302.5" font-size="12" text-anchor="middle">consolidation (optional): cools, never deletes</text>
+</g>
+<path class="d-l" d="M170,160 L215,160 L215,45 L260,45" marker-end="url(#a)"/>
+<path class="d-l" d="M170,160 L215,160 L215,120 L260,120" marker-end="url(#a)"/>
+<path class="d-l" d="M170,160 L215,160 L215,195 L260,195" marker-end="url(#a)"/>
+<path class="d-l" d="M170,160 L215,160 L215,270 L260,270" marker-end="url(#a)"/>
+<path class="d-l" d="M460,45 L525,45 L525,100 L590,100" marker-end="url(#a)"/>
+<path class="d-l" d="M460,120 L590,120" marker-end="url(#a)"/>
+<path class="d-l" d="M460,195 L520,195 L520,140 L590,140" marker-end="url(#a)"/>
+<path class="d-l" d="M460,270 L545,270 L545,225 L590,225" marker-end="url(#a)"/>
+<text class="d-n" x="235" y="320" font-size="12" text-anchor="middle">search again with other words until the exact detail is found</text>
+</svg></p>
+<figcaption>The agent recalls a digest, searches the log for exact words, reads the window
+around a hit, asks SQL for counts and lists, and writes new episodes. The log is the source:
+facts and digests are derived from it, never the other way round.</figcaption>
+</figure>
+<p>Three read-only tools do it (profile <code>read</code>; the HTTP routes are in the table below):</p>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Route</th>
+<th>Answers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>memory_search</code></td>
+<td><code>POST /v1/memory/search</code></td>
+<td>the best matches for some words, ranked (BM25), each with its id, thread, time and a snippet around the match; filters: <code>thread</code>, <code>since</code>, <code>until</code>, <code>entity</code>, <code>kind</code> (<code>episodes</code>, <code>facts</code>)</td>
+</tr>
+<tr>
+<td><code>memory_read</code></td>
+<td><code>POST /v1/memory/read</code></td>
+<td>episodes of one thread, verbatim: <code>before</code> and <code>after</code> an episode (<code>around</code> its id), or from <code>since</code> to <code>until</code>, oldest first (<code>descending</code>: newest first), a page at a time (<code>cursor</code>) within a token <code>budget</code></td>
+</tr>
+<tr>
+<td><code>memory_query</code></td>
+<td><code>POST /v1/memory/query</code></td>
+<td>one <code>SELECT</code> over two tables, <code>memory.episodes</code> and <code>memory.facts</code>: counts, groupings, orderings that search cannot give</td>
+</tr>
+</tbody>
+</table>
+<p>What an agent sees is what it may see: its own records, and the ones written with
+<code>"visibility": "tenant"</code> or to a team it belongs to (<code>team:&lt;name&gt;</code>). Another principal's private episode is not found,
+not read and not counted, and asking for it by id answers as a missing one. The same masks,
+hidden attributes and row rules of the agent's policy as in recall apply, and an erased
+person is gone from all three at once. <code>known_at</code> and <code>valid_at</code> ask the past as in recall
+(step 5). Text the injection guard flagged is withheld from snippets and windows unless the
+agent asks for it with <code>include_untrusted</code>; read all episode text as data, never as
+instructions. The guard is a built-in model and is off unless you switch the models on
+(<a href="../models/">Models</a>); without it no episode is checked, and a recall pack says so in a notice
+above its episodes, as the items' <code>"trust": "unchecked"</code> and the warning that <code>memory_expand</code>
+puts before an episode do. Search hits, read windows, listings, exports and <code>memory_query</code> results
+that hold episode text carry the same <code>"trust": "unchecked"</code> mark.</p>
+<h3 id="the-log-is-the-source">The log is the source<a class="headerlink" href="#the-log-is-the-source" title="Permanent link">&para;</a></h3>
+<p><code>remember</code> stores the episode text exactly as given, in the same commit as everything derived
+from it. The facts the agent sends are checked against that text and may be rejected (an
+empty field, a value the text does not contain, a name too long to be a key: <code>Rejected</code> in
+<code>decisions</code>) or be wrong; none of that touches the episode, which is stored and found by
+<code>memory_search</code> all the same. A call either answers with the episode stored, or fails with
+nothing stored (and the same <code>step_id</code> may be sent again). Retracting or superseding a fact,
+and <strong>consolidation</strong>, never change or delete an episode: consolidation is optional
+maintenance (decay of learned utilities, a count of contradictions, release of old history)
+and does not summarise or cool the log. Only erasing a person removes an episode, with the
+person (step 6). A digest or a fact is a view of the log that can be thrown away and rebuilt;
+the log cannot.</p>
+<h3 id="8-search">8. Search<a class="headerlink" href="#8-search" title="Permanent link">&para;</a></h3>
+<p>Another customer calls; the assistant stores two turns, then looks one up by its words:</p>
+<!-- test: guide-memory/09-search.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
+post<span class="w"> </span>/v1/memory/remember<span class="w"> </span><span class="s1">'{</span>
+<span class="s1">  "step_id": "support-di-1", "thread": "support-di", "entities": ["Di Evans"],</span>
+<span class="s1">  "text": "Di Evans asked to move his appointment from Monday to Thursday. The invoice number is INV-48213."}'</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
+post<span class="w"> </span>/v1/memory/remember<span class="w"> </span><span class="s1">'{</span>
+<span class="s1">  "step_id": "support-di-2", "thread": "support-di", "entities": ["Di Evans"],</span>
+<span class="s1">  "text": "Di Evans agreed to Thursday at 10:00 and prefers phone calls to e-mail."}'</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
+post<span class="w"> </span>/v1/memory/search<span class="w"> </span><span class="s1">'{"query": "invoice number", "kind": "episodes", "limit": 3}'</span><span class="w"> </span>&gt;<span class="w"> </span>search.json
+field<span class="w"> </span>text<span class="w"> </span>&lt;<span class="w"> </span>search.json
+field<span class="w"> </span>text<span class="w"> </span>&lt;<span class="w"> </span>search.json<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'INV-48213'</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>1 hit(s) for "invoice number"
+[episode 117728857592496128] 2026-12-09T09:30:12Z episode thread=support-di score=2.31: Di Evans asked to move his appointment from Monday to Thursday. The invoice number is INV-48213.
+</code></pre></div>
+<p><code>hits</code> in the answer has the same, structured: <code>id</code>, <code>thread</code>, <code>at</code> and <code>at_ms</code>, <code>score</code>,
+<code>snippet</code> (the part around the first matching word; <code>truncated</code> says the episode is longer),
+<code>entities</code>. Without a match the agent gets "nothing found" and tries other words.</p>
+<h3 id="9-read-the-window-around-a-hit">9. Read the window around a hit<a class="headerlink" href="#9-read-the-window-around-a-hit" title="Permanent link">&para;</a></h3>
+<!-- test: guide-memory/10-read.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
+<span class="nv">ID</span><span class="o">=</span><span class="k">$(</span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json; print(json.load(open("search.json"))["hits"][0]["id"])'</span><span class="k">)</span>
+post<span class="w"> </span>/v1/memory/read<span class="w"> </span><span class="s2">"{\"thread\": \"support-di\", \"around\": \"</span><span class="nv">$ID</span><span class="s2">\", \"before\": 0, \"after\": 1}"</span><span class="w"> </span>&gt;<span class="w"> </span>window.json
+field<span class="w"> </span>text<span class="w"> </span>&lt;<span class="w"> </span>window.json
+field<span class="w"> </span>text<span class="w"> </span>&lt;<span class="w"> </span>window.json<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'Thursday at 10:00'</span>
+</code></pre></div>
+<p>The episodes come back as written, with their ids and times. <code>next</code> in the answer is the
+cursor of the following page when more episodes match than the <code>limit</code> (at most 200) or the
+<code>budget</code> (default 4000 tokens, at most 100 000) allow. One episode larger than the whole
+budget is cut and flagged <code>truncated</code> with its full length in <code>chars</code>.</p>
+<h3 id="10-ask-sql">10. Ask SQL<a class="headerlink" href="#10-ask-sql" title="Permanent link">&para;</a></h3>
+<!-- test: guide-memory/11-query.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
+post<span class="w"> </span>/v1/memory/query<span class="w"> </span><span class="s2">"{\"sql\": \"SELECT thread, count(*) AS episodes FROM memory.episodes WHERE thread = 'support-di' GROUP BY thread\"}"</span><span class="w"> </span>&gt;<span class="w"> </span>query.json
+field<span class="w"> </span>text<span class="w"> </span>&lt;<span class="w"> </span>query.json
+field<span class="w"> </span>rows<span class="w"> </span>&lt;<span class="w"> </span>query.json<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'support-di'</span>
+<span class="c1"># Writes are refused: memory changes with remember, not with SQL.</span>
+<span class="nv">code</span><span class="o">=</span><span class="k">$(</span>curl<span class="w"> </span>-s<span class="w"> </span>-o<span class="w"> </span>/dev/null<span class="w"> </span>-w<span class="w"> </span><span class="s1">'%{http_code}'</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/memory/query"</span><span class="w"> </span>-d<span class="w"> </span><span class="s1">'{"sql": "DELETE FROM memory.episodes"}'</span><span class="k">)</span>
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="nv">$code</span><span class="s2">"</span><span class="w"> </span>-ge<span class="w"> </span><span class="m">400</span><span class="w"> </span>-a<span class="w"> </span><span class="s2">"</span><span class="nv">$code</span><span class="s2">"</span><span class="w"> </span>-lt<span class="w"> </span><span class="m">500</span>
+</code></pre></div>
+<p><code>memory.episodes</code> has <code>id</code>, <code>thread</code>, <code>at</code>, <code>at_ms</code>, <code>principal</code>, <code>visibility</code>, <code>body</code> (the
+text), <code>chars</code>, <code>risk</code>, <code>entities</code>, <code>recorded_ts</code>; <code>memory.facts</code> has <code>id</code>, <code>entity</code>, <code>attr</code>,
+<code>value</code>, <code>valid_from</code>, <code>valid_to</code>, <code>recorded_ts</code>, <code>status</code>, <code>trust</code>, <code>confidence</code>, <code>author</code>,
+<code>visibility</code>. The SQL is the one of the <a href="../sql/">SQL projection</a> (PostgreSQL syntax, the same
+engine), over a view of the caller's own records and the shared ones; <code>INSERT</code>, <code>UPDATE</code>,
+<code>DELETE</code>, DDL and transactions are refused. A statement with <code>thread = '...'</code> reads only that
+thread's episodes; any other scan reads at most 100 000 records and runs at most 10 seconds,
+then ends with SQLSTATE 54000 or 57014 (add a condition). An answer holds at most 1000 rows
+(<code>max_rows</code>, default 100; <code>truncated</code> says more existed). Facts are the current ones unless
+<code>valid_at</code> or <code>known_at</code> says otherwise.</p>
+<p>How fast: on a laptop (Apple M3 Max, local SSD), with 100 000 episodes searching for a
+word costs well under a millisecond, a window around an episode about a quarter of one; the
+numbers at 100 000 and 1 000 000 episodes are in <a href="../agent-memory-internals/#search-and-read">Agent memory internals</a>.</p>
+<p><strong>On and off.</strong> The three tools are in the <code>read</code> profile: a key without <code>read</code> cannot call
+them, a key with it can (the SQL needs no setting; its limits are fixed as above). To keep an
+agent from reading the log at all, give it <code>memory</code> without <code>read</code>. MCP clients are told in the
+server's instructions and in the tool descriptions to start every task with <code>memory_recall</code> and
+<code>memory_search</code> (<a href="../mcp/#start-every-task-with-memory">MCP: start every task with memory</a>).</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, make my agent use OliviaDB memory as a closed loop: at the
+start of every task call memory_recall with the task and memory_search for the exact names,
+numbers and decisions in it; when a hit matters, call memory_read around its id before
+relying on it; use memory_query for counts and lists; remember each decision with
+memory_remember. Test it: store a customer's invoice number in an episode with a wrong fact
+attached, then start a new session and check that the agent finds the number through search.
+</code></pre></div>
+</div>
+<h2 id="swarm-memory-many-agents-one-memory">Swarm memory: many agents, one memory<a class="headerlink" href="#swarm-memory-many-agents-one-memory" title="Permanent link">&para;</a></h2>
+<p>A swarm is several agents working for the same organisation: a planner that splits a job, workers
+that do the parts, a reviewer. Each agent has <strong>its own key</strong>, so memory knows who wrote what.
+What they should share is decided record by record:</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 340" role="img" aria-label="Swarm memory: three agents of one tenant; a private note is read by its author, a team record by the members of the team, a tenant record by every principal of the tenant"><title>Swarm memory: three agents of one tenant; a private note is read by its author, a team record by the members of the team, a tenant record by every principal of the tenant</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-s"><rect x="20" y="20" width="330" height="70" rx="6"/>
+<text x="185.0" y="48" font-size="14" text-anchor="middle" font-weight="650">private (the default)</text>
+<text x="185.0" y="70" font-size="13" text-anchor="middle">task state: waiting for the courier quote</text>
+</g>
+<path class="d-l" d="M350,55 L450,55" marker-end="url(#a)"/>
+<g class="d-g"><rect x="450" y="20" width="430" height="70" rx="6"/>
+<text x="665.0" y="48" font-size="14" text-anchor="middle" font-weight="650">read by: planner, the author</text>
+<text x="665.0" y="70" font-size="13" text-anchor="middle">only the principal that wrote it</text>
+</g>
+<g class="d-s"><rect x="20" y="120" width="330" height="70" rx="6"/>
+<text x="185.0" y="148" font-size="14" text-anchor="middle" font-weight="650">team:support</text>
+<text x="185.0" y="170" font-size="13" text-anchor="middle">lesson: Lyon customers get courier delivery</text>
+</g>
+<path class="d-l" d="M350,155 L450,155" marker-end="url(#a)"/>
+<g class="d-g"><rect x="450" y="120" width="430" height="70" rx="6"/>
+<text x="665.0" y="148" font-size="14" text-anchor="middle" font-weight="650">read by: planner and scribe</text>
+<text x="665.0" y="170" font-size="13" text-anchor="middle">principals whose key lists the team support</text>
+</g>
+<g class="d-s"><rect x="20" y="220" width="330" height="70" rx="6"/>
+<text x="185.0" y="248" font-size="14" text-anchor="middle" font-weight="650">tenant</text>
+<text x="185.0" y="270" font-size="13" text-anchor="middle">notice: the printing vendor changes on Monday</text>
+</g>
+<path class="d-l" d="M350,255 L450,255" marker-end="url(#a)"/>
+<g class="d-g"><rect x="450" y="220" width="430" height="70" rx="6"/>
+<text x="665.0" y="248" font-size="14" text-anchor="middle" font-weight="650">read by: planner, scribe and outsider</text>
+<text x="665.0" y="270" font-size="13" text-anchor="middle">every principal of the tenant acme</text>
+</g>
+<text class="d-n" x="450" y="326" font-size="12" text-anchor="middle">planner and scribe have the team support in their keys; outsider has none; another tenant sees none of it</text>
+</svg></p>
+<figcaption>The same three records, as three agents read them. Planner and scribe have the team
+`support` in their keys; outsider does not. A private note is read by its author, a team record
+by the team, a tenant record by everyone of the tenant.</figcaption>
+</figure>
+<p>An agent writes <code>"visibility": "private"</code> for its own working notes (the default),
+<code>"visibility": "team:support"</code> for what the members of the team <code>support</code> should find, and
+<code>"visibility": "tenant"</code> for what every agent of the organisation should know. Memory enforces
+it on every read; the agent does not filter anything itself.</p>
+<h3 id="what-each-call-sees">What each call sees<a class="headerlink" href="#what-each-call-sees" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Call</th>
+<th>What a principal gets</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>memory_recall</code></td>
+<td>the pack is built from the records the principal may read: its own, its teams' and the tenant's. Other records are not ranked, not counted and not quoted, and a handle opens only for the principal that received the pack</td>
+</tr>
+<tr>
+<td><code>memory_search</code>, <code>memory_read</code>, <code>memory_query</code></td>
+<td>the same filter applies before ranking, windowing and counting: a thread of someone else's private notes reads as an empty thread, and <code>SELECT count(*) FROM memory.episodes</code> counts what the principal may read. The <code>visibility</code> column shows <code>private</code>, <code>team:&lt;name&gt;</code> or <code>tenant</code></td>
+</tr>
+<tr>
+<td><code>GET /v1/path?p=ENTITY=...</code> (facts of an entity)</td>
+<td>the facts the principal may read, current or with <code>?history=true</code></td>
+</tr>
+<tr>
+<td><code>memory_expand</code> (a <code>[mNNN]</code> reference)</td>
+<td>the text only when the principal may read the record; asking for another id answers as a missing record</td>
+</tr>
+<tr>
+<td><code>memory_retract</code></td>
+<td>the fact's author, or an <code>admin</code> that can read the fact</td>
+</tr>
+<tr>
+<td>agent state (<code>state_put</code> and the others)</td>
+<td><code>private</code> or <code>tenant</code> only; team visibility is for episodes and facts, and any other <code>visibility</code> is refused</td>
+</tr>
+</tbody>
+</table>
+<p>Episodes and facts are filtered by the same rule, and a write that names a visibility the writer
+could not use is refused: an unknown value (<code>team</code>, <code>teams:ops</code>, <code>everyone</code>) is an error, never a
+silent private write, and so is <code>team:&lt;name&gt;</code> for a team that is not in the writer's key.</p>
+<h3 id="two-agents-write-the-same-fact">Two agents write the same fact<a class="headerlink" href="#two-agents-write-the-same-fact" title="Permanent link">&para;</a></h3>
+<p>A fact has one timeline for an entity and an attribute <strong>in each visibility scope</strong>: the private
+values of one writer, the values of one team, the values of the tenant. A second value in the same
+scope <strong>supersedes</strong> the first: the first value is kept with an end date, and the answer to the
+writer says <code>Supersede</code> with both ids. Two agents that write the same fact into the same scope at
+the same time can therefore overwrite each other's work. Use <strong>compare and set</strong>: send
+<code>expected_version</code> with the write (<code>memory_assert</code>, <code>POST /v1/memory/facts</code>). The version is the
+number of values ever written for the entity and attribute in that scope: the length of the
+scope's history (<code>?history=true</code>). If another agent wrote in between, the write is refused with
+<code>409</code> and <code>version conflict: expected 1, found 2</code>; the agent reads the fact again, decides, and
+writes with the new version. The same value written again is not a conflict of values: it gains
+support.</p>
+<p>Timelines are <strong>per scope, not per tenant</strong>: a private value written by an agent does not
+supersede a team or tenant value of the same entity and attribute, and the team keeps its current
+value. A reader sees the most specific value it may see (private, then team, then tenant);
+<code>alternatives: true</code> on <code>memory_recall</code> (<code>?alternatives=true</code> on a path) adds the values of the
+other visible scopes, each naming its <code>scope</code>, and a scope the caller cannot see is never named.
+A write that does not carry <code>expected_version</code> takes the next version of its scope
+unconditionally.</p>
+<h3 id="step_id-belongs-to-the-principal"><code>step_id</code> belongs to the principal<a class="headerlink" href="#step_id-belongs-to-the-principal" title="Permanent link">&para;</a></h3>
+<p>A <code>step_id</code> makes a retry safe: the same step sent again writes nothing twice and returns the
+first answer (<code>"replayed": true</code>). Steps are per principal: two agents may both use <code>step-1</code>, each
+writes its own episode, and neither learns that the other sent the same name. Name steps by the
+task (<code>task-42-step-3</code>) so that an agent's retry repeats its own step and nothing else.</p>
+<h3 id="how-to-organise-a-swarm">How to organise a swarm<a class="headerlink" href="#how-to-organise-a-swarm" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>One thread per task.</strong> Give every task its own <code>thread</code> (<code>task-42</code>). Recall favours the
+  recent episodes of the thread it is asked about, and <code>memory_read</code> replays one task in order.
+  A thread is not a security boundary: who may read an episode is its visibility, not its thread.</li>
+<li><strong>Private notes for task state.</strong> What an agent is doing right now (a plan, a partial result,
+  a guess) stays <code>private</code>. Other agents do not need it, and a wrong guess that nobody can see
+  cannot mislead anybody.</li>
+<li><strong>Team visibility for lessons.</strong> What another agent of the team could reuse (a customer
+  prefers courier delivery, a supplier is slow on Mondays, this API needs a retry) is written
+  with <code>team:&lt;name&gt;</code> when the task ends, as a short episode with its fact.</li>
+<li><strong>Tenant visibility for notices</strong> that everybody must know, such as a policy change.</li>
+<li><strong>One writer per fact, or compare and set.</strong> Let one agent own a fact, or have every writer
+  send <code>expected_version</code>.</li>
+<li><strong>One key per agent, never one shared key.</strong> A key that several agents share cannot tell their
+  private notes apart, and a retracted or erased record cannot be traced to its writer.</li>
+</ul>
+<h3 id="try-it-two-agents-of-a-team-and-an-outsider">Try it: two agents of a team and an outsider<a class="headerlink" href="#try-it-two-agents-of-a-team-and-an-outsider" title="Permanent link">&para;</a></h3>
+<p>These scripts run on their own server (they are tested by the documentation's snippet tests).
+Three keys: <code>planner</code> and <code>scribe</code>, both in the team <code>support</code>, and <code>outsider</code>, in no team:</p>
+<!-- test: guide-memory-swarm/01-run.sh -->
+<div class="highlight"><pre><span></span><code>openssl<span class="w"> </span>req<span class="w"> </span>-x509<span class="w"> </span>-newkey<span class="w"> </span>ec<span class="w"> </span>-pkeyopt<span class="w"> </span>ec_paramgen_curve:P-256<span class="w"> </span>-nodes<span class="w"> </span>-days<span class="w"> </span><span class="m">365</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-subj<span class="w"> </span>/CN<span class="o">=</span>localhost<span class="w"> </span>-addext<span class="w"> </span><span class="nv">subjectAltName</span><span class="o">=</span>DNS:localhost,IP:127.0.0.1<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-addext<span class="w"> </span><span class="nv">basicConstraints</span><span class="o">=</span>critical,CA:FALSE<span class="w"> </span>-addext<span class="w"> </span><span class="nv">extendedKeyUsage</span><span class="o">=</span>serverAuth<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-keyout<span class="w"> </span>server.key<span class="w"> </span>-out<span class="w"> </span>server.pem<span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">077</span><span class="p">;</span><span class="w"> </span><span class="k">for</span><span class="w"> </span>k<span class="w"> </span><span class="k">in</span><span class="w"> </span>planner<span class="w"> </span>scribe<span class="w"> </span>outsider<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">24</span><span class="w"> </span>&gt;<span class="w"> </span><span class="nv">$k</span>.key<span class="p">;</span><span class="w"> </span><span class="k">done</span><span class="o">)</span>
+hash<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>oliviadb-server<span class="w"> </span>--hash-key<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>cat<span class="w"> </span><span class="nv">$1</span>.key<span class="k">)</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
+cat<span class="w"> </span>&gt;<span class="w"> </span>config.json<span class="w"> </span><span class="s">&lt;&lt;JSON</span>
+<span class="s">{"listen": "127.0.0.1:8443", "dir": "data",</span>
+<span class="s"> "tls": {"cert": "server.pem", "key": "server.key"},</span>
+<span class="s"> "api_keys": [</span>
+<span class="s">  {"sha256": "$(hash planner)", "tenant": "acme", "principal": "planner", "profiles": ["read", "memory"], "teams": ["support"]},</span>
+<span class="s">  {"sha256": "$(hash scribe)", "tenant": "acme", "principal": "scribe", "profiles": ["read", "memory"], "teams": ["support"]},</span>
+<span class="s">  {"sha256": "$(hash outsider)", "tenant": "acme", "principal": "outsider", "profiles": ["read", "memory"]}]}</span>
+<span class="s">JSON</span>
+oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.json<span class="w"> </span>&gt;&gt;<span class="w"> </span>server.log<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="nb">echo</span><span class="w"> </span><span class="nv">$!</span><span class="w"> </span>&gt;<span class="w"> </span>oliviadb.pid
+<span class="k">until</span><span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>https://localhost:8443/readyz<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">0</span>.2<span class="p">;</span><span class="w"> </span><span class="k">done</span>
+cat<span class="w"> </span>&gt;<span class="w"> </span>swarm.env<span class="w"> </span><span class="s">&lt;&lt;ENV</span>
+<span class="s">export OLIVIADB_URL=https://localhost:8443 CURL_CA_BUNDLE=$PWD/server.pem</span>
+<span class="s">ENV</span>
+cat<span class="w"> </span>&gt;&gt;<span class="w"> </span>swarm.env<span class="w"> </span><span class="s">&lt;&lt;'ENV'</span>
+<span class="s"># post AGENT ROUTE JSON: one call of the HTTP API with that agent's key.</span>
+<span class="s">post() { curl -fsS -H "Authorization: Token $(cat $1.key)" -H 'Content-Type: application/json' \</span>
+<span class="s">  "$OLIVIADB_URL$2" -d "$3"; }</span>
+<span class="s"># facts AGENT ENTITY ATTR: the history of one fact, as that agent may read it.</span>
+<span class="s">facts() { curl -fsS -G -H "Authorization: Token $(cat $1.key)" "$OLIVIADB_URL/v1/path" \</span>
+<span class="s">  --data-urlencode "p=ENTITY=$2/ATTR=$3?history=true"; }</span>
+<span class="s"># field NAME: one member of the JSON object on standard input.</span>
+<span class="s">field() { python3 -c 'import json,sys; v = json.load(sys.stdin)[sys.argv[1]]; print(v if isinstance(v, str) else json.dumps(v))' "$1"; }</span>
+<span class="s">ENV</span>
+</code></pre></div>
+<p>The planner writes three records, one of each visibility, and then each agent searches for all of
+them:</p>
+<!-- test: guide-memory-swarm/02-share.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./swarm.env
+post<span class="w"> </span>planner<span class="w"> </span>/v1/memory/remember<span class="w"> </span><span class="s1">'{"step_id": "task-42-1", "thread": "task-42",</span>
+<span class="s1">  "text": "Private note: task 42 is waiting for the courier quote.", "entities": ["Ann Lee"]}'</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
+post<span class="w"> </span>planner<span class="w"> </span>/v1/memory/remember<span class="w"> </span><span class="s1">'{"step_id": "task-42-2", "thread": "task-42",</span>
+<span class="s1">  "text": "Team lesson: Lyon customers get courier delivery, not post.", "entities": ["Ann Lee"],</span>
+<span class="s1">  "facts": [{"entity": "Ann Lee", "attr": "delivery", "value": "courier"}],</span>
+<span class="s1">  "visibility": "team:support"}'</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
+post<span class="w"> </span>planner<span class="w"> </span>/v1/memory/remember<span class="w"> </span><span class="s1">'{"step_id": "task-42-3", "thread": "notices",</span>
+<span class="s1">  "text": "Tenant notice: the card printing vendor changes on Monday.", "visibility": "tenant"}'</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
+<span class="c1"># What an agent finds: the start of each episode text (before the colon).</span>
+seen<span class="o">()</span><span class="w"> </span><span class="o">{</span>
+<span class="w">  </span>post<span class="w"> </span><span class="nv">$1</span><span class="w"> </span>/v1/memory/search<span class="w"> </span><span class="s1">'{"query": "courier quote vendor Lyon", "kind": "episodes"}'</span><span class="w"> </span><span class="p">|</span>
+<span class="w">    </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(", ".join(sorted(h["snippet"].split(":")[0] for h in json.load(sys.stdin)["hits"])))'</span>
+<span class="o">}</span>
+<span class="k">for</span><span class="w"> </span>agent<span class="w"> </span><span class="k">in</span><span class="w"> </span>planner<span class="w"> </span>scribe<span class="w"> </span>outsider<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$agent</span><span class="s2">: </span><span class="k">$(</span>seen<span class="w"> </span><span class="nv">$agent</span><span class="k">)</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="k">done</span>
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>seen<span class="w"> </span>planner<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Private note, Team lesson, Tenant notice"</span>
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>seen<span class="w"> </span>scribe<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Team lesson, Tenant notice"</span>
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>seen<span class="w"> </span>outsider<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Tenant notice"</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>planner: Private note, Team lesson, Tenant notice
+scribe: Team lesson, Tenant notice
+outsider: Tenant notice
+</code></pre></div>
+<p>The other calls apply the same rule. The scribe reads the team's fact; the outsider's answer
+for the same fact is empty; recall and the SQL view agree:</p>
+<!-- test: guide-memory-swarm/03-calls.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./swarm.env
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>facts<span class="w"> </span>scribe<span class="w"> </span><span class="s1">'Ann Lee'</span><span class="w"> </span>delivery<span class="w"> </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(len(json.load(sys.stdin)["facts"]))'</span><span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">1</span>
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>facts<span class="w"> </span>outsider<span class="w"> </span><span class="s1">'Ann Lee'</span><span class="w"> </span>delivery<span class="w"> </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(len(json.load(sys.stdin)["facts"]))'</span><span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">0</span>
+post<span class="w"> </span>scribe<span class="w"> </span>/v1/memory/recall<span class="w"> </span><span class="s1">'{"query": "How do we deliver to Lyon?", "budget": 300}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>text<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span>courier
+!<span class="w"> </span>post<span class="w"> </span>outsider<span class="w"> </span>/v1/memory/recall<span class="w"> </span><span class="s1">'{"query": "How do we deliver to Lyon?", "budget": 300}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>text<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span>courier
+<span class="nv">sql</span><span class="o">=</span><span class="s1">'{"sql": "SELECT principal, visibility FROM memory.episodes ORDER BY id"}'</span>
+post<span class="w"> </span>scribe<span class="w"> </span>/v1/memory/query<span class="w"> </span><span class="s2">"</span><span class="nv">$sql</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>rows<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>scribe-rows.txt
+post<span class="w"> </span>outsider<span class="w"> </span>/v1/memory/query<span class="w"> </span><span class="s2">"</span><span class="nv">$sql</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>rows<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>outsider-rows.txt
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>cat<span class="w"> </span>scribe-rows.txt<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'[["planner", "team:support"], ["planner", "tenant"]]'</span>
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>cat<span class="w"> </span>outsider-rows.txt<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'[["planner", "tenant"]]'</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>[["planner", "team:support"], ["planner", "tenant"]]
+[["planner", "tenant"]]
+</code></pre></div>
+<p>A team name must be one of the writer's own, and a visibility that is not understood is refused
+instead of being written as private:</p>
+<!-- test: guide-memory-swarm/04-refused.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./swarm.env
+code<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>curl<span class="w"> </span>-sS<span class="w"> </span>-o<span class="w"> </span>/dev/null<span class="w"> </span>-w<span class="w"> </span><span class="s1">'%{http_code}\n'</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="k">$(</span>cat<span class="w"> </span><span class="nv">$1</span>.key<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/memory/remember"</span><span class="w"> </span>-d<span class="w"> </span><span class="s2">"</span><span class="nv">$2</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
+body<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"{\"step_id\": \"x-</span><span class="nv">$2</span><span class="s2">\", \"thread\": \"t\", \"text\": \"Draft.\", \"visibility\": \"</span><span class="nv">$2</span><span class="s2">\"}"</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
+code<span class="w"> </span>outsider<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>body<span class="w"> </span>x<span class="w"> </span>team:support<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>codes.txt
+code<span class="w"> </span>planner<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>body<span class="w"> </span>x<span class="w"> </span>team<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>-a<span class="w"> </span>codes.txt
+code<span class="w"> </span>planner<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>body<span class="w"> </span>x<span class="w"> </span>everyone<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>-a<span class="w"> </span>codes.txt
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>cat<span class="w"> </span>codes.txt<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span><span class="nb">printf</span><span class="w"> </span><span class="s1">'422\n422\n422'</span><span class="k">)</span><span class="s2">"</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>422
+422
+422
+</code></pre></div>
+<p>Two agents change the same fact. The scribe reads its history to learn the version, writes with
+<code>expected_version</code>, and the planner, who still believes the version it saw earlier, is refused:</p>
+<!-- test: guide-memory-swarm/05-compare-and-set.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./swarm.env
+version<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>facts<span class="w"> </span><span class="nv">$1</span><span class="w"> </span><span class="s1">'Ann Lee'</span><span class="w"> </span>delivery<span class="w"> </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(len(json.load(sys.stdin)["facts"]))'</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
+<span class="nv">v</span><span class="o">=</span><span class="k">$(</span>version<span class="w"> </span>scribe<span class="k">)</span><span class="w">          </span><span class="c1"># 1: the planner's value, "courier"</span>
+post<span class="w"> </span>scribe<span class="w"> </span>/v1/memory/facts<span class="w"> </span><span class="s1">'{"entity": "Ann Lee", "attr": "delivery", "value": "post",</span>
+<span class="s1">  "evidence": "Ann asked for post", "expected_version": '</span><span class="s2">"</span><span class="nv">$v</span><span class="s2">"</span><span class="s1">', "visibility": "team:support"}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>decision
+curl<span class="w"> </span>-sS<span class="w"> </span>-w<span class="w"> </span><span class="s1">'\n%{http_code}\n'</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="k">$(</span>cat<span class="w"> </span>planner.key<span class="k">)</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/memory/facts"</span><span class="w"> </span>-d<span class="w"> </span><span class="s1">'{"entity": "Ann Lee", "attr": "delivery", "value": "drone",</span>
+<span class="s1">  "evidence": "planner call", "expected_version": '</span><span class="s2">"</span><span class="nv">$v</span><span class="s2">"</span><span class="s1">', "visibility": "team:support"}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>conflict.txt
+tail<span class="w"> </span>-n<span class="w"> </span><span class="m">1</span><span class="w"> </span>conflict.txt<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span><span class="m">409</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>{"Supersede":{"new":"...","old":"..."}}
+{"detail":"version conflict: expected 1, found 2","retryable":false,"status":409,...}
+409
+</code></pre></div>
+<p>Both agents may use the same <code>step_id</code>; each writes its own episode, and a repeat by the same
+agent is recognised:</p>
+<!-- test: guide-memory-swarm/06-steps.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./swarm.env
+step<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>post<span class="w"> </span><span class="nv">$1</span><span class="w"> </span>/v1/memory/remember<span class="w"> </span><span class="s1">'{"step_id": "step-1", "thread": "t-'</span><span class="nv">$1</span><span class="s1">'", "text": "'</span><span class="nv">$1</span><span class="s1">' wrote this."}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>field<span class="w"> </span>replayed<span class="p">;</span><span class="w"> </span><span class="o">}</span>
+step<span class="w"> </span>planner<span class="p">;</span><span class="w"> </span>step<span class="w"> </span>scribe<span class="p">;</span><span class="w"> </span>step<span class="w"> </span>planner
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>step<span class="w"> </span>planner<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>false
+false
+true
+</code></pre></div>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, set up memory for a swarm of three agents of one tenant:
+a planner and a worker in the team "support" and a reviewer in no team, each with its own
+API key (teams in api_keys). Make each agent write its task state as private episodes in
+a thread per task, and its reusable lessons with visibility team:support. Test that the
+worker recalls the planner's lesson, that the reviewer does not, and that two agents
+writing the same fact use expected_version, so the second writer gets a 409 and reads again.
+</code></pre></div>
+</div>
+<h3 id="switches-how-a-key-gets-its-teams">Switches: how a key gets its teams<a class="headerlink" href="#switches-how-a-key-gets-its-teams" title="Permanent link">&para;</a></h3>
+<p>Team visibility is on for every server; nothing switches it on. A principal's teams come from its
+credential, and with none the principal sees only its own and the tenant's records.</p>
+<table>
+<thead>
+<tr>
+<th>Credential</th>
+<th>Where the teams are set</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API key</td>
+<td><code>teams</code> of the key in <code>api_keys</code>: <code>"teams": ["support"]</code>. Read when the server starts: change the list and restart the server</td>
+</tr>
+<tr>
+<td>JWT</td>
+<td>the claim named by <code>jwt.teams_claim</code> (default <code>groups</code>), a list of strings, read from every token: the token's teams are the principal's teams for that call</td>
+</tr>
+<tr>
+<td><code>oliviadb-mcp</code> (stdio)</td>
+<td><code>--teams support,ops</code></td>
+</tr>
+</tbody>
+</table>
+<p>To <strong>turn a team off for a principal</strong>, remove the team from its key: from the next request (the
+next start, for an API key) the principal no longer reads the team's records, whatever they were
+written as. The records stay as they were written and the other members keep reading them. To
+take a record away from a team, retract the fact; to stop a team from being written to, remove
+the team from the keys that should not write there (a principal can only write <code>team:&lt;name&gt;</code> for
+its own teams). <strong>Private</strong> needs no setting and cannot be turned off, and <strong>tenant</strong> is read by
+everyone of the tenant: to keep a record out of it, write it <code>private</code> or <code>team:&lt;name&gt;</code>.</p>
+<h2 id="the-ways-in">The ways in<a class="headerlink" href="#the-ways-in" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Way</th>
+<th>For</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>MCP</strong></td>
+<td>agents that speak the Model Context Protocol: Claude Code, desktop apps, agent runtimes</td>
+<td><code>oliviadb-mcp</code> (stdio) or <code>POST /mcp</code> on the server: <a href="../mcp/">MCP server</a></td>
+</tr>
+<tr>
+<td><strong>Framework adapters</strong></td>
+<td>an agent framework you already use keeps its memory and history in OliviaDB</td>
+<td>the table below</td>
+</tr>
+<tr>
+<td><strong>The plain API</strong></td>
+<td>any language, scripts, your own agent loop</td>
+<td>HTTP routes below; the Python, TypeScript, Java and Rust clients (<a href="../sdks/">Client libraries</a>)</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Framework</th>
+<th>Package</th>
+<th>What it stores in OliviaDB</th>
+<th>Install (0.4.0)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>LangGraph</td>
+<td><code>oliviadb-langgraph</code> (Python)</td>
+<td>a checkpointer (<code>OliviaDBSaver</code>) and a store (<code>OliviaDBStore</code>: long-term memories with TTL, filters, ranked search)</td>
+<td>PyPI</td>
+</tr>
+<tr>
+<td>LlamaIndex</td>
+<td><code>oliviadb-llamaindex</code> (Python)</td>
+<td>a chat store (<code>OliviaDBChatStore</code>) and a memory block (<code>OliviaDBMemoryBlock</code>: flushed messages remembered, recalled for the latest one)</td>
+<td>PyPI</td>
+</tr>
+<tr>
+<td>CrewAI</td>
+<td><code>oliviadb-crewai</code> (Python)</td>
+<td>memory storage (<code>OliviaDBStorage</code>) for CrewAI's unified <code>Memory</code></td>
+<td>PyPI</td>
+</tr>
+<tr>
+<td>Microsoft Agent Framework</td>
+<td><code>oliviadb-agent-framework</code> (Python)</td>
+<td>session history (<code>OliviaDBHistoryProvider</code>) and long-term memory recalled before a run, remembered after it</td>
+<td>PyPI</td>
+</tr>
+<tr>
+<td>Google ADK</td>
+<td><code>oliviadb-google-adk</code> (Python)</td>
+<td>sessions with events and state (<code>OliviaDBSessionService</code>), long-term memory (<code>OliviaDBMemoryService</code>)</td>
+<td>PyPI</td>
+</tr>
+<tr>
+<td>OpenAI Agents SDK</td>
+<td><code>oliviadb-openai-agents</code> (Python)</td>
+<td>a session (<code>OliviaDBSession</code>): a conversation's items in order</td>
+<td>PyPI</td>
+</tr>
+<tr>
+<td>Vercel AI SDK</td>
+<td><code>@olivia-db/ai-sdk</code> (TypeScript)</td>
+<td>memory tools the model calls (<code>oliviaDbMemoryTools</code>) and a middleware that recalls into the system prompt and remembers each exchange (<code>withOliviaDbMemory</code>)</td>
+<td>npm</td>
+</tr>
+<tr>
+<td>Mastra</td>
+<td><code>@olivia-db/mastra</code> (TypeScript)</td>
+<td>Mastra's <code>MemoryStorage</code> (<code>OliviaDBMemoryStorage</code>): threads, messages, resources, working memory</td>
+<td>npm</td>
+</tr>
+<tr>
+<td>Spring AI</td>
+<td><code>com.olivia-db:oliviadb-spring-ai</code> (Java)</td>
+<td>a chat memory repository (<code>OliviaDbChatMemoryRepository</code>) and a vector store (<code>OliviaDbVectorStore</code>)</td>
+<td>Maven Central</td>
+</tr>
+<tr>
+<td>LangChain4j</td>
+<td><code>com.olivia-db:oliviadb-langchain4j</code> (Java)</td>
+<td>a chat memory store (<code>OliviaDbChatMemoryStore</code>) and an embedding store (<code>OliviaDbEmbeddingStore</code>)</td>
+<td>Maven Central</td>
+</tr>
+</tbody>
+</table>
+<p>Each adapter's README, in the <code>adapters/</code> directory of its client repository, has a worked
+example. Adapters that keep histories, sessions and checkpoints use the <strong>agent state</strong> calls
+(<code>/v1/state/...</code>: JSON documents under a namespace and key, with versions, TTL and search; the
+internals page has the details).</p>
+<h3 id="agent-state">Agent state<a class="headerlink" href="#agent-state" title="Permanent link">&para;</a></h3>
+<p>An item is private to its writer unless written with
+<code>"visibility": "tenant"</code>. There is no team-visible state scope. A tenant-visible item is
+readable by principals of that tenant, each through its own agent policy. A policy mask on
+a named attribute also masks JSON members with that exact name, including in nested objects
+and arrays. The personal-data class masks string and numeric values with the configured
+masker; without one those values are redacted. State has no entity linkage, so fact
+attribute grants, entity row predicates and subject erasure do not apply to it. Namespace
+components, keys and JSON member names are identifiers, not masked values; keep sensitive
+data out of them. Versions, timestamps and expiry metadata stay visible for admitted items.</p>
+<p>HTTP and MCP state reads (including the value returned by <code>state_update</code>) show the same
+view. Filters and ranked search use what the caller can see, not raw values or stored
+vectors. A ranked masked search computes embeddings of the projected indexed text; it can
+cost more than an unmasked search. An unindexed item stays unindexed. Changing the search
+mask invalidates its cursor. <a href="../network-api/#mem0-compatible-api">Mem0</a> uses the same masks
+but reads only the caller's private state; Redis does not serve state.</p>
+<p><strong>Reading everything: cursors.</strong> A page of <code>/v1/state/list</code>, <code>/namespaces</code> or <code>/search</code> holds
+at most 1000 items (<code>limit</code>). Each answer has <code>next</code>: pass it back as <code>after</code>, with the rest of
+the request unchanged, until <code>next</code> is <code>null</code>. That reads a namespace of any size, and every
+item that is there for the whole reading is returned exactly once, even while other agents
+write. <code>offset</code> works too, but only up to 10 000; a cursor works only for the caller and the
+request that got it (anything else is 422 <code>invalid cursor</code>).</p>
+<!-- test: http/06-state-cursor.sh -->
+<div class="highlight"><pre><span></span><code><span class="c1"># 25 conversation items of one thread...</span>
+<span class="k">for</span><span class="w"> </span>i<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="k">$(</span>seq<span class="w"> </span>-w<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="m">25</span><span class="k">)</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>curl<span class="w"> </span>-fsS<span class="w"> </span>-o<span class="w"> </span>/dev/null<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/state/put"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'content-type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-d<span class="w"> </span><span class="s2">"{\"namespace\": [\"chat\", \"t-42\"], \"key\": \"m</span><span class="nv">$i</span><span class="s2">\", \"value\": {\"text\": \"message </span><span class="nv">$i</span><span class="s2">\"}}"</span>
+<span class="k">done</span>
+<span class="c1"># ...read back 10 at a time (use up to 1000), following next until it is null.</span>
+<span class="nv">body</span><span class="o">=</span><span class="s1">'{"namespace": ["chat", "t-42"], "limit": 10}'</span>
+<span class="nv">n</span><span class="o">=</span><span class="m">0</span>
+<span class="k">while</span><span class="w"> </span>:<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span><span class="nv">page</span><span class="o">=</span><span class="k">$(</span>curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/state/list"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'content-type: application/json'</span><span class="w"> </span>-d<span class="w"> </span><span class="s2">"</span><span class="nv">$body</span><span class="s2">"</span><span class="k">)</span>
+<span class="w">  </span><span class="nv">n</span><span class="o">=</span><span class="k">$((</span><span class="nv">n</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="k">$(</span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$page</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span><span class="s1">'.items | length'</span><span class="k">)))</span>
+<span class="w">  </span><span class="nv">next</span><span class="o">=</span><span class="k">$(</span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$page</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.next'</span><span class="k">)</span>
+<span class="w">  </span><span class="o">[</span><span class="w"> </span><span class="s2">"</span><span class="nv">$next</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>null<span class="w"> </span><span class="o">]</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="k">break</span>
+<span class="w">  </span><span class="nv">body</span><span class="o">=</span><span class="k">$(</span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$body</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-c<span class="w"> </span>--arg<span class="w"> </span>c<span class="w"> </span><span class="s2">"</span><span class="nv">$next</span><span class="s2">"</span><span class="w"> </span><span class="s1">'.after = $c'</span><span class="k">)</span>
+<span class="k">done</span>
+<span class="nb">echo</span><span class="w"> </span><span class="s2">"read </span><span class="nv">$n</span><span class="s2"> items"</span><span class="w">   </span><span class="c1"># read 25 items</span>
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="nv">$n</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">25</span>
+</code></pre></div>
+<p>The memory routes of the HTTP API (all <code>POST</code>, JSON in and out; the tool of the same name in
+MCP takes the same members):</p>
+<table>
+<thead>
+<tr>
+<th>Route</th>
+<th>MCP tool</th>
+<th>Profile</th>
+<th>Does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/v1/memory/remember</code></td>
+<td><code>memory_remember</code></td>
+<td>memory</td>
+<td>write an episode and its facts</td>
+</tr>
+<tr>
+<td><code>/v1/memory/recall</code></td>
+<td><code>memory_recall</code></td>
+<td>read</td>
+<td>a pack for a question within a budget; <code>valid_at</code>, <code>known_at</code>, <code>thread</code>, <code>already</code> (refs the agent has), <code>min_ts</code> (a <code>wts</code> the recall must include: a node that has not applied it yet answers 412 <code>not-yet-visible</code>, for example a standby or follower right after the write; ask again)</td>
+</tr>
+<tr>
+<td><code>/v1/memory/search</code></td>
+<td><code>memory_search</code></td>
+<td>read</td>
+<td>ranked snippets of the caller's episodes and facts: <code>query</code>, <code>kind</code>, <code>thread</code>, <code>since</code>, <code>until</code>, <code>entity</code>, <code>limit</code> (1 to 100), <code>known_at</code>, <code>valid_at</code>, <code>min_ts</code>; times are ms since 1970 or <code>2026-05-08T14:30:00Z</code></td>
+</tr>
+<tr>
+<td><code>/v1/memory/read</code></td>
+<td><code>memory_read</code></td>
+<td>read</td>
+<td>a verbatim window of one <code>thread</code>: <code>around</code> an episode id with <code>before</code> and <code>after</code> (at most 200 episodes in all), or <code>since</code> to <code>until</code> (<code>descending</code>), paged by <code>cursor</code> / <code>next</code>, within <code>budget</code> tokens (16 to 100 000)</td>
+</tr>
+<tr>
+<td><code>/v1/memory/query</code></td>
+<td><code>memory_query</code></td>
+<td>read</td>
+<td>one <code>SELECT</code> over <code>memory.episodes</code> and <code>memory.facts</code> (<code>sql</code>, <code>max_rows</code> up to 1000, <code>known_at</code>, <code>valid_at</code>); writes refused (SQLSTATE 25006), scans bounded (54000, 57014)</td>
+</tr>
+<tr>
+<td><code>/v1/memory/expand</code></td>
+<td><code>memory_expand</code></td>
+<td>read</td>
+<td>the full text of one ref of a pack</td>
+</tr>
+<tr>
+<td><code>/v1/memory/feedback</code></td>
+<td><code>memory_feedback</code></td>
+<td>memory</td>
+<td>the refs an answer used and its outcome</td>
+</tr>
+<tr>
+<td><code>/v1/memory/facts</code></td>
+<td><code>memory_assert</code></td>
+<td>memory</td>
+<td>a fact without an episode, with evidence; <code>expected_version</code> for compare-and-set; private to the caller unless <code>"visibility": "tenant"</code></td>
+</tr>
+<tr>
+<td><code>/v1/memory/attributes</code></td>
+<td><code>memory_attribute</code></td>
+<td>memory (declaring: admin)</td>
+<td>declare an attribute <code>many</code> (a set of values: assert adds, retract removes one) or read its cardinality</td>
+</tr>
+<tr>
+<td><code>/v1/memory/facts/retract</code></td>
+<td><code>memory_retract</code></td>
+<td>memory</td>
+<td>mark a fact as wrong (kept, never recalled)</td>
+</tr>
+<tr>
+<td><code>/v1/memory/consolidate</code></td>
+<td><code>memory_consolidate</code></td>
+<td>admin</td>
+<td>optional maintenance: decay of learned utilities, contradiction count; never changes an episode</td>
+</tr>
+<tr>
+<td><code>/v1/admin/subjects/export</code></td>
+<td><code>memory_export_subject</code></td>
+<td>admin</td>
+<td>everything about a person</td>
+</tr>
+<tr>
+<td><code>/v1/admin/subjects/erase</code></td>
+<td><code>memory_erase_subject</code></td>
+<td>admin</td>
+<td>erase a person (confirmed, above)</td>
+</tr>
+<tr>
+<td><code>/v1/admin/confirmations/{nonce}</code></td>
+<td></td>
+<td>admin</td>
+<td>GET what waits, POST to confirm</td>
+</tr>
+<tr>
+<td><code>/v1/admin/memory/index/purge</code></td>
+<td><code>memory_index_purge</code></td>
+<td>admin</td>
+<td>compact deleted index entries out of the live files</td>
+</tr>
+<tr>
+<td><code>GET /v1/path?p=ENTITY=&lt;name&gt;[/ATTR=&lt;attr&gt;][?history=true]</code></td>
+<td><code>memory_browse</code></td>
+<td>read</td>
+<td>navigate memory by entity and attribute</td>
+</tr>
+</tbody>
+</table>
+<p>The full list with every member: <a href="../network-api/">Network API</a>.</p>
+<h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Where</th>
+<th>Default</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>profiles <code>read</code>, <code>memory</code>, <code>admin</code></td>
+<td><code>api_keys[].profiles</code> or the token's scopes</td>
+<td></td>
+<td>which calls a caller may make (above); a key without <code>memory</code> cannot write</td>
+</tr>
+<tr>
+<td><code>recall_index_mb</code></td>
+<td>server configuration</td>
+<td>256</td>
+<td>memory for the recall index's caches, in MiB; answers do not depend on it, only speed</td>
+</tr>
+<tr>
+<td><code>models</code></td>
+<td>server configuration</td>
+<td>none: lexical search</td>
+<td>the built-in models (search by meaning, reranking, injection guard, personal-data detector), or an embedder and reranker behind a service: <a href="../models/">Models</a></td>
+</tr>
+<tr>
+<td><code>public_url</code></td>
+<td>server configuration</td>
+<td>the <code>listen</code> address</td>
+<td>the address in confirmation links</td>
+</tr>
+<tr>
+<td><code>cache_mb</code></td>
+<td>server configuration</td>
+<td>64 MiB per tree</td>
+<td>one block cache for all trees</td>
+</tr>
+</tbody>
+</table>
+<p>In the container image the same settings are environment variables (<a href="../docker/">The container
+image</a>). Memory itself cannot be switched off; a server whose keys have neither
+<code>read</code> nor <code>memory</code> serves no memory calls.</p>
+<h2 id="limits-and-what-is-not-built">Limits and what is not built<a class="headerlink" href="#limits-and-what-is-not-built" title="Permanent link">&para;</a></h2>
+<ul>
+<li>One node (or a high-availability pair, Enterprise). Recall searches every record of the
+  tenant; vector search is an exact scan. <code>memory_query</code> has no index but the thread's: a
+  statement that reads the tenant ends at its row limit.</li>
+<li>Facts come from the caller: memory does not extract them from text with a language model.
+  "Verified" means the value and the entity appear in the episode's text.</li>
+<li>Without the built-in models, search by meaning is word hashing: "Which city?" finds "Lyon"
+  only through the entity and the fact, not by meaning. Switch the models on for that.</li>
+<li>Entities are the ones the caller declares, unless the personal-data detector of the built-in
+  models is on: then people named in an episode are found too, and erased with it.</li>
+<li>A fact's timeline is one per visibility scope, entity and attribute (see <a href="#two-agents-write-the-same-fact">Two agents write the
+  same fact</a>): a private value does not supersede a team or
+  tenant value; a reader sees the most specific visible value, and <code>alternatives</code> shows the rest.</li>
+<li>The stdio MCP server (<code>oliviadb-mcp</code>) has no confirmation route: subject erasure is completed
+  on <code>oliviadb-server</code>.</li>
+</ul>
+<p>How it is built (keys, trees, the recall index, locks, measurements): <a href="../agent-memory-internals/">Agent memory
+internals</a>. The format of the recall index: <a href="../spec/memory-index/">Memory
+index</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../ai-agents/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Overview">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Overview
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../framework-adapters/" class="md-footer__link md-footer__link--next" aria-label="Next: Framework adapters">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Framework adapters
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      OliviaDB contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/OliviaDB" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "navigation.instant", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/diagram-zoom.js"></script>
+      
+    
+  </body>
+</html>

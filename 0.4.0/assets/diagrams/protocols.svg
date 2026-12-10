@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 410" role="img" aria-label="Operations per second by protocol"><title>Operations per second by protocol, 16 clients</title>
+<line class="d-grid" x1="270.0" y1="30" x2="270.0" y2="374"/><text class="d-n" x="270.0" y="390" font-size="12" text-anchor="middle">100</text>
+<line class="d-grid" x1="417.5" y1="30" x2="417.5" y2="374"/><text class="d-n" x="417.5" y="390" font-size="12" text-anchor="middle">1k</text>
+<line class="d-grid" x1="565.0" y1="30" x2="565.0" y2="374"/><text class="d-n" x="565.0" y="390" font-size="12" text-anchor="middle">10k</text>
+<line class="d-grid" x1="712.5" y1="30" x2="712.5" y2="374"/><text class="d-n" x="712.5" y="390" font-size="12" text-anchor="middle">100k</text>
+<line class="d-grid" x1="860.0" y1="30" x2="860.0" y2="374"/><text class="d-n" x="860.0" y="390" font-size="12" text-anchor="middle">1M</text>
+<text class="d-n" x="860" y="406" font-size="12" text-anchor="end">operations per second (log scale)</text>
+<text class="d-h" x="20" y="52" font-size="14" font-weight="bold">Get a customer by key</text>
+<rect class="d-c-o" x="270" y="62" width="472.4" height="13" rx="3"><title>Native protocol: 159,464/s</title></rect><text class="d-n" x="748.4" y="73" font-size="12">159,464</text>
+<text class="d-h" x="258" y="73" font-size="13" text-anchor="end">Native protocol</text>
+<rect class="d-c-o" x="270" y="79" width="431.6" height="13" rx="3"><title>MCP: 84,308/s</title></rect><text class="d-n" x="707.6" y="90" font-size="12">84,308</text>
+<text class="d-h" x="258" y="90" font-size="13" text-anchor="end">MCP</text>
+<rect class="d-c-s" x="270" y="96" width="441.3" height="13" rx="3"><title>DL/I, TCP: 98,215/s</title></rect><text class="d-n" x="717.3" y="107" font-size="12">98,215</text>
+<text class="d-h" x="258" y="107" font-size="13" text-anchor="end">DL/I, TCP</text>
+<rect class="d-c-s" x="270" y="113" width="437.6" height="13" rx="3"><title>DL/I, Unix socket: 92,686/s</title></rect><text class="d-n" x="713.6" y="124" font-size="12">92,686</text>
+<text class="d-h" x="258" y="124" font-size="13" text-anchor="end">DL/I, Unix socket</text>
+<rect class="d-c-s" x="270" y="130" width="433.9" height="13" rx="3"><title>SQL, OliviaDB schema: 87,468/s</title></rect><text class="d-n" x="709.9" y="141" font-size="12">87,468</text>
+<text class="d-h" x="258" y="141" font-size="13" text-anchor="end">SQL, OliviaDB schema</text>
+<rect class="d-c-s" x="270" y="147" width="447.7" height="13" rx="3"><title>SQL, DBD/PSB: 108,520/s</title></rect><text class="d-n" x="723.7" y="158" font-size="12">108,520</text>
+<text class="d-h" x="258" y="158" font-size="13" text-anchor="end">SQL, DBD/PSB</text>
+<rect class="d-c-s" x="270" y="164" width="467.0" height="13" rx="3"><title>HTTP: 146,621/s</title></rect><text class="d-n" x="743.0" y="175" font-size="12">146,621</text>
+<text class="d-h" x="258" y="175" font-size="13" text-anchor="end">HTTP</text>
+<rect class="d-c-p" x="270" y="181" width="434.2" height="13" rx="3"><title>Redis facade: 87,859/s</title></rect><text class="d-n" x="710.2" y="192" font-size="12">87,859</text>
+<text class="d-h" x="258" y="192" font-size="13" text-anchor="end">Redis facade</text>
+<text class="d-h" x="20" y="214" font-size="14" font-weight="bold">Page of 50 customers</text>
+<rect class="d-c-o" x="270" y="224" width="450.2" height="13" rx="3"><title>Native protocol: 112,691/s</title></rect><text class="d-n" x="726.2" y="235" font-size="12">112,691</text>
+<text class="d-h" x="258" y="235" font-size="13" text-anchor="end">Native protocol</text>
+<rect class="d-c-o" x="270" y="241" width="374.7" height="13" rx="3"><title>MCP: 34,720/s</title></rect><text class="d-n" x="650.7" y="252" font-size="12">34,720</text>
+<text class="d-h" x="258" y="252" font-size="13" text-anchor="end">MCP</text>
+<rect class="d-c-s" x="270" y="258" width="181.4" height="13" rx="3"><title>DL/I, TCP: 1,697/s</title></rect><text class="d-n" x="457.4" y="269" font-size="12">1,697</text>
+<text class="d-h" x="258" y="269" font-size="13" text-anchor="end">DL/I, TCP</text>
+<rect class="d-c-s" x="270" y="275" width="169.9" height="13" rx="3"><title>DL/I, Unix socket: 1,419/s</title></rect><text class="d-n" x="445.9" y="286" font-size="12">1,419</text>
+<text class="d-h" x="258" y="286" font-size="13" text-anchor="end">DL/I, Unix socket</text>
+<rect class="d-c-s" x="270" y="292" width="0.0" height="13" rx="3"><title>SQL, OliviaDB schema: 11/s</title></rect><text class="d-n" x="276.0" y="303" font-size="12">11</text>
+<text class="d-h" x="258" y="303" font-size="13" text-anchor="end">SQL, OliviaDB schema</text>
+<rect class="d-c-s" x="270" y="309" width="3.9" height="13" rx="3"><title>SQL, DBD/PSB: 106/s</title></rect><text class="d-n" x="279.9" y="320" font-size="12">106</text>
+<text class="d-h" x="258" y="320" font-size="13" text-anchor="end">SQL, DBD/PSB</text>
+<rect class="d-c-s" x="270" y="326" width="427.8" height="13" rx="3"><title>HTTP: 79,451/s</title></rect><text class="d-n" x="703.8" y="337" font-size="12">79,451</text>
+<text class="d-h" x="258" y="337" font-size="13" text-anchor="end">HTTP</text>
+<text class="d-h" x="258" y="354" font-size="13" text-anchor="end">Redis facade</text>
+</svg>

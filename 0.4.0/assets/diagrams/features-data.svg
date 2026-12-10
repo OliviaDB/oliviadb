@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 399" role="img" aria-label="A write commits the record and its synchronous indexes together; an async index is brought up to date afterwards from the change journal and says how far it got"><title>A write commits the record and its synchronous indexes together; an async index is brought up to date afterwards from the change journal and says how far it got</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="10" y="10" width="160" height="50" rx="6"/>
+<text x="90.0" y="31.5" font-size="13" text-anchor="middle" font-weight="650">writer</text>
+<text x="90.0" y="47.5" font-size="13" text-anchor="middle">POST, native, txn</text>
+</g>
+<g class="d-o"><rect x="210" y="10" width="340" height="74" rx="6"/>
+<text x="380.0" y="27.5" font-size="13" text-anchor="middle" font-weight="650">one commit</text>
+<text x="380.0" y="43.5" font-size="13" text-anchor="middle">record + synchronous indexes +</text>
+<text x="380.0" y="59.5" font-size="13" text-anchor="middle">recall index entries (memory, state)</text>
+<text x="380.0" y="75.5" font-size="13" text-anchor="middle">readers see all of it, or none</text>
+</g>
+<path class="d-l" d="M170,35 L210,35" marker-end="url(#a)"/>
+<g class="d-s"><rect x="210" y="130" width="160" height="50" rx="6"/>
+<text x="290.0" y="151.5" font-size="13" text-anchor="middle" font-weight="650">change journal</text>
+<text x="290.0" y="167.5" font-size="13" text-anchor="middle">every commit</text>
+</g>
+<path class="d-l" d="M380,84 L380,107 L290,107 L290,130" marker-end="url(#a)"/>
+<g class="d-s"><rect x="400" y="130" width="150" height="50" rx="6"/>
+<text x="475.0" y="151.5" font-size="13" text-anchor="middle" font-weight="650">maintenance pass</text>
+<text x="475.0" y="167.5" font-size="13" text-anchor="middle">every second</text>
+</g>
+<path class="d-l" d="M370,155 L400,155" marker-end="url(#a)"/>
+<g class="d-s"><rect x="400" y="226" width="150" height="50" rx="6"/>
+<text x="475.0" y="247.5" font-size="13" text-anchor="middle" font-weight="650">async index</text>
+<text x="475.0" y="263.5" font-size="13" text-anchor="middle">lags the data</text>
+</g>
+<path class="d-l" d="M475,180 L475,226" marker-end="url(#a)"/>
+<g class="d-g"><rect x="10" y="226" width="330" height="74" rx="6"/>
+<text x="175.0" y="251.5" font-size="13" text-anchor="middle" font-weight="650">lookup through an async index</text>
+<text x="175.0" y="267.5" font-size="13" text-anchor="middle">answers: applied_through, pending</text>
+<text x="175.0" y="283.5" font-size="13" text-anchor="middle">pending false: nothing newer waits</text>
+</g>
+<path class="d-l" d="M400,251 L340,251" marker-end="url(#a)"/>
+<text class="d-n" x="10" y="336" font-size="12" text-anchor="start">A synchronous index and a recall index are in the commit: no waiting. Only async</text>
+<text class="d-n" x="10" y="353" font-size="12" text-anchor="start">indexes lag.</text>
+<text class="d-n" x="10" y="370" font-size="12" text-anchor="start">Waiting: repeat the lookup until pending is false, or applied_through reaches the</text>
+<text class="d-n" x="10" y="387" font-size="12" text-anchor="start">version your write answered.</text>
+</svg>
