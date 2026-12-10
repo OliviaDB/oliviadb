@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+schema library version 1
+
+aggregate Library {
+  key id: string(8)
+
+  child Passage [number: int32] unique {
+    1 title: string(80)
+    2 body: text
+    3 topic: string(16)
+  }
+}
+
+index passages vector on Library/Passage(title, body) using lexical
+
+profile catalog for service "catalog" {
+  get Library/{id}/**
+  search Library by text budget 2000 tokens
+  insert Library
+  insert Library/{id}/Passage
+}

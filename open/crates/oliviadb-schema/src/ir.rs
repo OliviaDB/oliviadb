@@ -291,7 +291,16 @@ pub struct Index {
     pub unique: bool,
     /// Updated in the writing transaction, or asynchronously with a freshness mark.
     pub asynchronous: bool,
+    pub vector: Option<VectorIndex>,
     pub ims: Option<Json>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VectorIndex {
+    /// A configured model id, or the server default.
+    pub embedder: Option<String>,
+    /// Personal fields explicitly allowed to be embedded by this declaration.
+    pub pii: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -383,8 +392,10 @@ pub struct RowCond {
 pub enum MaskHow {
     Redact,
     Token,
-    /// The last n characters shown.
+    /// The last n characters shown, each earlier one as `*`.
     Partial(u32),
+    /// The last n characters shown after a fixed `***`, whatever the value's length.
+    PartialFixed(u32),
 }
 
 /// `mask <type path>.<field> <how>`.
@@ -496,6 +507,9 @@ pub struct Profile {
     pub masks: Vec<Mask>,
     /// Aggregates whose text passes the personal-data masker (`pii masked`; `*`: all).
     pub pii_masked: Vec<String>,
+    /// `approve proposals of A, B`: the profiles (of agents) whose proposals this profile
+    /// may list, inspect, approve and reject (`spec/schema.md` 6.3).
+    pub approves: Vec<String>,
     pub grants: Vec<Grant>,
     pub quota: Option<Quota>,
     pub ims: Option<Json>,
@@ -517,6 +531,7 @@ impl Profile {
             rows: vec![],
             masks: vec![],
             pii_masked: vec![],
+            approves: vec![],
             grants: vec![],
             quota: None,
             ims: None,

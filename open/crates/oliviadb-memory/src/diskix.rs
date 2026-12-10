@@ -575,12 +575,6 @@ impl Memory {
         Ok(())
     }
 
-    /// The day entries of document `id`: the days its text speaks of are not kept in its
-    /// document entry, so they are found by the id (at most one scan of the tenant's days).
-    pub(super) fn day_keys_of(&self, db: &Db, tenant: &str, id: u64) -> Result<Vec<Vec<u8>>> {
-        self.day_entries(db, tenant, id)
-    }
-
     fn day_entries(&self, db: &Db, tenant: &str, id: u64) -> Result<Vec<Vec<u8>>> {
         let pre = rindex::family_prefix(tenant, rindex::DAY);
         let mut out = vec![];
@@ -788,6 +782,47 @@ impl Memory {
         }
         out.sort_by_key(|x| x.0);
         out
+    }
+
+    /// Every document of a tenant, one at a time in id order per tree (durable, then
+    /// session), until `f` returns false: a scan that can stop early reads no more than it
+    /// needs. The trees are read in batches of 256 entries and not locked while `f` runs
+    /// (it may read them), so documents written meanwhile may or may not be seen.
+    pub(super) fn scan_docs(&self, t: &Trees, idx: &Index, f: &mut dyn FnMut(u64, Arc<Node>) -> bool) {
+        let pre = rindex::family_prefix(t.tenant, rindex::DOC);
+        for (class, src) in [(Durability::Durable, t.d), (Durability::Session, t.s)] {
+            let mut from = pre.clone();
+            loop {
+                let mut batch: Vec<(Vec<u8>, u64, DocEntry)> = vec![];
+                {
+                    let g = src.guard();
+                    let db: &Db = &g;
+                    let mut it = db.iter(u64::MAX);
+                    if it.seek(&from).is_err() {
+                        break;
+                    }
+                    while it.valid() && it.key().starts_with(&pre) && batch.len() < 256 {
+                        // The first key of a batch is the last one of the batch before.
+                        if it.key() != from.as_slice()
+                            && let (Some(id), Ok(d)) = (rindex::last_id(it.key()), DocEntry::decode(it.value()))
+                        {
+                            batch.push((it.key().to_vec(), id, d));
+                        }
+                        if it.next().is_err() {
+                            break;
+                        }
+                    }
+                }
+                let Some(last) = batch.last().map(|x| x.0.clone()) else { break };
+                for (_, id, d) in batch {
+                    let n = idx.cache.docs.get(&id).unwrap_or_else(|| Arc::new(Node::from_doc(t.tenant, class, d)));
+                    if !f(id, n) {
+                        return;
+                    }
+                }
+                from = last;
+            }
+        }
     }
 
     /// The documents mentioning an entity, in id order.
@@ -1430,22 +1465,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A cooled episode (its text replaced by its summary) is indexed under the summary
-    /// only: postings, days and statistics of the old text are gone.
+    /// Consolidation leaves an episode's text, postings, days and statistics as they were:
+    /// the log is the source and a detail is found by search for as long as it is kept.
     #[test]
-    fn cooling_replaces_the_text_entries() {
+    fn consolidation_keeps_the_text_entries() {
         let (m, d) = mem("cool");
         let id = remember(&m, "1", "We met on the pier. Yesterday the kiwi harvest started.", true);
         let r = m.consolidate("t", 0).unwrap();
-        assert_eq!(r.cooled_episodes, 1);
+        assert_eq!(r.cooled_episodes, 0);
         let idx = m.reader();
         let tr = Trees { d: Tree::Shared(&m.durable), s: Tree::Shared(&m.session), tenant: "t" };
-        assert!(m.bm25_search(&tr, &idx, false, "kiwi", 10, |_| true).is_empty(), "the old text's term is still found");
+        assert_eq!(m.bm25_search(&tr, &idx, false, "kiwi", 10, |_| true)[0].0, id);
         assert_eq!(m.bm25_search(&tr, &idx, false, "pier", 10, |_| true)[0].0, id);
-        assert_eq!(idx.stats["t"], TenantStats { docs: 1, len: 2, mdocs: 0, mlen: 0 }, "met, pier");
-        // "Yesterday" was in the old text only: the day before is no longer an entry.
+        // met, pier, yesterday, kiwi, harvest, started (stop words and "we", "the" are not terms).
+        assert_eq!(idx.stats["t"].docs, 1);
+        assert!(idx.stats["t"].len >= 4);
         let today = crate::temporal::day_of_ms(1_700_000_000_000);
-        assert_eq!(m.day_ids(&tr, today - 1, today), vec![(today, vec![id])]);
+        assert_eq!(m.day_ids(&tr, today - 1, today), vec![(today - 1, vec![id]), (today, vec![id])]);
         drop(idx);
         let _ = std::fs::remove_dir_all(&d);
     }

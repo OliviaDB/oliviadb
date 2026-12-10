@@ -190,6 +190,7 @@ fn main() {
                 known_at: None,
                 valid_at: None,
                 already: vec![],
+                alternatives: false,
             })
             .unwrap();
         }),
@@ -220,6 +221,7 @@ fn main() {
                 known_at: None,
                 valid_at: None,
                 already: vec![],
+                alternatives: false,
             })
             .unwrap();
         } else {

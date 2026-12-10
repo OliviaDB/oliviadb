@@ -427,6 +427,23 @@ async fn memory_change_stream_over_http() {
     assert_ne!(st, 200);
 }
 
+/// Issue 14: a `limit` the stream cannot honour (above 1000, zero, not a number) is refused
+/// with the maximum named, never answered with a smaller batch; 1000 itself is served.
+/// The bound is docs/network-api.md, "Change stream".
+#[tokio::test(flavor = "multi_thread")]
+async fn change_stream_limit_above_the_maximum_is_refused() {
+    let f = fixture("cdclimit");
+    let a = start(&f).await;
+    let ka = Some("Token key-a");
+    for bad in ["5000", "0", "abc", "1001"] {
+        let (st, _, c) = call(a, "GET", &format!("/v1/changes?path=MEMORY&from=start&limit={bad}"), ka, None).await;
+        assert_eq!(st, 422, "limit={bad}: {c}");
+        assert!(c["detail"].as_str().unwrap().contains("1 to 1000"), "{c}");
+    }
+    let (st, _, c) = call(a, "GET", "/v1/changes?path=MEMORY&from=start&limit=1000", ka, None).await;
+    assert_eq!(st, 200, "{c}");
+}
+
 /// The operator reports of the open server over its own storage (docs/network-api.md,
 /// "Routes"): admin only; `check` the storage check of each tree in the shape of
 /// `oliviadb check --json`, `stats` each tree's counters. A write commits to the durable
@@ -467,7 +484,9 @@ async fn watch_and_stream_limits() {
         max_total: 100,
         max_events: 3,
         max_targets: 2,
-        idle: std::time::Duration::from_millis(400),
+        // Test expiry separately so scheduler or disk stalls in the earlier assertions
+        // cannot expire the watch those assertions are exercising.
+        idle: std::time::Duration::from_secs(60),
     });
     let mut app = App::new(f.core.clone(), f.auth.clone(), Arc::new(MemoryOnly));
     app.watch_interval = std::time::Duration::from_millis(50);
@@ -512,6 +531,7 @@ async fn watch_and_stream_limits() {
     assert_eq!(call(a, "GET", &format!("/v1/watches/{id}/events"), ka, None).await.0, 429);
     drop(s);
     // Watches nobody reads expire, and their places are free again.
+    f.core.set_watch_limits(oliviadb_mcp::WatchLimits { idle: std::time::Duration::from_millis(400), ..f.core.watch_limits() });
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let (st, _, _) = call(a, "POST", "/v1/watches", ka, Some(&json!({"entities": ["Ann"]}))).await;

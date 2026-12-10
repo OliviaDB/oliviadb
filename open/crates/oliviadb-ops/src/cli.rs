@@ -33,13 +33,45 @@ pub const USAGE: &str = "usage:
   oliviadb schema  export --lib DIR... [--name NAME] [--json]
   oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json]
   oliviadb schema  apply FILE --store DIR [--lib DIR...]
-  oliviadb schema  client FILE --lang rust|ts --profile NAME --out DIR
+  oliviadb codegen FILE --lang rust|ts|python|java --out DIR [--profile NAME] [--sdk version:REQ|path:DIR|git:URL[#REV]] [--plural Type=word]... [--package NAME]
+  oliviadb schema  client FILE --lang rust|ts|python|java --profile NAME --out DIR [the options of codegen]
   oliviadb profile check FILE [--profile NAME]
   oliviadb layouts list     --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--json]
   oliviadb layouts show     ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--out FILE]
   oliviadb layouts copybook ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--out FILE]
   oliviadb layouts copybook --from FILE|- [--out FILE]
+  oliviadb --help | -h               this text; `oliviadb COMMAND [SUBCOMMAND] --help` prints the lines of that command
   (oliviadb database ... and oliviadb psb ... are synonyms of oliviadb schema ... and oliviadb profile ...)";
+
+/// The usage lines of `argv`'s command (and subcommand, when the usage has lines for it); the
+/// whole usage when it has none.
+fn usage_for(argv: &[String]) -> String {
+    let words: Vec<&str> = argv.iter().map(String::as_str).take_while(|a| !a.starts_with('-')).collect();
+    let mut blocks: Vec<Vec<&str>> = vec![];
+    for l in USAGE.lines().skip(1) {
+        if l.starts_with("  oliviadb ") {
+            blocks.push(vec![l]);
+        } else if let Some(b) = blocks.last_mut() {
+            b.push(l);
+        }
+    }
+    fn alias(w: &str) -> &str {
+        match w {
+            "database" => "schema",
+            "psb" => "profile",
+            w => w,
+        }
+    }
+    for n in (1..=words.len().min(2)).rev() {
+        let want: Vec<&str> = words[..n].iter().map(|w| alias(w)).collect();
+        let hit: Vec<&str> =
+            blocks.iter().filter(|b| b[0].split_whitespace().skip(1).take(n).eq(want.iter().copied())).flat_map(|b| b.iter().copied()).collect();
+        if !hit.is_empty() {
+            return format!("usage:\n{}", hit.join("\n"));
+        }
+    }
+    USAGE.to_string()
+}
 
 #[derive(Default)]
 struct Args {
@@ -203,6 +235,10 @@ pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ing
         let _ = writeln!(out, "{USAGE}");
         return 3;
     };
+    if matches!(cmd.as_str(), "--help" | "-h" | "help") || argv[1..].iter().any(|a| a == "--help" || a == "-h") {
+        let _ = writeln!(out, "{}", if matches!(cmd.as_str(), "--help" | "-h" | "help") { USAGE.to_string() } else { usage_for(argv) });
+        return 0;
+    }
     let kind = match cmd.as_str() {
         "schema" | "database" => Some("schema"),
         "profile" | "psb" => Some("profile"),
@@ -271,6 +307,17 @@ fn server_dir(a: &Args) -> Result<Option<PathBuf>, String> {
     }
 }
 
+/// What a tree of a server's data directory holds, for the report of `backup --server-dir`:
+/// the native aggregates (the business data) live in `memory/state` with the agent state.
+fn tree_label(source: &str) -> &'static str {
+    match source.rsplit('/').next() {
+        Some("durable") if source.ends_with("memory/durable") => " (agent memory, durable)",
+        Some("session") if source.ends_with("memory/session") => " (agent memory, session)",
+        Some("state") if source.ends_with("memory/state") => " (native aggregates and agent state)",
+        _ => "",
+    }
+}
+
 fn backup_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     if let Some(dir) = server_dir(a)? {
         let o = need(&a.out, "--out")?;
@@ -281,8 +328,18 @@ fn backup_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
             out.write_all(t.as_bytes()).map_err(|e| e.to_string())?;
         } else {
             for s in &b.info.stores {
-                writeln!(out, "tree {} -> {}/{}: {} tables, {} entries, last version {}", s.source, o.display(), s.name, s.tables, s.entries, s.last_version)
-                    .map_err(|e| e.to_string())?;
+                writeln!(
+                    out,
+                    "tree {}{} -> {}/{}: {} tables, {} entries, last version {}",
+                    s.source,
+                    tree_label(&s.source),
+                    o.display(),
+                    s.name,
+                    s.tables,
+                    s.entries,
+                    s.last_version
+                )
+                .map_err(|e| e.to_string())?;
             }
             writeln!(out, "keys -> {}/keys: {} files ({} destroyed); master key -> {}/{}", o.display(), b.keys, b.destroyed, o.display(), backup::MASTER_KEY)
                 .map_err(|e| e.to_string())?;

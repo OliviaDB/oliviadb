@@ -54,6 +54,45 @@ below for the exact encoding and error.
     second from one address against a local server and shows the 429s are retried.
     ```
 
+## Try a quota refusal
+
+Give a test service a quota of one call per hour in its access profile. This is a
+profile quota, not an HTTP listener rate limit: it also applies to the native and MCP
+aggregate routes. Run this with the API key for service `app` on a fresh test server:
+
+<!-- test: http-quota/shelf.olv -->
+```text
+schema quota_demo version 1
+
+aggregate Shelf {
+  key id: string(16)
+  1 label: string(40)
+}
+
+profile limited for service "app" {
+  get Shelf/{id}
+  insert Shelf
+  quota 1 calls/h
+}
+```
+
+Creating the shelf uses the call. Reading it with the same principal returns a
+retryable 429:
+
+<!-- test: http-quota/01-quota.sh -->
+```sh
+curl -fsS "$OLIVIADB_URL/v1/aggregates/Shelf/demo" \
+  -H "Authorization: Token $OLIVIADB_KEY" -H 'Content-Type: application/json' \
+  -d '{"fields":{"label":"Workshop"}}'
+status=$(curl -sS -o refusal.json -w '%{http_code}' "$OLIVIADB_URL/v1/aggregates/Shelf/demo" \
+  -H "Authorization: Token $OLIVIADB_KEY")
+test "$status" = 429
+python3 -c 'import json; r = json.load(open("refusal.json")); assert r["status"] == 429 and r["retryable"] is True'
+```
+
+Change or remove the profile's `quota` to adjust the budget. A retry in the same
+spent quota window can still be refused.
+
 ## Everything the code enforces
 
 What OliviaDB enforces today, read from the code as of 2026-12-01 (operations utilities: `docs/operations.md`), and what has no limit yet.

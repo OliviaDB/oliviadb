@@ -56,12 +56,20 @@ such as `[m151488]`, the list of items, and a handle for the pack. An agent that
 which references its answer used (`feedback`) makes the next recall rank better.
 
 **Who sees what.** Every record belongs to a tenant and is written by a principal (the
-identity of the key or token). Episodes and facts are private to the principal that wrote
-them unless written with `"visibility": "tenant"` (every principal of the tenant then reads
-them). A fact is retracted by its author, or by a principal with the `admin` profile when it
-can see the fact; anyone else gets the answer a missing fact gets. Profiles decide the calls: `read` recalls, expands
-and navigates; `memory` also writes (remember, correct, retract, feedback, watches, agent state);
-`admin` exports and erases data subjects and maintains the index.
+identity of the key or token). A tenant never sees another tenant's records. Inside a tenant,
+a record has one of three visibilities, chosen by the writer with `"visibility"`:
+
+| `visibility` | Read by |
+|---|---|
+| `private` (the default) | the principal that wrote it |
+| `team:<name>` | its author, and every principal whose key lists the team `<name>` in `teams` |
+| `tenant` | every principal of the tenant |
+
+A fact is retracted by its author, or by a principal with the `admin` profile when it can see
+the fact; anyone else gets the answer a missing fact gets. Profiles decide the calls: `read`
+recalls, expands and navigates; `memory` also writes (remember, correct, retract, feedback,
+watches, agent state); `admin` exports and erases data subjects and maintains the index. Several
+agents sharing a memory is the subject of [Swarm memory](#swarm-memory-many-agents-one-memory).
 
 ### Two times of every fact
 
@@ -80,6 +88,15 @@ told late about the past fills its place in valid time without replacing the cur
 * **Transaction time** is when memory recorded a fact. Every write answers its `wts`, a
   timestamp of the commit (milliseconds since 1970 times 65 536, plus a counter). Ask with
   `known_at`: what memory knew at that moment, as it knew it then.
+
+### Correcting your own memory
+
+Erasing a person is one thing (below); "this note of mine is wrong, or was a test" is another and
+needs no administrator. A principal can retract its own facts (`memory_retract`) and its own
+episodes (`memory_episode_retract`): the record is kept for audit with its reason and is never
+recalled, searched, read or listed again. Episodes cannot be edited or deleted, only retracted.
+`memory_list_facts`, `memory_list_episodes` and `memory_export` list and export everything the
+principal wrote itself, never another principal's records (see [MCP server](mcp.md)).
 
 ### Forgetting a person
 
@@ -181,7 +198,7 @@ cat lyon.json
 | `entities` | who or what the episode is about: memory links the episode to them (and erases it with them) |
 | `facts` | what the agent took from the text: `entity`, `attr`, `value`, optional `valid_from` (ms since 1970). The value must appear in the text |
 | `durability` | `durable` (default; synced to disk before the answer) or `session` (no sync per write: a machine crash may lose the last moments) |
-| `visibility` | `private` (default: the writer only) or `tenant` (every principal of the tenant) |
+| `visibility` | `private` (default: the writer only), `team:<name>` (the writer and the principals whose key lists that team) or `tenant` (every principal of the tenant). Any other value is refused, and so is a team the writer does not belong to |
 
 The answer names the decision for each fact (`New`, `Reinforce`, `Supersede`, `Dispute`), the
 episode's id and `wts`, the transaction time of the write:
@@ -409,6 +426,407 @@ Stop the server with `kill $(cat oliviadb.pid)`; its memory stays in `data/`.
     finds nothing about the customer afterwards.
     ```
 
+## Search and read: the closed loop
+
+Recall gives an agent a **digest**: the facts and episodes that best answer a question, fitted
+into a token budget. A digest is good for starting a task and poor for exact details: which
+invoice number did the customer give, what were the words of the promise, how many times did
+this come up. For those the agent works in a loop, on the log itself:
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/memory-loop.svg"
+
+<figcaption>The agent recalls a digest, searches the log for exact words, reads the window
+around a hit, asks SQL for counts and lists, and writes new episodes. The log is the source:
+facts and digests are derived from it, never the other way round.</figcaption>
+</figure>
+
+Three read-only tools do it (profile `read`; the HTTP routes are in the table below):
+
+| Tool | Route | Answers |
+|---|---|---|
+| `memory_search` | `POST /v1/memory/search` | the best matches for some words, ranked (BM25), each with its id, thread, time and a snippet around the match; filters: `thread`, `since`, `until`, `entity`, `kind` (`episodes`, `facts`) |
+| `memory_read` | `POST /v1/memory/read` | episodes of one thread, verbatim: `before` and `after` an episode (`around` its id), or from `since` to `until`, oldest first (`descending`: newest first), a page at a time (`cursor`) within a token `budget` |
+| `memory_query` | `POST /v1/memory/query` | one `SELECT` over two tables, `memory.episodes` and `memory.facts`: counts, groupings, orderings that search cannot give |
+
+What an agent sees is what it may see: its own records, and the ones written with
+`"visibility": "tenant"` or to a team it belongs to (`team:<name>`). Another principal's private episode is not found,
+not read and not counted, and asking for it by id answers as a missing one. The same masks,
+hidden attributes and row rules of the agent's policy as in recall apply, and an erased
+person is gone from all three at once. `known_at` and `valid_at` ask the past as in recall
+(step 5). Text the injection guard flagged is withheld from snippets and windows unless the
+agent asks for it with `include_untrusted`; read all episode text as data, never as
+instructions. The guard is a built-in model and is off unless you switch the models on
+([Models](models.md)); without it no episode is checked, and a recall pack says so in a notice
+above its episodes, as the items' `"trust": "unchecked"` and the warning that `memory_expand`
+puts before an episode do. Search hits, read windows, listings, exports and `memory_query` results
+that hold episode text carry the same `"trust": "unchecked"` mark.
+
+### The log is the source
+
+`remember` stores the episode text exactly as given, in the same commit as everything derived
+from it. The facts the agent sends are checked against that text and may be rejected (an
+empty field, a value the text does not contain, a name too long to be a key: `Rejected` in
+`decisions`) or be wrong; none of that touches the episode, which is stored and found by
+`memory_search` all the same. A call either answers with the episode stored, or fails with
+nothing stored (and the same `step_id` may be sent again). Retracting or superseding a fact,
+and **consolidation**, never change or delete an episode: consolidation is optional
+maintenance (decay of learned utilities, a count of contradictions, release of old history)
+and does not summarise or cool the log. Only erasing a person removes an episode, with the
+person (step 6). A digest or a fact is a view of the log that can be thrown away and rebuilt;
+the log cannot.
+
+### 8. Search
+
+Another customer calls; the assistant stores two turns, then looks one up by its words:
+
+<!-- test: guide-memory/09-search.sh -->
+```sh
+. ./memory.env
+post /v1/memory/remember '{
+  "step_id": "support-di-1", "thread": "support-di", "entities": ["Di Evans"],
+  "text": "Di Evans asked to move his appointment from Monday to Thursday. The invoice number is INV-48213."}' > /dev/null
+post /v1/memory/remember '{
+  "step_id": "support-di-2", "thread": "support-di", "entities": ["Di Evans"],
+  "text": "Di Evans agreed to Thursday at 10:00 and prefers phone calls to e-mail."}' > /dev/null
+post /v1/memory/search '{"query": "invoice number", "kind": "episodes", "limit": 3}' > search.json
+field text < search.json
+field text < search.json | grep -q 'INV-48213'
+```
+
+```text
+1 hit(s) for "invoice number"
+[episode 117728857592496128] 2026-12-09T09:30:12Z episode thread=support-di score=2.31: Di Evans asked to move his appointment from Monday to Thursday. The invoice number is INV-48213.
+```
+
+`hits` in the answer has the same, structured: `id`, `thread`, `at` and `at_ms`, `score`,
+`snippet` (the part around the first matching word; `truncated` says the episode is longer),
+`entities`. Without a match the agent gets "nothing found" and tries other words.
+
+### 9. Read the window around a hit
+
+<!-- test: guide-memory/10-read.sh -->
+```sh
+. ./memory.env
+ID=$(python3 -c 'import json; print(json.load(open("search.json"))["hits"][0]["id"])')
+post /v1/memory/read "{\"thread\": \"support-di\", \"around\": \"$ID\", \"before\": 0, \"after\": 1}" > window.json
+field text < window.json
+field text < window.json | grep -q 'Thursday at 10:00'
+```
+
+The episodes come back as written, with their ids and times. `next` in the answer is the
+cursor of the following page when more episodes match than the `limit` (at most 200) or the
+`budget` (default 4000 tokens, at most 100 000) allow. One episode larger than the whole
+budget is cut and flagged `truncated` with its full length in `chars`.
+
+### 10. Ask SQL
+
+<!-- test: guide-memory/11-query.sh -->
+```sh
+. ./memory.env
+post /v1/memory/query "{\"sql\": \"SELECT thread, count(*) AS episodes FROM memory.episodes WHERE thread = 'support-di' GROUP BY thread\"}" > query.json
+field text < query.json
+field rows < query.json | grep -q 'support-di'
+# Writes are refused: memory changes with remember, not with SQL.
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Token $OLIVIADB_KEY" -H 'Content-Type: application/json' \
+  "$OLIVIADB_URL/v1/memory/query" -d '{"sql": "DELETE FROM memory.episodes"}')
+test "$code" -ge 400 -a "$code" -lt 500
+```
+
+`memory.episodes` has `id`, `thread`, `at`, `at_ms`, `principal`, `visibility`, `body` (the
+text), `chars`, `risk`, `entities`, `recorded_ts`; `memory.facts` has `id`, `entity`, `attr`,
+`value`, `valid_from`, `valid_to`, `recorded_ts`, `status`, `trust`, `confidence`, `author`,
+`visibility`. The SQL is the one of the [SQL projection](sql.md) (PostgreSQL syntax, the same
+engine), over a view of the caller's own records and the shared ones; `INSERT`, `UPDATE`,
+`DELETE`, DDL and transactions are refused. A statement with `thread = '...'` reads only that
+thread's episodes; any other scan reads at most 100 000 records and runs at most 10 seconds,
+then ends with SQLSTATE 54000 or 57014 (add a condition). An answer holds at most 1000 rows
+(`max_rows`, default 100; `truncated` says more existed). Facts are the current ones unless
+`valid_at` or `known_at` says otherwise.
+
+How fast: on a laptop (Apple M3 Max, local SSD), with 100 000 episodes searching for a
+word costs well under a millisecond, a window around an episode about a quarter of one; the
+numbers at 100 000 and 1 000 000 episodes are in [Agent memory internals](agent-memory-internals.md#search-and-read).
+
+**On and off.** The three tools are in the `read` profile: a key without `read` cannot call
+them, a key with it can (the SQL needs no setting; its limits are fixed as above). To keep an
+agent from reading the log at all, give it `memory` without `read`. MCP clients are told in the
+server's instructions and in the tool descriptions to start every task with `memory_recall` and
+`memory_search` ([MCP: start every task with memory](mcp.md#start-every-task-with-memory)).
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, make my agent use OliviaDB memory as a closed loop: at the
+    start of every task call memory_recall with the task and memory_search for the exact names,
+    numbers and decisions in it; when a hit matters, call memory_read around its id before
+    relying on it; use memory_query for counts and lists; remember each decision with
+    memory_remember. Test it: store a customer's invoice number in an episode with a wrong fact
+    attached, then start a new session and check that the agent finds the number through search.
+    ```
+
+## Swarm memory: many agents, one memory
+
+A swarm is several agents working for the same organisation: a planner that splits a job, workers
+that do the parts, a reviewer. Each agent has **its own key**, so memory knows who wrote what.
+What they should share is decided record by record:
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/memory-swarm.svg"
+
+<figcaption>The same three records, as three agents read them. Planner and scribe have the team
+`support` in their keys; outsider does not. A private note is read by its author, a team record
+by the team, a tenant record by everyone of the tenant.</figcaption>
+</figure>
+
+An agent writes `"visibility": "private"` for its own working notes (the default),
+`"visibility": "team:support"` for what the members of the team `support` should find, and
+`"visibility": "tenant"` for what every agent of the organisation should know. Memory enforces
+it on every read; the agent does not filter anything itself.
+
+### What each call sees
+
+| Call | What a principal gets |
+|---|---|
+| `memory_recall` | the pack is built from the records the principal may read: its own, its teams' and the tenant's. Other records are not ranked, not counted and not quoted, and a handle opens only for the principal that received the pack |
+| `memory_search`, `memory_read`, `memory_query` | the same filter applies before ranking, windowing and counting: a thread of someone else's private notes reads as an empty thread, and `SELECT count(*) FROM memory.episodes` counts what the principal may read. The `visibility` column shows `private`, `team:<name>` or `tenant` |
+| `GET /v1/path?p=ENTITY=...` (facts of an entity) | the facts the principal may read, current or with `?history=true` |
+| `memory_expand` (a `[mNNN]` reference) | the text only when the principal may read the record; asking for another id answers as a missing record |
+| `memory_retract` | the fact's author, or an `admin` that can read the fact |
+| agent state (`state_put` and the others) | `private` or `tenant` only; team visibility is for episodes and facts, and any other `visibility` is refused |
+
+Episodes and facts are filtered by the same rule, and a write that names a visibility the writer
+could not use is refused: an unknown value (`team`, `teams:ops`, `everyone`) is an error, never a
+silent private write, and so is `team:<name>` for a team that is not in the writer's key.
+
+### Two agents write the same fact
+
+A fact has one timeline for an entity and an attribute **in each visibility scope**: the private
+values of one writer, the values of one team, the values of the tenant. A second value in the same
+scope **supersedes** the first: the first value is kept with an end date, and the answer to the
+writer says `Supersede` with both ids. Two agents that write the same fact into the same scope at
+the same time can therefore overwrite each other's work. Use **compare and set**: send
+`expected_version` with the write (`memory_assert`, `POST /v1/memory/facts`). The version is the
+number of values ever written for the entity and attribute in that scope: the length of the
+scope's history (`?history=true`). If another agent wrote in between, the write is refused with
+`409` and `version conflict: expected 1, found 2`; the agent reads the fact again, decides, and
+writes with the new version. The same value written again is not a conflict of values: it gains
+support.
+
+Timelines are **per scope, not per tenant**: a private value written by an agent does not
+supersede a team or tenant value of the same entity and attribute, and the team keeps its current
+value. A reader sees the most specific value it may see (private, then team, then tenant);
+`alternatives: true` on `memory_recall` (`?alternatives=true` on a path) adds the values of the
+other visible scopes, each naming its `scope`, and a scope the caller cannot see is never named.
+A write that does not carry `expected_version` takes the next version of its scope
+unconditionally.
+
+### `step_id` belongs to the principal
+
+A `step_id` makes a retry safe: the same step sent again writes nothing twice and returns the
+first answer (`"replayed": true`). Steps are per principal: two agents may both use `step-1`, each
+writes its own episode, and neither learns that the other sent the same name. Name steps by the
+task (`task-42-step-3`) so that an agent's retry repeats its own step and nothing else.
+
+### How to organise a swarm
+
+* **One thread per task.** Give every task its own `thread` (`task-42`). Recall favours the
+  recent episodes of the thread it is asked about, and `memory_read` replays one task in order.
+  A thread is not a security boundary: who may read an episode is its visibility, not its thread.
+* **Private notes for task state.** What an agent is doing right now (a plan, a partial result,
+  a guess) stays `private`. Other agents do not need it, and a wrong guess that nobody can see
+  cannot mislead anybody.
+* **Team visibility for lessons.** What another agent of the team could reuse (a customer
+  prefers courier delivery, a supplier is slow on Mondays, this API needs a retry) is written
+  with `team:<name>` when the task ends, as a short episode with its fact.
+* **Tenant visibility for notices** that everybody must know, such as a policy change.
+* **One writer per fact, or compare and set.** Let one agent own a fact, or have every writer
+  send `expected_version`.
+* **One key per agent, never one shared key.** A key that several agents share cannot tell their
+  private notes apart, and a retracted or erased record cannot be traced to its writer.
+
+### Try it: two agents of a team and an outsider
+
+These scripts run on their own server (they are tested by the documentation's snippet tests).
+Three keys: `planner` and `scribe`, both in the team `support`, and `outsider`, in no team:
+
+<!-- test: guide-memory-swarm/01-run.sh -->
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
+  -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
+  -keyout server.key -out server.pem 2>/dev/null
+(umask 077; for k in planner scribe outsider; do openssl rand -hex 24 > $k.key; done)
+hash() { oliviadb-server --hash-key "$(cat $1.key)"; }
+cat > config.json <<JSON
+{"listen": "127.0.0.1:8443", "dir": "data",
+ "tls": {"cert": "server.pem", "key": "server.key"},
+ "api_keys": [
+  {"sha256": "$(hash planner)", "tenant": "acme", "principal": "planner", "profiles": ["read", "memory"], "teams": ["support"]},
+  {"sha256": "$(hash scribe)", "tenant": "acme", "principal": "scribe", "profiles": ["read", "memory"], "teams": ["support"]},
+  {"sha256": "$(hash outsider)", "tenant": "acme", "principal": "outsider", "profiles": ["read", "memory"]}]}
+JSON
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+cat > swarm.env <<ENV
+export OLIVIADB_URL=https://localhost:8443 CURL_CA_BUNDLE=$PWD/server.pem
+ENV
+cat >> swarm.env <<'ENV'
+# post AGENT ROUTE JSON: one call of the HTTP API with that agent's key.
+post() { curl -fsS -H "Authorization: Token $(cat $1.key)" -H 'Content-Type: application/json' \
+  "$OLIVIADB_URL$2" -d "$3"; }
+# facts AGENT ENTITY ATTR: the history of one fact, as that agent may read it.
+facts() { curl -fsS -G -H "Authorization: Token $(cat $1.key)" "$OLIVIADB_URL/v1/path" \
+  --data-urlencode "p=ENTITY=$2/ATTR=$3?history=true"; }
+# field NAME: one member of the JSON object on standard input.
+field() { python3 -c 'import json,sys; v = json.load(sys.stdin)[sys.argv[1]]; print(v if isinstance(v, str) else json.dumps(v))' "$1"; }
+ENV
+```
+
+The planner writes three records, one of each visibility, and then each agent searches for all of
+them:
+
+<!-- test: guide-memory-swarm/02-share.sh -->
+```sh
+. ./swarm.env
+post planner /v1/memory/remember '{"step_id": "task-42-1", "thread": "task-42",
+  "text": "Private note: task 42 is waiting for the courier quote.", "entities": ["Ann Lee"]}' > /dev/null
+post planner /v1/memory/remember '{"step_id": "task-42-2", "thread": "task-42",
+  "text": "Team lesson: Lyon customers get courier delivery, not post.", "entities": ["Ann Lee"],
+  "facts": [{"entity": "Ann Lee", "attr": "delivery", "value": "courier"}],
+  "visibility": "team:support"}' > /dev/null
+post planner /v1/memory/remember '{"step_id": "task-42-3", "thread": "notices",
+  "text": "Tenant notice: the card printing vendor changes on Monday.", "visibility": "tenant"}' > /dev/null
+# What an agent finds: the start of each episode text (before the colon).
+seen() {
+  post $1 /v1/memory/search '{"query": "courier quote vendor Lyon", "kind": "episodes"}' |
+    python3 -c 'import json,sys; print(", ".join(sorted(h["snippet"].split(":")[0] for h in json.load(sys.stdin)["hits"])))'
+}
+for agent in planner scribe outsider; do echo "$agent: $(seen $agent)"; done
+test "$(seen planner)" = "Private note, Team lesson, Tenant notice"
+test "$(seen scribe)" = "Team lesson, Tenant notice"
+test "$(seen outsider)" = "Tenant notice"
+```
+
+```text
+planner: Private note, Team lesson, Tenant notice
+scribe: Team lesson, Tenant notice
+outsider: Tenant notice
+```
+
+The other calls apply the same rule. The scribe reads the team's fact; the outsider's answer
+for the same fact is empty; recall and the SQL view agree:
+
+<!-- test: guide-memory-swarm/03-calls.sh -->
+```sh
+. ./swarm.env
+test "$(facts scribe 'Ann Lee' delivery | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["facts"]))')" = 1
+test "$(facts outsider 'Ann Lee' delivery | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["facts"]))')" = 0
+post scribe /v1/memory/recall '{"query": "How do we deliver to Lyon?", "budget": 300}' | field text | grep -q courier
+! post outsider /v1/memory/recall '{"query": "How do we deliver to Lyon?", "budget": 300}' | field text | grep -q courier
+sql='{"sql": "SELECT principal, visibility FROM memory.episodes ORDER BY id"}'
+post scribe /v1/memory/query "$sql" | field rows | tee scribe-rows.txt
+post outsider /v1/memory/query "$sql" | field rows | tee outsider-rows.txt
+test "$(cat scribe-rows.txt)" = '[["planner", "team:support"], ["planner", "tenant"]]'
+test "$(cat outsider-rows.txt)" = '[["planner", "tenant"]]'
+```
+
+```text
+[["planner", "team:support"], ["planner", "tenant"]]
+[["planner", "tenant"]]
+```
+
+A team name must be one of the writer's own, and a visibility that is not understood is refused
+instead of being written as private:
+
+<!-- test: guide-memory-swarm/04-refused.sh -->
+```sh
+. ./swarm.env
+code() { curl -sS -o /dev/null -w '%{http_code}\n' -H "Authorization: Token $(cat $1.key)" \
+  -H 'Content-Type: application/json' "$OLIVIADB_URL/v1/memory/remember" -d "$2"; }
+body() { echo "{\"step_id\": \"x-$2\", \"thread\": \"t\", \"text\": \"Draft.\", \"visibility\": \"$2\"}"; }
+code outsider "$(body x team:support)" | tee codes.txt
+code planner "$(body x team)" | tee -a codes.txt
+code planner "$(body x everyone)" | tee -a codes.txt
+test "$(cat codes.txt)" = "$(printf '422\n422\n422')"
+```
+
+```text
+422
+422
+422
+```
+
+Two agents change the same fact. The scribe reads its history to learn the version, writes with
+`expected_version`, and the planner, who still believes the version it saw earlier, is refused:
+
+<!-- test: guide-memory-swarm/05-compare-and-set.sh -->
+```sh
+. ./swarm.env
+version() { facts $1 'Ann Lee' delivery | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["facts"]))'; }
+v=$(version scribe)          # 1: the planner's value, "courier"
+post scribe /v1/memory/facts '{"entity": "Ann Lee", "attr": "delivery", "value": "post",
+  "evidence": "Ann asked for post", "expected_version": '"$v"', "visibility": "team:support"}' | field decision
+curl -sS -w '\n%{http_code}\n' -H "Authorization: Token $(cat planner.key)" -H 'Content-Type: application/json' \
+  "$OLIVIADB_URL/v1/memory/facts" -d '{"entity": "Ann Lee", "attr": "delivery", "value": "drone",
+  "evidence": "planner call", "expected_version": '"$v"', "visibility": "team:support"}' | tee conflict.txt
+tail -n 1 conflict.txt | grep -q 409
+```
+
+```text
+{"Supersede":{"new":"...","old":"..."}}
+{"detail":"version conflict: expected 1, found 2","retryable":false,"status":409,...}
+409
+```
+
+Both agents may use the same `step_id`; each writes its own episode, and a repeat by the same
+agent is recognised:
+
+<!-- test: guide-memory-swarm/06-steps.sh -->
+```sh
+. ./swarm.env
+step() { post $1 /v1/memory/remember '{"step_id": "step-1", "thread": "t-'$1'", "text": "'$1' wrote this."}' | field replayed; }
+step planner; step scribe; step planner
+test "$(step planner)" = true
+```
+
+```text
+false
+false
+true
+```
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, set up memory for a swarm of three agents of one tenant:
+    a planner and a worker in the team "support" and a reviewer in no team, each with its own
+    API key (teams in api_keys). Make each agent write its task state as private episodes in
+    a thread per task, and its reusable lessons with visibility team:support. Test that the
+    worker recalls the planner's lesson, that the reviewer does not, and that two agents
+    writing the same fact use expected_version, so the second writer gets a 409 and reads again.
+    ```
+
+### Switches: how a key gets its teams
+
+Team visibility is on for every server; nothing switches it on. A principal's teams come from its
+credential, and with none the principal sees only its own and the tenant's records.
+
+| Credential | Where the teams are set |
+|---|---|
+| API key | `teams` of the key in `api_keys`: `"teams": ["support"]`. Read when the server starts: change the list and restart the server |
+| JWT | the claim named by `jwt.teams_claim` (default `groups`), a list of strings, read from every token: the token's teams are the principal's teams for that call |
+| `oliviadb-mcp` (stdio) | `--teams support,ops` |
+
+To **turn a team off for a principal**, remove the team from its key: from the next request (the
+next start, for an API key) the principal no longer reads the team's records, whatever they were
+written as. The records stay as they were written and the other members keep reading them. To
+take a record away from a team, retract the fact; to stop a team from being written to, remove
+the team from the keys that should not write there (a principal can only write `team:<name>` for
+its own teams). **Private** needs no setting and cannot be turned off, and **tenant** is read by
+everyone of the tenant: to keep a record out of it, write it `private` or `team:<name>`.
+
 ## The ways in
 
 | Way | For | Where |
@@ -417,7 +835,7 @@ Stop the server with `kill $(cat oliviadb.pid)`; its memory stays in `data/`.
 | **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
 | **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
 
-| Framework | Package | What it stores in OliviaDB | Install (0.3.0) |
+| Framework | Package | What it stores in OliviaDB | Install (0.4.0) |
 |---|---|---|---|
 | LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) | PyPI |
 | LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) | PyPI |
@@ -434,6 +852,25 @@ Each adapter's README, in the `adapters/` directory of its client repository, ha
 example. Adapters that keep histories, sessions and checkpoints use the **agent state** calls
 (`/v1/state/...`: JSON documents under a namespace and key, with versions, TTL and search; the
 internals page has the details).
+
+### Agent state
+
+An item is private to its writer unless written with
+`"visibility": "tenant"`. There is no team-visible state scope. A tenant-visible item is
+readable by principals of that tenant, each through its own agent policy. A policy mask on
+a named attribute also masks JSON members with that exact name, including in nested objects
+and arrays. The personal-data class masks string and numeric values with the configured
+masker; without one those values are redacted. State has no entity linkage, so fact
+attribute grants, entity row predicates and subject erasure do not apply to it. Namespace
+components, keys and JSON member names are identifiers, not masked values; keep sensitive
+data out of them. Versions, timestamps and expiry metadata stay visible for admitted items.
+
+HTTP and MCP state reads (including the value returned by `state_update`) show the same
+view. Filters and ranked search use what the caller can see, not raw values or stored
+vectors. A ranked masked search computes embeddings of the projected indexed text; it can
+cost more than an unmasked search. An unindexed item stays unindexed. Changing the search
+mask invalidates its cursor. [Mem0](network-api.md#mem0-compatible-api) uses the same masks
+but reads only the caller's private state; Redis does not serve state.
 
 **Reading everything: cursors.** A page of `/v1/state/list`, `/namespaces` or `/search` holds
 at most 1000 items (`limit`). Each answer has `next`: pass it back as `after`, with the rest of
@@ -472,16 +909,20 @@ MCP takes the same members):
 |---|---|---|---|
 | `/v1/memory/remember` | `memory_remember` | memory | write an episode and its facts |
 | `/v1/memory/recall` | `memory_recall` | read | a pack for a question within a budget; `valid_at`, `known_at`, `thread`, `already` (refs the agent has), `min_ts` (a `wts` the recall must include: a node that has not applied it yet answers 412 `not-yet-visible`, for example a standby or follower right after the write; ask again) |
+| `/v1/memory/search` | `memory_search` | read | ranked snippets of the caller's episodes and facts: `query`, `kind`, `thread`, `since`, `until`, `entity`, `limit` (1 to 100), `known_at`, `valid_at`, `min_ts`; times are ms since 1970 or `2026-05-08T14:30:00Z` |
+| `/v1/memory/read` | `memory_read` | read | a verbatim window of one `thread`: `around` an episode id with `before` and `after` (at most 200 episodes in all), or `since` to `until` (`descending`), paged by `cursor` / `next`, within `budget` tokens (16 to 100 000) |
+| `/v1/memory/query` | `memory_query` | read | one `SELECT` over `memory.episodes` and `memory.facts` (`sql`, `max_rows` up to 1000, `known_at`, `valid_at`); writes refused (SQLSTATE 25006), scans bounded (54000, 57014) |
 | `/v1/memory/expand` | `memory_expand` | read | the full text of one ref of a pack |
 | `/v1/memory/feedback` | `memory_feedback` | memory | the refs an answer used and its outcome |
 | `/v1/memory/facts` | `memory_assert` | memory | a fact without an episode, with evidence; `expected_version` for compare-and-set; private to the caller unless `"visibility": "tenant"` |
+| `/v1/memory/attributes` | `memory_attribute` | memory (declaring: admin) | declare an attribute `many` (a set of values: assert adds, retract removes one) or read its cardinality |
 | `/v1/memory/facts/retract` | `memory_retract` | memory | mark a fact as wrong (kept, never recalled) |
-| `/v1/memory/consolidate` | `memory_consolidate` | admin | maintenance: decay, cooling of old episodes |
+| `/v1/memory/consolidate` | `memory_consolidate` | admin | optional maintenance: decay of learned utilities, contradiction count; never changes an episode |
 | `/v1/admin/subjects/export` | `memory_export_subject` | admin | everything about a person |
 | `/v1/admin/subjects/erase` | `memory_erase_subject` | admin | erase a person (confirmed, above) |
 | `/v1/admin/confirmations/{nonce}` | | admin | GET what waits, POST to confirm |
 | `/v1/admin/memory/index/purge` | `memory_index_purge` | admin | compact deleted index entries out of the live files |
-| `GET /v1/path?p=ENTITY=<name>[/ATTR=<attr>][?history=true]` | `oliviadb_path` | read | navigate memory by entity and attribute |
+| `GET /v1/path?p=ENTITY=<name>[/ATTR=<attr>][?history=true]` | `memory_browse` | read | navigate memory by entity and attribute |
 
 The full list with every member: [Network API](network-api.md).
 
@@ -502,13 +943,17 @@ image](docker.md)). Memory itself cannot be switched off; a server whose keys ha
 ## Limits and what is not built
 
 * One node (or a high-availability pair, Enterprise). Recall searches every record of the
-  tenant; vector search is an exact scan.
+  tenant; vector search is an exact scan. `memory_query` has no index but the thread's: a
+  statement that reads the tenant ends at its row limit.
 * Facts come from the caller: memory does not extract them from text with a language model.
   "Verified" means the value and the entity appear in the episode's text.
 * Without the built-in models, search by meaning is word hashing: "Which city?" finds "Lyon"
   only through the entity and the fact, not by meaning. Switch the models on for that.
 * Entities are the ones the caller declares, unless the personal-data detector of the built-in
   models is on: then people named in an episode are found too, and erased with it.
+* A fact's timeline is one per visibility scope, entity and attribute (see [Two agents write the
+  same fact](#two-agents-write-the-same-fact)): a private value does not supersede a team or
+  tenant value; a reader sees the most specific visible value, and `alternatives` shows the rest.
 * The stdio MCP server (`oliviadb-mcp`) has no confirmation route: subject erasure is completed
   on `oliviadb-server`.
 

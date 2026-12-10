@@ -33,6 +33,9 @@ ring = "0.17"
 rustls-native-certs = "0.8"
 mimalloc = { version = "0.1.52", default-features = false }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
 [features]
 # The built-in CPU models of the agent memory (embedder, reranker, injection guard,
 # personal-data masker; candle, in process), switched on by the configuration's `models`

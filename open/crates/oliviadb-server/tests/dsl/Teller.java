@@ -75,8 +75,15 @@ public class Teller {
         }
         // prefix: the first key part.
         eq(amounts(db.list(Customer.key("C1").account("A1").txns()).prefix(T1).send()), List.of("-4.50", "-3.00"), "prefix");
-        // More than the grant's limit is refused.
-        eq(status(() -> db.list(Customer.key("C1").account("A1").txns()).limit(101).send()), 403, "limit");
+        // More than the grant's limit is refused before anything is sent (the server's 403 is the same
+        // refusal), and a listing without limit(n) asks for the limit, not the server's default.
+        try {
+            db.list(Customer.key("C1").account("A1").txns()).limit(101);
+            throw new AssertionError("limit 101 over a grant of 100");
+        } catch (IllegalArgumentException e) {
+            eq(e.getMessage().contains("at most 100"), true, "limit");
+        }
+        eq(db.list(Customer.key("C1").account("A1").txns()).send().nodes().size() <= 100, true, "default limit");
 
         // update Customer/{id}/Account/{n} fields(status): the patch has no other field.
         db.update(Customer.key("C1").account("A1"), x -> x.setStatus(AccountStatus.CLOSED));
@@ -93,7 +100,7 @@ public class Teller {
         eq(status(() -> db.insert(Customer.key("C2").notes(), new Note.New("x")).send()), 404, "C2 note");
 
         // lookup card_by_pan -> Customer: the record's root as the get grant shows it.
-        eq(db.lookup(Index.cardByPan("4111111111111111")).send().map(Customer::name), Optional.of("Ada Lovelace"), "lookup");
+        eq(db.lookup(Index.cardByPan("4111111111111111")).send().map(h -> h.root().name()), Optional.of("Ada Lovelace"), "lookup");
         eq(db.lookup(Index.cardByPan("5500000000000004")).send(), Optional.empty(), "another branch's card");
         System.out.println("dsl Teller.java: ok");
     }

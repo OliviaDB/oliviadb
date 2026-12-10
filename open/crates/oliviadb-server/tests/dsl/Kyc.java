@@ -8,7 +8,8 @@ import com.oliviadb.client.dsl.Change;
 import com.oliviadb.gen.bank.kyc.Account;
 import com.oliviadb.gen.bank.kyc.AccountChange;
 import com.oliviadb.gen.bank.kyc.AccountStatus;
-import com.oliviadb.gen.bank.kyc.BankDb;
+import com.oliviadb.gen.bank.kyc.BankHttpDb;
+import com.oliviadb.gen.bank.kyc.BankNativeDb;
 import com.oliviadb.gen.bank.kyc.Customer;
 import com.oliviadb.gen.bank.kyc.CustomerKind;
 import com.oliviadb.gen.bank.kyc.Txn;
@@ -40,7 +41,7 @@ public class Kyc {
 
     public static void main(String[] args) {
         String key = System.getenv("OLIVIADB_KEY");
-        var db = new BankDb(OliviaDbClient.builder(URI.create(System.getenv("OLIVIADB_URL"))).apiKey(key).build());
+        var db = new BankHttpDb(OliviaDbClient.builder(URI.create(System.getenv("OLIVIADB_URL"))).apiKey(key).build());
         // get Customer/{id}/** except Customer/Account/Txn.note
         Customer t = db.get(Customer.key("C2")).tree().send();
         eq(List.of(t.name(), t.branch(), t.kind()), List.of("[masked]", "B2", new CustomerKind.Corporate("HRB 1")), "C2");
@@ -95,7 +96,7 @@ public class Kyc {
         // The same records over the native protocol's stream, each with the same idempotency key.
         String[] hp = System.getenv("OLIVIADB_NATIVE_ADDR").split(":");
         try (NativeClient nat = NativeClient.connectTcp(hp[0], Integer.parseInt(hp[1]), "token", key)) {
-            var rows = new BankDb(nat);
+            var rows = new BankNativeDb(nat);
             List<Change<AccountChange>> got = new ArrayList<>();
             try (var st = rows.watch(Customer.any().accounts()).from("start").stream()) {
                 while (got.size() < 6 && st.hasNext()) {
@@ -104,13 +105,7 @@ public class Kyc {
             }
             eq(got.stream().map(Kyc::seen).toList(), expected, "streamed");
             eq(got.stream().map(Change::key).toList(), ch.changes().stream().map(Change::key).toList(), "keys");
-            // A batch is an HTTP request; the stream needs the native protocol.
-            try {
-                rows.watch(Customer.any().accounts()).send();
-                throw new AssertionError("a batch over the native protocol");
-            } catch (UnsupportedOperationException e) {
-                // as documented
-            }
+            // A batch over the native protocol does not compile (BadWatch.java).
         }
         System.out.println("dsl Kyc.java: ok");
     }

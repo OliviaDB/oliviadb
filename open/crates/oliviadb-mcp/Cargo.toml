@@ -19,4 +19,5 @@ models = ["dep:oliviadb-models"]
 
 [dev-dependencies]
 oliviadb-testkit = { path = "../oliviadb-testkit" }
+oliviadb-core = { path = "../oliviadb-core" }
 jsonschema = { version = "0.63.2", default-features = false }

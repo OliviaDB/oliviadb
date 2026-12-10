@@ -588,19 +588,33 @@ impl P {
         let at = self.here();
         let name = self.name("the index name")?;
         self.mark(format!("index/{name}"), at);
+        let vector = self.eat_word("vector");
         self.word("on")?;
         let on = self.type_path()?;
         self.p("(")?;
         let mut parts = vec![];
+        let mut pii = vec![];
         loop {
             let field = self.name("an indexed field")?;
-            parts.push(IndexPart { field, desc: self.eat_word("desc") });
+            if vector && self.eat_word("pii") {
+                pii.push(field.clone());
+            }
+            parts.push(IndexPart { field, desc: !vector && self.eat_word("desc") });
             if !self.eat_p(",") {
                 break;
             }
         }
         self.p(")")?;
-        let mut i = Index { name, on, parts, unique: false, asynchronous: false, ims: None };
+        let mut i = Index { name, on, parts, unique: false, asynchronous: vector, vector: None, ims: None };
+        if vector {
+            let embedder = if self.eat_word("using") {
+                Some(if matches!(self.peek(), Tok::Str(_)) { self.string("an embedder model id")? } else { self.name("an embedder model id")? })
+            } else {
+                None
+            };
+            i.vector = Some(VectorIndex { embedder, pii });
+            return Ok(i);
+        }
         loop {
             if self.eat_word("unique") {
                 i.unique = true;
@@ -796,8 +810,13 @@ impl P {
                         _ => {
                             self.p("(")?;
                             let n = self.int("how many characters to show")?;
+                            let n = u32::try_from(n).or_else(|_| self.err("too large"))?;
+                            let fixed = self.eat_p(",");
+                            if fixed {
+                                self.word("fixed")?;
+                            }
                             self.p(")")?;
-                            MaskHow::Partial(u32::try_from(n).or_else(|_| self.err("too large"))?)
+                            if fixed { MaskHow::PartialFixed(n) } else { MaskHow::Partial(n) }
                         }
                     };
                     p.masks.push(Mask { on, field, how });
@@ -813,6 +832,14 @@ impl P {
                         p.pii_masked.push("*".into());
                     }
                 }
+                "approve" => {
+                    self.word("proposals")?;
+                    self.word("of")?;
+                    p.approves.push(self.name("a profile")?);
+                    while self.eat_p(",") {
+                        p.approves.push(self.name("a profile")?);
+                    }
+                }
                 "quota" => {
                     let calls = self.int("a number of calls")?;
                     self.word("calls")?;
@@ -826,7 +853,7 @@ impl P {
                         line,
                         col,
                         msg: format!(
-                            "unknown profile statement {other:?} (identity, mode, consistency, txn scope, purpose, rows, mask, pii masked, quota, ims, or a grant: get, list, range, update, insert, delete, lookup, search, watch, propose)"
+                            "unknown profile statement {other:?} (identity, mode, consistency, txn scope, purpose, rows, mask, pii masked, approve proposals, quota, ims, or a grant: get, list, range, update, insert, delete, lookup, search, watch, propose)"
                         ),
                     });
                 }

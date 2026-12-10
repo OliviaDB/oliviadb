@@ -37,6 +37,10 @@ fn read_only(op: WriteOp) -> String {
 
 /// The rows of a session's tables.
 pub trait Data: Send {
+    /// A native aggregate kNN request, as JSON. Other data sources have no vector index.
+    fn vector_search(&self, _name: &str, _body: &str, _budget: &Budget) -> Result<String, String> {
+        Err("0A000:vector_search is available only for native aggregates".into())
+    }
     /// Whether the session's statements may write (docs/sql.md, "Writes as DL/I calls").
     fn writes(&self) -> bool {
         false

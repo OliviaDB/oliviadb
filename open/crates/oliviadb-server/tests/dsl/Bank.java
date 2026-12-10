@@ -5,6 +5,7 @@
 import com.oliviadb.client.NativeClient;
 import com.oliviadb.client.OliviaDbClient;
 import com.oliviadb.client.dsl.Db;
+import com.oliviadb.client.dsl.LookupHit;
 import com.oliviadb.client.dsl.Path;
 import com.oliviadb.gen.bank.Account;
 import com.oliviadb.gen.bank.AccountStatus;
@@ -46,8 +47,8 @@ public class Bank {
         eq(page.nodes().stream().map(Account::number).toList(), List.of("A2"), "page");
         eq(page.next(), null, "next");
         // 4. The customer of a card through the unique index, and an untyped read.
-        Optional<Customer> owner = db.lookup(Index.cardByPan("4111111111111111")).send();
-        eq(owner.map(Customer::id), Optional.of("C1"), "owner");
+        Optional<LookupHit<Customer>> owner = db.lookup(Index.cardByPan("4111111111111111")).send();
+        eq(owner.map(h -> h.root().id()), Optional.of("C1"), "owner");
         eq(db.lookup(Index.cardByPan("0000")).send(), Optional.empty(), "no owner");
         var any = db.getUntyped(Path.root("Customer").key("C1")).send();
         eq(List.of(any.type(), any.fields().path("name").asText()), List.of("Customer", "Ada Lovelace"), "untyped");
@@ -80,7 +81,7 @@ public class Bank {
             http.txn(t -> {
                 runs[0]++;
                 t.updateChecked(Customer.key("C1").account("A2"), a -> new Account(
-                        a.number(), a.currency(), a.balance().add(new BigDecimal("1.00")), a.status(), a.txns(), a.isTree()));
+                        a.number(), a.currency(), a.balance().add(new BigDecimal("1.00")), a.status(), a.txns(), a.path()));
                 if (runs[0] == 1) {
                     rows.update(Customer.key("C1").account("A2"), a -> a.addBalance(new BigDecimal("5.00")));
                 }

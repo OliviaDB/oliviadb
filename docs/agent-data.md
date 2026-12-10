@@ -36,7 +36,7 @@ each agent reads it through its own agent PSB.</figcaption>
 2. Each agent gets an agent PSB: the segments and fields it sees (`SENSEG`, `SENFLD`), which rows
    (`ROWS`, for example its own branch, taken from the user's token), and which values are
    masked (`MASK`, `PDATA`).
-3. The agent connects over MCP ([MCP server](mcp.md)) and uses the tools `oliviadb_path`
+3. The agent connects over MCP ([MCP server](mcp.md)) and uses the tools `memory_browse`
    (catalog and navigation), `data_recall` (search) and `data_watch` (changes). Values come
    back decoded: EBCDIC as text, packed and zoned decimal as numbers.
 
@@ -89,8 +89,8 @@ MCP server:
 
 | | |
 |---|---|
-| catalog | `oliviadb_path CATALOG`, resource `oliviadb://<tenant>/CATALOG`: databases, segment types, their parent, key field, fields with types, meanings and conditions, programs that read or change them (when a semantic catalog is loaded) |
-| navigation | `oliviadb_path CUSTDB/CUST` (roots, paged), `CUSTDB/CUST=C001` (a segment and its child types), `CUSTDB/CUST=C001/ACCT` (children), `.../NOTE[2]` (unkeyed twins by position), `?as_of=<source store-clock time>` (as the source had it then, from the version window), `?page=<cursor>&limit=n` |
+| catalog | `memory_browse CATALOG`, resource `oliviadb://<tenant>/CATALOG`: databases, segment types, their parent, key field, fields with types, meanings and conditions, programs that read or change them (when a semantic catalog is loaded) |
+| navigation | `memory_browse CUSTDB/CUST` (roots, paged), `CUSTDB/CUST=C001` (a segment and its child types), `CUSTDB/CUST=C001/ACCT` (children), `.../NOTE[2]` (unkeyed twins by position), `?as_of=<source store-clock time>` (as the source had it then, from the version window), `?page=<cursor>&limit=n` |
 | search | `data_recall` (query, budget): the best segments as compact lines with their paths |
 | watch | `data_watch` (path prefixes): a watch resource updated through `subscriptions/listen` when the capture applier commits changes the agent can see; its cursor is a source time (the IMS log time of the last unit seen), the same on every copy of the replica, so a watch survives a failover to the standby |
 
@@ -144,6 +144,9 @@ types `SEG`, fields `SEG.FIELD`, the same predicates, visibility and masks as ag
 memory uses.
 
 ### What does not leak (tested)
+
+The view PSB masks apply to replica segments, not to agent-state documents. Agent state
+has its own [caller-scoped masking rules](agent-memory.md#agent-state).
 
 `tests/layer1.rs` checks, for agents of two branches and an operations agent:
 

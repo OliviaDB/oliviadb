@@ -30,6 +30,8 @@ pub enum MaskHow {
     Redact,
     /// Only the last `n` characters shown.
     Partial(usize),
+    /// Only the last `n` characters shown, after a fixed `***`: the length of the value is not shown.
+    PartialFixed(usize),
     /// A stable pseudonym (keyed hash): equal values give equal tokens.
     Token,
 }
@@ -100,6 +102,10 @@ pub fn mask_value(how: &MaskHow, value: &str, key: &[u8; 32]) -> String {
         MaskHow::Partial(k) => {
             let c: Vec<char> = value.chars().collect();
             format!("{}{}", "*".repeat(c.len().saturating_sub(*k)), c[c.len().saturating_sub(*k)..].iter().collect::<String>())
+        }
+        MaskHow::PartialFixed(k) => {
+            let c: Vec<char> = value.chars().collect();
+            format!("***{}", c[c.len().saturating_sub(*k)..].iter().collect::<String>())
         }
         MaskHow::Token => {
             let h = crate::crypto::hmac(key, value.as_bytes());

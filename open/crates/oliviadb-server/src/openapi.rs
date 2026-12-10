@@ -11,10 +11,18 @@ use serde_json::{Value, json};
 pub const TOOL_ROUTES: &[(&str, &str)] = &[
     ("/v1/memory/remember", "memory_remember"),
     ("/v1/memory/recall", "memory_recall"),
+    ("/v1/memory/search", "memory_search"),
+    ("/v1/memory/read", "memory_read"),
+    ("/v1/memory/query", "memory_query"),
     ("/v1/memory/expand", "memory_expand"),
     ("/v1/memory/feedback", "memory_feedback"),
     ("/v1/memory/facts", "memory_assert"),
     ("/v1/memory/facts/retract", "memory_retract"),
+    ("/v1/memory/attributes", "memory_attribute"),
+    ("/v1/memory/episodes/retract", "memory_episode_retract"),
+    ("/v1/memory/facts/list", "memory_list_facts"),
+    ("/v1/memory/episodes/list", "memory_list_episodes"),
+    ("/v1/memory/export", "memory_export"),
     ("/v1/memory/consolidate", "memory_consolidate"),
     ("/v1/admin/subjects/export", "memory_export_subject"),
     ("/v1/admin/subjects/erase", "memory_erase_subject"),
@@ -49,7 +57,7 @@ pub fn document() -> Value {
     let mut schemas = serde_json::Map::new();
     schemas.insert(
         "Problem".into(),
-        json!({"type": "object", "description": "RFC 9457 problem details", "properties": {"type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"}, "detail": {"type": "string"}, "retryable": {"type": "boolean", "description": "the request was not done: the same request may succeed later (Retry-After)"}, "version": {"description": "outcome-unknown (504): the version the write is in on the node that answered (read it before sending the write again)"}}, "required": ["type", "status", "retryable"]}),
+        json!({"type": "object", "description": "RFC 9457 problem details", "properties": {"type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"}, "detail": {"type": "string"}, "retryable": {"type": "boolean", "description": "the request was not done: the same request may succeed later (Retry-After)"}, "version": {"description": "outcome-unknown (504): the version the write is in on the node that answered (read it before sending the write again)"}, "index": {"type": "string", "description": "409 conflict on a unique index: its name"}, "existing": {"type": "string", "description": "409 conflict on a unique index: the path of the node that has the key"}, "grant": {"type": "string", "description": "403 over a grant's limit: the grant (verb and path)"}, "limit": {"type": "integer", "description": "403 over a grant's limit: the most nodes the grant gives per call"}, "field": {"type": "string", "description": "422 on a reference (the field that refers), 412 on a check (the field that differs)"}, "target": {"type": "string", "description": "422 on a reference: the path of the node the field names, which does not exist"}, "path": {"type": "string", "description": "412 on a check: the node"}, "op": {"type": "string", "description": "412 on a check: the comparison that failed (eq, ne, gt, ge, lt, le)"}, "expected": {"description": "412 on a check: the value the field was compared with"}}, "required": ["type", "status", "retryable"], "additionalProperties": true}),
     );
     for (path, tool) in TOOL_ROUTES {
         let (prof, t) = cat.iter().find(|(_, t)| t["name"] == *tool).expect("tool in the catalogue");
@@ -93,7 +101,7 @@ pub fn document() -> Value {
     // Limits of spec server-limits.md: watches (section 1) and event streams (section 2).
     let too_many_watches = with("too-many-requests: the principal or the server holds as many watches as allowed (server-limits.md 1); unused watches expire");
     let too_many_streams = with("too-many-requests: the principal or the server has as many event streams open as allowed (server-limits.md 2)");
-    paths.insert("/v1/path".into(), json!({"get": {"operationId": "oliviadb_path", "summary": "Read a path of the path language (memory: ENTITY=..., PRINCIPAL=.../THREAD=...; operational data: <collection>/<type>=<key>/..., ?as_of=, ?page=)", "security": read,
+    paths.insert("/v1/path".into(), json!({"get": {"operationId": "memory_browse", "summary": "Read a path of the path language (memory: ENTITY=..., PRINCIPAL=.../THREAD=...; operational data: <collection>/<type>=<key>/..., ?as_of=, ?page=)", "security": read,
         "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "the node", "content": {"application/json": {"schema": {"type": "object"}}}}}}}));
     let admin = json!([{"oauth2": ["oliviadb.admin"]}, {"apiKey": []}]);
     let pending = json!({"type": "object", "properties": {"tenant": {"type": "string"}, "requested_by": {"type": "string"}, "action": {"type": "string"}, "entity": {"type": "string"}, "purge": {"type": "boolean"}, "expires_ms": {"type": "integer"}, "confirmed": {"type": "boolean"}, "confirmed_by": {"type": "string"}}});
@@ -104,7 +112,7 @@ pub fn document() -> Value {
         "post": {"operationId": "confirmation_confirm", "summary": "Confirm a request (the step-up outside the channel that made it): by a principal with the admin profile other than the one that asked; the request is then repeated with its request_state", "security": admin, "parameters": nonce,
             "responses": {"200": {"description": "confirmed", "content": {"application/json": {"schema": pending}}}, "403": with("forbidden: not the admin profile, or the principal that made the request"), "404": with("not-found: no such request of the caller's tenant, or it expired or was used")}}}));
     paths.insert("/v1/data/catalog".into(), json!({"get": {"operationId": "data_catalog", "summary": "Operational data: collections, types, fields", "security": read, "responses": {"200": {"description": "the catalog", "content": {"application/json": {"schema": {"type": "object"}}}}}}}));
-    paths.insert("/v1/watches".into(), json!({"post": {"operationId": "watch_create", "summary": "Watch memory entities or operational data paths", "security": [{"oauth2": ["oliviadb.memory"]}, {"oauth2": ["oliviadb.read"]}, {"apiKey": []}],
+    paths.insert("/v1/watches".into(), json!({"post": {"operationId": "memory_watch", "summary": "Watch memory entities or operational data paths", "security": [{"oauth2": ["oliviadb.memory"]}, {"oauth2": ["oliviadb.read"]}, {"apiKey": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"entities": {"type": "array", "items": {"type": "string"}}, "paths": {"type": "array", "items": {"type": "string"}}}}}}},
         "responses": {"201": {"description": "created", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "uri": {"type": "string"}}, "required": ["id", "uri"]}}}},
             "422": with("invalid-request: no entities or paths, or more than a watch may name (server-limits.md 1)"), "429": too_many_watches}}}));
@@ -208,14 +216,45 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
         "patch": {"operationId": "aggregate_update", "summary": "Native aggregates: change fields of the node (the fields the grant allows)", "security": write, "parameters": param, "requestBody": body, "responses": upd},
         "delete": {"operationId": "aggregate_delete", "summary": "Native aggregates: delete the node and its subtree", "security": write, "parameters": param, "responses": upd},
     }));
-    let mut tx = e;
+    let mut tx = e.clone();
     tx["200"] = ok(
         "committed",
         json!({"type": "object", "properties": {"results": {"type": "array", "items": written}, "version": {"type": ["integer", "string"]}, "attempts": {"type": "integer"}}}),
     );
-    paths.insert("/v1/txn".into(), json!({"post": {"operationId": "aggregate_txn", "summary": "Native aggregates: several writes as one serializable transaction (all or none) over any records the caller's profile may write: one aggregate record under txn scope aggregate (403 for a second), several under txn scope cross within its bound (413 txn-too-large over it, or over the server's byte limit). put inserts or updates; delete with if_exists ignores a missing node; unchanged (with since) is a precondition: 412 when the node changed since that version; update with add adds numbers to the current values (integer, decimal and float64 fields) in the transaction", "security": write,
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["ops"], "properties": {"ops": {"type": "array", "items": {"type": "object", "required": ["op", "path"], "properties": {"op": {"type": "string", "enum": ["insert", "update", "put", "delete", "unchanged"]}, "path": {"type": "string"}, "fields": {"type": "object"}, "position": {}, "since": {"type": ["integer", "string"]}, "if_exists": {"type": "boolean"}, "add": {"type": "object"}}}}}}}}},
+    paths.insert("/v1/txn".into(), json!({"post": {"operationId": "aggregate_txn", "summary": "Native aggregates: several writes as one serializable transaction (all or none) over any records the caller's profile may write: one aggregate record under txn scope aggregate (403 for a second), several under txn scope cross within its bound (413 txn-too-large over it, or over the server's byte limit). put inserts or updates; delete with if_exists ignores a missing node; unchanged (with since) is a precondition: 412 when the node changed since that version; update with add adds numbers to the current values (integer, decimal and float64 fields) in the transaction and answers the new values (values), which as names for a later operation's path ($name as a key); check is a precondition on field values (where: a value, or one comparison eq, ne, gt, ge, lt, le per field): 412 when one does not hold", "security": write,
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["ops"], "properties": {"ops": {"type": "array", "items": {"type": "object", "required": ["op", "path"], "properties": {"op": {"type": "string", "enum": ["insert", "update", "put", "delete", "unchanged", "check"]}, "path": {"type": "string"}, "fields": {"type": "object"}, "position": {}, "since": {"type": ["integer", "string"]}, "if_exists": {"type": "boolean"}, "add": {"type": "object"}, "as": {"type": ["string", "object"]}, "where": {"type": "object"}}}}}}}}},
         "responses": tx}}));
+    // Proposals (`spec/schema.md` 6.3).
+    let pid = json!([{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "the proposal's id"}]);
+    let proposal = json!({"type": "object", "properties": {"id": {"type": "string"}, "status": {"enum": ["pending", "approved", "rejected", "stale", "expired", "withdrawn", "erased"]},
+        "profile": {"type": "string"}, "author": {"type": "string"}, "reason": {"type": "string"}, "created_ms": {"type": "integer"}, "expires_ms": {"type": "integer"},
+        "base_version": {"type": ["integer", "string"]}, "operations": {"type": "integer"}, "records": {"type": "array", "items": {"type": "array"}}}});
+    let mut pr = e.clone();
+    pr["201"] = ok("the proposal, pending: the change is not made", proposal.clone());
+    let mut pl = e.clone();
+    pl["200"] = ok(
+        "the proposals, oldest first",
+        json!({"type": "object", "properties": {"proposals": {"type": "array", "items": proposal.clone()}, "next": {"type": ["string", "null"]}}}),
+    );
+    let mut pg = e.clone();
+    pg["200"] = ok("the proposal with its operations as differences, as the caller's profile shows them, and whether it applies now", proposal.clone());
+    let mut pd = e.clone();
+    pd["200"] = ok("the decision's outcome", json!({"type": "object"}));
+    let decision = |name: &str, summary: &str, required: bool| {
+        json!({"post": {"operationId": name, "summary": summary, "security": write, "parameters": pid,
+            "requestBody": {"required": required, "content": {"application/json": {"schema": {"type": "object", "properties": {"reason": {"type": "string"}}}}}}, "responses": pd}})
+    };
+    paths.insert("/v1/proposals".into(), json!({
+        "post": {"operationId": "proposal_submit", "summary": "Proposals: submit a change set (insert, update, delete across records within the profile's scope) under the profile's propose grants; stored with the version read, applied only on approval", "security": write,
+            "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["reason", "ops"], "properties": {"reason": {"type": "string"}, "expires_in": {"type": ["integer", "string"]},
+                "ops": {"type": "array", "items": {"type": "object", "required": ["op", "path"], "properties": {"op": {"enum": ["insert", "update", "delete"]}, "path": {"type": "string"}, "fields": {"type": "object"}, "add": {"type": "object"}, "position": {}}}}}}}}},
+            "responses": pr},
+        "get": {"operationId": "proposal_list", "summary": "Proposals: those of the caller and of the profiles it approves; status, limit, after", "security": read, "responses": pl},
+    }));
+    paths.insert("/v1/proposals/{id}".into(), json!({"get": {"operationId": "proposal_get", "summary": "Proposals: one proposal with its operations as differences against the records now, under the caller's profile (masked, hidden), and whether it applies now", "security": read, "parameters": pid, "responses": pg}}));
+    paths.insert("/v1/proposals/{id}/approve".into(), decision("proposal_approve", "Proposals: apply a pending proposal as one transaction, against the versions it read (a changed record makes it stale: 409 proposal-stale, nothing written); for a profile that approves proposals of the author's profile", false));
+    paths.insert("/v1/proposals/{id}/reject".into(), decision("proposal_reject", "Proposals: reject a pending proposal, with the reason (required)", true));
+    paths.insert("/v1/proposals/{id}/withdraw".into(), decision("proposal_withdraw", "Proposals: the author takes a pending proposal back", false));
     let mut lk = errors();
     lk["200"] = ok(
         "the records the index leads to",
@@ -245,6 +284,35 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
         "parameters": [{"name": "aggregate", "in": "path", "required": true, "schema": {"type": "string"}}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}, "budget": {"type": "integer"}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}}}}},
         "responses": se}}));
+    let mut vs = errors();
+    let version = json!({"type": ["integer", "string"]});
+    vs["200"] = ok(
+        "nearest visible records and the vector index watermark",
+        json!({
+            "type": "object", "required": ["results", "tokens", "version", "applied_through", "search_method"], "properties": {
+                "results": {"type": "array", "items": {"allOf": [{"$ref": "#/components/schemas/NativeNode"}, {"type": "object", "required": ["distance"],
+                    "properties": {"distance": {"type": "number", "minimum": 0, "maximum": 2}, "rerank_score": {"type": "number"}}}]}},
+                "tokens": {"type": "integer"}, "version": version, "applied_through": version,
+                "search_method": {"type": "string", "enum": ["hnsw", "exact"]}
+            }
+        }),
+    );
+    paths.insert(
+        "/v1/vector-search/{index}".into(),
+        json!({"post": {
+            "operationId": "aggregate_vector_search", "summary": "Find nearest native aggregate nodes through a declared vector index", "security": read,
+            "parameters": [{"name": "index", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "requestBody": {"required": true, "content": {"application/json": {"schema": {
+                "type": "object", "additionalProperties": false, "oneOf": [{"required": ["query"]}, {"required": ["vector"]}],
+                "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 8192},
+                    "vector": {"type": "array", "minItems": 1, "maxItems": 2048, "items": {"type": "number"}},
+                    "filter": {"type": "object", "maxProperties": 8}, "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "budget": {"type": "integer", "minimum": 1, "maximum": 100000}, "min_version": version,
+                    "wait_ms": {"type": "integer", "minimum": 0, "maximum": 5000}, "rerank": {"type": "boolean"},
+                    "exact": {"type": "boolean"}, "ef_search": {"type": "integer", "minimum": 1, "maximum": 4096}}
+            }}}}, "responses": vs
+        }}),
+    );
     let mut dl = errors();
     dl["200"] = ok(
         "a segment (with tree=true its children by type, in hierarchic sequence), or a listing page; native-protocol.md 6.4",
@@ -261,8 +329,9 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
         "erased",
         json!({"type": "object", "properties": {"aggregate": {"type": "string"}, "subject": {"type": "string"}, "nodes_deleted": {"type": "integer"}, "key_destroyed": {"type": "boolean"}, "version": {"type": ["integer", "string"]}}}),
     );
-    paths.insert("/v1/admin/aggregates/erase".into(), json!({"post": {"operationId": "aggregate_erase", "summary": "Native aggregates: erase a data subject (the aggregate's subject = the root key): the record is deleted and its key destroyed, so every copy of its data becomes unreadable", "security": [{"oauth2": ["oliviadb.admin"]}, {"apiKey": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["aggregate", "subject"], "properties": {"aggregate": {"type": "string"}, "subject": {"type": "string"}}}}}},
+    er["202"] = json!({"description": "confirmation required: another principal with the admin profile confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state", "content": {"application/json": {"schema": {"type": "object", "properties": {"input_required": {"type": "object"}, "request_state": {"type": "string"}}}}}});
+    paths.insert("/v1/admin/aggregates/erase".into(), json!({"post": {"operationId": "aggregate_erase", "summary": "Native aggregates: erase a data subject (the aggregate's subject = the root key): the record is deleted and its key destroyed, so every copy of its data becomes unreadable. Needs the confirmation of another principal with the admin profile (202, then repeat with request_state)", "security": [{"oauth2": ["oliviadb.admin"]}, {"apiKey": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["aggregate", "subject"], "properties": {"aggregate": {"type": "string"}, "subject": {"type": "string"}, "request_state": {"type": "string", "description": "the request_state of the first call, after another principal with the admin profile confirmed it"}}}}}},
         "responses": er}}));
     let admin = json!([{"oauth2": ["oliviadb.admin"]}, {"apiKey": []}]);
     let src = |text: bool| {

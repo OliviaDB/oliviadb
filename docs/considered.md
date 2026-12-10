@@ -54,3 +54,27 @@ first for the second and change the format of every native store (a migration fo
 probes, a shorter restart interval) does not bring listings to PostgreSQL's level in the
 containers, this is the next design to prototype: behind a schema-level option, measured in
 process on whole-record reads, listings and subtree deletes before any format change.
+
+## A declared bound on a child type: `child Phone [n: int16] unique max 10` (2026-12-09)
+
+**The question.** `oliviadb profile check` warns of a `get Type/{id}/**` grant over a child
+type that can grow without a bound, because a tree read of a record over 1000 nodes is
+refused (422). It decides from what the profile does (it pages through the type), not from
+the schema, which does not say how many children a type has. A declared bound would let the
+warning be exact: bounded children are counted into the subtree's worst case, unbounded ones
+named.
+
+**Why it is not built now.** A bound that only the warning believes is a promise nothing
+keeps: the server would have to enforce it on every insert (count the siblings under the
+parent, up to the bound, in the writing transaction, and refuse the next one), which adds a
+range read to each insert of the type and, in a record written by several transactions at
+once, a conflict on the count. It would also be a schema change with its own compatibility
+rules (`schema plan`: lowering a bound below the data that exists, raising it), the
+canonical JSON form and the JSON Schema, and the formatter, language server and generated
+clients. The check's present rule needs none of that and gives the warning where the risk
+is, on types a profile pages through.
+
+**What would bring it back.** A schema where a child type is bounded by nature and the
+profile reads it only inside the tree (the warning is silent there, and the tree can still
+pass 1000 nodes through the sum of several bounded types), or a request for the server to
+refuse the (N+1)th child as a rule of the data.

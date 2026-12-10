@@ -33,7 +33,9 @@ memory at open.
 ## Operations
 
 * **REMEMBER**: idempotent per agent step id (a repeat returns the first result and
-  writes nothing). Entities are found by alias pseudonym or created. Each extracted
+  writes nothing; a repeat whose thread, text, entities or facts differ is refused as invalid,
+  because the record keeps a hash of the request: IETF draft-ietf-httpapi-idempotency-key-header,
+  section 2.7. Records written before the hash existed replay as before). Entities are found by alias pseudonym or created. Each extracted
   claim is verified against the episode text (value and entity must appear; inferred
   claims are allowed with lower trust), then decided: new, reinforce (same value: support
   + 1, evidence added), supersede (other value: the claim that held at the new
@@ -70,17 +72,27 @@ memory at open.
   the answer contains it) gain utility (bounded); on failure unused items lose a little;
   the channels that ranked used items gain weight (bounded, normalized), weights are
   versioned per tenant.
-* **CONSOLIDATE**: utility decays; old, unused episodes are cooled (body replaced by its
-  summary sentence, ids and evidence links unchanged); contradictions are counted; tree
-  history older than the window is released.
+* **CONSOLIDATE**: utility decays, contradictions between active claims are counted, tree
+  history older than the window is released. It never rewrites, summarises or deletes an
+  episode: earlier versions cooled old unused episodes (body replaced by its summary), which
+  made the log lossy for the search tools below; that is removed (`cooled_episodes` of the
+  report is always 0, test `consolidation_keeps_the_text_entries`).
 * **FORGET**: decay (above), retraction (status retracted with reason: kept, never
-  recalled), subject erasure: the subject's key is destroyed first (every sealed copy in
+  recalled; of a claim by its author or an admin, of an episode likewise: `memory_retract`,
+  `memory_episode_retract`), subject erasure: the subject's key is destroyed first (every sealed copy in
   logs, tables and backups becomes unreadable, including episodes shared with others),
   then its claims, aliases, entity record and episodes are deleted and the derived
   indexes cleaned; claims about others whose only evidence was an erased episode are
   reported for review. Under legal hold erasure becomes restriction (hidden from agents,
   kept). Export of everything about a subject (GDPR art. 15/20) and rectification by the
   subject (art. 16, a superseding claim with source "subject") are calls.
+* **REMEMBER and the log**: the episode is in the batch before any claim is looked at.
+  A claim that cannot be stored (empty field, a name over 512 bytes, a value over 64 KiB,
+  not supported by the text, an error writing it) becomes a `Rejected` decision and the
+  commit carries the episode and the other claims; only a failure of the commit itself fails
+  the call, with nothing stored and the step id free to send again (tests
+  `remember_keeps_the_episode_verbatim_when_extraction_fails`,
+  `consolidation_never_replaces_the_log` in `tests/closed_loop.rs`).
 * **Durability classes**: durable (synced per commit), session (separate tree, no sync
   per commit: a machine crash may lose the last moments, a process crash nothing),
   scratch (process memory with a time to live, never written).
@@ -140,6 +152,54 @@ reads, caches).
   entry; recalls during writes and erasure), `tests/index_budget.rs` (five times the budget
   of episodes: index within the budget, heap in use within budget + cache + memtables + 16
   MiB, transients included).
+
+## Search and read
+
+`src/memory/retrieve.rs`, the tools `memory_search`, `memory_read` and `memory_query` (the SQL
+engine is `oliviadb-sql`'s `memsql.rs`; the MCP session calls it through the `MemorySql` trait
+that `oliviadb-server` implements). All three read like RECALL: the index's read lock for the
+call, each tree locked for each read (batches of 64 index entries, never while the caller's
+filter runs: a filter reads trees itself, and `lockorder` panics on the same tree twice), the
+same visibility (`visible`: private records of others, team, restriction, row predicates,
+retraction, `known_at`, replication exposure), masks through `render`, hidden attributes.
+
+* **Search**: `bm25_search` over the tenant's posting lists with the filters (thread, time,
+  entity, kind, visibility) as the `keep` predicate of the top-k selection, so the limit counts
+  only what passes. Cost: the posting lists of the query's words; filters add a document-entry
+  lookup per candidate considered. Facts masked by the policy are not searchable by value.
+* **Windows**: the thread index (`QT`, newest first, key `thread / (MAX - time) / id`). A page
+  seeks to its time and stops at its limit; the nearest older episodes read forward from the
+  episode, the newer ones are read in spans of time growing fourfold from one second until
+  enough are found, so a window costs what it returns, not the length of the thread. Within one
+  time the index runs by id, so the last time taken is read to its end before stopping.
+  Cursors are `time:id`. A page is cut at its token budget (always at least one episode, cut
+  and flagged when it alone is over).
+* **SQL**: `memory.episodes` and `memory.facts` are tables of one flat level for the engine of
+  the projection; their rows come from `Memory::scan_as`, which walks the tenant's document
+  entries in batches of 256 (or the thread's index entries when the statement has
+  `thread = '...'`) and charges each record read to the statement's scan limit (default 100 000
+  records, 10 s; the engine's SQLSTATEs 54000 and 57014). The parser takes no writes; the tool
+  accepts SELECT and EXPLAIN only. Nothing is cached between statements.
+* **Measured** (`cargo run --release -p oliviadb-memory --example closed_loop_latency [episodes]
+  [calls]`: episodes of 12 words from 24 plus one of 50 000 rare words, 100 threads, 16 writer
+  threads, 300 calls per row; Apple M3 Max, local SSD, 2026-12-09):
+
+  | episodes | load | search rare word | entity name | one common word | two common words, thread, time range | window 5 + 5 | page of 20 from a time | newest 20 of a thread |
+  |--:|--:|--:|--:|--:|--:|--:|--:|--:|
+  | 100 000 | 148 s | 0.05 / 0.19 ms | 0.18 / 0.22 | 0.54 / 0.66 | 2.2 / 3.2 | 0.26 / 0.35 | 0.31 / 0.59 | 0.02 / 0.18 |
+  | 1 000 000 | 883 s | 1.75 / 5.6 ms | 0.63 / 2.3 | 121 / 128 | 216 / 261 | 0.92 / 1.6 | 0.66 / 1.3 | 0.03 / 0.50 |
+
+  (p50 / p99 per call. A word in half of all episodes is the worst case: BM25 scores every
+  posting of it, so its cost grows with the tenant, 0.5 ms at 100 000 and 121 ms at 1 000 000;
+  rare words, names, windows and pages do not. Agents should search with specific words and
+  filters. An index that stops early on common words is open.)
+* **Tests**: `tests/closed_loop.rs` (ranking on a hand-worked set, filters before ranking,
+  entity and facts, snippets, windows and cursors exactly, a cache too small for the documents,
+  isolation, policies, erasure, `known_at`, consolidation), `oliviadb-sql/tests/memsql.rs`
+  (views per principal, read-only, policies, limits, erasure, `known_at`),
+  `oliviadb-server/tests/memory_loop.rs` (the three routes, profiles, refusals),
+  `oliviadb-mcp/tests/conformance.rs` (the tool messages against the protocol's schema),
+  `tests/closed_loop_scale.rs` (20 000 episodes: results and loose latency bounds).
 
 ## Change stream
 
@@ -201,7 +261,7 @@ dominated by the exact vector scan and BM25 over all records of the tenant.
 ## Not built yet (honest list)
 
 * No language model anywhere: claims must come from the caller (extraction is the
-  agent's job or a later step); "verification against the source" is textual containment;
+  agent's job or a later step); "verification against the source" is textual containment of the value's words, or of the same number or quantity in another notation (digit separators, a unit and its abbreviation, an ISO 8601 duration such as `PT30S`; dates and the unit `m` are not converted), and a rejection quotes the closest wording of the text;
   contested decisions are rules (trust), not model judgement; consolidation does not
   promote episodes into facts or procedures and stores no model-written digests (the
   digest is assembled from current facts at recall time).
@@ -234,6 +294,12 @@ namespaces under a prefix with suffix and depth; search under a namespace prefix
 filters (`$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in` on fields) and ranking by a
 query (BM25 and the embedder, fused) or by a vector given with the items. Values are
 sealed under a key per tenant; the search structures are rebuilt in memory at open.
+The session reads through `StateView`: it projects document values before filters and
+output in both scopes. A ranked masked search scans the requested prefix at the same
+visibility limits as ordinary reads and scores projected text with temporary BM25 statistics
+and fresh embeddings; neither raw postings nor stored vectors take part. Search cursors
+are also bound to the mask configuration. The trusted store methods return raw values
+for engine users, not API replies.
 Pages (`StateStore::list_page`, `namespaces_page`, `search_page`) end with a cursor: the
 position reached (a key; a namespace; a scope and stored key; a score and stored key),
 sealed under the tenant's key with the operation, principal and request as associated data,
@@ -257,8 +323,9 @@ the search index and the group commit follow the commit. The tool `state_update`
 (REST `POST /v1/state/update`) is such a transaction with a fixed body: operations on one
 document (`inc` at a JSON pointer, exact for integers; `set`; `remove`; `merge` of
 top-level fields), for hot counters and shared tallies that several agents change at
-once; it answers the new value, its version, the attempts and whether it went
-pessimistic. Plain writes (`state_put`, `state_delete`) wait for items a pessimistic
+once; it answers the new value as the caller may see it, its version, the attempts and
+whether it went pessimistic. An operation that needs to traverse or increment an existing
+value is checked against the caller's view before operating on the stored document. Plain writes (`state_put`, `state_delete`) wait for items a pessimistic
 transaction holds (up to 5 s, then a retryable refusal). Tests:
 `oliviadb-memory/tests/state_tx.rs` (eight threads counting one tenant tally, transfers
 between documents conserving the total, a failing body writing nothing, the operations),

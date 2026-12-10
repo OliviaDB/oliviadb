@@ -33,15 +33,15 @@ checks schemas and runs maintenance. Pick one of three ways to get them.
 === "Release binaries"
 
     Each [release](https://github.com/OliviaDB/oliviadb/releases) has one archive per
-    platform ([platforms](platforms.md)): `oliviadb-v0.3.0-<target>.tar.gz` for
+    platform ([platforms](platforms.md)): `oliviadb-v0.4.0-<target>.tar.gz` for
     `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`,
     `aarch64-unknown-linux-musl`, `aarch64-apple-darwin` and `x86_64-apple-darwin`, with
     `SHA256SUMS` and an SPDX SBOM.
 
     ```sh
-    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.3.0/oliviadb-v0.3.0-x86_64-unknown-linux-gnu.tar.gz
-    tar -xzf oliviadb-v0.3.0-x86_64-unknown-linux-gnu.tar.gz
-    export PATH="$PWD/oliviadb-v0.3.0-x86_64-unknown-linux-gnu:$PATH"
+    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.4.0/oliviadb-v0.4.0-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf oliviadb-v0.4.0-x86_64-unknown-linux-gnu.tar.gz
+    export PATH="$PWD/oliviadb-v0.4.0-x86_64-unknown-linux-gnu:$PATH"
     ```
 
     To check what you downloaded: the archive against `SHA256SUMS`, and `SHA256SUMS` against its
@@ -50,13 +50,13 @@ checks schemas and runs maintenance. Pick one of three ways to get them.
     archives also carry GitHub build provenance (`gh attestation verify`):
 
     ```sh
-    B=https://github.com/OliviaDB/oliviadb/releases/download/v0.3.0
+    B=https://github.com/OliviaDB/oliviadb/releases/download/v0.4.0
     curl -fsSLO $B/SHA256SUMS && curl -fsSLO $B/SHA256SUMS.sigstore.json
     sha256sum --ignore-missing -c SHA256SUMS            # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
     cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-      --certificate-identity https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.3.0 \
+      --certificate-identity https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.4.0 \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
-    gh attestation verify oliviadb-v0.3.0-x86_64-unknown-linux-gnu.tar.gz --repo OliviaDB/oliviadb
+    gh attestation verify oliviadb-v0.4.0-x86_64-unknown-linux-gnu.tar.gz --repo OliviaDB/oliviadb
     ```
 
     Then write a configuration and start the server, as below.

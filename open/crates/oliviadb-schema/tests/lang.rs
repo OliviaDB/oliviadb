@@ -195,6 +195,50 @@ aggregate B {
     }
 }
 
+/// `approve proposals of` (spec/schema.md 6.3): a service or program approves the proposals of
+/// agent profiles that have propose grants; round trips through the formatter and JSON.
+#[test]
+fn approve_proposals_checks() {
+    let head = "schema s version 1
+aggregate A {
+  key k: string(3)
+  1 f: string(2)
+}
+profile ag for agent \"ag\" {
+  propose update A/{k}
+}
+profile ag2 for agent \"ag2\" {
+  get A/{k}
+}
+";
+    let ok = format!("{head}profile boss for service \"boss\" {{\n  approve proposals of ag\n  get A/{{k}}\n}}\n");
+    let sc = load(&ok).unwrap_or_else(|e| panic!("{}", oliviadb_schema::report("ok", &e)));
+    assert_eq!(sc.profiles[2].approves, ["ag"]);
+    let text = fmt::format(&sc);
+    assert!(text.contains("  approve proposals of ag\n"), "{text}");
+    assert_eq!(parse::parse(&text).unwrap(), sc);
+    let j = canon::canonical(&sc);
+    assert!(j.contains(r#""approves":["ag"]"#), "{j}");
+    assert_eq!(canon::parse_json(&j).unwrap(), sc);
+    // Several, comma separated.
+    let two = format!("{head}profile boss for service \"boss\" {{\n  approve proposals of ag, ag\n}}\n");
+    assert_eq!(errs(&two), ["12:9: profile boss: approve proposals of ag: named twice"]);
+    for (stmt, want) in [
+        ("approve proposals of nobody", "profile boss: approve proposals of nobody: no profile of that name"),
+        ("approve proposals of ag2", "profile boss: approve proposals of ag2: ag2 has no propose grant"),
+        ("approve proposals of boss", "profile boss: approve proposals of boss: boss is not an agent profile"),
+    ] {
+        let e = errs(&format!("{head}profile boss for service \"boss\" {{\n  {stmt}\n}}\n"));
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].ends_with(want), "{e:?}");
+    }
+    // An agent does not approve.
+    let e = errs(&format!("{head}profile ag3 for agent \"ag3\" {{\n  approve proposals of ag\n}}\n"));
+    assert!(e[0].ends_with("profile ag3: an agent does not approve proposals; `approve proposals of` is for a service profile"), "{e:?}");
+    // A program may (a person's tool is a service; a program is not an agent).
+    load(&format!("{head}profile pg for program \"PGM\" {{\n  approve proposals of ag\n  get A/{{k}}\n}}\n")).unwrap();
+}
+
 #[test]
 fn json_refuses_unknown_members() {
     let e = canon::parse_json(r#"{"name":"s","version":1,"colour":"red"}"#).unwrap_err();
@@ -268,4 +312,24 @@ aggregate A {
     assert!(e.iter().any(|m| m.contains("listing index include (x): no such field")), "{e:?}");
     let e = errs(&src.replace("include (f)", "include (f, f)"));
     assert!(e.iter().any(|m| m.contains("include (f) twice")), "{e:?}");
+}
+
+/// `mask T.f partial(N, fixed)` (issue 24): a mask that shows the last N characters after a
+/// fixed `***`. It reads, formats and round-trips through the canonical JSON as a mask of its
+/// own, distinct from `partial(N)`; a missing or other word after the comma is an error.
+#[test]
+fn a_fixed_length_partial_mask_round_trips() {
+    let src = "schema s version 1\naggregate Customer {\n  key id: string(4)\n  1 name: string(20)\n  2 tax: string(12)\n}\nprofile p for service \"svc\" {\n  get Customer/{id}\n  mask Customer.name partial(4, fixed)\n  mask Customer.tax partial(4)\n}\n";
+    let sc = load(src).unwrap_or_else(|e| panic!("{}", oliviadb_schema::report("m.olv", &e)));
+    let how: Vec<_> = sc.profile("p").unwrap().masks.iter().map(|m| m.how.clone()).collect();
+    assert_eq!(how, [oliviadb_schema::ir::MaskHow::PartialFixed(4), oliviadb_schema::ir::MaskHow::Partial(4)]);
+    let text = fmt::format(&sc);
+    assert!(text.contains("mask Customer.name partial(4, fixed)") && text.contains("mask Customer.tax partial(4)\n"), "{text}");
+    assert_eq!(parse::parse(&text).unwrap(), sc);
+    let j = canon::canonical(&sc);
+    assert!(j.contains("\"fixed\":true"), "{j}");
+    assert_eq!(canon::parse_json(&j).unwrap(), sc);
+    for bad in ["partial(4, fix)", "partial(4,)", "partial(4, fixed, fixed)"] {
+        assert!(!errs(&src.replace("partial(4, fixed)", bad)).is_empty(), "{bad}");
+    }
 }

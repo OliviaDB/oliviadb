@@ -276,6 +276,7 @@ pub fn from_dbd(d: &Dbd, other: SegPath) -> (Aggregate, Vec<Index>) {
                 parts: x.srch.iter().map(|f| IndexPart { field: f.clone(), desc: false }).collect(),
                 unique: false,
                 asynchronous: false,
+                vector: None,
                 ims: Some(ims),
             });
         }

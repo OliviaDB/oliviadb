@@ -59,6 +59,7 @@ fn writes_are_refused_retryably_while_frozen() {
             known_at: None,
             valid_at: None,
             already: vec![],
+            alternatives: false,
         })
         .unwrap();
     assert!(!r.items.is_empty());

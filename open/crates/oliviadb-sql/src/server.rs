@@ -635,6 +635,9 @@ fn hex(b: &[u8]) -> String {
 fn describe(sess: &mut Session, st: &Stmt, params: &[Val]) -> Result<Option<Vec<(String, SqlType)>>, String> {
     Ok(match st {
         Stmt::Select(sel) => {
+            if let Some(result) = sess.vector_select(sel, params, true) {
+                return result.map(|r| Some(r.cols));
+            }
             // Columns and types come from the plan; LIMIT 0 reads nothing.
             let mut s2 = (**sel).clone();
             s2.limit = Some(sql::Expr::Lit(Val::Int(0)));

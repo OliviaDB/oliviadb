@@ -48,6 +48,7 @@ profile app for service "app" {
   delete Shelf/{id}/Book/{n}
   lookup book_by_isbn -> Shelf
   search Shelf by text budget 2000 tokens
+  watch Shelf/**
 }
 ```
 

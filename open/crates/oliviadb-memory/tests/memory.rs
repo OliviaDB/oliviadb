@@ -49,6 +49,7 @@ fn q(text: &str, budget: usize) -> Recall {
         known_at: None,
         valid_at: None,
         already: vec![],
+        alternatives: false,
     }
 }
 
@@ -180,9 +181,13 @@ fn recall_budget_levels_of_detail_and_time() {
     let cited = format!("She lives in Lyon [{}].", now.items[0].r#ref);
     assert_eq!(m.feedback("acme", now.id, &[], Some(&cited), Outcome::Success).unwrap(), 1);
     assert!(m.weights("acme").version > w0);
-    // Consolidation cools old unused episodes to their summary.
+    // Consolidation never replaces the log: no episode is cooled and every text stays.
+    let before = m.episodes(&Viewer { tenant: "acme".into(), principal: "agent-a".into(), teams: vec![] }, "agent-a", None);
     let rep = m.consolidate("acme", 5 * DAY).unwrap();
-    assert!(rep.cooled_episodes >= 30, "{rep:?}");
+    assert_eq!(rep.cooled_episodes, 0, "{rep:?}");
+    let after = m.episodes(&Viewer { tenant: "acme".into(), principal: "agent-a".into(), teams: vec![] }, "agent-a", None);
+    assert!(!before.is_empty() && before.len() == after.len());
+    assert!(before.iter().zip(&after).all(|(a, b)| a.id == b.id && a.text == b.text));
     let _ = std::fs::remove_dir_all(&d);
 }
 

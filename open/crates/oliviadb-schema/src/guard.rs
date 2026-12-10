@@ -42,11 +42,14 @@ pub struct Decision {
     /// HTTP-like class of a refusal: 403 (not granted), 503 (consistency the node cannot
     /// give now; retryable), 429 (quota).
     pub status: u16,
+    /// A refusal because a call exceeds what the grant allows per call: the grant's text and
+    /// the most nodes it grants (the `grant` and `limit` of the problem document).
+    pub limit: Option<(String, u32)>,
 }
 
 impl Decision {
     fn ok(reason: String) -> Decision {
-        Decision { allowed: true, observed: false, reason, fields: None, except: vec![], status: 200 }
+        Decision { allowed: true, observed: false, reason, fields: None, except: vec![], status: 200, limit: None }
     }
 }
 
@@ -117,14 +120,24 @@ impl Guard {
 
     fn refuse(&self, status: u16, why: String) -> Decision {
         if self.profile.observe {
-            Decision { allowed: true, observed: true, reason: why, fields: None, except: vec![], status: 200 }
+            Decision { allowed: true, observed: true, reason: why, fields: None, except: vec![], status: 200, limit: None }
         } else {
-            Decision { allowed: false, observed: false, reason: why, fields: None, except: vec![], status }
+            Decision { allowed: false, observed: false, reason: why, fields: None, except: vec![], status, limit: None }
         }
     }
 
     /// Check a call on a data path (`<aggregate>/<type>=<key>/...`).
     pub fn check(&self, path: &str, access: &Access) -> Decision {
+        self.check_as(path, access, false)
+    }
+
+    /// Check a proposed write (`propose update|insert|delete`, `spec/schema.md` 6.3): only
+    /// the profile's `propose` grants count, and a direct grant does not propose.
+    pub fn check_propose(&self, path: &str, access: &Access) -> Decision {
+        self.check_as(path, access, true)
+    }
+
+    fn check_as(&self, path: &str, access: &Access, propose: bool) -> Decision {
         let name = &self.profile.name;
         let Some((agg, steps)) = data_path(path) else { return self.refuse(403, format!("profile {name}: {path} is not a data path")) };
         if let Access::Search { budget } = access {
@@ -162,7 +175,7 @@ impl Guard {
         let mut over_limit = None;
         let mut field_refusal = None;
         for g in &self.profile.grants {
-            if !verbs.contains(&g.verb) || g.propose {
+            if !verbs.contains(&g.verb) || g.propose != propose {
                 continue;
             }
             let Ok(gp) = GrantPath::parse(&g.path) else { continue };
@@ -227,7 +240,9 @@ impl Guard {
             return self.refuse(403, why);
         }
         if let Some((g, m)) = over_limit {
-            return self.refuse(403, format!("profile {name}: {} {} grants at most {m} nodes per call", g.verb.word(), g.path));
+            let mut d = self.refuse(403, format!("profile {name}: {} {} grants at most {m} nodes per call", g.verb.word(), g.path));
+            d.limit = Some((format!("{} {}", g.verb.word(), g.path), m as u32));
+            return d;
         }
         let what = match access {
             Access::Get => "get",
@@ -238,7 +253,32 @@ impl Guard {
             Access::Update { .. } => "update",
             Access::Delete => "delete",
         };
-        self.refuse(403, format!("profile {name} does not grant {what} {path}"))
+        self.refuse(403, format!("profile {name} does not grant {}{what} {path}", if propose { "propose " } else { "" }))
+    }
+
+    /// The profile that applies this profile's proposals: its `propose` grants as direct
+    /// ones, nothing else changed (rows, masks, scope), never in observe mode.
+    pub fn applying(&self) -> Guard {
+        let mut p = self.profile.clone();
+        p.observe = false;
+        p.kind = PrincipalKind::Service;
+        p.quota = None;
+        p.grants = p
+            .grants
+            .into_iter()
+            .filter(|g| g.propose)
+            .map(|mut g| {
+                g.propose = false;
+                g
+            })
+            .collect();
+        Guard { profile: p, roots: self.roots.clone(), window: Mutex::new((0, 0)) }
+    }
+
+    /// Whether this profile may list, inspect, approve and reject the proposals of the
+    /// named profile (`approve proposals of ...`).
+    pub fn approves(&self, author_profile: &str) -> bool {
+        self.profile.kind != PrincipalKind::Agent && self.profile.approves.iter().any(|a| a == author_profile)
     }
 
     /// Check an entry through a secondary index (`lookup <index> -> <aggregate>`).

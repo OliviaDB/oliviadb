@@ -25,7 +25,16 @@ use std::sync::Arc;
 pub const MAX_BATCH: usize = 1000;
 
 /// The query of `/v1/changes`: paths (repeated `path`), `from`, `limit`.
-pub fn query(q: Option<&str>) -> (Vec<String>, Option<String>, usize) {
+/// A `limit` outside 1 to [`MAX_BATCH`], or not a number, is refused (422), as a batch is
+/// never cut below what was asked without saying so.
+pub fn parse_limit(v: &str) -> Result<usize, Problem> {
+    match v.parse::<usize>() {
+        Ok(n) if (1..=MAX_BATCH).contains(&n) => Ok(n),
+        _ => Err(Problem::new(422, "invalid-request", format!("limit of the change stream is 1 to {MAX_BATCH} (got {v:?})"))),
+    }
+}
+
+pub fn query(q: Option<&str>) -> Result<(Vec<String>, Option<String>, usize), Problem> {
     let mut paths = vec![];
     let (mut from, mut limit) = (None, 100);
     for kv in q.unwrap_or("").split('&').filter(|x| !x.is_empty()) {
@@ -34,11 +43,11 @@ pub fn query(q: Option<&str>) -> (Vec<String>, Option<String>, usize) {
         match k {
             "path" => paths.push(v),
             "from" => from = Some(v),
-            "limit" => limit = v.parse().unwrap_or(100),
+            "limit" => limit = parse_limit(&v)?,
             _ => {}
         }
     }
-    (paths, from, limit.clamp(1, MAX_BATCH))
+    Ok((paths, from, limit))
 }
 
 /// One batch for a caller.
@@ -122,7 +131,7 @@ impl FileSink {
         std::thread::spawn(move || {
             loop {
                 if let Err(e) = self.pump(&app) {
-                    eprintln!("{}", json!({"cdc_sink": self.file.display().to_string(), "error": e}));
+                    crate::elog!("{}", json!({"cdc_sink": self.file.display().to_string(), "error": e}));
                 }
                 std::thread::sleep(interval);
             }

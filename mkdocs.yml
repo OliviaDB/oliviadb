@@ -75,6 +75,7 @@ nav:
       - Skills for coding agents: skills.md
   - Guides:
       - A banking application: guide-bank.md
+      - 'Designing aggregates: pitfalls': design-pitfalls.md
       - Migrate from a relational database: guide-relational.md
       - Migrate from the mainframe: guide-mainframe.md
   - Concepts:
@@ -95,7 +96,9 @@ nav:
   - AI agents:
       - Overview: ai-agents.md
       - Agent memory: agent-memory.md
+      - Framework adapters: framework-adapters.md
       - Agent data access: agent-data.md
+      - Proposals: proposals.md
       - MCP server: mcp.md
       - Models: models.md
   - Legacy & DL/I:
@@ -114,6 +117,7 @@ nav:
       - "High availability (Enterprise)": ha.md
   - Reference:
       - Schema language: schema-language.md
+      - Aggregate vector search: vector-search.md
       - Schema specification: spec/schema.md
       - Native protocol: spec/native-protocol.md
       - DL/I programs: spec/dli-programs.md
@@ -123,6 +127,7 @@ nav:
       - Agent memory internals: agent-memory-internals.md
       - High availability internals: ha-internals.md
       - Memory index: spec/memory-index.md
+      - Memory retrieval: spec/memory-retrieval.md
       - Server limits: spec/server-limits.md
       - Compatibility: spec/COMPATIBILITY.md
       - Specification changes: spec/CHANGELOG.md

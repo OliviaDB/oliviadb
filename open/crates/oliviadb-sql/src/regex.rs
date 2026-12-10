@@ -24,7 +24,7 @@ struct Piece {
 }
 
 pub struct Regex {
-    alts: Vec<Vec<Piece>>,
+    prog: Vec<Inst>,
 }
 
 struct P<'a> {
@@ -115,54 +115,173 @@ impl P<'_> {
     }
 }
 
-fn one(n: &Node, t: &[char], i: usize, k: &mut dyn FnMut(usize) -> bool) -> bool {
-    match n {
-        Node::Char(c) => t.get(i) == Some(c) && k(i + 1),
-        Node::Any => i < t.len() && k(i + 1),
-        Node::Class(r, neg) => t.get(i).is_some_and(|c| r.iter().any(|&(a, b)| a <= *c && *c <= b) != *neg) && k(i + 1),
-        Node::Start => i == 0 && k(i),
-        Node::End => i == t.len() && k(i),
-        Node::Group(alts) => alts.iter().any(|a| seq(a, 0, t, i, k)),
-    }
+/// The longest pattern accepted (characters); longer ones are refused by name.
+pub const MAX_PATTERN: usize = 2000;
+/// The most steps one `find` may take (text length times program length); a text and
+/// pattern that need more are refused instead of being matched slowly.
+const MAX_STEPS: usize = 200_000_000;
+
+#[derive(Debug, Clone)]
+enum Inst {
+    Char(char),
+    Any,
+    Class(Vec<(char, char)>, bool),
+    Start,
+    End,
+    Split(usize, usize),
+    Jmp(usize),
+    Match,
 }
 
-fn rep(p: &Piece, n: usize, t: &[char], i: usize, k: &mut dyn FnMut(usize) -> bool) -> bool {
-    // Greedy: one more first, then stop.
-    if n < p.max
-        && one(&p.node, t, i, &mut |j| {
-            if j == i && n >= p.min {
-                return false;
+fn emit_seq(ps: &[Piece], prog: &mut Vec<Inst>) {
+    for p in ps {
+        match (p.min, p.max) {
+            (1, 1) => emit_node(&p.node, prog),
+            (0, 1) => {
+                let split = prog.len();
+                prog.push(Inst::Split(0, 0));
+                emit_node(&p.node, prog);
+                prog[split] = Inst::Split(split + 1, prog.len());
             }
-            rep(p, n + 1, t, j, k)
-        })
-    {
-        return true;
+            (0, _) => {
+                let split = prog.len();
+                prog.push(Inst::Split(0, 0));
+                emit_node(&p.node, prog);
+                prog.push(Inst::Jmp(split));
+                prog[split] = Inst::Split(split + 1, prog.len());
+            }
+            _ => {
+                let top = prog.len();
+                emit_node(&p.node, prog);
+                prog.push(Inst::Split(top, prog.len() + 1));
+            }
+        }
     }
-    n >= p.min && k(i)
 }
 
-fn seq(ps: &[Piece], at: usize, t: &[char], i: usize, k: &mut dyn FnMut(usize) -> bool) -> bool {
-    match ps.get(at) {
-        None => k(i),
-        Some(p) => rep(p, 0, t, i, &mut |j| seq(ps, at + 1, t, j, k)),
+fn emit_node(n: &Node, prog: &mut Vec<Inst>) {
+    match n {
+        Node::Char(c) => prog.push(Inst::Char(*c)),
+        Node::Any => prog.push(Inst::Any),
+        Node::Class(r, neg) => prog.push(Inst::Class(r.clone(), *neg)),
+        Node::Start => prog.push(Inst::Start),
+        Node::End => prog.push(Inst::End),
+        Node::Group(alts) => emit_alts(alts, prog),
+    }
+}
+
+fn emit_alts(alts: &[Vec<Piece>], prog: &mut Vec<Inst>) {
+    let mut jumps = vec![];
+    for (k, a) in alts.iter().enumerate() {
+        if k + 1 < alts.len() {
+            let split = prog.len();
+            prog.push(Inst::Split(0, 0));
+            emit_seq(a, prog);
+            jumps.push(prog.len());
+            prog.push(Inst::Jmp(0));
+            prog[split] = Inst::Split(split + 1, prog.len());
+        } else {
+            emit_seq(a, prog);
+        }
+    }
+    let end = prog.len();
+    for j in jumps {
+        prog[j] = Inst::Jmp(end);
     }
 }
 
 impl Regex {
     pub fn new(p: &str) -> Result<Regex, String> {
         let c: Vec<char> = p.chars().collect();
+        if c.len() > MAX_PATTERN {
+            return Err(format!("54000:regular expression is too long (more than {MAX_PATTERN} characters)"));
+        }
         let mut q = P { c: &c, i: 0 };
         let alts = q.alts()?;
         if q.i != c.len() {
             return Err("2201B:invalid regular expression: parentheses () not balanced".into());
         }
-        Ok(Regex { alts })
+        let mut prog = vec![];
+        emit_alts(&alts, &mut prog);
+        prog.push(Inst::Match);
+        Ok(Regex { prog })
     }
 
-    /// Whether the pattern matches somewhere in `t`.
-    pub fn find(&self, t: &str) -> bool {
+    /// Follow the jumps from `pc` at text position `i` and add the threads that wait for a
+    /// character (or the match) to `list`.
+    fn add(&self, list: &mut Vec<usize>, seen: &mut [usize], mark: usize, pc: usize, i: usize, len: usize) {
+        let mut stack = vec![pc];
+        while let Some(pc) = stack.pop() {
+            if seen[pc] == mark {
+                continue;
+            }
+            seen[pc] = mark;
+            match &self.prog[pc] {
+                Inst::Jmp(t) => stack.push(*t),
+                Inst::Split(a, b) => {
+                    stack.push(*b);
+                    stack.push(*a);
+                }
+                Inst::Start => {
+                    if i == 0 {
+                        stack.push(pc + 1);
+                    }
+                }
+                Inst::End => {
+                    if i == len {
+                        stack.push(pc + 1);
+                    }
+                }
+                _ => list.push(pc),
+            }
+        }
+    }
+
+    /// Whether the pattern matches somewhere in `t`. Linear in the text length times the
+    /// pattern length (a simulation of all threads at once, no backtracking); a pair that
+    /// would need more than `MAX_STEPS` steps is refused.
+    pub fn find(&self, t: &str) -> Result<bool, String> {
         let t: Vec<char> = t.chars().collect();
-        (0..=t.len()).any(|s| self.alts.iter().any(|a| seq(a, 0, &t, s, &mut |_| true)))
+        if t.len().saturating_add(1).saturating_mul(self.prog.len()) > MAX_STEPS {
+            return Err("54000:the text is too long for this regular expression".into());
+        }
+        let mut seen = vec![usize::MAX; self.prog.len()];
+        let mut mark = 0;
+        let mut cur: Vec<usize> = vec![];
+        let mut next: Vec<usize> = vec![];
+        for i in 0..=t.len() {
+            // A new thread starts at every position: the match may begin anywhere.
+            mark += 1;
+            // Threads carried over were added under the previous mark; re-adding them under
+            // this one is a no-op for them, so only the new start needs the fresh mark.
+            let carried = std::mem::take(&mut cur);
+            seen.iter_mut().for_each(|s| *s = usize::MAX);
+            for &pc in &carried {
+                seen[pc] = mark;
+            }
+            cur = carried;
+            self.add(&mut cur, &mut seen, mark, 0, i, t.len());
+            if cur.iter().any(|&pc| matches!(self.prog[pc], Inst::Match)) {
+                return Ok(true);
+            }
+            let Some(&c) = t.get(i) else { break };
+            next.clear();
+            mark += 1;
+            seen.iter_mut().for_each(|s| *s = usize::MAX);
+            for &pc in &cur {
+                let ok = match &self.prog[pc] {
+                    Inst::Char(x) => *x == c,
+                    Inst::Any => true,
+                    Inst::Class(r, neg) => r.iter().any(|&(a, b)| a <= c && c <= b) != *neg,
+                    _ => false,
+                };
+                if ok {
+                    self.add(&mut next, &mut seen, mark, pc + 1, i + 1, t.len());
+                }
+            }
+            std::mem::swap(&mut cur, &mut next);
+        }
+        Ok(false)
     }
 }
 
@@ -172,7 +291,7 @@ mod tests {
 
     #[test]
     fn patterns_of_catalog_queries() {
-        let m = |p: &str, t: &str| Regex::new(p).unwrap().find(t);
+        let m = |p: &str, t: &str| Regex::new(p).unwrap().find(t).unwrap();
         assert!(m("^(acct)$", "acct"));
         assert!(!m("^(acct)$", "acct2"));
         assert!(m("^(ac.*)$", "acct"));
@@ -183,5 +302,20 @@ mod tests {
         assert!(!m("a[^0-9]b", "a1b"));
         assert!(m("^(udb1)$", "udb1"));
         assert!(m("x?y", "y"));
+    }
+
+    #[test]
+    fn nested_quantifiers_do_not_backtrack() {
+        let t = format!("{}!", "a".repeat(5000));
+        let start = std::time::Instant::now();
+        assert!(!Regex::new("(a+)+$").unwrap().find(&t).unwrap());
+        assert!(!Regex::new("(a*)*b").unwrap().find(&t).unwrap());
+        assert!(Regex::new("(a|aa)+!").unwrap().find(&t).unwrap());
+        assert!(start.elapsed().as_secs() < 5);
+        assert!(Regex::new(&"a".repeat(MAX_PATTERN + 1)).is_err());
+        assert!(Regex::new("()+x").unwrap().find("x").unwrap());
+        assert!(Regex::new("^$").unwrap().find("").unwrap());
+        assert!(Regex::new("(a|b)*c$").unwrap().find("abac").unwrap());
+        assert!(!Regex::new("^a$").unwrap().find("ba").unwrap());
     }
 }

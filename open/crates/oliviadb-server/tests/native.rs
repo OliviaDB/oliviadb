@@ -546,3 +546,24 @@ fn a_type_added_between_others_keeps_the_codes_of_the_deployed_types() {
     assert!(e.contains("Customer/Order") && e.contains("key"), "{e}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Issue 23: the schema a server first serves is the deployed one even when nothing was
+/// written under it, so a breaking schema is refused at the next start as it is with data
+/// (`docs/schemas.md`; the rule is `schema plan`'s, `spec/schema.md` 4.5).
+#[test]
+fn the_first_schema_served_is_deployed_before_any_write() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-native-first-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let v2 = "schema s version 2\naggregate Account {\n  key n: string(8)\n  1 balance: decimal(18,2)\n}\nprofile p for service \"svc\" {\n  get Account/{n}\n  insert Account\n}\n";
+    let v3 = v2.replace("version 2", "version 3").replace("decimal(18,2)", "decimal(18,4)");
+    let app = |schema: &str| {
+        let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
+        App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
+            .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
+            .with_native_data()
+    };
+    drop(app(v2).unwrap());
+    let e = app(&v3).err().expect("a breaking schema is refused although nothing was written");
+    assert!(e.contains("Account.balance") || e.contains("Account"), "{e}");
+    let _ = std::fs::remove_dir_all(&d);
+}

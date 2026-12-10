@@ -27,6 +27,7 @@ than its skill says, these are the pages to read:
 
 | Topic | Skill | Pages |
 |---|---|---|
+| Agent proposals (propose grants, approval) | develop | [Proposals](proposals.md), [schema language](schema-language.md) |
 | Run a server, connect, databases, schemas | develop | [Get started](get-started.md), [run](run.md), [connect](connect.md), [databases](databases.md), [schemas](schemas.md), [schema language](schema-language.md) |
 | Application code, typed clients, transactions | develop | [client libraries](sdks.md), [typed clients](typed-clients.md), [network API](network-api.md), [HTTP API by example](http-examples.md), [a banking application](guide-bank.md) |
 | Limits, paging, 429/503/413 | develop, operate | [limits](limits.md), [server limits](spec/server-limits.md) |

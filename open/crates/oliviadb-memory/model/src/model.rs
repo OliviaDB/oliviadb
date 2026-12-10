@@ -188,6 +188,9 @@ pub struct Recall {
     pub valid_at: Option<u64>,
     /// Refs already given to the agent this task (delta mode leaves them out).
     pub already: Vec<String>,
+    /// Ignored by this reference model (it has one timeline per attribute); present so
+    /// the two crates are driven by the same test code.
+    pub alternatives: bool,
 }
 
 /// One item of a context pack.

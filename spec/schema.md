@@ -96,7 +96,7 @@ Variant     { discriminator:field-number, cases:[{values:[...], fields:[Field]}]
 Ref         { name, target:path, on_delete:"restrict"|"cascade"|"keep",
               ims?:{rules:"P"|"L"|"V" x3, pair?} }
 Index       { name, on:path, parts:[KeyPart], unique:bool, mode:"sync"|"async",
-              ims?:{lchild, xdfld, procseq_dbd} }
+              vector?:{embedder?:string, pii?:[field]}, ims?:{lchild, xdfld, procseq_dbd} }
 Profile     { name, principal:{kind:"service"|"agent"|"program", id}, identities?,
               mode:"enforce"|"observe", consistency:{level:"strong"|"follower",
               max_lag_ms?, as_of?}, txn_scope:"aggregate"|"cross", txn_max_records?:int,
@@ -373,6 +373,46 @@ read; removing one deletes its entries. The server's check report (`GET /v1/admi
 for each listing index marked complete, the number of entries missing, in excess or different
 from the nodes.
 
+### 4.9 Aggregate vector indexes
+
+```text
+index passages vector on Library/Passage(title, body) using lexical
+index directory vector on Directory(summary, display_name pii)
+```
+
+The syntax is `index NAME vector on TYPE-PATH(FIELD [pii], …) [using MODEL]`.
+`TYPE-PATH` names a native aggregate or one of its child types, without key
+placeholders. Parts are distinct `text` or `string(n)` fields of that type, not key parts,
+and are embedded separately. A `pii` part is an explicit opt-in to derive a vector from
+that field, required if the field is declared personal data; it does not change any profile.
+In the canonical IR `vector` is an object (possibly empty), `mode` is `"async"`, and
+neither `unique` nor `desc` nor `ims` is present. `vector.pii` lists the opted-in fields.
+A vector index is not an ordered index or a lookup grant target. To change between
+these index kinds, use a new name.
+
+If omitted, `using` selects the server's configured embedder. A model id (an identifier
+or a string) selects that configured model or the built-in `lexical` embedder
+(`oliviadb-hash-v1`); an unknown id is rejected at open. Changing the indexed type/layout,
+indexed fields, embedding opt-ins or model id/dimension invalidates the old index.
+Removing the declaration removes its entries in maintenance.
+
+The initial build walks a snapshot; catch-up replays the native change journal.
+Every bounded write batch commits its resume checkpoint with its vectors. Partial builds,
+including a journal entry too large for one batch, do not answer queries. On restart
+maintenance resumes a valid checkpoint, or rebuilds if the base version fell outside
+the retained history. Deletes remove entries during replay. Subject vectors and their
+text fingerprints are sealed with the subject key, not a separate index key; erasure
+makes them unreadable immediately and replay removes the entries.
+
+Search uses the caller's aggregate `search` grant and each candidate's current `get`
+grant, row predicates and masks. An unreadable or masked field contributes neither
+a vector score nor reranker text, even when it was explicitly opted into embedding.
+An unreadable or masked equality filter cannot match. A deleted node or an indexed
+field whose visible current text differs from the indexed text cannot match through
+an outdated vector. No profile gets a score based on a more privileged projection.
+See [native protocol §4.1](native-protocol.md#41-vector-search) and
+[server limits](server-limits.md#12-aggregate-vector-search).
+
 ## 5. Import
 
 | input | gives | where |
@@ -495,6 +535,59 @@ transaction of its caller may write (`Guard::txn`):
   are in several ranges commits with two-phase commit at one hybrid-logical-clock timestamp,
   with the same answers as on one server.
 
+### 6.3 Proposals
+
+An agent's `propose update|insert|delete` grants authorize no write. They let the agent
+submit a **proposal**: a change set of inserts, updates and deletes (no `put`, no
+`unchanged`), a reason and an optional expiry, which a person or service applies.
+
+* **Rights.** Submitting needs at least one `propose` grant; each operation is checked against
+  the propose grants only (a direct grant does not propose), with the same path, `fields` and
+  `except` rules as a write, then against the profile's `txn scope` (one aggregate record
+  unless `cross`; `max` and `on` as in 6.2; an agent with `cross` and a direct write grant is
+  refused by the profile check). A profile says **`approve proposals of P1, P2`** to list,
+  inspect, approve and reject the proposals of the agent profiles named; each must have a
+  `propose` grant, and the statement is refused in an agent profile. Proposals are always
+  enforced, also under a profile in observe mode.
+* **Stored.** A proposal is a durable record of the database: id, author principal, the
+  author's profile and user attributes (for `rows` rules), reason, creation time, expiry
+  (default 7 days, at most 30), the operations, the records they touch and the **base
+  version**: the version the change set was tried at. At submission the whole change set runs
+  in a transaction that is then dropped, so a violated reference, unique key, limit or scope
+  refuses it at once (the status of the write it would have been). Values of operations on
+  an aggregate with a data subject are sealed under the subject's key.
+* **Inspection.** The author and the approvers list and read a proposal; anyone else is told
+  404. Each operation is shown as a difference against the record now, by the **viewer's**
+  profile: its masks, `fields`, `except` and `rows` rules; an operation on a record the
+  viewer's profile does not grant `get` for is shown as `hidden`, with its path for the
+  author only. A field the viewer's profile shows masked is listed as changed whatever the
+  proposed value is, so that the difference never tells whether a value equals the stored
+  one. The records a proposal touches are listed to an approver only where its profile
+  grants `get`. A pending proposal also says whether it applies now.
+* **Decision.** *Approve*, by a profile that approves the author's profile, applies the
+  operations in order as one transaction under the author's profile with its propose grants
+  taken as direct ones, with the author's stored attributes, and the profile's scope and
+  bounds. Every node an update or delete names must be unchanged since the base version (a
+  node inserted earlier by the same proposal excepted): otherwise nothing is written and the
+  proposal becomes `stale` (409 `proposal-stale`, the detail naming the record). Failures that
+  say the data no longer fits (404, 409, 410, 412) make it stale; refusals by grants or bounds
+  (403, 413) leave it pending. The status change commits in the transaction that applies the
+  change set, so two approvals of one proposal apply it once (409 `proposal-decided`).
+  *Reject* needs a reason. The author may *withdraw*. An expired proposal cannot be approved
+  (409 `proposal-expired`). Final statuses: `approved`, `rejected`, `stale`, `expired`,
+  `withdrawn`, `erased`.
+* **Erasure.** Erasing a data subject closes its pending proposals (`erased`, operations
+  dropped); values in decided proposals become unreadable with the subject's key. In every
+  proposal that names the subject, decided ones included, the subject's records, the paths
+  of its operations and the reason, decision and error texts are removed.
+* **Audit.** `proposal.submit`, `proposal.approve` (with the commit version), `proposal.reject`,
+  `proposal.withdraw`, `proposal.stale`, `proposal.erase`: tenant, principal, profile,
+  proposal id, author, author's profile, reason, records; never values.
+* **Routes.** `POST /v1/proposals`, `GET /v1/proposals`, `GET /v1/proposals/{id}`,
+  `POST /v1/proposals/{id}/approve|reject|withdraw` (`oliviadb-api.openapi.json`); native
+  protocol route `0x08`; MCP tools `proposal_*`, the approval tools offered only to
+  approvers, never to an agent.
+
 ## 7. The language
 
 The full example is `spec/schema/examples/bank.olv`. Text is UTF-8; `//` starts a comment
@@ -538,8 +631,9 @@ pstmt      = "identity" name name string | "mode" ("enforce"|"observe")
                                          [ "on" "(" names ")" ] )
            | "purpose" string
            | "rows" typepath ( "all" | "where" name ("="|"!="|"in") values )
-           | "mask" typepath "." name ( "redact" | "token" | "partial(" int ")" )
+           | "mask" typepath "." name ( "redact" | "token" | "partial(" int [ "," "fixed" ] ")" )
            | "pii" "masked" [ "on" names ]
+           | "approve" "proposals" "of" name { "," name }
            | "quota" int "calls" "/" ("s"|"min"|"h") | "ims" json
            | [ "propose" ] verb grantpath { "fields(" names ")" | "except" fieldref { "," fieldref }
                                            | "by" name | "limit" int
@@ -549,6 +643,13 @@ grantpath  = name { "/" ( "{" name "}" | "*" | name ) } [ "/**" ]
 values     = value | "(" value { "," value } ")"        value = string | "$user." name
 duration   = int ( "ms" | "s" | "min" | "h" | "d" | "w" | "y" )
 ```
+
+A `mask` replaces the field's value in what the profile shows: `redact` by `[masked]`, `token` by
+a keyed pseudonym, `partial(n)` by the last n characters of the value (characters, not bytes)
+with one `*` for each earlier character, `partial(n, fixed)` by `***` and the last n characters
+whatever the value's length, so that the length is not shown. A value of n characters or fewer
+is shown whole by both `partial` forms. In the JSON form a mask is `{on, field, how:"redact"
+|"token"|"partial", keep?:int, fixed?:bool}`, `fixed` only with `partial`.
 
 Defaults: a root `key` is unique; a keyed child without `unique` has duplicates; an
 unkeyed type is `ordered`; key format 2 unless `format 1` (raw bytes, the DL/I format:

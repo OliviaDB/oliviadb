@@ -284,7 +284,7 @@ profile assistant for agent "assistant" {
 | `get`, `list`, `range`, `lookup`, `search`, `watch`, `insert`, `update`, `delete` + a path | the call is allowed on those paths, else 403; `propose` before a write: the principal proposes it for someone to approve |
 | `fields(a, b)` / `except Type.field` | only these fields are shown (or changed) / these are taken out |
 | `rows Type where field in (...)` | only matching records exist for the caller (404 otherwise); values may be `$user.attribute` from the key's `attrs` or the token's claims |
-| `mask Type.field redact\|token\|partial(N)` | hide the value / replace it with a keyed pseudonym (equal values give equal tokens, so joins still work; the key is derived per tenant from the master key) / show only N characters |
+| `mask Type.field redact\|token\|partial(N)\|partial(N, fixed)` | hide the value / replace it with a keyed pseudonym (equal values give equal tokens, so joins still work; the key is derived per tenant from the master key) / show only the last N characters, the rest as one `*` each (the length of the value shows; `partial(N, fixed)` puts a fixed `***` before them instead, [schema language](schema-language.md)) |
 | `pii masked [on Aggregate]` | every field tagged `pii(...)` is masked |
 | `quota N calls/s`, `purpose "..."`, `consistency ...`, `as_of allowed` | rate limit (429), the reason written to the audit log, where reads may come from, reads of past versions |
 | `mode observe` | refused calls pass and are recorded (staging only; a production server refuses to start with it) |
@@ -307,7 +307,7 @@ ok   teller: get Customer/{id} -> key
 ok   teller: update Customer/{id} fields(balance) -> key
 ok   teller: lookup order_by_status -> Customer -> index order_by_status
 ok   assistant: get Customer/{id} except Customer/Order.note -> key
-ok   assistant: search Customer by text budget 2000 tokens -> BM25 scan
+ok   assistant: search Customer by text budget 2000 tokens -> BM25 scan (at most 100 000 nodes of the aggregate; 501 beyond)
 5 paths, all with a cheap plan, a search grant or a declared scan
 ```
 
@@ -413,8 +413,8 @@ all or none, serializable. A transfer between two customers is one transaction.
 | the clients | `Db.txn` / `txn`; `POST /v1/txn`; MCP `aggregate_txn` | the same transaction |
 
 A committed several-record transaction writes an audit entry and counts in the
-`oliviadb_txn_*` metrics. `POST /v1/txn` also takes `put`, `delete` with `if_exists`, and
-`unchanged` with `since` (precondition, 412), and `PATCH` with `add` is a relative update.
+`oliviadb_txn_*` metrics. `POST /v1/txn` also takes `put`, `delete` with `if_exists`, `as` (the new value of an added field, `$name` in a later path) and
+`unchanged` with `since` (precondition, 412), `check` with `where` (a precondition on field values, 412) and `PATCH` with `add` is a relative update.
 Details: [Network API](network-api.md#native-aggregates), [A banking application](guide-bank.md).
 In the container image, set `OLIVIADB_CROSS_TXN=0` to disable cross-record transactions,
 or set `OLIVIADB_TXN_DEFAULT_RECORDS`, `OLIVIADB_TXN_MAX_RECORDS` and
@@ -565,7 +565,7 @@ writes, and a read-only console.</figcaption>
 | Backup | `oliviadb backup --server-dir DIR --out DIR`, `oliviadb restore --backup DIR --server-dir NEWDIR` while the server writes | | [Operations](operations.md#back-up-and-restore) |
 | Integrity check | `oliviadb check`; `GET /v1/admin/check` | | [Operations](operations.md#integrity-check-oliviadb-check) |
 | Console | `GET /console` (read-only; the key you type stays in the tab) | do not publish the port | [Container image](docker.md) |
-| Limits | `http_limits`, `native_limits`, `watch_limits`, `stream_limits`, `txn_limits`, `cache_mb`, `recall_index_mb` | | [Limits](limits.md) |
+| Limits | `http_limits`, `native_limits`, `watch_limits`, `stream_limits`, `change_interval_ms`, `txn_limits`, `cache_mb`, `recall_index_mb` | | [Limits](limits.md) |
 | TLS, keys | `tls`, `api_keys`, `jwt`, `public_url` | plain text only on loopback | [Network API](network-api.md#turn-it-on-change-it-turn-it-off) |
 
 !!! agent "Ask your agent"

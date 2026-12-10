@@ -471,6 +471,20 @@ impl NativeData {
 }
 
 impl Data for NativeData {
+    fn vector_search(&self, name: &str, body: &str, budget: &Budget) -> Result<String, String> {
+        if body.len() > 128 << 10 {
+            return Err("54000:vector search request exceeds 128 KiB".into());
+        }
+        let b = crate::native::body_obj(body.as_bytes()).map_err(|p| format!("22023:{}", p.detail))?;
+        self.native.vector_search_budget(&self.app, &self.caller, name, &b, Some(budget)).map(|v| v.to_string()).map_err(|p| match p.status {
+            400 | 422 => format!("22023:{}", p.detail),
+            404 => format!("42704:{}", p.detail),
+            413 => format!("54000:{}", p.detail),
+            499 => format!("57014:{}", p.detail),
+            _ => sqlstate(p),
+        })
+    }
+
     fn now_version(&self) -> u64 {
         self.mem().state.native_read(|_, visible| visible)
     }

@@ -58,6 +58,8 @@ pub struct DNode {
     pub get: bool,
     pub tree: bool,
     pub list: bool,
+    /// The most nodes per call the profile's `list` grant gives (the smallest of several); `None`: no limit.
+    pub list_limit: Option<u64>,
     pub insert: bool,
     pub delete: bool,
     /// Fields an update may change (`None`: no update).
@@ -218,6 +220,7 @@ impl<'a> B<'a> {
             get: false,
             tree: false,
             list: false,
+            list_limit: None,
             insert: false,
             delete: false,
             update: None,
@@ -270,7 +273,7 @@ pub fn dsl_model(sc: &Schema, opts: &DslOptions) -> Result<Dsl, String> {
                 let hits = all.iter().map(|(tp, _)| b.by[tp]).collect();
                 searches.push(DSearch { aggregate: a.name.clone(), root, hits });
             }
-            for ix in &sc.indexes {
+            for ix in sc.indexes.iter().filter(|i| i.vector.is_none()) {
                 let agg = ix.on.split('/').next().unwrap_or("");
                 let Some(&root) = b.by.get(agg) else { continue };
                 indexes.push(DIndex { name: ix.name.clone(), unique: ix.unique, parts: index_parts(sc, ix)?, root });
@@ -320,7 +323,15 @@ pub fn dsl_model(sc: &Schema, opts: &DslOptions) -> Result<Dsl, String> {
                             }
                         }
                     }
-                    Kind::List { node, .. } => b.nodes[b.by[&api.nodes[*node].tpath]].list = true,
+                    Kind::List { node, limit, .. } => {
+                        let nd = &mut b.nodes[b.by[&api.nodes[*node].tpath]];
+                        nd.list_limit = match (nd.list, nd.list_limit, limit) {
+                            (false, _, l) => *l,
+                            (true, Some(a), Some(l)) => Some(a.min(*l)),
+                            (true, _, _) => None,
+                        };
+                        nd.list = true;
+                    }
                     Kind::Insert { node } => b.nodes[b.by[&api.nodes[*node].tpath]].insert = true,
                     Kind::Delete { node } => b.nodes[b.by[&api.nodes[*node].tpath]].delete = true,
                     Kind::Update { .. } => {}

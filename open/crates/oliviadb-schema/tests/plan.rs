@@ -28,6 +28,11 @@ fn allowed_changes_and_codes_of_new_types() {
     assert!(!p.breaking(), "{}", p.to_text());
     assert!(has(&p, "node Customer/Alert", false));
     assert!(has(&p, "field Customer.email", false));
+    // Issue 13: an added field is accepted, but the plan warns that an insert of a client
+    // of the older version, which does not give it, is refused.
+    let e = p.changes.iter().find(|c| c.what == "field Customer.email").unwrap();
+    assert!(e.warning && e.change.contains("inserts that do not give it are refused"), "{}", p.to_text());
+    assert!(p.to_text().contains("warn    field Customer.email: added"), "{}", p.to_text());
     assert!(has(&p, "field Customer.kind", false), "enum widened: {}", p.to_text());
     assert!(has(&p, "index txn_by_merchant", false));
     assert_eq!(p.build, ["cust_by_branch"]);
@@ -76,6 +81,12 @@ fn breaking_changes_are_refused() {
     let t = p.to_text();
     assert!(p.breaking());
     assert!(has(&p, "field Customer.branch", true), "{t}");
+    // Issue 20: a changed type is named as a type change, with the way out; not as a reused number.
+    assert!(
+        t.contains(r#"REFUSED field Customer.branch: type change "string(4)" -> "string(6)" is not allowed"#)
+            && t.contains("add a new field with a new number"),
+        "{t}"
+    );
     assert!(has(&p, "field Customer.tax_id", true), "{t}");
     assert!(has(&p, "node Customer/Account/Txn", true), "{t}");
     assert!(has(&p, "node Customer", true), "variant value moved: {t}");
@@ -96,12 +107,15 @@ fn same_version_with_changes_is_refused() {
 fn profile_check_needs_a_cheap_plan_or_a_declared_scan() {
     let src = bank().replace(
         "  lookup card_by_pan -> Customer\n",
-        "  lookup card_by_pan -> Customer\n  list Customer\n  list Customer limit 50\n  get Customer/*/Account/{n}\n  range Customer/{id}/Account/{n}/Txn by merchant\n  range Customer/{id}/Account by currency\n  range Customer/{id}/Account by currency scan\n",
+        "  lookup card_by_pan -> Customer\n  insert Customer\n  insert Customer/{id}/Account\n  list Customer\n  list Customer limit 50\n  get Customer/*/Account/{n}\n  range Customer/{id}/Account/{n}/Txn by merchant\n  range Customer/{id}/Account by currency\n  range Customer/{id}/Account by currency scan\n",
     );
     let sc = load(&src).unwrap();
     let r = check::check(&sc, Some("teller"));
     let by = |g: &str| r.iter().find(|p| p.grant == g).unwrap_or_else(|| panic!("{g} in {r:#?}"));
     assert!(!by("get Customer/{id} fields(name, branch, kind)").scans);
+    // Issue 21: a root has no parent; a child's insert does.
+    assert_eq!(by("insert Customer").plan, "key (insert at the root)");
+    assert!(r.iter().any(|p| p.plan == "key (insert under a named parent)"), "{}", check::to_text(&r));
     assert!(!by("range Customer/{id}/Account/{n}/Txn by posted limit 100").scans);
     assert_eq!(by("lookup card_by_pan -> Customer").plan, "index card_by_pan");
     assert!(by("list Customer").fails, "every root without a limit");
@@ -113,4 +127,23 @@ fn profile_check_needs_a_cheap_plan_or_a_declared_scan() {
     let declared = by("range Customer/{id}/Account by currency scan");
     assert!(declared.scans && !declared.fails);
     assert_eq!(r.iter().filter(|p| p.fails).count(), 3, "{}", check::to_text(&r));
+}
+
+/// Issues 16 and 27: a subtree grant over a child type the profile also pages through is
+/// reported (a tree read above 1000 nodes is refused, docs/network-api.md), and a search
+/// grant names its ceiling. A subtree grant with no paged child says nothing.
+#[test]
+fn profile_check_warns_of_unbounded_subtrees_and_names_the_search_ceiling() {
+    let src = "schema ledger version 1\naggregate Customer {\n  key id: string(12)\n  1 name: string(80)\n  child Account [n: string(20)] unique {\n    1 cur: string(3)\n    child Entry [seq: int64] unique { 1 amount: decimal(18,2) }\n  }\n}\n\
+        profile teller for service \"teller\" {\n  get Customer/{id}/**\n  range Customer/{id}/Account/{n}/Entry by seq limit 100\n  search Customer by text budget 2000 tokens\n}\n\
+        profile viewer for service \"viewer\" {\n  get Customer/{id}/**\n}\n";
+    let sc = load(src).unwrap_or_else(|e| panic!("{}", oliviadb_schema::report("ledger", &e)));
+    let r = check::check(&sc, None);
+    let t = check::to_text(&r);
+    let teller = r.iter().find(|p| p.profile == "teller" && p.grant.starts_with("get ")).unwrap();
+    assert!(!teller.fails && teller.warn.as_deref().is_some_and(|w| w.starts_with("includes Account/Entry,")), "{t}");
+    assert!(t.contains("warn teller: get Customer/{id}/** includes Account/Entry, which"), "{t}");
+    let viewer = r.iter().find(|p| p.profile == "viewer").unwrap();
+    assert!(viewer.warn.is_none(), "{t}");
+    assert!(t.contains("-> BM25 scan (at most 100 000 nodes of the aggregate; 501 beyond)"), "{t}");
 }

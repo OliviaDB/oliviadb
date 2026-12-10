@@ -23,13 +23,22 @@ aggregate Doc {
   1 title: string(20)
   child Line [n: int32] { 1 qty: int16 }
 }
+aggregate Person {
+  key id: string(4)
+  1 name: string(20)
+  subject id
+}
+index doc_vec vector on Doc(title) using lexical
 profile w for service "svc" {
+  search Doc by text budget 1000 tokens
   get Doc/{id}/**
   list Doc limit 100
   list Doc/{id}/Line
   insert Doc
   insert Doc/{id}/Line
   watch Doc/**
+  get Person/{id}
+  insert Person
 }
 profile few for service "svc-few" {
   rows Doc where title = $user.keep
@@ -41,7 +50,11 @@ profile few for service "svc-few" {
 fn app(name: &str) -> Arc<App> {
     let d = std::env::temp_dir().join(format!("oliviadb-wire-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-4"))).unwrap());
+    Arc::new(build_app(&d))
+}
+
+fn build_app(d: &std::path::Path) -> App {
+    let mem = Arc::new(Memory::open(Config::new(d, oliviadb_testkit::key("master-4"))).unwrap());
     let key = ApiKey {
         id: None,
         expires_ms: None,
@@ -56,12 +69,18 @@ fn app(name: &str) -> Arc<App> {
         identity: Identity { tenant: "t".into(), principal: "svc-few".into(), teams: vec![], profiles: vec![Profile::Read] },
         attrs: [("keep".to_string(), "keep".to_string())].into_iter().collect(),
     };
-    Arc::new(
-        App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![key, few] }, Arc::new(MemoryOnly))
-            .with_profiles(AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap())
-            .with_native_data()
-            .unwrap(),
-    )
+    let more = |label: &str, principal: &str, profile| ApiKey {
+        id: None,
+        expires_ms: None,
+        sha256: sha256(label.as_bytes()),
+        identity: Identity { tenant: "t".into(), principal: principal.into(), teams: vec![], profiles: vec![profile] },
+        attrs: HashMap::new(),
+    };
+    let auth = AuthConfig { jwt: None, api_keys: vec![key, few, more("k-admin", "operator", Profile::Admin), more("k-memory", "svc", Profile::Memory)] };
+    App::new(Core::new(mem), auth, Arc::new(MemoryOnly))
+        .with_profiles(AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap())
+        .with_native_data()
+        .unwrap()
 }
 
 fn caller() -> Caller {
@@ -136,10 +155,24 @@ impl Client {
         self.recv().await.unwrap()
     }
     async fn ready(a: std::net::SocketAddr) -> Client {
+        Client::ready_as(a, "k-good").await
+    }
+    async fn ready_as(a: std::net::SocketAddr, label: &str) -> Client {
         let mut c = Client::connect(a).await;
         assert_eq!(c.hello().await.op, op::READY);
-        assert_eq!(c.auth("k-good").await.op, op::AUTH_OK);
+        assert_eq!(c.auth(label).await.op, op::AUTH_OK);
         c
+    }
+    async fn json_request(&mut self, route: u8, path: &str, body: &[u8], want: u16) -> Value {
+        self.request(1, route, path, &[], body).await;
+        let f = self.recv().await.unwrap();
+        let (st, b) = answer(&f);
+        let v: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!((f.stream, f.op, st), (1, if want < 400 { op::JSON } else { op::ERROR }, want), "{v}");
+        if want >= 400 {
+            assert_eq!(v["status"], want);
+        }
+        v
     }
     async fn request(&mut self, stream: u32, rt: u8, path: &str, q: &[(&str, &str)], body: &[u8]) {
         let mut b = vec![rt];
@@ -150,11 +183,110 @@ impl Client {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vector_search_carries_distances_and_watermark() {
+    let app = app("vectors");
+    let a = start(app.clone(), Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    let (_, write) = http(&app, "POST", "/v1/aggregates/Doc/D1", &[], br#"{"fields":{"title":"red apple"}}"#);
+    let version = serde_json::from_slice::<Value>(&write).unwrap()["version"].clone();
+    assert!(!version.is_null());
+    let body = json!({"query":"red apple","min_version":version,"wait_ms":0,"limit":1}).to_string();
+    c.request(1, route::VECTOR_SEARCH, "doc_vec", &[], body.as_bytes()).await;
+    let f = c.recv().await.unwrap();
+    assert_eq!((f.op, answer(&f).0), (op::ERROR, 503));
+    app.native.as_ref().unwrap().maintain().unwrap();
+    c.request(3, route::VECTOR_SEARCH, "doc_vec", &[], body.as_bytes()).await;
+    let f = c.recv().await.unwrap();
+    assert_eq!(f.op, op::JSON);
+    let r = answer(&f);
+    assert_eq!(r, http(&app, "POST", "/v1/vector-search/doc_vec", &[], body.as_bytes()));
+    let got: Value = serde_json::from_slice(&r.1).unwrap();
+    assert_eq!(got["results"][0]["path"], "Doc/D1");
+    assert!(got["results"][0]["distance"].as_f64().unwrap() < 1e-6);
+    assert_eq!(got["applied_through"], version);
+}
+
 /// A JSON or ERROR body: status and the document's bytes.
 fn answer(f: &Frame) -> (u16, Vec<u8>) {
     let mut r = wire::Rd::new(&f.body);
     let st = r.u16().unwrap();
     (st, r.lp().unwrap().to_vec())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn layout_and_admin_routes_apply_the_http_rights_and_audit() {
+    // Use this test's own directory and audit sink.
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("oliviadb-wire-admin-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    struct StoreDir(std::path::PathBuf);
+    impl Drop for StoreDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = StoreDir(dir);
+    let audit_path = dir.0.join("audit.jsonl");
+    let app = Arc::new(build_app(&dir.0).with_audit(Box::new(std::fs::File::create_new(&audit_path).unwrap())));
+    let a = start(app.clone(), Limits::default()).await;
+    let mut reader = Client::ready(a).await;
+    let mut admin = Client::ready_as(a, "k-admin").await;
+    let mut no_read = Client::ready_as(a, "k-memory").await;
+
+    reader.request(1, route::WRITE, "Person/P1", &[("method", "POST")], br#"{"fields":{"name":"Maya"}}"#).await;
+    assert_eq!(answer(&reader.recv().await.unwrap()).0, 201);
+    let all = admin.json_request(route::ADMIN_LAYOUTS, "", b"", 200).await;
+    let person = all["layouts"].as_array().unwrap().iter().find(|l| l["node_type"] == "Person").unwrap();
+    assert_eq!(person["registry"]["kind"], "native");
+    let id = person["id"].as_str().unwrap();
+    let info = admin.json_request(route::ADMIN_LAYOUTS, id, b"", 200).await;
+    assert_eq!(info["id"], id);
+    assert!(info["layout"].is_object());
+    let layout = reader.json_request(route::LAYOUT_GET, id, b"", 200).await;
+    assert_eq!(layout, json!({"id": id, "node_type": "Person", "fields": [{"name": "name", "number": 1, "type": "string(20)"}]}));
+    no_read.json_request(route::LAYOUT_GET, id, b"", 403).await;
+
+    let erase = br#"{"aggregate":"Person","subject":"P1"}"#;
+    for (rt, path, body) in [
+        (route::ADMIN_LAYOUTS, "", &b""[..]),
+        (route::ADMIN_LAYOUTS, id, b""),
+        (route::AGG_ERASE_SUBJECT, "", erase),
+        (route::ADMIN_STATS, "", b""),
+        (route::ADMIN_CHECK, "", b""),
+        (route::MEMORY_INDEX_PURGE, "", b"{}"),
+    ] {
+        reader.json_request(rt, path, body, 403).await;
+    }
+    let stats = admin.json_request(route::ADMIN_STATS, "", b"", 200).await;
+    assert_eq!(stats["frozen"], false);
+    assert!(stats["trees"].as_array().unwrap().iter().any(|tree| tree["tree"] == "state"));
+    let check = admin.json_request(route::ADMIN_CHECK, "", b"", 200).await;
+    assert_eq!(check["result"], "clean");
+    assert_eq!(check["exit_code"], 0);
+    assert!(check.get("listing_indexes").is_some());
+    // Erasure is confirmed by another admin principal first (the first call only asks).
+    let asked = admin.json_request(route::AGG_ERASE_SUBJECT, "", erase, 202).await;
+    let state = asked["request_state"].as_str().unwrap();
+    app.core.confirm(state.strip_prefix("ae_").unwrap(), "t", "second-operator").unwrap();
+    let erase = format!(r#"{{"aggregate":"Person","subject":"P1","request_state":"{state}"}}"#);
+    let erased = admin.json_request(route::AGG_ERASE_SUBJECT, "", erase.as_bytes(), 200).await;
+    assert_eq!(erased["nodes_deleted"], 1);
+    assert_eq!(erased["key_destroyed"], true);
+    reader.json_request(route::GET, "Person/P1", b"", 404).await;
+    let purged = admin.json_request(route::MEMORY_INDEX_PURGE, "", b"{}", 200).await;
+    assert_eq!(purged["purged"], true);
+
+    // The audit is written and flushed before the server replies.
+    let log: Vec<Value> = std::fs::read_to_string(audit_path).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    for (method, path) in [("POST", "/v1/admin/aggregates/erase"), ("POST", "/v1/admin/memory/index/purge")] {
+        for (principal, status) in [("svc", 403), ("operator", 200)] {
+            assert!(
+                log.iter().any(|entry| entry["method"] == method && entry["path"] == path && entry["principal"] == principal && entry["status"] == status),
+                "missing audit for {method} {path}, {principal}, {status}"
+            );
+        }
+    }
 }
 
 /// The HTTP route's answer to the same request, as the HTTP front end writes it.
@@ -288,7 +420,7 @@ async fn receives_split_and_coalesced_frames() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn protocol_errors_and_closing() {
     let app = app("errors");
-    let a = start(app, Limits::default()).await;
+    let a = start(app.clone(), Limits::default()).await;
     // A request before AUTH_OK: P12, the connection stays.
     let mut c = Client::connect(a).await;
     assert_eq!(c.hello().await.op, op::READY);
@@ -415,4 +547,44 @@ async fn a_listing_over_its_inline_budget_answers_from_the_pool() {
     };
     assert_eq!(ids, ["Z001", "Z002"]);
     assert!(oliviadb_server::native::inline_fallbacks() >= before + 2, "the listings went to the pool");
+}
+
+/// A tree read cut by `each` tells, over the native protocol too, which listings it cut and
+/// where each goes on (docs/network-api.md, Reads; spec native-protocol.md section 6,
+/// `cuts`): the value is the `next` a plain listing gives after the same last child, no
+/// member when no listing was cut, and a listing that ends exactly at `each` is not cut.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tree_read_cut_by_each_carries_the_next_of_its_listings_in_rows() {
+    let app = app("cuts");
+    let a = start(app.clone(), Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    let txn = json!({"ops": [
+        {"op": "insert", "path": "Doc/D1", "fields": {"title": "t"}},
+        {"op": "insert", "path": "Doc/D1/Line/1", "fields": {"qty": 1}},
+        {"op": "insert", "path": "Doc/D1/Line/2", "fields": {"qty": 2}},
+        {"op": "insert", "path": "Doc/D1/Line/3", "fields": {"qty": 3}},
+    ]})
+    .to_string();
+    c.request(1, route::TXN, "", &[], txn.as_bytes()).await;
+    let (st, b) = answer(&c.recv().await.unwrap());
+    assert_eq!(st, 200, "{}", String::from_utf8_lossy(&b));
+    let mut held = HashMap::new();
+    c.request(3, route::GET, "Doc/D1", &[("tree", "true"), ("each", "2")], b"").await;
+    let frames = c.result(3).await;
+    let got = oliviadb_server::native::rows::decode::answer(&frames, &mut held, false);
+    assert_eq!(got["children"]["Line"].as_array().unwrap().len(), 2);
+    // The plain listing's next after the second line.
+    let (st, plain) = http(&app, "GET", "/v1/aggregates/Doc/D1/Line", &[("limit", "2")], b"");
+    assert_eq!(st, 200);
+    let plain: Value = serde_json::from_slice(&plain).unwrap();
+    let next = plain["next"].as_str().expect("a full page has a next").to_string();
+    assert_eq!(got["next"], json!({"Doc/D1/Line": next}));
+    // Exactly at the end, and beyond it: nothing was cut, no member.
+    for each in ["3", "5"] {
+        c.request(4, route::GET, "Doc/D1", &[("tree", "true"), ("each", each)], b"").await;
+        let frames = c.result(4).await;
+        let got = oliviadb_server::native::rows::decode::answer(&frames, &mut held, false);
+        assert_eq!(got["children"]["Line"].as_array().unwrap().len(), 3);
+        assert!(got.get("next").is_none(), "each={each}: {got}");
+    }
 }

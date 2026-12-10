@@ -109,6 +109,7 @@ macro_rules! recall {
             known_at: $known_at,
             valid_at: $valid_at,
             already: vec![],
+            alternatives: false,
         }
     };
 }
@@ -132,6 +133,9 @@ fn open_new(d: &std::path::Path, clock: Arc<ManualClock>, budget: usize, stored:
     let mut c = new::Config::new(d, oliviadb_testkit::key("master-9"));
     c.clock = clock;
     c.index_budget_bytes = budget;
+    // The model predates the outdated marks on episodes (issue 72); they are tested in
+    // oliviadb-mcp/tests/features.rs.
+    c.mark_outdated = false;
     if stored {
         c.embedder = Arc::new(Stored(new::text::HashEmbedder { dims: 256 }));
     }
@@ -209,7 +213,12 @@ fn run(seed: u64, steps: usize, budget: usize, stored: bool) {
                     cl.push((p1, "job", job));
                 }
                 let dur = r.below(3) != 0;
-                let vis = r.below(4).min(2);
+                // The reference model keeps one timeline per attribute; this crate keeps one
+                // per visibility scope. Claims of one person are therefore all written in one
+                // scope (by one author when private), so that both answer alike; the scopes
+                // themselves are tested in scoped_timelines.rs.
+                let vis = PEOPLE.iter().position(|x| *x == p1).unwrap_or(0) as u64 % 3;
+                let agent = if vis == 0 { AGENTS[0] } else { agent };
                 let sid = format!("s{step}");
                 let a = remember!(mn, new, sid, agent, thread, text, at, vf, ents, cl, dur, vis).unwrap();
                 let b = remember!(mo, old, sid, agent, thread, text, at, vf, ents, cl, dur, vis).unwrap();
@@ -248,7 +257,7 @@ fn run(seed: u64, steps: usize, budget: usize, stored: bool) {
                 // No episode is cooled here: the model keeps a cooled episode's day entries of
                 // its old text (it never removes day entries) until it is reopened, and reopened
                 // it indexes claims under entity ids (its rebuild reads claims before entity
-                // names). Cooling has its own test (`cooling_replaces_the_text_entries`).
+                // names). The crate no longer cools (`consolidation_keeps_the_text_entries`); the model still does.
                 let a = mn.consolidate("acme", 1000 * DAY).unwrap();
                 let b = mo.consolidate("acme", 1000 * DAY).unwrap();
                 assert_eq!(
@@ -306,6 +315,10 @@ fn run(seed: u64, steps: usize, budget: usize, stored: bool) {
             let p = r.pick(PEOPLE);
             let fa = mn.entity_facts(&vn, p, None, true).unwrap();
             let fb = mo.entity_facts(&vo, p, None, true).unwrap();
+            // The model has one timeline per attribute: it lacks the scope and version fields
+            // of the scoped timelines, which this data (one scope) does not exercise.
+            let fa: Vec<_> = fa.iter().map(|f| (f.id, &f.attr, &f.value, f.valid_from, f.valid_to, &f.status, f.trust)).collect();
+            let fb: Vec<_> = fb.iter().map(|f| (f.id, &f.attr, &f.value, f.valid_from, f.valid_to, &f.status, f.trust)).collect();
             assert_eq!(format!("{fa:?}"), format!("{fb:?}"), "step {step}: facts of {p}");
             let ea = mn.episodes(&vn, "agent-a", None);
             let eb = mo.episodes(&vo, "agent-a", None);
@@ -386,6 +399,7 @@ fn a_store_written_before_the_format_is_built_resumably_then_answers_as_before()
     let cfg = |c: Arc<ManualClock>| {
         let mut x = new::Config::new(&d, oliviadb_testkit::key("master-9"));
         x.clock = c;
+        x.mark_outdated = false;
         x
     };
     let e = new::Memory::open(cfg(clock.clone())).err().expect("an unindexed store is refused");

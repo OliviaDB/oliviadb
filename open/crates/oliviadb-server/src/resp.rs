@@ -205,7 +205,7 @@ impl Conn {
             crate::native::handle(&app, &caller, method, &p2, &q, &body).unwrap_or_else(|| Err(Problem::new(404, "not-found", "not a native aggregate path")))
         })
         .await
-        .unwrap_or_else(|e| Err(Problem::new(500, "internal", e.to_string())));
+        .unwrap_or_else(|e| Err(crate::join_failed(e)));
         let st = match &r {
             Ok((s, _)) => *s,
             Err(p) => p.status,

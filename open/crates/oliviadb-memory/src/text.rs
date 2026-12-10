@@ -29,6 +29,89 @@ pub fn normalize(s: &str) -> String {
     words(s).join(" ")
 }
 
+/// Words of `s` with their notation made canonical, so that a value stated in another form of
+/// the same number or quantity matches: digit groups merged (`9 090`, `9,090` and `9090`), a
+/// number and its unit split (`30s` is `30` `s`), an ISO 8601 duration prefix dropped (`PT30S`),
+/// and the common units spelled one way (second(s), sec, s -> `s`; millisecond(s) -> `ms`;
+/// minute(s), min -> `min`; hour(s), hr -> `h`; day(s) -> `d`). Dates and the unit `m` (minute
+/// or metre) are not converted. Used only to verify a fact against its episode.
+pub fn canonical_words(s: &str) -> Vec<String> {
+    let mut parts: Vec<String> = vec![];
+    for w in words(s) {
+        let mut cur = String::new();
+        let mut digit = false;
+        for c in w.chars() {
+            if !cur.is_empty() && c.is_ascii_digit() != digit {
+                parts.push(std::mem::take(&mut cur));
+            }
+            digit = c.is_ascii_digit();
+            cur.push(c);
+        }
+        parts.push(cur);
+    }
+    let mut out: Vec<String> = vec![];
+    let mut grouped = false;
+    for t in parts {
+        let num = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
+        if num(&t) && t.len() == 3 && out.last().is_some_and(|l| num(l) && (l.len() <= 3 || grouped)) {
+            out.last_mut().unwrap().push_str(&t);
+            grouped = true;
+            continue;
+        }
+        grouped = false;
+        out.push(t);
+    }
+    let mut res: Vec<String> = vec![];
+    for (i, t) in out.iter().enumerate() {
+        if (t == "pt" || t == "p") && out.get(i + 1).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())) {
+            continue;
+        }
+        res.push(
+            match t.as_str() {
+                "s" | "sec" | "secs" | "second" | "seconds" => "s",
+                "ms" | "millisecond" | "milliseconds" => "ms",
+                "min" | "mins" | "minute" | "minutes" => "min",
+                "h" | "hr" | "hrs" | "hour" | "hours" => "h",
+                "d" | "day" | "days" => "d",
+                x => x,
+            }
+            .to_string(),
+        );
+    }
+    res
+}
+
+/// Whether `value` occurs in `text` as words, or as the same number or quantity in another
+/// notation ([`canonical_words`]).
+pub fn value_in_text(text: &str, value: &str) -> bool {
+    if normalize(text).contains(&normalize(value)) {
+        return true;
+    }
+    let v = canonical_words(value);
+    !v.is_empty() && canonical_words(text).windows(v.len()).any(|w| w == v.as_slice())
+}
+
+/// The words of `text` closest to `value`: the window of about the value's length with the
+/// most of the value's words, for a rejection to quote so the caller can retry with the
+/// text's own wording. `None` when no word of the value occurs.
+pub fn closest_span(text: &str, value: &str) -> Option<String> {
+    let v: std::collections::HashSet<String> = canonical_words(value).into_iter().collect();
+    let ws: Vec<&str> = text.split_whitespace().collect();
+    if v.is_empty() || ws.is_empty() {
+        return None;
+    }
+    let len = (value.split_whitespace().count() + 1).min(ws.len());
+    let score = |w: &[&str]| canonical_words(&w.join(" ")).iter().filter(|t| v.contains(*t)).count();
+    let (mut best, mut at) = (0, 0);
+    for (i, w) in ws.windows(len).enumerate() {
+        let s = score(w);
+        if s > best {
+            (best, at) = (s, i);
+        }
+    }
+    (best > 0).then(|| ws[at..at + len].join(" ").chars().take(80).collect())
+}
+
 const STOP: &[&str] = &[
     "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "with", "is", "are", "was", "were", "be", "been", "it", "that", "this", "as", "by",
     "from", "do", "did", "does", "what", "when", "where", "who", "how", "which", "i", "you", "he", "she", "they", "we", "my", "your", "his", "her", "their",
@@ -115,6 +198,9 @@ pub trait Reranker: Send + Sync {
 
 /// Feature hashing of terms and character trigrams: lexical, deterministic, no model.
 /// The default until a neural embedder is configured.
+/// The model id of the built-in word-hashing embedder (no meaning search).
+pub const HASH_EMBEDDER_ID: &str = "oliviadb-hash-v1";
+
 pub struct HashEmbedder {
     pub dims: usize,
 }
@@ -138,7 +224,7 @@ impl Embedder for HashEmbedder {
         v
     }
     fn model_id(&self) -> &str {
-        "oliviadb-hash-v1"
+        HASH_EMBEDDER_ID
     }
     /// Feature hashing costs microseconds: its vectors are not stored.
     fn stored(&self) -> bool {

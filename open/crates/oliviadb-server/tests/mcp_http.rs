@@ -76,7 +76,11 @@ async fn mcp_over_http() {
     let stdio = Server::session(
         core.clone(),
         Identity { tenant: "acme".into(), principal: "agent-a".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
-    );
+    )
+    // The network server adds the SQL engine behind memory_query; the stdio server has none.
+    .with_memory_sql(std::sync::Arc::new(oliviadb_server::memquery::SqlEngine::default()))
+    // HTTP serves no subscriptions/listen stream (discovery and the watch tools say so).
+    .without_listen();
     for (i, m) in ["server/discover", "tools/list"].into_iter().enumerate() {
         let body = msg(i as u64 + 1, m, json!({}));
         let (st, r) = req(a, "POST", &std_headers(m, None), &body.to_string()).await;
@@ -93,8 +97,8 @@ async fn mcp_over_http() {
     let (st, r) = req(a, "POST", &std_headers("tools/call", Some("memory_remember")), &rem.to_string()).await;
     assert_eq!(st, 200, "{r}");
     assert!(r["result"]["isError"] != json!(true) && r["result"]["structuredContent"]["episode"].is_string(), "{r}");
-    let path = msg(4, "tools/call", json!({"name": "oliviadb_path", "arguments": {"path": "ENTITY=Ann"}}));
-    let (st, r) = req(a, "POST", &std_headers("tools/call", Some("=?base64?b2xpdmlhZGJfcGF0aA==?=")), &path.to_string()).await;
+    let path = msg(4, "tools/call", json!({"name": "memory_browse", "arguments": {"path": "ENTITY=Ann"}}));
+    let (st, r) = req(a, "POST", &std_headers("tools/call", Some("=?base64?bWVtb3J5X2Jyb3dzZQ==?=")), &path.to_string()).await;
     assert_eq!(st, 200, "{r}");
     assert!(r["result"].to_string().contains("Acme"), "{r}");
 
@@ -115,11 +119,32 @@ async fn mcp_over_http() {
     assert_eq!((st, r["error"]["code"].as_i64()), (400, Some(-32020)), "{r}");
     // An unsupported version, an unknown method.
     let mut old = msg(7, "tools/list", json!({}));
-    old["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2025-06-18");
+    old["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2025-03-26");
     let (st, r) =
-        req(a, "POST", &[("authorization", "Token key-a"), ("mcp-protocol-version", "2025-06-18"), ("mcp-method", "tools/list")], &old.to_string()).await;
+        req(a, "POST", &[("authorization", "Token key-a"), ("mcp-protocol-version", "2025-03-26"), ("mcp-method", "tools/list")], &old.to_string()).await;
     assert_eq!((st, r["error"]["code"].as_i64()), (400, Some(-32022)), "{r}");
-    assert_eq!(r["error"]["data"]["supported"], json!([V]));
+    assert_eq!(r["error"]["data"]["supported"], json!([V, "2025-06-18", "2025-11-25"]));
+    // An earlier revision's client: `Mcp-Method` and `Mcp-Name` are not required, but when
+    // sent they must agree with the body (as on the current path).
+    let legacy_list = json!({"jsonrpc": "2.0", "id": 20, "method": "tools/list", "params": {}});
+    let legacy_call = json!({"jsonrpc": "2.0", "id": 21, "method": "tools/call", "params": {"name": "memory_browse", "arguments": {"path": "ENTITY=Ann"}}});
+    let lh = |extra: &[(&'static str, &'static str)]| {
+        let mut v = vec![("authorization", "Token key-a"), ("mcp-protocol-version", "2025-06-18")];
+        v.extend_from_slice(extra);
+        v
+    };
+    let (st, r) = req(a, "POST", &lh(&[]), &legacy_list.to_string()).await;
+    assert_eq!((st, r["error"].is_null()), (200, true), "{r}");
+    let (st, r) = req(a, "POST", &lh(&[("mcp-method", "tools/list")]), &legacy_list.to_string()).await;
+    assert_eq!((st, r["error"].is_null()), (200, true), "{r}");
+    let (st, r) = req(a, "POST", &lh(&[("mcp-method", "tools/call")]), &legacy_list.to_string()).await;
+    assert_eq!((st, r["error"]["code"].as_i64()), (400, Some(-32020)), "{r}");
+    let (st, r) = req(a, "POST", &lh(&[("mcp-method", "tools/call"), ("mcp-name", "memory_browse")]), &legacy_call.to_string()).await;
+    assert_eq!((st, r["error"].is_null()), (200, true), "{r}");
+    let (st, r) = req(a, "POST", &lh(&[("mcp-method", "tools/call"), ("mcp-name", "memory_recall")]), &legacy_call.to_string()).await;
+    assert_eq!((st, r["error"]["code"].as_i64()), (400, Some(-32020)), "{r}");
+    let (st, r) = req(a, "POST", &lh(&[("mcp-name", "memory_browse")]), &legacy_list.to_string()).await;
+    assert_eq!((st, r["error"]["code"].as_i64()), (400, Some(-32020)), "{r}");
     let (st, r) = req(a, "POST", &std_headers("no/such", None), &msg(8, "no/such", json!({})).to_string()).await;
     assert_eq!((st, r["error"]["code"].as_i64()), (404, Some(-32601)), "{r}");
     // A notification: 202, no body.
@@ -227,4 +252,42 @@ async fn post_update(a: std::net::SocketAddr, body: String) -> (u16, Value) {
     s.read_to_string(&mut out).await.unwrap();
     let (head, b) = out.split_once("\r\n\r\n").unwrap();
     (head.split(' ').nth(1).unwrap().parse::<u16>().unwrap(), serde_json::from_str::<Value>(b).unwrap_or(Value::Null))
+}
+
+/// A transport header that appears more than once is refused with 400 / -32020 whatever the
+/// order and whether the values agree: an intermediary that routes or authorises by
+/// `Mcp-Method` / `Mcp-Name` may read another occurrence than the server does (spec
+/// `basic/transports/streamable-http.mdx`, "Server Validation": a header value must match the
+/// body; RFC 9110 section 5.3: repeated field lines are one comma-separated list, which names
+/// no method).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_transport_header_is_refused() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-mcp-dup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let core = Core::new(Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap()));
+    let auth = AuthConfig { jwt: None, api_keys: vec![key("key-a", "agent-a", vec![Profile::Read, Profile::Memory])] };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(App::new(core, auth, Arc::new(MemoryOnly))), l, None));
+    let list = msg(1, "tools/list", json!({})).to_string();
+    let call = msg(2, "tools/call", json!({"name": "memory_recall", "arguments": {"query": "x"}})).to_string();
+    let auth = ("authorization", "Token key-a");
+    // The control: one header of each is served.
+    let (st, _) = req(a, "POST", &[auth, ("mcp-protocol-version", V), ("mcp-method", "tools/list")], &list).await;
+    assert_eq!(st, 200);
+    for (what, headers, body) in [
+        ("two Mcp-Method, the body's value first", vec![auth, ("mcp-protocol-version", V), ("mcp-method", "tools/list"), ("mcp-method", "tools/call")], &list),
+        ("two Mcp-Method, the body's value last", vec![auth, ("mcp-protocol-version", V), ("mcp-method", "tools/call"), ("mcp-method", "tools/list")], &list),
+        ("two equal Mcp-Method", vec![auth, ("mcp-protocol-version", V), ("mcp-method", "tools/list"), ("mcp-method", "tools/list")], &list),
+        ("two MCP-Protocol-Version", vec![auth, ("mcp-protocol-version", V), ("mcp-protocol-version", V), ("mcp-method", "tools/list")], &list),
+        (
+            "two Mcp-Name",
+            vec![auth, ("mcp-protocol-version", V), ("mcp-method", "tools/call"), ("mcp-name", "memory_recall"), ("mcp-name", "memory_search")],
+            &call,
+        ),
+    ] {
+        let (st, b) = req(a, "POST", &headers, body).await;
+        assert_eq!((st, &b["error"]["code"]), (400, &json!(-32020)), "{what}: {b}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
 }

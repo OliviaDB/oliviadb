@@ -111,6 +111,12 @@ txn_limit() { # environment name, JSON key, value
 txn_limit OLIVIADB_TXN_DEFAULT_RECORDS default_records "${OLIVIADB_TXN_DEFAULT_RECORDS:-}"
 txn_limit OLIVIADB_TXN_MAX_RECORDS max_records "${OLIVIADB_TXN_MAX_RECORDS:-}"
 txn_limit OLIVIADB_TXN_MAX_BYTES max_bytes "${OLIVIADB_TXN_MAX_BYTES:-}"
+# How often open change streams look for new changes (change_interval_ms, 10 to 60000; default 250).
+case "${OLIVIADB_CHANGE_INTERVAL_MS:-}" in
+  "") ;;
+  0*|*[!0-9]*) echo "OLIVIADB_CHANGE_INTERVAL_MS: a whole number of milliseconds, 10 to 60000" >&2; exit 2 ;;
+  *) SCHEMA="$SCHEMA, \"change_interval_ms\": $OLIVIADB_CHANGE_INTERVAL_MS" ;;
+esac
 if [ -n "$TXN_LIMITS" ]; then
   SCHEMA="$SCHEMA, \"txn_limits\": {$TXN_LIMITS}"
 fi

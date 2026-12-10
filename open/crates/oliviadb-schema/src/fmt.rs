@@ -283,6 +283,7 @@ fn profile(out: &mut String, p: &Profile) {
             MaskHow::Redact => "redact".to_string(),
             MaskHow::Token => "token".to_string(),
             MaskHow::Partial(k) => format!("partial({k})"),
+            MaskHow::PartialFixed(k) => format!("partial({k}, fixed)"),
         };
         line(out, 1, &format!("mask {}.{} {how}", path(&m.on), n(&m.field)));
     }
@@ -290,6 +291,9 @@ fn profile(out: &mut String, p: &Profile) {
         line(out, 1, "pii masked");
     } else if !p.pii_masked.is_empty() {
         line(out, 1, &format!("pii masked on {}", p.pii_masked.iter().map(|x| n(x)).collect::<Vec<_>>().join(", ")));
+    }
+    if !p.approves.is_empty() {
+        line(out, 1, &format!("approve proposals of {}", p.approves.iter().map(|x| n(x)).collect::<Vec<_>>().join(", ")));
     }
     for g in &p.grants {
         line(out, 1, &grant(g));
@@ -314,6 +318,13 @@ pub fn format(sc: &Schema) -> String {
         out.push('\n');
     }
     for i in &sc.indexes {
+        if let Some(v) = &i.vector {
+            let fields =
+                i.parts.iter().map(|p| format!("{}{}", n(&p.field), if v.pii.contains(&p.field) { " pii" } else { "" })).collect::<Vec<_>>().join(", ");
+            let using = v.embedder.as_ref().map(|e| format!(" using {}", if plain_name(e) { e.clone() } else { q(e) })).unwrap_or_default();
+            line(&mut out, 0, &format!("index {} vector on {}({fields}){using}", n(&i.name), path(&i.on)));
+            continue;
+        }
         let mut s = format!(
             "index {} on {}({})",
             n(&i.name),

@@ -375,6 +375,12 @@ index order_by_status   on Customer/Order(status, placed desc) async
   ([specification, open items](spec/schema.md#9-open)).
 * A profile uses an index with a [`lookup`](#grants) grant.
 
+For nearest-neighbor search, `index NAME vector on TYPE-PATH(FIELD, ...) [using MODEL]`
+declares a separate, asynchronous [vector index](vector-search.md). Its parts are
+text or string fields of that type. Write `FIELD pii` in the parts only to explicitly
+allow embedding a field marked personal data. A caller searches through the index with a
+`search` grant on the aggregate and `get` grants on the records, not a `lookup` grant.
+
 A type that is listed far more than it is read whole may also keep a **listing index**, a
 copy of its keys with no subtrees between them: `listing index` in the type's body, with
 `include (FIELD, ...)` for fields a listing shows ([listing
@@ -501,8 +507,22 @@ holds settings and grants.
 | `quota N calls/s\|min\|h` | calls allowed per second, minute or hour; more are answered 429 (retryable) | none |
 | `rows TYPE-PATH where FIELD = \| != \| in VALUES` | only records whose field matches are visible (and what is under them); a write that would leave a record the profile cannot see is refused. Values are strings or `$user.ATTRIBUTE`, taken from the caller's credentials; several in parentheses | every record |
 | `rows TYPE-PATH all` | every record of the type, said explicitly | |
-| `mask TYPE-PATH.FIELD redact\|token\|partial(N)` | the field's value is replaced: `redact` hides it, `token` replaces it with a token, `partial(N)` shows only `N` of its characters | |
+| `mask TYPE-PATH.FIELD redact\|token\|partial(N)\|partial(N, fixed)` | the field's value is replaced: `redact` hides it, `token` replaces it with a token, `partial(N)` shows only the last `N` characters, `partial(N, fixed)` the same after a fixed `***` (below) | |
 | `pii masked [on AGGREGATE, ...]` | every `pii` field is masked, of the aggregates named or of all | |
+| `approve proposals of PROFILE, ...` | the profile may list, inspect, approve and reject the [proposals](proposals.md) of the agent profiles named (each must have `propose` grants). A service or program profile only: an agent does not approve | none |
+
+**What `partial(N)` shows.** The last `N` characters of the value, each earlier character
+replaced by one `*`: with `partial(4)`, `Ada Lovelace` is shown as `********lace` and a card
+number as `************1111`. A value of `N` characters or fewer is shown whole. The number of
+`*` equals the number of hidden characters, so **the length of the value is disclosed**. That
+is the customary display of a card number (PCI DSS lets the first six and last four digits
+show); for a name or free text it tells the reader more than they asked for.
+
+**`partial(N, fixed)`** shows `***` and the last `N` characters whatever the length: with
+`partial(4, fixed)`, `Ada Lovelace` and `Alan Mathison Turing` are shown as `***lace` and
+`***ring`, so the length is not disclosed (data minimisation for names and free text). A
+value of `N` characters or fewer is shown whole, after the `***`. `redact` (`[masked]`) or
+`token` hide the value altogether. Test: `open/crates/oliviadb-server/tests/native_mask.rs`.
 
 ### Grants
 
@@ -533,14 +553,26 @@ Options after the path:
 * **`budget N tokens`**: the most text a `search` returns per call.
 * **`scan`**: the grant may read a whole aggregate or type, and says so ([below](#checking-profiles)).
 * **`propose`**, before `insert`, `update` or `delete`: the principal may propose the write
-  for someone to approve, not make it.
+  for someone to approve, not make it ([Proposals](proposals.md): the agent submits the
+  change set, a profile that says `approve proposals of` applies it as one transaction).
 
 ### Checking profiles
 
 `oliviadb profile check` plans each grant: through the record's key, a key prefix, an index, a
 listing with a limit, a BM25 scan for a search grant, or the change stream. A search grant
-needs no separate `scan` declaration; see [Network API](network-api.md#native-aggregates)
-for its limits. Other grants that would read a whole aggregate or type (for example a
+needs no separate `scan` declaration, and its plan names the ceiling (`BM25 scan (at most 100 000
+nodes of the aggregate; 501 beyond)`; see [Network API](network-api.md#native-aggregates)).
+A `get Type/{id}/**` grant whose subtree holds a child type the same profile also reads with
+`list` or `range` gets a `warn` line (it does not fail the check): that type can grow without
+a bound, and a tree read of a record with more than 1000 nodes is refused, so read it with
+`each=N` or list it. The check cannot know how many nodes a child type will hold: the schema
+language has no way to declare a child **bounded** (`child Phone [n: int16] unique max 10`
+was considered and is not built, [Designs considered](considered.md)), so the warning rests
+on what the profile does: a child type it pages through is treated as growing without a
+bound, and a child type it only reads inside the tree is not warned about, however many nodes
+it ends up with. A subtree that is small by its nature (a customer's phones, a few addresses)
+needs no action; one that grows with time is read with `each=N` or as a listing, and the
+record is kept small by closing periods ([design pitfalls](design-pitfalls.md)). Other grants that would read a whole aggregate or type (for example a
 `*` key or a listing without a limit) fail the check unless they say `scan`:
 
 <!-- test: schema-language/13-scan.bad.olv -->
@@ -579,6 +611,13 @@ data cannot follow refuses to start, naming the changes.
 **Allowed:** a new field with a new number; renaming a field (its number stays); removing a
 field no profile names; a new child type, anywhere among its siblings; widening an `enum`; a new
 or changed index (built online); a new or changed profile.
+
+A new field is accepted with a `warn` line, not `ok`: reads of old data and updates by
+older clients work (an update names only the fields it changes), but an **insert** names every
+field of the type, so an insert from a client generated from the older version, which does not
+give the new field, is refused with 422 (`field overdraft missing`). Roll out a new field in
+this order: deploy the server, regenerate and deploy the clients that insert, and only then
+rely on the field. `plan --json` carries the same as `"warning": true`.
 
 **Refused:** changing a key part's type, order, direction (`desc`) or collation; giving a field
 number to a field of another type; removing a field a profile grants; making a fixed layout
@@ -624,7 +663,7 @@ oliviadb schema plan 14-v2.olv --against 14-v1.olv
 ```text
 ok      field Customer.name: renamed to full_name (number 1 kept)
 ok      field Customer.status: enum widened
-ok      field Customer.email: added (number 3; older versions read without it)
+warn    field Customer.email: added (number 3; older versions read without it); inserts that do not give it are refused, so clients of the older version cannot insert until they are regenerated
 ok      node Customer/Note: added (a new type in a code gap: online)
 plan accepted
 ```
@@ -651,7 +690,7 @@ oliviadb schema plan 15-v3.olv --against 14-v2.olv || test $? = 2
 <!-- test: schema-language/15-plan.out -->
 ```text
 REFUSED node Customer: key part id: type, collation or direction changes ("string(12)" -> "int64")
-REFUSED field Customer.full_name: number 1 reused with another type: "string(80)" -> "int32"
+REFUSED field Customer.full_name: type change "string(80)" -> "int32" is not allowed (only an enum gains members); add a new field with a new number and copy the values (number 1)
 ok      field Customer.email: removed (number 3; stored versions keep their bytes)
 REFUSED node Customer/Note: removed (its stored nodes would be orphaned)
 plan refused: breaking changes

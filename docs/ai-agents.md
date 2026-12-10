@@ -12,7 +12,7 @@ OliviaDB gives an AI agent two things, through one server and one set of keys:
   under its profile: only the granted types and fields, masked values (a tax id shown as its
   last four characters) and row rules (only the branch of the person it acts for). A change
   it wants is a `propose` grant: the agent proposes, a person or a service applies
-  ([schema language](schema-language.md)). Agent PSBs over IMS data are part of OliviaDB
+  ([Proposals](proposals.md), [schema language](schema-language.md)). Agent PSBs over IMS data are part of OliviaDB
   Enterprise ([Agent data access](agent-data.md)).
 
 The agent comes in through the **MCP server**, the way in for AI agents and the one to use

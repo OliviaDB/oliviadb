@@ -276,19 +276,50 @@ struct Ctx<'a> {
     session: &'a Session,
 }
 
-fn like(s: &str, p: &str, ci: bool) -> bool {
+/// The longest LIKE pattern accepted (characters).
+const MAX_LIKE_PATTERN: usize = 4000;
+
+/// LIKE: `%` any run, `_` one character, `\` escapes the next. Linear matching without
+/// recursion: on a mismatch, resume after the last `%` one character further on.
+fn like(s: &str, p: &str, ci: bool) -> Result<bool, String> {
+    if p.chars().count() > MAX_LIKE_PATTERN {
+        return Err(format!("54000:LIKE pattern is too long (more than {MAX_LIKE_PATTERN} characters)"));
+    }
     let (s, p): (Vec<char>, Vec<char>) =
         if ci { (s.to_lowercase().chars().collect(), p.to_lowercase().chars().collect()) } else { (s.chars().collect(), p.chars().collect()) };
-    fn m(s: &[char], p: &[char]) -> bool {
-        match p.first() {
-            None => s.is_empty(),
-            Some('%') => (0..=s.len()).any(|i| m(&s[i..], &p[1..])),
-            Some('_') => !s.is_empty() && m(&s[1..], &p[1..]),
-            Some('\\') if p.len() > 1 => s.first() == Some(&p[1]) && m(&s[1..], &p[2..]),
-            Some(c) => s.first() == Some(c) && m(&s[1..], &p[1..]),
+    let (mut i, mut j) = (0, 0);
+    let mut star: Option<(usize, usize)> = None; // (pattern index after %, text index tried)
+    while i < s.len() {
+        let step = match p.get(j) {
+            Some('%') => {
+                star = Some((j + 1, i));
+                j += 1;
+                continue;
+            }
+            Some('_') => Some(1),
+            Some('\\') if j + 1 < p.len() => (s[i] == p[j + 1]).then_some(2),
+            Some(c) => (s[i] == *c).then_some(1),
+            None => None,
+        };
+        match step {
+            Some(n) => {
+                i += 1;
+                j += n;
+            }
+            None => match star {
+                Some((pj, pi)) => {
+                    star = Some((pj, pi + 1));
+                    i = pi + 1;
+                    j = pj;
+                }
+                None => return Ok(false),
+            },
         }
     }
-    m(&s, &p)
+    while p.get(j) == Some(&'%') {
+        j += 1;
+    }
+    Ok(j == p.len())
 }
 
 fn num(v: &Val) -> Result<Option<Dec>, String> {
@@ -357,7 +388,7 @@ impl Ctx<'_> {
                 if null { Val::Null } else { Val::Bool(*neg) }
             }
             Expr::Like(a, p, neg, ci) => match (self.eval(a)?.as_text(), self.eval(p)?.as_text()) {
-                (Some(s), Some(p)) => Val::Bool(like(&s, &p, *ci) != *neg),
+                (Some(s), Some(p)) => Val::Bool(like(&s, &p, *ci)? != *neg),
                 _ => Val::Null,
             },
             Expr::Between(a, lo, hi, neg) => {
@@ -477,7 +508,7 @@ impl Ctx<'_> {
                 let (t, p) = (x.as_text().unwrap_or_default(), y.as_text().unwrap_or_default());
                 let ci = o.ends_with('*');
                 let (t, p) = if ci { (t.to_lowercase(), p.to_lowercase()) } else { (t, p) };
-                let m = crate::regex::Regex::new(&p)?.find(&t);
+                let m = crate::regex::Regex::new(&p)?.find(&t)?;
                 Val::Bool(m != o.starts_with('!'))
             }
             _ => {
@@ -586,6 +617,11 @@ impl Ctx<'_> {
         let text = |i: usize| a.get(i).and_then(|v| v.as_text());
         let s = self.session;
         Ok(match name {
+            "cosine_distance" => match a.as_slice() {
+                [Val::Null, _] | [_, Val::Null] => Val::Null,
+                [Val::Text(a), Val::Text(b)] => Val::Float(cosine_distance(a, b)?),
+                _ => return Err("42883:cosine_distance takes two JSON vector strings".into()),
+            },
             "upper" => text(0).map_or(Val::Null, |t| Val::Text(t.to_uppercase())),
             "lower" => text(0).map_or(Val::Null, |t| Val::Text(t.to_lowercase())),
             "trim" | "btrim" => text(0).map_or(Val::Null, |t| Val::Text(t.trim().into())),
@@ -655,6 +691,54 @@ impl Ctx<'_> {
             "current_date" => Val::Text(now_text()[..10].to_string()),
             n => return Err(format!("42883:function {n}() does not exist in the SQL projection")),
         })
+    }
+}
+
+fn cosine_distance(a: &str, b: &str) -> Result<f64, String> {
+    use oliviadb_core::json::Json;
+    fn vector(s: &str) -> Result<Vec<f64>, String> {
+        let bad = || "22023:expected a 1–2048 dimensional finite nonzero vector as JSON".to_string();
+        if s.len() > 128 << 10 {
+            return Err(bad());
+        }
+        let Ok(Json::Arr(xs)) = Json::parse_decimals(s) else { return Err(bad()) };
+        if !(1..=2048).contains(&xs.len()) {
+            return Err(bad());
+        }
+        let mut v = xs
+            .iter()
+            .map(|x| match x {
+                Json::Int(i) => Some(*i as f64),
+                Json::Num(s) => s.parse::<f64>().ok().filter(|n| n.is_finite()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(bad)?;
+        let scale = v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+        if scale == 0.0 {
+            return Err(bad());
+        }
+        for x in &mut v {
+            *x /= scale;
+        }
+        let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        for x in &mut v {
+            *x /= norm;
+        }
+        Ok(v)
+    }
+    let a = vector(a)?;
+    let b = vector(b)?;
+    if a.len() != b.len() {
+        return Err("22023:cosine_distance: vectors must have equal dimension".into());
+    }
+    Ok(1.0 - a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>().clamp(-1.0, 1.0))
+}
+
+fn vector_call(s: &Select) -> Option<(&Expr, &Option<String>)> {
+    match s.items.as_slice() {
+        [Item::Expr(expr @ Expr::Func(n, ..), alias)] if n == "vector_search" => Some((expr, alias)),
+        _ => None,
     }
 }
 
@@ -929,6 +1013,9 @@ impl Session {
             }
             Stmt::Select(s) => {
                 // Checks per statement of the source (a profile's quota and consistency).
+                if let Some(result) = self.vector_select(s, params, false) {
+                    return result.map(Outcome::Rows);
+                }
                 self.data.begin(self.as_of(s)?.is_some())?;
                 let rs = self.select(s, params)?;
                 Ok(Outcome::Rows(rs))
@@ -1377,6 +1464,44 @@ impl Session {
         Ok((out, desc))
     }
 
+    /// Recognize the top-level SQL vector request; never run it from an expression or subquery.
+    pub(crate) fn vector_select(&self, s: &Select, params: &[Val], describe: bool) -> Option<Result<ResultSet, String>> {
+        let (Expr::Func(_, args, distinct, star), alias) = vector_call(s)? else { unreachable!() };
+        Some((|| {
+            if args.len() != 2 || *distinct || *star {
+                return Err("42883:vector_search takes an index name and a JSON request string".into());
+            }
+            if self.in_txn
+                || s.distinct
+                || !s.from.is_empty()
+                || s.where_.is_some()
+                || !s.group_by.is_empty()
+                || s.having.is_some()
+                || !s.order.is_empty()
+                || s.offset.is_some()
+                || self.as_of(s)?.is_some()
+            {
+                return Err("0A000:vector_search must be the only expression of a standalone SELECT, without AS OF or other clauses".into());
+            }
+            let cols = vec![(alias.clone().unwrap_or_else(|| "vector_search".into()), SqlType::Text)];
+            if describe || s.limit == Some(Expr::Lit(Val::Int(0))) {
+                return Ok(ResultSet { cols, rows: vec![], tag: "SELECT 0".into() });
+            }
+            if s.limit.is_some() {
+                return Err("0A000:set vector search limit in its JSON request".into());
+            }
+            let sc = Scope { srcs: vec![], width: 0 };
+            let ctx = Ctx { sc: &sc, row: &[], group: None, params, session: self };
+            let (Val::Text(name), Val::Text(body)) = (ctx.eval(&args[0])?, ctx.eval(&args[1])?) else {
+                return Err("22023:vector_search expects two text arguments".into());
+            };
+            let budget = self.budget();
+            let response = self.data.vector_search(&name, &body, &budget);
+            self.last_read.set(budget.read.get());
+            Ok(ResultSet { cols, rows: vec![vec![Val::Text(response?)]], tag: "SELECT 1".into() })
+        })())
+    }
+
     pub fn select(&self, s: &Select, params: &[Val]) -> Result<ResultSet, String> {
         let sc = self.bind(s, params)?;
         let (on, post) = self.place(s, &sc)?;
@@ -1567,6 +1692,7 @@ impl Session {
                 "count" | "pg_backend_pid" | "oliviadb_version" | "oliviadb_position" => SqlType::Int8,
                 "length" | "char_length" | "octet_length" | "character_length" => SqlType::Int4,
                 "sum" | "avg" | "round" => SqlType::Numeric(0, 0),
+                "cosine_distance" => SqlType::Float8,
                 "min" | "max" | "coalesce" | "abs" | "nullif" => args.first().map_or(SqlType::Text, |a| self.type_of(a, sc, rows, col)),
                 "bool_and" | "bool_or" | "every" | "pg_table_is_visible" | "has_table_privilege" | "has_schema_privilege" => SqlType::Bool,
                 _ => SqlType::Text,
@@ -1888,9 +2014,27 @@ mod tests {
 
     #[test]
     fn like_patterns() {
-        assert!(like("ALICE", "AL%", false));
-        assert!(like("ALICE", "_LICE", false));
-        assert!(!like("ALICE", "al%", false));
-        assert!(like("ALICE", "al%", true));
+        let l = |s: &str, p: &str, ci: bool| like(s, p, ci).unwrap();
+        assert!(l("ALICE", "AL%", false));
+        assert!(l("ALICE", "_LICE", false));
+        assert!(!l("ALICE", "al%", false));
+        assert!(l("ALICE", "al%", true));
+        assert!(l("abcabc", "%bc", false));
+        assert!(l("a%b", "a\\%b", false));
+        assert!(!l("axb", "a\\%b", false));
+        assert!(l("", "%", false));
+        assert!(!l("", "_", false));
+        assert!(l("aXbXc", "%X%X%", false));
+        assert!(!l("aXbc", "%X%X%", false));
+    }
+
+    #[test]
+    fn like_is_linear() {
+        let t = "a".repeat(5000);
+        let p = format!("{}b", "%a".repeat(20));
+        let start = std::time::Instant::now();
+        assert!(!like(&t, &p, false).unwrap());
+        assert!(start.elapsed().as_secs() < 5);
+        assert!(like(&t, &"x".repeat(MAX_LIKE_PATTERN + 1), false).is_err());
     }
 }

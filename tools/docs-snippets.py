@@ -9,6 +9,7 @@ FILE in GROUP's directory; each group is then run:
   default target/) with the group's schema (`shelf.olv`) and an API key for its profile;
   every `*.sh` in name order with `sh -eu` and OLIVIADB_URL, OLIVIADB_KEY,
   OLIVIADB_NATIVE_HOST, OLIVIADB_NATIVE_PORT set.
+* http-quota: a fresh HTTP server with a separate schema and principal quota (limits.md).
 * dli: `capi.c` built with `cc` against liboliviadb_dli and run, its output compared with
   `capi.out`, on the DBD and PSB of the guide-dli group's `lib/` (the page shows them once).
 * dli-http: after dli, a second server serving the database `capi.c` wrote (a `dli` section
@@ -154,14 +155,18 @@ class Server:
         if resp:
             extra += ', "resp_listen": "127.0.0.1:%d"' % self.rport
         self.key = "docs-key"
-        sha = hashlib.sha256(self.key.encode()).hexdigest()
+        self.admin_key = "docs-operator"
+        keys = [
+            {"sha256": hashlib.sha256(label.encode()).hexdigest(), "tenant": "docs", "principal": principal, "profiles": profiles}
+            for label, principal, profiles in [(self.key, "app", ["read", "memory"]), (self.admin_key, "operator", ["admin"])]
+        ]
         (self.dir / "config.json").write_text(
             (
                 '{"listen": "127.0.0.1:%d", "dir": "data",' + (' "schema": "shelf.olv",' if schema_text else "")
                 + ' "native_listen": "127.0.0.1:%d", "tls": {"cert": "server.pem", "key": "server.key"},'
-                ' "api_keys": [{"sha256": "%s", "tenant": "docs", "principal": "app", "profiles": ["read", "memory"]}]%s}'
+                ' "api_keys": %s%s}'
             )
-            % (self.port, self.nport, sha, extra)
+            % (self.port, self.nport, json.dumps(keys), extra)
         )
         self.log = open(self.dir / "server.log", "w")
         self.proc = subprocess.Popen(
@@ -185,6 +190,7 @@ class Server:
 
     def env(self):
         e = client_env(f"https://localhost:{self.port}", self.key, self.dir / "ca.pem", self.nport, self.dir / "trust.jks")
+        e["OLIVIADB_ADMIN_KEY"] = self.admin_key
         if self.rport:
             e["OLIVIADB_RESP_PORT"] = str(self.rport)
         return e
@@ -366,8 +372,8 @@ def group_http(files, d, server):
     if any("redis-cli" in files[f] for f in files if f.endswith(".sh")) and not shutil.which("redis-cli"):
         sys.exit("docs-snippets: the http group's facade example needs redis-cli (package redis-tools), which is not installed")
     for name in sorted(f for f in files if f.endswith(".sh")):
-        run(["sh", "-eu", str(d / name)], env=server.env(), stdout=subprocess.DEVNULL)
-        print(f"docs-snippets: http/{name} passed")
+        run(["sh", "-eu", name], cwd=d, env=server.env(), stdout=subprocess.DEVNULL)
+        print(f"docs-snippets: {d.name}/{name} passed")
 
 
 def group_dli(files, d, target):
@@ -653,6 +659,12 @@ def main():
     finally:
         if server:
             server.stop()
+    if only in (None, "http-quota"):
+        quota = Server(target, groups["http-quota"]["shelf.olv"], work, name="quota")
+        try:
+            group_http(groups["http-quota"], dirs["http-quota"], quota)
+        finally:
+            quota.stop()
     # The Get started path, its applications, then the guides: servers started by the pages' own
     # scripts, one at a time (they listen on the same ports).
     scripted = ["start"] + sorted(g for g in groups if g.startswith("guide-"))

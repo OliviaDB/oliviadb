@@ -113,7 +113,7 @@ fn scripted_session_conforms() {
     let r = send(&srv, &mut ck, &req(1, "server/discover", json!({}))).unwrap();
     assert_eq!(r["result"]["supportedVersions"][0], "2026-07-28");
     let tools = send(&srv, &mut ck, &req(2, "tools/list", json!({}))).unwrap();
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 20);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 29);
     let call = |id: i64, name: &str, args: Value| req(id, "tools/call", json!({"name": name, "arguments": args}));
     // Agent state: write, read, search, list (each message checked against the schema).
     let r = send(&srv, &mut ck, &call(90, "state_put", json!({"namespace": ["chat", "t1"], "key": "k1", "value": {"role": "user", "text": "hello Oslo"}})))
@@ -139,7 +139,7 @@ fn scripted_session_conforms() {
         .unwrap();
         assert_eq!(r["result"]["structuredContent"]["value"]["n"], n, "{r}");
     }
-    let w = send(&srv, &mut ck, &call(3, "watch_create", json!({"entities": ["Eve"]}))).unwrap();
+    let w = send(&srv, &mut ck, &call(3, "memory_watch", json!({"entities": ["Eve"]}))).unwrap();
     let wuri = w["result"]["structuredContent"]["uri"].as_str().unwrap().to_string();
     let ack = srv.handle(&req(4, "subscriptions/listen", json!({"notifications": {"resourceSubscriptions": [wuri.clone(), "file:///other"]}})));
     ck.check("SubscriptionsAcknowledgedNotification", &ack[0]);
@@ -155,13 +155,23 @@ fn scripted_session_conforms() {
     let pack = st["pack"].as_str().unwrap().to_string();
     let r0 = st["items"][0]["ref"].as_str().unwrap().to_string();
     assert!(rc["result"]["content"][0]["text"].as_str().unwrap().contains("Lyon"));
+    // Closed-loop retrieval: search finds the episode, the window reads it verbatim.
+    let sr = send(&srv, &mut ck, &call(80, "memory_search", json!({"query": "Lyon", "kind": "episodes"}))).unwrap();
+    let hit = &sr["result"]["structuredContent"]["hits"][0];
+    assert_eq!(hit["thread"], "t1");
+    assert!(sr["result"]["content"][0]["text"].as_str().unwrap().contains("Eve lives in Lyon"));
+    let ep = hit["id"].clone();
+    let rd = send(&srv, &mut ck, &call(81, "memory_read", json!({"thread": "t1", "around": ep}))).unwrap();
+    assert_eq!(rd["result"]["structuredContent"]["episodes"][0]["text"], "Eve lives in Lyon and works at Acme.");
+    let bad = send(&srv, &mut ck, &call(82, "memory_search", json!({"query": "Lyon", "since": "yesterday"}))).unwrap();
+    assert_eq!(bad["result"]["isError"], true);
     send(&srv, &mut ck, &call(8, "memory_expand", json!({"pack": pack, "ref": r0})));
     let fb = send(&srv, &mut ck, &call(9, "memory_feedback", json!({"pack": pack, "answer": format!("Lyon [{r0}]"), "outcome": "success"}))).unwrap();
     assert_eq!(fb["result"]["structuredContent"]["credited"], 1);
     // A forged or foreign handle is refused.
     let bad = send(&srv, &mut ck, &call(10, "memory_feedback", json!({"pack": "pk_AAAA", "outcome": "success"}))).unwrap();
     assert_eq!(bad["result"]["isError"], true);
-    send(&srv, &mut ck, &call(11, "oliviadb_path", json!({"path": "ENTITY=Eve?history=true"})));
+    send(&srv, &mut ck, &call(11, "memory_browse", json!({"path": "ENTITY=Eve?history=true"})));
     send(&srv, &mut ck, &call(12, "memory_assert", json!({"entity": "Eve", "attr": "location", "value": "Paris", "evidence": "crm:1"})));
     send(&srv, &mut ck, &req(13, "resources/list", json!({})));
     send(&srv, &mut ck, &req(14, "resources/templates/list", json!({})));
@@ -299,17 +309,70 @@ fn policy_applies_to_recall_and_closes_navigation() {
     let text = r[0]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("Acme") && !text.contains("Ben") && !text.contains("Globex"), "{text}");
     // Navigation is filtered by the same policy: Ben is not listed and has no facts.
-    let r = srv.handle(&call(4, "oliviadb_path", json!({"path": "ENTITY"})));
+    let r = srv.handle(&call(4, "memory_browse", json!({"path": "ENTITY"})));
     let ents = r[0]["result"]["structuredContent"]["entities"].as_array().unwrap().clone();
     assert!(ents.contains(&json!("Ann")) && !ents.contains(&json!("Ben")), "{ents:?}");
-    let r = srv.handle(&call(5, "oliviadb_path", json!({"path": "ENTITY=Ben"})));
+    let r = srv.handle(&call(5, "memory_browse", json!({"path": "ENTITY=Ben"})));
     assert_eq!(r[0]["result"]["structuredContent"]["facts"], json!([]));
-    let r = srv.handle(&call(6, "oliviadb_path", json!({"path": "ENTITY=Ann"})));
+    let r = srv.handle(&call(6, "memory_browse", json!({"path": "ENTITY=Ann"})));
     assert_eq!(r[0]["result"]["structuredContent"]["facts"][0]["value"], "Acme");
-    let r = srv.handle(&call(7, "oliviadb_path", json!({"path": "PRINCIPAL=agent-a/THREAD=t"})));
+    let r = srv.handle(&call(7, "memory_browse", json!({"path": "PRINCIPAL=agent-a/THREAD=t"})));
     let eps = r[0]["result"]["structuredContent"]["episodes"].as_array().unwrap().clone();
     assert!(eps.len() == 1 && eps[0]["text"].as_str().unwrap().contains("Ann"), "{eps:?}");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn state_tools_mask_personal_data_before_filtering_and_ranking() {
+    struct Masker;
+    impl oliviadb_memory::text::TextMasker for Masker {
+        fn spans(&self, text: &str) -> Vec<(usize, usize, String)> {
+            text.match_indices("hiddenword").map(|(i, s)| (i, i + s.len(), "PERSON".into())).collect()
+        }
+    }
+    for configured in [true, false] {
+        let d = std::env::temp_dir().join(format!("oliviadb-mcp-state-masked-{configured}-{}", std::process::id()));
+        let mut cfg = Config::new(&d, oliviadb_testkit::key("master-state-mask"));
+        cfg.masker = configured.then_some(Arc::new(Masker) as _);
+        let mem = Arc::new(Memory::open(cfg).unwrap());
+        let session = |p| Server::new(mem.clone(), "acme", p, vec!["dev".into()], vec![Profile::Read, Profile::Memory]);
+        let author = session("author");
+        let text = "note hiddenword";
+        let ns = json!(["notes"]);
+        for (key, visibility) in [("a", "tenant"), ("b", "tenant"), ("private", "private")] {
+            author.call_tool("state_put", &json!({"namespace": ns, "key": key, "visibility": visibility, "value": {"nested": [text]}})).unwrap();
+        }
+        let plain = session("reader");
+        let mut policy = oliviadb_memory::Policy::allow_all();
+        policy.mask_personal_data = true;
+        let masked = session("reader").with_policy(policy, Default::default()).unwrap();
+        let shown = if configured { "note [PERSON]" } else { "[masked]" };
+        let call = |name: &str, a: Value| {
+            let r = masked.handle(&req(1, "tools/call", json!({"name": name, "arguments": a}))).remove(0)["result"].take();
+            assert_ne!(r["isError"], true, "{r}");
+            assert!(!r.to_string().contains("hiddenword"), "both the MCP text and structured results must be masked: {r}");
+            r["structuredContent"].clone()
+        };
+        let r = call("state_get", json!({"namespace": ns, "key": "a"}));
+        assert_eq!(r["value"]["nested"][0], shown);
+        let r = call("state_list", json!({"namespace": ns}));
+        assert_eq!(r["items"].as_array().unwrap().len(), 2, "private items aren't shared with teammates");
+        assert_eq!(r["items"][1]["value"]["nested"][0], shown);
+        let r = call("state_search", json!({"namespace_prefix": ns, "filter": {"/nested/0": text}}));
+        assert_eq!(r["items"], json!([]));
+        let mut q = json!({"namespace_prefix": ns, "query": "person", "limit": 1});
+        let curs = plain.call_tool("state_search", &q).unwrap()["next"].clone();
+        let r = call("state_search", q.clone());
+        assert_eq!(r["items"][0]["value"]["nested"][0], shown);
+        q["after"] = r["next"].clone();
+        let page2 = call("state_search", q.clone());
+        assert_ne!(page2["items"][0]["key"], r["items"][0]["key"]);
+        assert!(page2["next"].is_null());
+        q["after"] = curs;
+        assert!(masked.call_tool("state_search", &q).unwrap_err().unwrap().contains("invalid cursor"));
+        drop((author, plain, masked, mem));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }
 
 /// Sessions of different principals over one core: handles and watches stay with their
@@ -332,7 +395,7 @@ fn sessions_share_a_core_but_not_handles() {
     let pack = r["pack"].as_str().unwrap().to_string();
     let m = r["items"][0]["ref"].as_str().unwrap().to_string();
     assert!(r["text"].as_str().unwrap().contains("Acme"));
-    let w = a.call_tool("watch_create", &json!({"entities": ["Ann"]})).unwrap();
+    let w = a.call_tool("memory_watch", &json!({"entities": ["Ann"]})).unwrap();
     let wid = w["uri"].as_str().unwrap().rsplit('/').next().unwrap().to_string();
     // A later session of the same principal: its pack and its watch work.
     let a2 = Server::session(core.clone(), id("agent-a"));

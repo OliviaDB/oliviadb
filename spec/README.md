@@ -23,6 +23,8 @@ Licensed under Apache-2.0 (`LICENSE`), so that other systems can read and write 
   (format 1; format 2, typed keys, is a draft).
 * [`schema.md`](schema.md): schemas (`aggregate`, the modern DBD), access profiles
   (`profile`, the modern PSB), the layout registry and the writer layout id (draft).
+* [`memory-retrieval.md`](memory-retrieval.md): search, windows and SQL over the memory log, and
+  the guarantee that the log is the source (draft).
 * [`storage-format.md`](storage-format.md): the on-disk files of one LSM tree (write-ahead
   log, tables, manifest).
 * [`dli-programs.md`](dli-programs.md): DL/I programs through a server (program isolation,

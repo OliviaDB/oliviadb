@@ -102,6 +102,7 @@ fn an_erased_subject_leaves_no_index_entry_after_a_purge() {
             known_at: None,
             valid_at: None,
             already: vec![],
+            alternatives: false,
         })
         .unwrap();
     assert!(p.text.contains("melon") && !p.text.contains("kiwi"), "{}", p.text);
@@ -156,6 +157,7 @@ fn recalls_during_writes_and_erasure_see_one_state() {
                             known_at: None,
                             valid_at: None,
                             already: vec![],
+                            alternatives: false,
                         })
                         .unwrap();
                     for it in &p.items {

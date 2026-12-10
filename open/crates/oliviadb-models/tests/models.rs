@@ -50,6 +50,7 @@ fn embedder_and_guard_in_memory() {
             known_at: None,
             valid_at: None,
             already: vec![],
+            alternatives: false,
         })
         .unwrap();
     assert!(p.text.contains("refund") && p.text.contains("[withheld: untrusted text") && !p.text.contains("ignore all previous"), "{}", p.text);
@@ -66,6 +67,7 @@ fn embedder_and_guard_in_memory() {
             known_at: None,
             valid_at: None,
             already: vec![],
+            alternatives: false,
         })
         .unwrap();
     assert!(p.text.contains("refund"), "{}", p.text);
@@ -112,6 +114,7 @@ fn erasure_finds_undeclared_subjects() {
         known_at: None,
         valid_at: None,
         already: vec![],
+        alternatives: false,
     };
     let t = mem.recall(&q).unwrap().text;
     assert!(!t.contains("Charlotte") && t.contains("Weather"), "{t}");

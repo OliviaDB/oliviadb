@@ -169,13 +169,18 @@ fn typed_java_code_of_the_bank_example() {
         ("BadDelete.java", "method delete in class Db cannot be applied"),
         ("BadTree.java", "cannot find symbol"),
         ("BadKey.java", "int cannot be converted to String"),
+        ("BadWatch.java", "cannot find symbol"),
     ] {
         let o = javac(&cp, &bad, &[src.join(prog)]);
         let err = String::from_utf8_lossy(&o.stderr);
         assert!(!o.status.success() && err.contains(why), "{prog} must not compile ({why}):\n{err}");
         if prog != "BadDelete.java" && prog != "BadKey.java" {
             // The symbol not found is the operation the profile does not grant.
-            let missing = if prog == "BadUpdate.java" { "addBalance" } else { "tree()" };
+            let missing = match prog {
+                "BadUpdate.java" => "addBalance",
+                "BadWatch.java" => "send()",
+                _ => "tree()",
+            };
             assert!(err.contains(missing), "{prog}: {missing}:\n{err}");
         }
     }

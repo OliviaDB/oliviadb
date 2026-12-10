@@ -212,7 +212,10 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                             [("what", c.what.as_str()), ("change", c.change.as_str())]
                                 .into_iter()
                                 .map(|(k, v)| (k.to_string(), oliviadb_core::json::Json::Str(v.to_string())))
-                                .chain([("breaking".to_string(), oliviadb_core::json::Json::Bool(c.breaking))])
+                                .chain([
+                                    ("breaking".to_string(), oliviadb_core::json::Json::Bool(c.breaking)),
+                                    ("warning".to_string(), oliviadb_core::json::Json::Bool(c.warning)),
+                                ])
                                 .collect(),
                         )
                         .canonical()

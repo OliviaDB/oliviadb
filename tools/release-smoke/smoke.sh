@@ -6,8 +6,8 @@
 # usage: smoke.sh [--local STAGE] VERSION WORKDIR [STEP...]
 #        smoke.sh [--local STAGE] --list-steps [STEP...]
 #   steps (default all, in this order; the native-protocol clients run first, then DL/I, then
-#   SQL and HTTP, then the rest): release image clients dli sql adapters getstarted spring
-#   layouts skills site. `call-layouts` is another name of `layouts`.
+#   the 0.4.0 features, then SQL and HTTP, then the rest): release image clients dli features sql
+#   adapters getstarted spring layouts skills site. `call-layouts` is another name of `layouts`.
 #   --local STAGE: every artifact from local builds (tools/release-smoke/local-stage.sh) instead of
 #   the public registries, before a release is tagged; README.md here says what each step then
 #   takes from where. The steps and their checks are the same.
@@ -22,7 +22,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-DEFAULT_STEPS="release image clients dli sql adapters getstarted spring layouts skills site"
+DEFAULT_STEPS="release image clients dli features sql adapters getstarted spring layouts skills site"
 resolve_steps() { # STEP... (or none: all): one step name per line, aliases resolved
   local s
   for s in ${*:-$DEFAULT_STEPS}; do
@@ -202,6 +202,48 @@ EOF
   python3 -I "$HERE/blocks.py" "$U" --has "import com.oliviadb.dli." > Main.java
   mkdir -p jv && sed "s/<smoke.version>.*<\/smoke.version>/<smoke.version>$VERSION<\/smoke.version>/" "$P/java/pom.xml" > jv/pom.xml
   run dli-java sh -c "cd jv && mvn -q -Dmaven.repo.local='$WORK/m2' dependency:build-classpath -Dmdep.outputFile=cp.txt && cd .. && java -cp \"\$(cat jv/cp.txt)\" Main.java jdb lib | sed 's/ *\$//' | diff expected.out -"
+}
+
+# --- features: what 0.4.0 added, on a server of the release archive ----------------------------
+# One server started with features.olv: the new MCP tool names and an old name as a deprecated
+# alias, memory_search, team visibility with two keys of a team and an outsider, a proposal
+# submitted and approved (and one made stale), vector search, native operator routes. The
+# program is programs/python/features.py, on the PyPI client.
+step_features() {
+  [ -x "$REL/oliviadb-server" ] || { fail "features: no release archive (run the release step)"; return; }
+  local d=$WORK/features
+  rm -rf "$d" && mkdir -p "$d" && cd "$d" || return
+  cp "$HERE/features.olv" .
+  python3 -m venv venv && venv/bin/pip -q --no-cache-dir install "oliviadb==$VERSION" > pip.log 2>&1
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost \
+    -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -addext basicConstraints=critical,CA:FALSE \
+    -addext extendedKeyUsage=serverAuth -keyout server.key -out server.pem 2>/dev/null
+  mkdir keys
+  (umask 077; for k in planner scribe outsider loader catalog advisor reviewer admin; do openssl rand -hex 24 > "keys/$k.key"; done)
+  key() { # NAME PRINCIPAL PROFILES [TEAMS]
+    printf '{"sha256": "%s", "tenant": "acme", "principal": "%s", "profiles": %s%s}' \
+      "$("$REL/oliviadb-server" --hash-key "$(cat "keys/$1.key")")" "$2" "$3" "${4:+, \"teams\": $4}"
+  }
+  cat > config.json <<EOF
+{"listen": "127.0.0.1:28443", "native_listen": "127.0.0.1:27655", "dir": "data", "schema": "features.olv",
+ "tls": {"cert": "server.pem", "key": "server.key"},
+ "api_keys": [
+  $(key planner planner '["read","memory"]' '["support"]'),
+  $(key scribe scribe '["read","memory"]' '["support"]'),
+  $(key outsider outsider '["read","memory"]'),
+  $(key loader loader '["read","memory"]'),
+  $(key catalog catalog '["read","memory"]'),
+  $(key advisor advisor '["read","memory"]'),
+  $(key reviewer reviewer '["read","memory"]'),
+  $(key admin ops '["admin"]')]}
+EOF
+  run features-schema-check "$REL/oliviadb" schema check features.olv
+  "$REL/oliviadb-server" --config config.json > server.log 2>&1 &
+  local pid=$!
+  for _ in $(seq 150); do curl -fsS --cacert server.pem https://localhost:28443/readyz >/dev/null 2>&1 && break; kill -0 $pid 2>/dev/null || break; sleep 0.2; done
+  run features env OLIVIADB_URL=https://localhost:28443 OLIVIADB_NATIVE_HOST=localhost OLIVIADB_NATIVE_PORT=27655 \
+    OLIVIADB_CA_FILE="$d/server.pem" KEYS="$d/keys" venv/bin/python -I "$P/python/features.py"
+  kill $pid; wait $pid 2>/dev/null
 }
 
 # --- image: both registries, both platforms, the README's quick start ----------------------

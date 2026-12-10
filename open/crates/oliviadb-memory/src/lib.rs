@@ -19,6 +19,7 @@ pub mod state;
 pub mod temporal;
 pub mod text;
 
-pub use memory::{Config, MemError, Memory, OUTCOME_UNKNOWN, ReplicationGate, RerankMix, SummaryMode, Weights};
+pub use memory::retrieve::{EpisodeRow, FactRow, Hit, MemRow, ReadWindow, ScanKind, Search, SearchKind, Window, WindowEpisode};
+pub use memory::{Config, MemError, Memory, OUTCOME_UNKNOWN, ReplicationGate, RerankMix, SummaryMode, Weights, canonical_attr, iso, parse_time, scope_label};
 pub use model::*;
 pub use policy::{MaskHow, Op, Policy, Predicate};

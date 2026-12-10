@@ -310,6 +310,7 @@ impl AgentPsb {
                 MaskHow::Redact => M::Redact,
                 MaskHow::Token => M::Token,
                 MaskHow::Partial(n) => M::Partial(*n as u32),
+                MaskHow::PartialFixed(n) => M::PartialFixed(*n as u32),
             };
             p.masks.push(Mask { on: seg_path(dbd, seg), field: field.to_string(), how });
         }
@@ -354,6 +355,7 @@ impl AgentPsb {
                 M::Redact => MaskHow::Redact,
                 M::Token => MaskHow::Token,
                 M::Partial(n) => MaskHow::Partial(n as usize),
+                M::PartialFixed(n) => MaskHow::PartialFixed(n as usize),
             };
             a.masks.push((dbd, format!("{seg}.{}", m.field), how));
         }

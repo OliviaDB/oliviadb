@@ -24,9 +24,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 const EXTRA: &str = r#"
+index customer_vec vector on Customer(name pii) using lexical
 profile loader for service "loader" {
   get    Customer/{id}/**
   get    Merchant/{id}
+  search Customer by text budget 2000 tokens
   insert Customer
   insert Customer/{id}/Account
   insert Customer/{id}/Account/{n}/Txn
@@ -150,6 +152,12 @@ async fn aggregates_over_mcp_under_each_profile() {
     let before = tool(&app, &loader, "aggregate_read", json!({"path": "Customer/C1/Account/A1"})).await.unwrap();
     let r = tool(&app, &loader, "aggregate_txn", json!({"ops": [{"op": "update", "path": "Customer/C1/Account/A1", "fields": {"status": "closed"}}]})).await;
     assert!(r.is_ok(), "{r:?}");
+
+    app.native.as_ref().unwrap().maintain().unwrap();
+    let v = tool(&app, &loader, "aggregate_vector_search", json!({"index":"customer_vec","query":"Ada Lovelace","limit":1})).await.unwrap();
+    assert_eq!(v["results"][0]["path"], "Customer/C1");
+    assert!(v["results"][0]["distance"].as_f64().unwrap() < 1e-6);
+    assert_eq!(tool(&app, &teller, "aggregate_vector_search", json!({"index":"customer_vec","query":"Ada Lovelace"})).await.unwrap_err().0, 403);
 
     // teller (branch B1): get Customer/{id} fields(name, branch, kind); rows by branch.
     let v = tool(&app, &teller, "aggregate_read", json!({"path": "Customer/C1"})).await.unwrap();

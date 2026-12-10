@@ -80,6 +80,7 @@ async fn the_bank_example_under_its_profiles() {
         jwt: None,
         api_keys: vec![
             key("k-loader", "loader", &[], vec![Profile::Read, Profile::Memory, Profile::Admin]),
+            key("k-ops2", "ops2", &[], vec![Profile::Read, Profile::Admin]),
             key("k-teller", "teller-ui", &[("branch", "B1")], vec![Profile::Read, Profile::Memory]),
             key("k-kyc", "kyc", &[("branches", "B1,B2")], vec![Profile::Read, Profile::Memory]),
         ],
@@ -226,7 +227,15 @@ async fn the_bank_example_under_its_profiles() {
 
     // The data subject C2 erased: its record goes, its key is destroyed; what the change
     // stream had of it can no longer be read, only that it was deleted.
-    let (st, v) = call(a, "POST", "/v1/admin/aggregates/erase", "k-loader", Some(json!({"aggregate": "Customer", "subject": "C2"}))).await;
+    // Erasure is confirmed by another admin principal, as the erasure of memory is.
+    let body = json!({"aggregate": "Customer", "subject": "C2"});
+    let (st, v) = call(a, "POST", "/v1/admin/aggregates/erase", "k-loader", Some(body.clone())).await;
+    assert_eq!(st, 202, "{v}");
+    let state = v["request_state"].as_str().unwrap().to_string();
+    let (st, v) = call(a, "POST", &format!("/v1/admin/confirmations/{}", state.strip_prefix("ae_").unwrap()), "k-ops2", None).await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v) =
+        call(a, "POST", "/v1/admin/aggregates/erase", "k-loader", Some(json!({"aggregate": "Customer", "subject": "C2", "request_state": state}))).await;
     assert_eq!(st, 200, "{v}");
     assert_eq!((&v["nodes_deleted"], &v["key_destroyed"]), (&json!(3), &json!(true)), "{v}");
     assert_eq!(call(a, "GET", "/v1/aggregates/Customer/C2", "k-loader", None).await.0, 404);

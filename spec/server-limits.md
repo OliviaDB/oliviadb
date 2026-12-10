@@ -9,7 +9,7 @@ refused with the status or error given below.
 
 ## 1. Watches
 
-A watch (`POST /v1/watches` of the network API, the MCP tools `watch_create` and `data_watch`)
+A watch (`POST /v1/watches` of the network API, the MCP tools `memory_watch` and `data_watch`)
 records the changes to the memory entities or operational data paths it names. It is read
 with `GET /v1/watches/{id}` (the MCP resource `oliviadb://{tenant}/watch/{id}`) and streamed
 with `GET /v1/watches/{id}/events` (section 2).
@@ -53,6 +53,9 @@ Server-sent event streams (`GET /v1/watches/{id}/events`, and `GET /v1/changes` 
 | Open streams of one principal (tenant and principal) | 8 | `max_per_principal` |
 | Open streams of one server | 256 | `max_total` |
 
+The interval at which open streams look for new changes (a change reaches an open stream within
+one interval of its commit) is the top-level `change_interval_ms`, not a limit.
+
 * One stream more than either limit is refused with **429** (problem type
   `too-many-requests`, `retryable` true, `Retry-After`) before anything is streamed; the
   `detail` says which limit. A stream's place is given back when it ends (the client closes
@@ -61,7 +64,9 @@ Server-sent event streams (`GET /v1/watches/{id}/events`, and `GET /v1/changes` 
 * **Work of open streams.** A stream does not look for changes on a timer of its own: one
   notifier per server compares what could change (the agent memory's latest transaction time,
   and the version of the operational data where the server knows it) every
-  `watch_interval` (250 ms) while any stream is open, and wakes the streams when it moved; a
+  `change_interval_ms` (250 ms unless the configuration sets it, 10 to 60000: a smaller or
+  larger value, or one that is not a whole number, stops the server at start) while any
+  stream is open, and wakes the streams when it moved; a
   stream also looks at its keep-alive comment (`: keep-alive`, every 15 s). Where the version
   of the operational data is not known, the notifier wakes the streams every interval.
 * **Watch stream ids.** Each `change` event of `GET /v1/watches/{id}/events` has as `id:` its
@@ -335,3 +340,39 @@ rerank API). The server's client of each:
   logged and the server starts.
 * A memory or agent-state request whose model fails is answered **503** `unavailable`
   (`retryable`), with nothing written.
+
+## 12. Aggregate vector search
+
+These limits apply to one server over all protocols (native VECTOR_SEARCH, MCP
+`aggregate_vector_search`, HTTP, and SQL). They are not tunable.
+
+| Limit | Value |
+|---|---|
+| Indexed fields per declaration | 8 |
+| Index name | 1–128 UTF-8 bytes, without NUL |
+| Vector dimensions | 1–2048 |
+| Text sent for each field or query | 8192 UTF-8 bytes; oversized queries refused, indexed fields truncated |
+| Ordinary equality filters per query | 8 |
+| Results and token budget | 100 results; 100 000 tokens, or the search grant's lower bound |
+| Index readiness wait | 0–5000 ms, default 2000 ms with `min_version`, 0 without |
+| Active vector queries per server (scans and model calls; a wait for readiness holds none) | 4 |
+| Vector queries of one caller (tenant and principal) at once, waits included | 2 (429 `rate-limited`, retryable) |
+| Exact scan per call | 1 000 000 entries and 4 GiB of stored vector payload, whichever comes first |
+| Per-call HNSW search breadth override | 1–4096 |
+
+Overlarge declarations or unsupported models are refused. An ill-formed JSON
+request gives 400, invalid arguments give 422, and a query that exceeds a scan
+limit gives 413 (`vector-index-limit`). Saturation, an unavailable index snapshot,
+a missed readiness deadline or a failed model call gives retryable 503. A `min_version`
+above the latest version the node has committed gives 422 at once.
+The wait limit applies only to index readiness, not to the subsequent scan or model
+calls. SQL's scan and statement time limits also apply.
+
+Stored components use four bytes each; a vector also has a 32-byte text digest,
+with one presence byte per record, path keys, tree overhead and subject sealing
+where applicable. Disk use depends on compression and retained history. Scan work
+is linear in indexed vectors/dimensions; the retained neighbor set is bounded by the
+result or rerank limit. An HNSW graph may retain an in-memory copy of non-sensitive
+vectors and their graph edges. It uses a separate, configurable memory estimate; the
+exact scan limits still apply when the graph is not used. SQL scan and time limits
+also apply to graph traversal.

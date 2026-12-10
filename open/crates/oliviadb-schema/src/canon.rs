@@ -213,6 +213,12 @@ fn index_json(i: &Index) -> Json {
     );
     put_true(&mut o, "unique", i.unique);
     put(&mut o, "mode", s(if i.asynchronous { "async" } else { "sync" }));
+    if let Some(v) = &i.vector {
+        let mut x = Obj::new();
+        put_str(&mut x, "embedder", &v.embedder);
+        put_list(&mut x, "pii", &v.pii, |p| s(p));
+        put(&mut o, "vector", Json::Obj(x));
+    }
     if let Some(x) = &i.ims {
         put(&mut o, "ims", x.clone());
     }
@@ -301,14 +307,18 @@ fn profile_json(p: &Profile) -> Json {
         match m.how {
             MaskHow::Redact => put(&mut x, "how", s("redact")),
             MaskHow::Token => put(&mut x, "how", s("token")),
-            MaskHow::Partial(n) => {
+            MaskHow::Partial(n) | MaskHow::PartialFixed(n) => {
                 put(&mut x, "how", s("partial"));
                 put(&mut x, "keep", Json::Int(n as i64));
+                if matches!(m.how, MaskHow::PartialFixed(_)) {
+                    put(&mut x, "fixed", Json::Bool(true));
+                }
             }
         }
         Json::Obj(x)
     });
     put_list(&mut o, "pii_masked", &p.pii_masked, |x| s(x));
+    put_list(&mut o, "approves", &p.approves, |x| s(x));
     put_list(&mut o, "grants", &p.grants, grant_json);
     if let Some(q) = &p.quota {
         let mut x = Obj::new();
@@ -621,7 +631,15 @@ fn index_from(v: &Json, at: &str) -> Res<Index> {
         "async" => true,
         m => return Err(format!("{at}.mode: {m:?} (sync or async)")),
     };
-    let i = Index { name, on, parts, unique, asynchronous, ims: r.ims() };
+    let vector = if let Some(v) = r.opt("vector") {
+        let mut x = R::new(v, &format!("{at}.vector"))?;
+        let v = VectorIndex { embedder: x.ostr("embedder")?, pii: x.strs("pii")? };
+        x.done()?;
+        Some(v)
+    } else {
+        None
+    };
+    let i = Index { name, on, parts, unique, asynchronous, vector, ims: r.ims() };
     r.done()?;
     Ok(i)
 }
@@ -697,13 +715,17 @@ fn profile_from(v: &Json, at: &str) -> Res<Profile> {
         let how = match y.str("how")?.as_str() {
             "redact" => MaskHow::Redact,
             "token" => MaskHow::Token,
-            "partial" => MaskHow::Partial(u32::try_from(y.uint("keep")?).map_err(|_| format!("{mat}.keep: too large"))?),
+            "partial" => {
+                let n = u32::try_from(y.uint("keep")?).map_err(|_| format!("{mat}.keep: too large"))?;
+                if y.flag("fixed")? { MaskHow::PartialFixed(n) } else { MaskHow::Partial(n) }
+            }
             h => return Err(format!("{mat}.how: {h:?}")),
         };
         y.done()?;
         p.masks.push(Mask { on, field, how });
     }
     p.pii_masked = r.strs("pii_masked")?;
+    p.approves = r.strs("approves")?;
     for (i, x) in r.list("grants")?.iter().enumerate() {
         let gat = format!("{at}.grants[{i}]");
         let mut y = R::new(x, &gat)?;

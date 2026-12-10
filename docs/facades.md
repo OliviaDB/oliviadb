@@ -98,6 +98,27 @@ The last three lines are the `SCAN`: the next cursor (0: the listing is complete
     refuses. Then run its tests against a local oliviadb-server with resp_listen set.
     ```
 
+## A Mem0 client
+
+For an existing Mem0 application, use the same network API listener and an API key
+with the `read` and `memory` profiles. This example adds a message as a memory and
+fetches it again by id; no extraction model is needed. It uses the TLS and key
+variables from the [HTTP API by example](http-examples.md).
+
+<!-- test: http/08-mem0.sh -->
+```sh
+id=$(curl -fsS "$OLIVIADB_URL/v3/memories/add/" \
+  -H "Authorization: Token $OLIVIADB_KEY" -H 'Content-Type: application/json' \
+  -d '{"user_id":"demo","messages":[{"role":"user","content":"I prefer email receipts."}],"infer":false}' \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["results"][0]["id"])')
+curl -fsS "$OLIVIADB_URL/v1/memories/$id/" -H "Authorization: Token $OLIVIADB_KEY" \
+  | python3 -c 'import json,sys; assert json.load(sys.stdin)["memory"] == "I prefer email receipts."'
+```
+
+Unlike Redis, these routes don't need a listener switch; the API profiles control
+access. For new agents, prefer [MCP](mcp.md). See the
+[Mem0 route differences](network-api.md#mem0-compatible-api) before switching a client.
+
 ## Reference
 
 OliviaDB's own protocols come first: the native binary protocol (typed clients) and MCP (AI
@@ -105,7 +126,9 @@ agents), then DL/I (IMS programs), then the PostgreSQL wire protocol (the
 [SQL projection](sql.md)) and HTTP ([protocols](protocols.md)). Facades such as this one and the
 Mem0-compatible routes come last: they let an existing client keep its protocol. This reference is about facades for the native mode:
 aggregates of the schema language (`spec/schema.md`) served by `oliviadb-server`
-([network API](network-api.md#native-aggregates)).
+([network API](network-api.md#native-aggregates)). Redis cannot read agent-state namespaces
+or Mem0 memories. The [Mem0 routes](network-api.md#mem0-compatible-api) use the agent-state
+plane instead, with the same masks as direct state reads.
 
 ### Principles
 

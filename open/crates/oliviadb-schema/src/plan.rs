@@ -14,6 +14,9 @@ pub struct Change {
     pub change: String,
     /// Refused: the change breaks stored data or callers.
     pub breaking: bool,
+    /// Accepted, but callers of the deployed version may be refused by it (a field added:
+    /// their inserts do not give it, and an insert names every field).
+    pub warning: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +42,18 @@ impl Plan {
             s.push_str("no changes\n");
         }
         for c in &self.changes {
-            s.push_str(&format!("{} {}: {}\n", if c.breaking { "REFUSED" } else { "ok     " }, c.what, c.change));
+            s.push_str(&format!(
+                "{} {}: {}\n",
+                if c.breaking {
+                    "REFUSED"
+                } else if c.warning {
+                    "warn   "
+                } else {
+                    "ok     "
+                },
+                c.what,
+                c.change
+            ));
         }
         for b in &self.build {
             s.push_str(&format!("build   index {b} online\n"));
@@ -59,7 +73,11 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     fn add(&mut self, what: impl Into<String>, change: impl Into<String>, breaking: bool) {
-        self.changes.push(Change { what: what.into(), change: change.into(), breaking });
+        self.changes.push(Change { what: what.into(), change: change.into(), breaking, warning: false });
+    }
+
+    fn warn(&mut self, what: impl Into<String>, change: impl Into<String>) {
+        self.changes.push(Change { what: what.into(), change: change.into(), breaking: false, warning: true });
     }
 }
 
@@ -145,7 +163,10 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
                     g,
                 );
             }
-            (None, Some(b)) => cx.add(format!("field {what}.{}", b.name), format!("added (number {k}; older versions read without it)"), false),
+            (None, Some(b)) => cx.warn(
+                format!("field {what}.{}", b.name),
+                format!("added (number {k}; older versions read without it); inserts that do not give it are refused, so clients of the older version cannot insert until they are regenerated"),
+            ),
             (Some(a), Some(b)) => {
                 if a.ty != b.ty {
                     let widened = match (&a.ty, &b.ty) {
@@ -155,7 +176,16 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
                     if widened {
                         cx.add(format!("field {what}.{}", b.name), "enum widened", false);
                     } else {
-                        cx.add(format!("field {what}.{}", b.name), format!("number {k} reused with another type: {} -> {}", tys(&a.ty), tys(&b.ty)), true);
+                        let msg = if a.name == b.name {
+                            format!(
+                                "type change {} -> {} is not allowed (only an enum gains members); add a new field with a new number and copy the values (number {k})",
+                                tys(&a.ty),
+                                tys(&b.ty)
+                            )
+                        } else {
+                            format!("number {k} reused with another type: {} -> {}", tys(&a.ty), tys(&b.ty))
+                        };
+                        cx.add(format!("field {what}.{}", b.name), msg, true);
                     }
                 }
                 if a.name != b.name {
@@ -364,7 +394,9 @@ pub fn plan(old: &Schema, new: &Schema) -> Plan {
         match new.index(&oi.name) {
             None => cx.add(format!("index {}", oi.name), "removed", false),
             Some(ni) if ni != oi => {
-                if ni.unique && !oi.unique {
+                if ni.vector.is_some() != oi.vector.is_some() {
+                    cx.add(format!("index {}", oi.name), "changes between ordered and vector; use a new name", true);
+                } else if ni.unique && !oi.unique {
                     cx.add(format!("index {}", oi.name), "becomes unique (existing duplicates would fail)", true);
                 } else {
                     cx.add(format!("index {}", oi.name), "redefined: rebuilt online", false);

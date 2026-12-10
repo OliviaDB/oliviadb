@@ -365,7 +365,7 @@ impl Client {
             let backoff = Duration::from_millis(250u64 << attempt.min(4)).min(Duration::from_secs(4));
             let wait = wait.map(|w| w.min(Duration::from_secs(10))).unwrap_or(backoff + jitter(backoff));
             attempt += 1;
-            eprintln!("oliviadb-server: models.{}: {err}; try {} of {} in {} ms", self.what, attempt + 1, self.cfg.retries + 1, wait.as_millis());
+            crate::elog!("oliviadb-server: models.{}: {err}; try {} of {} in {} ms", self.what, attempt + 1, self.cfg.retries + 1, wait.as_millis());
             std::thread::sleep(wait);
         }
     }

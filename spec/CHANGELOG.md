@@ -4,7 +4,80 @@ Notable changes to the specifications, in the format of
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Format versions are in the
 documents themselves; `COMPATIBILITY.md` maps them to releases.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-10
+
+### Breaking
+
+- `sdk-dsl.md`: the Java runtime interface is number 2. Generated Java models end with a
+  `Path path` component, and code generated for interface 1 is refused when it loads:
+  regenerate it with the `oliviadb` of this release.
+- `sdk-dsl.md` 3 and 4: a watch is on the transport's typed class only: `HttpDb.watch(..).send()`
+  (a batch) and `NativeDb.watch(..).stream()` (the change stream); Java no longer has `Db.watch`.
+- `memory-index.md`: `memory_consolidate` refuses `cool_after_days` (episodes are not cooled).
+
+### Added
+
+- `sdk-dsl.md` 1 to 5: Java descriptors (`ModelType.of(..)`, `FieldType`), the node's path on
+  every model, `<Schema>HttpDb` and `<Schema>NativeDb`, `NativeTransport` and `NativePool`.
+- `native-protocol.md` 6: routes `0x0A` to `0x0F` for layouts and operator reports.
+- Vector search over native aggregates: the schema declaration `index NAME vector on
+  Aggregate/Type(fields) [using MODEL]` (`schema.md`, JSON Schema `schema/oliviadb-schema.schema.json`,
+  example `schema/examples/vector.olv`), the native route `0x09 VECTOR_SEARCH`
+  (`native-protocol.md` 4.1), the limits of `server-limits.md` 12, and `POST /v1/vector-search/{index}`
+  in `oliviadb-api.openapi.json`.
+
+### Changed
+- MCP tools: `oliviadb_path` is `memory_browse` and `watch_create` is `memory_watch` (the REST
+  `operationId`s follow; the old names stay deprecated aliases for one release). New tools
+  `memory_watch_delete`, `memory_watch_list`, `memory_episode_retract`, `memory_list_facts`,
+  `memory_list_episodes` and `memory_export` with routes `/v1/memory/episodes/retract`,
+  `/v1/memory/facts/list`, `/v1/memory/episodes/list`, `/v1/memory/export`; new parameters
+  `min_score` and `only_matches` (`memory_recall`, `state_search`), `expires_ms`
+  (`memory_watch`); `version` in write results and recall facts (generated document
+  `oliviadb-api.openapi.json`).
+- The MCP tools' input schemas describe every parameter and `memory_recall` and `state_update`
+  declare `alternatives` and `create_parents` (generated document `oliviadb-api.openapi.json`).
+
+### Added
+
+- `server-limits.md` 2: `change_interval_ms`, how often open change streams look for new
+  changes (default 250, 10 to 60000).
+- `schema.md` 6: `mask T.f partial(n, fixed)`, the last n characters after a fixed `***` (the
+  value's length is not shown); JSON form `{"how": "partial", "keep": n, "fixed": true}`, in the
+  JSON Schema too.
+- `native-protocol.md` 6: the last frame of a tree read with `each` carries `cuts` (flag bit 5),
+  the listings it cut and their `next`, as the HTTP answer's `next` member does.
+- Network API `POST /v1/txn`: `check` with `where`, a precondition on field values (a value, or
+  one of `eq`, `ne`, `gt`, `ge`, `lt`, `le` per field); 412 `precondition-failed` with the
+  members `path`, `field`, `op`, `expected` only when a value differs. `sdk-dsl.md` 3:
+  `t.check`.
+- Network API `POST /v1/txn`: `"as"` on an `update` with `add` names the new value of an added
+  field, `$name` as a path segment of a later operation uses it as a key, and the answer of the
+  update holds the new `values` (a server-assigned sequence for child keys without a read).
+  `sdk-dsl.md` 3: bound values in `txn`.
+- Problem documents carry `index`, `existing`, `grant`, `limit`, `field` and `target` as
+  extension members (RFC 9457, section 3.2): `sdk-dsl.md` 3, `native-protocol.md` 8, the
+  openapi `Problem`.
+- Attributes with several values (`memory-index.md`, "Valid time and transaction time"): the
+  cardinality `many`, declared per attribute with `POST /v1/memory/attributes` (MCP tool
+  `memory_attribute`; generated document `oliviadb-api.openapi.json`).
+- `memory-retrieval.md` (draft): what `memory_search`, `memory_read` and `memory_query` answer,
+  what the caller sees, and the guarantee that the memory log is the source (a stored episode
+  is never replaced by a summary; a rejected fact never loses its episode).
+- `oliviadb-api.openapi.json`: `POST /v1/memory/search`, `/v1/memory/read`, `/v1/memory/query`.
+- Proposals (`schema.md` 6.3): what `propose` grants mean (submit, inspect under the viewer's
+  profile, approve as one transaction against the base version, reject, withdraw, expiry,
+  stale, erasure, audit), the profile statement `approve proposals of`, its JSON Schema member
+  `approves`, the routes `/v1/proposals`, the native protocol route `0x08 PROPOSAL`.
+
+### Changed
+
+- `memory-retrieval.md` section 2 and `oliviadb-api.openapi.json`: the `visibility` of `memory_remember`
+  and `memory_assert` is `private`, `tenant` or `team:<name>` (a team of the writer); other values
+  are refused, not stored as private.
+- `memory-index.md`: episodes are no longer cooled (their text replaced by a summary);
+  consolidation never changes an episode. `memory_consolidate` no longer takes
+  `cool_after_days`.
 
 ## [0.3.0] - 2026-12-09
 

@@ -42,7 +42,9 @@ aggregate Customer {
     }
   }
 }
+index customer_vec vector on Customer(name pii) using lexical
 profile admin for service "svc-admin" {
+  search Customer by text budget 1000 tokens
   consistency strong, as_of allowed
   get Customer/{id}/**
   list Customer limit 100
@@ -159,6 +161,24 @@ fn err(s: &mut Session, q: &str) -> String {
 
 fn t(v: &[&str]) -> Vec<Option<String>> {
     v.iter().map(|x| if *x == "NULL" { None } else { Some(x.to_string()) }).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vector_search_and_distance_over_sql_projection() {
+    let (a, app) = start("vectors").await;
+    load(a).await;
+    app.native.as_ref().unwrap().maintain().unwrap();
+    let mut s = session(&app, "svc-admin", &[], None);
+    assert_eq!(rows(&mut s, "SELECT cosine_distance('[1,0]', '[0,10]'), cosine_distance('[1,0]', '[-11,0]')"), [t(&["1", "2"])]);
+    assert!(err(&mut s, "SELECT cosine_distance('[0,0]', '[0,10]')").starts_with("22023:"));
+    let query = r#"SELECT vector_search('customer_vec', '{"query":"Ada Lovelace","limit":1,"filter":{"branch":"B1"}}')"#;
+    assert!(err(&mut s, &format!("SELECT ({query})")).starts_with("42883:"));
+    let r = rows(&mut s, query);
+    let r: Value = serde_json::from_str(r[0][0].as_deref().unwrap()).unwrap();
+    assert_eq!(r["results"][0]["path"], "Customer/C1");
+    assert!(r["results"][0]["distance"].as_f64().unwrap() < 1e-6);
+    assert!(err(&mut session(&app, "svc-admin", &[], Some(1)), query).starts_with("54000:"));
+    assert!(err(&mut session(&app, "kyc", &[], None), query).starts_with("42501:"));
 }
 
 /// Tables, columns, types and rows for a profile that reads everything: each node type a

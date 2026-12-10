@@ -2,12 +2,10 @@
 //! The native protocol (`spec/native-protocol.md`, version 1): length-prefixed frames with a
 //! stream id, many requests in flight on one connection, over TCP (TLS from the first byte
 //! when configured), a Unix socket, or any byte stream. This module has the frames and the
-//! connection's state machine; the requests are the HTTP routes one to one and go through
-//! the same handler ([`crate::native::handle_reply`]), so both front ends answer alike.
+//! connection's state machine; the requests map to fixed HTTP routes and share their
+//! handlers, so both front ends apply the same rights.
 //!
-//! Not yet here (later steps of the same design): answers in row form with type
-//! descriptors (reads answer JSON frames for now), CHANGES, lz4 (HELLO's `compression` is
-//! answered `none`, which the design allows: a sender may always send uncompressed).
+//! HELLO's `compression` is answered `none`: the protocol allows uncompressed frames.
 //!
 //! Byte order: every fixed-width integer is big-endian (spec section 2, "Byte order").
 
@@ -66,6 +64,14 @@ pub mod route {
     pub const WRITE: u8 = 0x05;
     pub const CHANGES: u8 = 0x06;
     pub const DLI: u8 = 0x07;
+    pub const PROPOSAL: u8 = 0x08;
+    pub const VECTOR_SEARCH: u8 = 0x09;
+    pub const LAYOUT_GET: u8 = 0x0A;
+    pub const ADMIN_LAYOUTS: u8 = 0x0B;
+    pub const AGG_ERASE_SUBJECT: u8 = 0x0C;
+    pub const ADMIN_STATS: u8 = 0x0D;
+    pub const ADMIN_CHECK: u8 = 0x0E;
+    pub const MEMORY_INDEX_PURGE: u8 = 0x0F;
 }
 
 /// The server's limits (spec section 3, "Limits against slow and hostile clients").
@@ -505,6 +511,7 @@ pub fn request(body: &[u8]) -> Result<Req, ProtoErr> {
         route::GET => ("GET".to_string(), "/v1/aggregates/"),
         route::LOOKUP => ("GET".to_string(), "/v1/lookup/"),
         route::SEARCH => ("POST".to_string(), "/v1/search/"),
+        route::VECTOR_SEARCH => ("POST".to_string(), "/v1/vector-search/"),
         route::TXN => ("POST".to_string(), "/v1/txn"),
         route::WRITE => {
             let m = query.remove("method").unwrap_or_default();
@@ -514,16 +521,40 @@ pub fn request(body: &[u8]) -> Result<Req, ProtoErr> {
             (m, "/v1/aggregates/")
         }
         route::DLI => ("GET".to_string(), "/v1/dli/"),
+        // The proposals routes: `path` is what follows `/v1/proposals` (empty, `{id}`,
+        // `{id}/approve`...), `params` `method` is GET or POST.
+        route::PROPOSAL => {
+            let m = query.remove("method").unwrap_or_else(|| "GET".into());
+            if !matches!(m.as_str(), "GET" | "POST") {
+                return Err(ProtoErr::new("P04", format!("a proposal request with method {m:?} (GET or POST)")));
+            }
+            let p = path.trim_matches('/');
+            return Ok(Req { method: m, path: if p.is_empty() { "/v1/proposals".into() } else { format!("/v1/proposals/{p}") }, query, body });
+        }
         route::CHANGES => {
             if !path.is_empty() {
                 return Err(ProtoErr::new("P04", "a CHANGES request has no path: its paths are the parameter path"));
             }
             ("GET".to_string(), "/v1/changes")
         }
+        route::LAYOUT_GET => ("GET".to_string(), "/v1/layouts/"),
+        route::ADMIN_LAYOUTS if !path.is_empty() => ("GET".to_string(), "/v1/admin/layouts/"),
+        route::ADMIN_LAYOUTS => ("GET".to_string(), "/v1/admin/layouts"),
+        route::AGG_ERASE_SUBJECT => ("POST".to_string(), "/v1/admin/aggregates/erase"),
+        route::ADMIN_STATS => ("GET".to_string(), "/v1/admin/stats"),
+        route::ADMIN_CHECK => ("GET".to_string(), "/v1/admin/check"),
+        route::MEMORY_INDEX_PURGE => ("POST".to_string(), "/v1/admin/memory/index/purge"),
         x => return Err(ProtoErr::new("P04", format!("route {x:#04x}"))),
     };
-    if route == route::TXN && !path.is_empty() {
-        return Err(ProtoErr::new("P04", "a TXN request has no path"));
+    match route {
+        route::TXN | route::AGG_ERASE_SUBJECT | route::ADMIN_STATS | route::ADMIN_CHECK | route::MEMORY_INDEX_PURGE if !path.is_empty() => {
+            return Err(ProtoErr::new("P04", format!("route {route:#04x} has no path")));
+        }
+        route::LAYOUT_GET if path.is_empty() => return Err(ProtoErr::new("P04", "LAYOUT_GET needs a layout id")),
+        route::LAYOUT_GET | route::ADMIN_LAYOUTS if path.contains('/') => {
+            return Err(ProtoErr::new("P04", "expected a single layout id"));
+        }
+        _ => {}
     }
     Ok(Req { method, path: format!("{prefix}{path}"), query, body })
 }
@@ -547,12 +578,9 @@ fn answer(stream: u32, out: Result<(u16, crate::native::Reply), Problem>) -> (Ve
     }
 }
 
-/// Runs one request through the native handler, as the HTTP front end does.
+/// Runs one JSON request through the same authenticated dispatcher as HTTP.
 fn run(app: &App, caller: &Caller, r: &Req) -> Result<(u16, crate::native::Reply), Problem> {
-    match crate::native::handle_reply(app, caller, &r.method, &r.path, &r.query, &r.body) {
-        Some(x) => x,
-        None => Err(Problem::new(404, "not-found", format!("{} {}: no such route", r.method, r.path))),
-    }
+    crate::handle_sync(app, caller, &r.method, &r.path, &r.query, &hyper::HeaderMap::new(), &r.body)
 }
 
 /// Serves one connection until it ends (the peer closes, a fatal protocol error, a
@@ -663,7 +691,7 @@ where
                             Some(f) => f(),
                             None => crate::dli_programs::frame(&a2, &c2, &session, &progs, o, &body, budget),
                         };
-                        let out = tokio::task::spawn_blocking(job).await.unwrap_or_else(|e| Err(Problem::new(500, "internal", e.to_string())));
+                        let out = tokio::task::spawn_blocking(job).await.unwrap_or_else(|e| Err(crate::join_failed(e)));
                         let (bytes, status) = match out {
                             Ok((aop, b)) => (frame(aop, s, &b), 200),
                             Err(p) => (frame(op::ERROR, s, &error_body(p.status, &p.json())), p.status),
@@ -682,7 +710,15 @@ where
                     tokio::spawn(async move {
                         let paths: Vec<String> =
                             req.query.get("path").map(|p| p.split(' ').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default();
-                        let limit = req.query.get("limit").and_then(|x| x.parse::<usize>().ok()).unwrap_or(100).clamp(1, 1000);
+                        let limit = match req.query.get("limit").map_or(Ok(100), |x| crate::cdc::parse_limit(x)) {
+                            Ok(n) => n,
+                            Err(p) => {
+                                let _ = tx.send((frame(op::ERROR, s, &error_body(p.status, &p.json())), false)).await;
+                                crate::audit(&app, Some(&caller), &req.method, &req.path, p.status, None);
+                                done.lock().unwrap().push(s);
+                                return;
+                            }
+                        };
                         let mut pos = req.query.get("from").cloned().unwrap_or_else(|| "now".into());
                         let mut status = 200;
                         loop {
@@ -725,7 +761,7 @@ where
                                 }
                                 Err(e) => {
                                     status = 500;
-                                    let _ = tx.send((frame(op::ERROR, s, &error_body(500, &Problem::new(500, "internal", e.to_string()).json())), false)).await;
+                                    let _ = tx.send((frame(op::ERROR, s, &error_body(500, &crate::join_failed(e).json())), false)).await;
                                     break;
                                 }
                             }
@@ -807,9 +843,9 @@ where
                                         let _ = tx.send((f, false)).await;
                                     }
                                 }
-                                tokio::task::spawn_blocking(move || job(true)).await.unwrap_or_else(|e| {
-                                    (vec![frame(op::ERROR, s, &error_body(500, &Problem::new(500, "internal", e.to_string()).json()))], 500)
-                                })
+                                tokio::task::spawn_blocking(move || job(true))
+                                    .await
+                                    .unwrap_or_else(|e| (vec![frame(op::ERROR, s, &error_body(500, &crate::join_failed(e).json()))], 500))
                             }
                         };
                         crate::audit(&app, Some(&caller), &req.method, &req.path, status, None);
@@ -829,6 +865,7 @@ where
                 Act::Run(s, req) => {
                     let (app, caller, tx, done) = (app.clone(), c.caller.clone().expect("a caller once ready"), tx.clone(), done.clone());
                     let cancel = c.streams[&s].clone();
+                    let max_frame = limits.max_frame as usize;
                     tokio::spawn(async move {
                         let small = crate::native::small_read(&app, &req.method, &req.path, &req.query);
                         let first = if small { crate::native::inline(|| run(&app, &caller, &req)).ok() } else { None };
@@ -836,12 +873,15 @@ where
                             Some(r) => r,
                             None => {
                                 let (a, c2, r2) = (app.clone(), caller.clone(), req.clone());
-                                tokio::task::spawn_blocking(move || run(&a, &c2, &r2))
-                                    .await
-                                    .unwrap_or_else(|e| Err(Problem::new(500, "internal", e.to_string())))
+                                tokio::task::spawn_blocking(move || run(&a, &c2, &r2)).await.unwrap_or_else(|e| Err(crate::join_failed(e)))
                             }
                         };
                         let (bytes, status) = if cancel.load(Ordering::Relaxed) { (frame(op::END, s, &[]), 499) } else { answer(s, out) };
+                        let (bytes, status) = if bytes.len() > max_frame {
+                            answer(s, Err(Problem::new(413, "frame-too-large", format!("the JSON response exceeds native max_frame ({max_frame} bytes)"))))
+                        } else {
+                            (bytes, status)
+                        };
                         crate::audit(&app, Some(&caller), &req.method, &req.path, status, None);
                         done.lock().unwrap().push(s);
                         let _ = tx.send((bytes, false)).await;
@@ -1002,7 +1042,32 @@ pub fn fuzz_one(data: &[u8]) -> usize {
 }
 
 #[cfg(test)]
+mod route_table {
+    /// No two routes of a REQUEST share a byte, and each byte is in the spec's route table.
+    #[test]
+    fn route_bytes_are_unique_and_in_the_spec() {
+        let src = include_str!("wire.rs");
+        let block = &src[src.find("pub mod route {").unwrap()..];
+        let block = &block[..block.find("\n}\n").unwrap()];
+        let mut seen = std::collections::BTreeMap::new();
+        for line in block.lines().filter_map(|l| l.trim().strip_prefix("pub const ")) {
+            let (name, rest) = line.split_once(": u8 = 0x").unwrap();
+            let byte = u8::from_str_radix(rest.trim_end_matches(';'), 16).unwrap();
+            if let Some(other) = seen.insert(byte, name.to_string()) {
+                panic!("routes {other} and {name} share byte {byte:#04x}");
+            }
+        }
+        assert!(seen.len() >= 8);
+        let spec = include_str!("../../../../spec/native-protocol.md");
+        for (byte, name) in &seen {
+            assert!(spec.contains(&format!("`{byte:#04X} {name}`").replace("0X", "0x")), "{name} {byte:#04x} is not in spec/native-protocol.md");
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
+
     //! Frames and the connection's state machine against the spec (spec/native-protocol.md
     //! sections 2, 3 and 8): each rule by a directed case, then a corpus of valid and broken
     //! frames mutated at random (truncation, bit flips, splices, oversized lengths), which must
@@ -1177,6 +1242,14 @@ mod tests {
         let w = mk(route::WRITE, "Doc/D1", &[("method", "PATCH")], b"{}").unwrap();
         assert_eq!((w.method.as_str(), w.query.len()), ("PATCH", 0));
         assert_eq!(mk(route::WRITE, "Doc/D1", &[("method", "GET")], b"").unwrap_err().code, "P04");
+        // The proposals route: the path after /v1/proposals, `method` GET (default) or POST.
+        let p = mk(route::PROPOSAL, "", &[("method", "POST")], b"{}").unwrap();
+        assert_eq!((p.method.as_str(), p.path.as_str(), p.query.len()), ("POST", "/v1/proposals", 0));
+        let p = mk(route::PROPOSAL, "pr_1/approve", &[("method", "POST")], b"{}").unwrap();
+        assert_eq!(p.path, "/v1/proposals/pr_1/approve");
+        let p = mk(route::PROPOSAL, "pr_1", &[], b"").unwrap();
+        assert_eq!((p.method.as_str(), p.path.as_str()), ("GET", "/v1/proposals/pr_1"));
+        assert_eq!(mk(route::PROPOSAL, "", &[("method", "DELETE")], b"").unwrap_err().code, "P04");
         assert_eq!(mk(0x42, "x", &[], b"").unwrap_err().code, "P04");
         let mut short = vec![route::GET];
         put_lp(&mut short, b"Doc");

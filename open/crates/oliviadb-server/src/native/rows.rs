@@ -88,6 +88,9 @@ pub struct RowsOut<'a> {
     async_state: Option<(u64, bool)>,
     /// A search's tokens used, sent in the last frame.
     tokens: Option<u64>,
+    /// The listings a tree read cut with `each`: the listing's path and the `next` that
+    /// continues it, sent in the last frame (spec section 6, `cuts`).
+    cuts: BTreeMap<String, String>,
 }
 
 /// The parent path, search score and lookup hit of the next node written.
@@ -114,6 +117,7 @@ impl<'a> RowsOut<'a> {
             extra: Extra::default(),
             async_state: None,
             tokens: None,
+            cuts: BTreeMap::new(),
         }
     }
 
@@ -151,6 +155,10 @@ impl<'a> RowsOut<'a> {
             head[0] |= 16;
             head.extend_from_slice(&t.to_be_bytes());
         }
+        if last.is_some() && !self.cuts.is_empty() {
+            head[0] |= 32;
+            wire::put_map(&mut head, &self.cuts);
+        }
         let mut f = Vec::with_capacity(wire::HEADER + head.len() + self.body.len());
         f.extend_from_slice(&((wire::HEADER - 4 + head.len() + self.body.len()) as u32).to_be_bytes());
         f.push(op::ROWS);
@@ -167,7 +175,8 @@ impl<'a> RowsOut<'a> {
     /// Ends the result with its last frame: the read's version and the next page's `after`.
     pub fn finish(&mut self, version: Option<u64>, next: Option<&str>) -> bool {
         // The last frame's head must fit beside the nodes gathered.
-        if self.body.len() + 1 + 8 + 5 + next.map_or(0, str::len) > self.max_body + 64 {
+        let cuts: usize = self.cuts.iter().map(|(a, b)| a.len() + b.len() + 10).sum();
+        if self.body.len() + 1 + 8 + 5 + next.map_or(0, str::len) + cuts > self.max_body + 64 {
             self.flush(None);
         }
         self.flush(Some((version, next)));
@@ -186,6 +195,12 @@ impl<'a> RowsOut<'a> {
             self.flush(None);
             self.body = rest;
         }
+    }
+
+    /// A listing of a tree read that `each` cut, and the `next` that continues it, for the
+    /// last frame.
+    pub(crate) fn cut(&mut self, listing: String, next: String) {
+        self.cuts.insert(listing, next);
     }
 
     /// An asynchronous index's state for the last frame.
@@ -633,6 +648,8 @@ impl Native {
             lists: Vec<(usize, Decision)>,
             /// The listing being read: its type, children read.
             cur: Option<(usize, usize)>,
+            /// The key text of the last child `each` lets through: the `next` if the listing is cut.
+            last: Option<String>,
         }
         let ns = agg.ns(v.tenant()).len();
         let codes = |l: &[(usize, Decision)]| -> Vec<u16> { l.iter().map(|(c, _)| agg.core.types[*c].code).collect() };
@@ -646,7 +663,7 @@ impl Native {
             return Ok(true);
         }
         let depth0 = steps.len();
-        let mut stack = vec![Open { key: key.to_vec(), lists: l, cur: None }];
+        let mut stack = vec![Open { key: key.to_vec(), lists: l, cur: None, last: None }];
         let mut it = src.cursor(&oliviadb_core::pathkey::key_successor(key), oliviadb_core::pathkey::prefix_successor(key))?;
         let res = (|| -> Result<(), Problem> {
             while let Some(top) = stack.last_mut() {
@@ -680,6 +697,10 @@ impl Native {
                 }
                 let read = &mut top.cur.as_mut().unwrap().1;
                 if each.is_some_and(|e| *read >= e) {
+                    // The listing goes on past `each`: say where, as a plain listing's `next`.
+                    if let Some(n) = top.last.take() {
+                        out.cut(format!("{}/{}", agg.path_text(steps), agg.types[c.ty].name), n);
+                    }
                     let p = k[..type_end].to_vec();
                     seek_past(&mut it, &p)?;
                     continue;
@@ -690,6 +711,9 @@ impl Native {
                 *budget -= 1;
                 *read += 1;
                 let s = agg.child_step(body, at, Some(ptype))?;
+                if each == Some(*read) {
+                    top.last = Some(agg.seg_text(&s));
+                }
                 let pi = stack.len() - 1;
                 let cd = &stack[pi].lists[li].1;
                 let depth = steps.len() + 1 - depth0;
@@ -707,7 +731,7 @@ impl Native {
                     }
                     continue;
                 }
-                let o = Open { key: k.to_vec(), lists: l, cur: None };
+                let o = Open { key: k.to_vec(), lists: l, cur: None, last: None };
                 it.advance()?;
                 stack.push(o);
             }
@@ -952,6 +976,7 @@ pub mod decode {
         let mut entries: Vec<(String, String)> = vec![];
         let mut order: Vec<Option<usize>> = vec![];
         let (mut asynchronous, mut tokens) = (None, None);
+        let mut cuts: Map<String, Value> = Map::new();
         let mut done = false;
         while let Some((f, used)) = parse(buf, 1 << 26).unwrap() {
             buf = &buf[used..];
@@ -982,6 +1007,9 @@ pub mod decode {
                     }
                     if flags & 16 != 0 {
                         tokens = Some(u64::from_be_bytes(r.take8()));
+                    }
+                    if flags & 32 != 0 {
+                        cuts.extend(r.map().unwrap().into_iter().map(|(a, b)| (a, Value::String(b))));
                     }
                     while !r.at_end() {
                         match read_item(&mut r, descs, true) {
@@ -1095,6 +1123,9 @@ pub mod decode {
         } else {
             assert_eq!(tops.len(), 1, "a node read has one node at depth 0");
             let mut v = tops.pop().unwrap();
+            if !cuts.is_empty() {
+                v.insert("next".into(), Value::Object(cuts));
+            }
             v.insert("version".into(), version.unwrap());
             Value::Object(v)
         }

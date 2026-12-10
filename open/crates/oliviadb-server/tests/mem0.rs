@@ -7,10 +7,11 @@
 //!   the memory is deleted.
 //! * Get Memories counts and pages more memories than one state page holds (1000).
 
-use oliviadb_mcp::{Core, Identity, Profile};
+use oliviadb_mcp::{Core, Identity, Profile, Server};
+use oliviadb_memory::policy::{MaskHow, Policy};
 use oliviadb_memory::{Config, Memory};
-use oliviadb_server::auth::{ApiKey, AuthConfig, sha256};
-use oliviadb_server::{App, MemoryOnly};
+use oliviadb_server::auth::{ApiKey, AuthConfig, Caller, sha256};
+use oliviadb_server::{App, MemoryOnly, Provider};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -31,11 +32,27 @@ async fn start(name: &str) -> std::net::SocketAddr {
     let _ = std::fs::remove_dir_all(&d);
     let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-mem0"))).unwrap());
     let auth = AuthConfig { jwt: None, api_keys: vec![key("key-alice", "alice"), key("key-bob", "bob")] };
-    let app = App::new(Core::new(mem), auth, Arc::new(MemoryOnly));
+    let provider: Arc<dyn Provider> = if name == "masked" { Arc::new(Masked) } else { Arc::new(MemoryOnly) };
+    let app = App::new(Core::new(mem), auth, provider);
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a = l.local_addr().unwrap();
     tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
     a
+}
+
+struct Masked;
+
+impl Provider for Masked {
+    fn session(&self, core: &Arc<Core>, caller: &Caller) -> Result<Server, String> {
+        let server = Server::session(core.clone(), caller.identity.clone());
+        if caller.identity.principal == "bob" {
+            let mut policy = Policy::allow_all();
+            policy.masks = vec![("memory".into(), MaskHow::Redact), ("pin".into(), MaskHow::Partial(2)), ("user_id".into(), MaskHow::Token)];
+            server.with_policy(policy, HashMap::new())
+        } else {
+            Ok(server)
+        }
+    }
 }
 
 /// One request as Mem0's client sends it (`Authorization: Token <key>`): status and JSON body.
@@ -67,6 +84,85 @@ async fn mem0(a: std::net::SocketAddr, key: &str, method: &str, path: &str, body
         rest.to_string()
     };
     (status, serde_json::from_str(&body).unwrap_or(Value::String(body)))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn masked_state_and_mem0_use_the_same_view() {
+    let a = start("masked").await;
+    let post = |k, path, body| mem0(a, k, "POST", path, Some(body));
+    let raw = "onlyrawword";
+    let ns = json!(["mem0", "memories"]);
+    let (st, r) = post(
+        "key-alice",
+        "/v1/state/put",
+        json!({"namespace": ns, "key": "shared", "visibility": "tenant", "shared": true,
+        "value": {"user_id": "alice", "memory": raw, "nested": [{"pin": 123456}]}, "index": ["memory"], "vector": [1, 0]}),
+    )
+    .await;
+    assert_eq!(st, 200, "{r}");
+    let args = json!({"namespace": ns, "key": "shared"});
+    let (st, r) = post("key-bob", "/v1/state/get", args.clone()).await;
+    assert_eq!(st, 200, "{r}");
+    assert_eq!(r["value"]["memory"], "[masked]");
+    assert_eq!(r["value"]["nested"][0]["pin"], "****56");
+    let token = r["value"]["user_id"].as_str().unwrap();
+    assert!(token.starts_with("tok:"));
+    let (_, r) = post("key-alice", "/v1/state/get", args.clone()).await;
+    assert_eq!(r["value"]["memory"], raw);
+    let (_, r) = post("key-bob", "/v1/state/list", json!({"namespace": ns})).await;
+    assert_eq!(r["items"][0]["value"]["user_id"], token);
+    let (_, r) = post("key-bob", "/v1/state/search", json!({"namespace_prefix": ns, "filter": {"$not": {"memory": {"$ne": raw}}}})).await;
+    assert_eq!(r["items"], json!([]));
+    let (_, r) = post("key-bob", "/v1/state/search", json!({"namespace_prefix": ns, "query": raw, "semantic": true})).await;
+    assert_eq!(r["items"][0]["value"]["memory"], "[masked]");
+    let score = r["items"][0]["score"].as_f64().unwrap();
+    assert!(score < 1.0, "{r}");
+    let (_, r) = post("key-bob", "/v1/state/search", json!({"namespace_prefix": ns, "vector": [1, 0]})).await;
+    assert_ne!(r["items"][0]["score"], 1.0);
+    let (st, r) = post(
+        "key-bob",
+        "/v1/state/update",
+        json!({"namespace": ns, "key": "shared", "visibility": "tenant", "ops": [{"op": "inc", "path": "/memory", "by": 1}]}),
+    )
+    .await;
+    assert_ne!(st, 200, "{r}");
+    assert!(!r.to_string().contains(raw), "{r}");
+    let (st, r) = post(
+        "key-bob",
+        "/v1/state/update",
+        json!({"namespace": ns, "key": "shared", "visibility": "tenant", "ops": [{"op": "set", "path": "/extra", "value": true}]}),
+    )
+    .await;
+    assert_eq!(st, 200, "{r}");
+    assert_eq!(r["value"]["memory"], "[masked]");
+    assert_eq!(mem0(a, "key-bob", "GET", "/v1/memories/shared/", None).await.0, 404);
+
+    let (st, r) = post("key-bob", "/v3/memories/add/", json!({"messages": raw, "user_id": "alice"})).await;
+    assert_eq!(st, 200, "{r}");
+    assert_eq!(r["results"][0]["data"]["memory"], "[masked]");
+    let id = r["results"][0]["id"].as_str().unwrap();
+    let event = r["event_id"].as_str().unwrap();
+    let path = format!("/v1/memories/{id}/");
+    for (p, pointer) in [(&path[..], "/memory"), (&format!("{path}history/")[..], "/0/input"), (&format!("/v1/event/{event}/")[..], "/results/0/data/memory")] {
+        let (st, r) = mem0(a, "key-bob", "GET", p, None).await;
+        assert_eq!(st, 200, "{r}");
+        assert_eq!(r.pointer(pointer), Some(&json!("[masked]")), "{r}");
+        assert!(!r.to_string().contains(raw), "{r}");
+    }
+    for p in ["/v3/memories/", "/v3/memories/search/"] {
+        let (st, r) = post("key-bob", p, json!({"filters": {"user_id": token}, "query": "masked", "threshold": 0})).await;
+        assert_eq!(st, 200, "{r}");
+        assert_eq!(r["results"].as_array().unwrap().len(), 1, "{r}");
+        assert_eq!(r["results"][0]["id"], id);
+        assert_eq!(r["results"][0]["memory"], "[masked]");
+    }
+    let (st, r) = mem0(a, "key-bob", "PUT", &path, Some(json!({"metadata": {"pin": "654321"}}))).await;
+    assert_eq!(st, 200, "{r}");
+    assert_eq!(r["memory"], "[masked]");
+    assert_eq!(r["user_id"], token);
+    assert_eq!(r["metadata"]["pin"], "****21");
+    let (_, r) = mem0(a, "key-bob", "GET", &path, None).await;
+    assert_eq!(r["user_id"], token, "update must not store a rendered token");
 }
 
 #[tokio::test(flavor = "multi_thread")]

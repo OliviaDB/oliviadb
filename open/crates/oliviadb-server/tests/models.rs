@@ -143,6 +143,7 @@ fn another_embedder_is_refused_until_the_store_is_reindexed() {
                 known_at: None,
                 valid_at: None,
                 already: vec![],
+                alternatives: false,
             })
             .unwrap();
         assert!(r.text.contains("Lisbon"), "{}", r.text);

@@ -51,7 +51,9 @@ pub(crate) struct Plan {
 
 /// The plans of one request.
 #[derive(Default)]
-pub(crate) struct Plans(Vec<Plan>);
+/// The plans of a read, and the listings a tree read cut (`each`): listing path and the `next`
+/// that continues it.
+pub(crate) struct Plans(Vec<Plan>, pub(crate) Vec<(String, String)>);
 
 impl Native {
     /// The mask a profile puts on a field of a type (its own masks, then PII redaction).
@@ -61,6 +63,7 @@ impl Native {
             MaskHow::Redact => oliviadb_memory::policy::MaskHow::Redact,
             MaskHow::Token => oliviadb_memory::policy::MaskHow::Token,
             MaskHow::Partial(n) => oliviadb_memory::policy::MaskHow::Partial(n as usize),
+            MaskHow::PartialFixed(n) => oliviadb_memory::policy::MaskHow::PartialFixed(n as usize),
         });
         how.or_else(|| {
             let pii = p.pii_masked.iter().any(|a| a == "*" || *a == agg.name);
@@ -295,7 +298,7 @@ profile some for service "some" {
         let native = app.native.clone().unwrap();
         let agg = &native.aggs["Doc"];
         let grants = [
-            Decision { allowed: true, observed: false, reason: String::new(), fields: None, except: vec![], status: 200 },
+            Decision { allowed: true, observed: false, reason: String::new(), fields: None, except: vec![], status: 200, limit: None },
             Decision {
                 allowed: true,
                 observed: false,
@@ -303,6 +306,7 @@ profile some for service "some" {
                 fields: Some(vec!["s".into(), "ts".into(), "x".into(), "extra".into()]),
                 except: vec![],
                 status: 200,
+                limit: None,
             },
             Decision {
                 allowed: true,
@@ -311,6 +315,7 @@ profile some for service "some" {
                 fields: None,
                 except: vec!["f".into(), "text".into(), "when".into()],
                 status: 200,
+                limit: None,
             },
         ];
         let mut compared = 0;
@@ -382,7 +387,7 @@ profile some for service "some" {
         for p in ["all", "masked", "some"] {
             let c = caller(p);
             let v = native.view(app, &c).unwrap();
-            let d = Decision { allowed: true, observed: false, reason: String::new(), fields: None, except: vec![], status: 200 };
+            let d = Decision { allowed: true, observed: false, reason: String::new(), fields: None, except: vec![], status: 200, limit: None };
             mem.state.native_read(|db, vis| {
                 for root in ["D0", "D1", "D2"] {
                     let mut src = super::keys::ReadView::Tree(Snap { db, txn: Txn::new(vis) });

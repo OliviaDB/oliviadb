@@ -39,6 +39,7 @@ fn rec(n: u64) -> Recall {
         known_at: None,
         valid_at: None,
         already: vec![],
+        alternatives: false,
     }
 }
 

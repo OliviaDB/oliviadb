@@ -22,10 +22,10 @@
 
 use oliviadb_mcp::Server;
 use oliviadb_memory::crypto::random;
+use oliviadb_memory::state::{MEM0_EVENTS, MEM0_HISTORY, MEM0_MEMORIES as MEM};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
-const MEM: [&str; 2] = ["mem0", "memories"];
 const ENTITIES: [&str; 4] = ["user_id", "agent_id", "app_id", "run_id"];
 
 /// An error in Mem0's style: `{"error": ..., "detail": ...}`.
@@ -76,11 +76,19 @@ fn uuid7() -> String {
 }
 
 fn call(srv: &Server, tool: &str, args: Value) -> Result<Value, Mem0Error> {
-    srv.call_tool(tool, &args).map_err(|e| match e {
+    srv.call_private_state_tool(tool, &args).map_err(|e| state_error(tool, e))
+}
+
+fn state_error(tool: &str, e: Option<String>) -> Mem0Error {
+    match e {
         None => Mem0Error(403, format!("{tool} is not granted to this API key")),
         Some(m) if m == "not found" => Mem0Error(404, "Memory not found".into()),
         Some(m) => Mem0Error(400, m),
-    })
+    }
+}
+
+fn get_doc_for_write(srv: &Server, id: &str, tool: &str) -> Result<oliviadb_memory::state::Item, Mem0Error> {
+    srv.private_state_for_write(&MEM.map(str::to_owned), id, tool).map_err(|e| state_error(tool, e))
 }
 
 fn ns(extra: &[&str]) -> Value {
@@ -225,7 +233,7 @@ fn history_add(srv: &Server, id: &str, event: &str, old: Value, new: Value, doc:
     call(
         srv,
         "state_append",
-        json!({"namespace": ns(&["~history", id]), "value": {
+        json!({"namespace": ns(&[MEM0_HISTORY, id]), "value": {
             "id": uuid7(), "memory_id": id, "input": input, "old_memory": old, "new_memory": new, "user_id": doc["user_id"],
             "agent_id": doc["agent_id"], "app_id": doc["app_id"], "session_id": doc["run_id"], "categories": doc["categories"],
             "metadata": doc["metadata"], "event": event, "created_at": t, "updated_at": t}, "index": false}),
@@ -286,8 +294,9 @@ fn add(srv: &Server, b: &Value) -> R {
         results.push(json!({"id": id, "data": {"memory": text}, "event": "ADD"}));
     }
     let event_id = uuid7();
-    let res = json!({"message": "Memories added successfully", "event_id": event_id, "status": "SUCCEEDED", "results": results});
-    call(srv, "state_put", json!({"namespace": ns(&["~events"]), "key": event_id, "value": res, "index": false}))?;
+    let mut res = json!({"message": "Memories added successfully", "event_id": event_id, "status": "SUCCEEDED", "results": results});
+    call(srv, "state_put", json!({"namespace": ns(&[MEM0_EVENTS]), "key": event_id, "value": res, "index": false}))?;
+    srv.render_state_value(&[MEM[0].into(), MEM[1].into(), MEM0_EVENTS.into()], &mut res).map_err(bad)?;
     Ok((200, res))
 }
 
@@ -359,8 +368,8 @@ fn get_all(srv: &Server, b: &Value, q: &BTreeMap<String, String>) -> R {
 }
 
 fn update(srv: &Server, id: &str, b: &Value) -> R {
-    let cur = get_doc(srv, id)?;
-    let mut doc = cur["value"].clone();
+    let cur = get_doc_for_write(srv, id, "state_put")?;
+    let mut doc = cur.value;
     if doc["immutable"] == json!(true) {
         return Err(bad("this memory is immutable"));
     }
@@ -378,17 +387,18 @@ fn update(srv: &Server, id: &str, b: &Value) -> R {
         doc["created_at"] = json!(iso(t * 1000));
     }
     doc["updated_at"] = json!(now_iso());
-    call(srv, "state_put", json!({"namespace": ns(&[]), "key": id, "value": doc, "expected_version": cur["version"], "index": ["memory"]}))?;
+    call(srv, "state_put", json!({"namespace": ns(&[]), "key": id, "value": doc, "expected_version": cur.version, "index": ["memory"]}))?;
     history_add(srv, id, "UPDATE", old, doc["memory"].clone(), &doc, Value::Array(vec![]))?;
+    srv.render_state_value(&MEM.map(str::to_owned), &mut doc).map_err(bad)?;
     let mut o = out(id, &doc, "session_id", None);
     o["message"] = json!("Memory updated successfully!");
     Ok((200, o))
 }
 
 fn delete(srv: &Server, id: &str) -> R {
-    let cur = get_doc(srv, id)?;
+    let cur = get_doc_for_write(srv, id, "state_delete")?;
     call(srv, "state_delete", json!({"namespace": ns(&[]), "key": id}))?;
-    history_add(srv, id, "DELETE", cur["value"]["memory"].clone(), Value::Null, &cur["value"], Value::Array(vec![]))?;
+    history_add(srv, id, "DELETE", cur.value["memory"].clone(), Value::Null, &cur.value, Value::Array(vec![]))?;
     Ok((200, json!({"message": "Memory deleted successfully!"})))
 }
 
@@ -451,7 +461,7 @@ pub fn handle(srv: &Server, method: &str, path: &str, q: &BTreeMap<String, Strin
         ("POST", ["v3", "memories", "add"]) | ("POST", ["v1", "memories"]) => add(srv, &b),
         ("POST", ["v3", "memories", "search"]) | ("POST", ["v2", "memories", "search"]) => search(srv, &b),
         ("POST", ["v3", "memories"]) | ("POST", ["v2", "memories"]) => get_all(srv, &b, q),
-        ("GET", ["v1", "event", id]) => call(srv, "state_get", json!({"namespace": ns(&["~events"]), "key": id})).map(|r| (200, r["value"].clone())),
+        ("GET", ["v1", "event", id]) => call(srv, "state_get", json!({"namespace": ns(&[MEM0_EVENTS]), "key": id})).map(|r| (200, r["value"].clone())),
         ("GET", ["v1", "memories", id]) => get_doc(srv, id).map(|r| (200, out(id, &r["value"], "session_id", None))),
         ("PUT", ["v1", "memories", id]) => update(srv, id, &b),
         ("DELETE", ["v1", "memories", id]) => delete(srv, id),
@@ -459,7 +469,7 @@ pub fn handle(srv: &Server, method: &str, path: &str, q: &BTreeMap<String, Strin
         // A memory the caller has no history of (never added, or another principal's: the
         // two are not told apart) is 404 Memory not found, as Get Memory answers; one that was
         // added has its history, also after it was deleted (security review SEC-17).
-        ("GET", ["v1", "memories", id, "history"]) => all_items(srv, ns(&["~history", id])).and_then(|items| {
+        ("GET", ["v1", "memories", id, "history"]) => all_items(srv, ns(&[MEM0_HISTORY, id])).and_then(|items| {
             if items.is_empty() {
                 Err(Mem0Error(404, "Memory not found".into()))
             } else {

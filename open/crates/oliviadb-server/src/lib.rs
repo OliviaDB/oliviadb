@@ -14,6 +14,17 @@
 //! `retryable` member. TLS is 1.3 only; plain HTTP is accepted only on a loopback
 //! address (development).
 
+/// A line on standard error that never panics: `eprintln!` panics when the write fails (a log
+/// pipe whose reader is gone gives `EPIPE`), and a panic in a request, the maintenance task or
+/// the main thread would end work silently. A failed log write is dropped.
+#[macro_export]
+macro_rules! elog {
+    ($($arg:tt)*) => {{
+        use ::std::io::Write as _;
+        let _ = writeln!(::std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
 pub mod auth;
 pub mod cdc;
 pub mod config;
@@ -24,6 +35,7 @@ pub mod layouts;
 pub mod limits;
 pub mod mcp;
 pub mod mem0;
+pub mod memquery;
 pub mod models;
 pub mod models_external;
 pub mod native;
@@ -232,6 +244,11 @@ pub struct App {
     pub dli: Option<Arc<dli::Dli>>,
     /// Whether MCP sessions get the data tools ([`mcp::DataTools`]; `mcp_data`, default true).
     pub mcp_data: bool,
+    /// Principals (tenant, principal) whose API keys say `"mcp_data": false`: their MCP
+    /// sessions get memory and agent state only, whatever the server-wide `mcp_data` says.
+    pub mcp_data_off: std::collections::HashSet<(String, String)>,
+    /// Whether the proposals routes and tools are on (`proposals`, default true).
+    pub proposals: bool,
     /// The trusted HTTP origin of this server, derived from its configured public URL.
     pub mcp_origin: Option<String>,
     /// Open event streams (`/v1/watches/{id}/events`, `/v1/changes` as SSE).
@@ -316,6 +333,8 @@ impl App {
             backoff: wire::Backoff::default(),
             dli: None,
             mcp_data: true,
+            mcp_data_off: Default::default(),
+            proposals: true,
             mcp_origin: None,
             streams: StreamLimits::default(),
             http: limits::HttpLimits::default(),
@@ -365,7 +384,7 @@ impl App {
                 let _ = writeln!(w, "{v}");
                 let _ = w.flush();
             }
-            None => eprintln!("{v}"),
+            None => crate::elog!("{v}"),
         })
     }
 
@@ -435,7 +454,7 @@ impl App {
     }
 
     pub fn session(&self, caller: &Caller) -> Result<Server, String> {
-        let srv = self.provider.session(&self.core, caller)?;
+        let srv = self.provider.session(&self.core, caller)?.with_memory_sql(Arc::new(memquery::SqlEngine::default()));
         let Some(ap) = &self.access else { return Ok(srv) };
         Ok(srv.with_access(oliviadb_mcp::AccessCheck {
             guard: ap.guard(&caller.identity.principal),
@@ -454,21 +473,30 @@ pub struct Problem {
     pub retryable: bool,
     /// The version a write of unknown outcome is in (`outcome-unknown`, 504).
     pub version: Option<u64>,
+    /// Extension members of the problem document (RFC 9457, section 3.2): what `detail` says
+    /// in words, as fields (`index`, `existing`, `grant`, `limit`, `field`, `target`, ...).
+    pub members: Vec<(&'static str, Value)>,
 }
 
 impl Problem {
     pub fn new(status: u16, kind: &'static str, detail: impl Into<String>) -> Problem {
-        Problem { status, kind, detail: detail.into(), retryable: false, version: None }
+        Problem { status, kind, detail: detail.into(), retryable: false, version: None, members: vec![] }
+    }
+
+    /// This problem with one more extension member.
+    pub fn with(mut self, name: &'static str, value: impl Into<Value>) -> Problem {
+        self.members.push((name, value.into()));
+        self
     }
 
     /// A write committed on this node but not confirmed (by the local sync or the standby
     /// in time): 504, not retryable, with the version to read it at. Sending it again
     /// blindly could apply it twice (docs/network-api.md, "Errors").
     pub fn outcome_unknown(version: Option<u64>, detail: impl Into<String>) -> Problem {
-        Problem { status: 504, kind: "outcome-unknown", detail: detail.into(), retryable: false, version }
+        Problem { status: 504, kind: "outcome-unknown", detail: detail.into(), retryable: false, version, members: vec![] }
     }
 
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         let mut v = json!({
             "type": format!("https://olivia-db.com/problems/{}", self.kind),
             "title": self.kind.replace('-', " "),
@@ -478,6 +506,12 @@ impl Problem {
         });
         if let Some(n) = self.version {
             v["version"] = crate::native::big(n);
+        }
+        // The standard members above win over an extension member of the same name.
+        for (k, x) in &self.members {
+            if v.get(*k).is_none() {
+                v[*k] = x.clone();
+            }
         }
         v
     }
@@ -508,7 +542,7 @@ impl Problem {
         } else {
             (422, "invalid-request")
         };
-        Problem { status, kind, detail: msg, retryable: status == 503 || status == 429, version: None }
+        Problem { status, kind, detail: msg, retryable: status == 503 || status == 429, version: None, members: vec![] }
     }
 }
 
@@ -539,13 +573,30 @@ fn raw_json_response(status: u16, b: Vec<u8>, extra: &[(&str, String)]) -> Respo
     r.body(full(b)).unwrap()
 }
 
+/// The `WWW-Authenticate` challenges of a 401: the schemes the server accepts (`Token` and
+/// `Bearer` both carry an API key, `Bearer` an OAuth access token) and, when OAuth is
+/// configured, the URL of the protected resource metadata (RFC 9728, section 5.1).
+fn challenges(app: &App) -> Vec<(&'static str, String)> {
+    let mut bearer = "Bearer realm=\"oliviadb\"".to_string();
+    if let Some(j) = &app.auth.jwt {
+        // The resource identifier is the audience: its origin hosts the metadata, at the
+        // path-suffixed well-known URI when the resource has a path.
+        let rest = j.audience.split_once("://").map_or(j.audience.as_str(), |x| x.1);
+        let (scheme, host_path) = (j.audience.split_once("://").map_or("https", |x| x.0), rest);
+        let (host, path) = host_path.split_once('/').map_or((host_path, ""), |(h, p)| (h, p));
+        let suffix = if path.is_empty() { String::new() } else { format!("/{path}") };
+        bearer.push_str(&format!(", resource_metadata=\"{scheme}://{host}/.well-known/oauth-protected-resource{suffix}\""));
+    }
+    vec![("www-authenticate", bearer), ("www-authenticate", "Token realm=\"oliviadb\"".to_string())]
+}
+
 fn problem(p: &Problem) -> Response<Body> {
     let mut extra = vec![];
     if p.retryable {
         extra.push(("retry-after", "1".to_string()));
     }
     if p.status == 401 {
-        extra.push(("www-authenticate", "Bearer".to_string()));
+        extra.push(("www-authenticate", "Token realm=\"oliviadb\", Bearer realm=\"oliviadb\"".to_string()));
     }
     json_response(p.status, &p.json(), &extra)
 }
@@ -581,10 +632,18 @@ fn tool_of(method: &str, path: &str) -> Option<&'static str> {
     Some(match (method, path) {
         ("POST", "/v1/memory/remember") => "memory_remember",
         ("POST", "/v1/memory/recall") => "memory_recall",
+        ("POST", "/v1/memory/search") => "memory_search",
+        ("POST", "/v1/memory/read") => "memory_read",
+        ("POST", "/v1/memory/query") => "memory_query",
         ("POST", "/v1/memory/expand") => "memory_expand",
         ("POST", "/v1/memory/feedback") => "memory_feedback",
         ("POST", "/v1/memory/facts") => "memory_assert",
         ("POST", "/v1/memory/facts/retract") => "memory_retract",
+        ("POST", "/v1/memory/attributes") => "memory_attribute",
+        ("POST", "/v1/memory/episodes/retract") => "memory_episode_retract",
+        ("POST", "/v1/memory/facts/list") => "memory_list_facts",
+        ("POST", "/v1/memory/episodes/list") => "memory_list_episodes",
+        ("POST", "/v1/memory/export") => "memory_export",
         ("POST", "/v1/memory/consolidate") => "memory_consolidate",
         ("POST", "/v1/admin/subjects/export") => "memory_export_subject",
         ("POST", "/v1/admin/subjects/erase") => "memory_erase_subject",
@@ -707,9 +766,9 @@ fn handle_other(
     match (method, path) {
         ("GET", "/v1/path") => {
             let p = q.get("p").ok_or_else(|| Problem::new(400, "invalid-request", "query parameter p (the path) is required"))?;
-            Ok((200, call("oliviadb_path", &json!({"path": p}), None)?))
+            Ok((200, call("memory_browse", &json!({"path": p}), None)?))
         }
-        ("GET", "/v1/data/catalog") => Ok((200, call("oliviadb_path", &json!({"path": "CATALOG"}), None)?)),
+        ("GET", "/v1/data/catalog") => Ok((200, call("memory_browse", &json!({"path": "CATALOG"}), None)?)),
         ("GET", "/v1/admin/stats") | ("GET", "/v1/admin/check") => {
             if !caller.identity.profiles.contains(&oliviadb_mcp::Profile::Admin) {
                 return Err(Problem::new(403, "forbidden", "operator reports need the admin profile"));
@@ -738,7 +797,7 @@ fn handle_other(
         ("POST", "/v1/watches") => {
             let a = parse()?;
             let (tool, args) =
-                if a.get("paths").is_some() { ("data_watch", json!({"paths": a["paths"]})) } else { ("watch_create", json!({"entities": a["entities"]})) };
+                if a.get("paths").is_some() { ("data_watch", json!({"paths": a["paths"]})) } else { ("memory_watch", json!({"entities": a["entities"]})) };
             let r = call(tool, &args, None)?;
             let uri = r["uri"].as_str().unwrap_or("").to_string();
             let id = uri.rsplit('/').next().unwrap_or("").to_string();
@@ -809,11 +868,20 @@ fn route_label(path: &str) -> String {
     if path.starts_with("/v1/lookup/") {
         return "/v1/lookup/{index}".into();
     }
+    if path.starts_with("/v1/vector-search/") {
+        return "/v1/vector-search/{index}".into();
+    }
     if path.starts_with("/v1/search/") {
         return "/v1/search/{aggregate}".into();
     }
     if path.starts_with("/v1/layouts/") {
         return "/v1/layouts/{id}".into();
+    }
+    if let Some(rest) = path.strip_prefix("/v1/proposals/") {
+        return match rest.split_once('/') {
+            Some((_, action)) if matches!(action, "approve" | "reject" | "withdraw") => format!("/v1/proposals/{{id}}/{action}"),
+            _ => "/v1/proposals/{id}".into(),
+        };
     }
     if path.starts_with("/v1/admin/layouts/") {
         return "/v1/admin/layouts/{id}".into();
@@ -842,6 +910,7 @@ fn route_label(path: &str) -> String {
                 | "/v1/admin/check"
                 | "/v1/changes"
                 | "/v1/txn"
+                | "/v1/proposals"
                 | "/v1/admin/aggregates/erase"
                 | "/v1/admin/layouts"
         )
@@ -912,6 +981,20 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
             return json_response(403, &json!({"jsonrpc": "2.0", "error": {"code": -32600, "message": "Origin not allowed"}}), &[]);
         }
     }
+    // OAuth 2.0 Protected Resource Metadata (RFC 9728), served without credentials: a client
+    // that has none cannot otherwise find the authorization server (MCP specification 2026-07-28,
+    // basic/authorization/authorization-server-discovery.mdx, "Protected Resource Metadata
+    // Discovery Requirements": at the root or suffixed with the MCP endpoint's path).
+    if method == "GET" && (path == "/.well-known/oauth-protected-resource" || path.starts_with("/.well-known/oauth-protected-resource/")) {
+        return match &app.auth.jwt {
+            Some(j) => json_response(
+                200,
+                &json!({"resource": j.audience, "authorization_servers": [j.issuer], "bearer_methods_supported": ["header"], "resource_name": "OliviaDB"}),
+                &[],
+            ),
+            None => problem(&Problem::new(404, "not-found", "OAuth is not configured on this server: it accepts API keys (Authorization: Token <key>)")),
+        };
+    }
     let trace = req.headers().get("traceparent").and_then(|v| v.to_str().ok()).map(String::from);
     let caller = match app.auth.authenticate(req.headers().get("authorization").and_then(|v| v.to_str().ok())) {
         Ok(c) => c,
@@ -924,7 +1007,8 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
                 tokio::time::sleep(app.backoff.failed(*ip)).await;
             }
             audit(app, None, &method, &path, 401, trace.as_deref());
-            return problem(&Problem::new(401, "unauthorized", e.0));
+            let p = Problem::new(401, "unauthorized", e.0);
+            return json_response(401, &p.json(), &challenges(app));
         }
     };
     // Requests per caller: an API key's id when it has one, else the identity.
@@ -957,7 +1041,13 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
         return r;
     }
     if method == "GET" && path == "/v1/changes" {
-        let (paths, from, limit) = cdc::query(req.uri().query());
+        let (paths, from, limit) = match cdc::query(req.uri().query()) {
+            Ok(q) => q,
+            Err(p) => {
+                audit(app, Some(&caller), &method, &path, p.status, trace.as_deref());
+                return problem(&p);
+            }
+        };
         let last = req.headers().get("last-event-id").and_then(|v| v.to_str().ok()).map(String::from);
         let from = last.or(from).unwrap_or_else(|| "now".into());
         let sse = req.headers().get("accept").and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("text/event-stream"));
@@ -997,7 +1087,7 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
             mcp::post(&a, &c, &headers, &body)
         })
         .await
-        .unwrap_or_else(|e| problem(&Problem::new(500, "internal", e.to_string())));
+        .unwrap_or_else(|e| problem(&crate::join_failed(e)));
         audit(app, Some(&caller), &method, &path, r.status().as_u16(), trace.as_deref());
         return r;
     }
@@ -1030,7 +1120,7 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>) -> Response<Body> 
         Ok(Ok((st, native::Reply::Json(v)))) => json_response(st, &v, &extra),
         Ok(Ok((st, native::Reply::Raw(b)))) => raw_json_response(st, b, &extra),
         Ok(Err(p)) => problem(&p),
-        Err(e) => problem(&Problem::new(500, "internal", e.to_string())),
+        Err(e) => problem(&crate::join_failed(e)),
     };
     audit(app, Some(&caller), &method, &path, resp.status().as_u16(), trace.as_deref());
     resp
@@ -1053,7 +1143,7 @@ async fn watch_stream(app: Arc<App>, caller: Caller, id: String, last: Option<us
     match first {
         Ok(Ok(())) => {}
         Ok(Err(p)) => return problem(&p),
-        Err(e) => return problem(&Problem::new(500, "internal", e.to_string())),
+        Err(e) => return problem(&crate::join_failed(e)),
     }
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(64);
     let mut changes = app.changes();
@@ -1132,7 +1222,7 @@ async fn changes(app: Arc<App>, caller: Caller, paths: Vec<String>, from: String
     let (recs, mut pos) = match first {
         Ok(Ok(x)) => x,
         Ok(Err(p)) => return problem(&p),
-        Err(e) => return problem(&Problem::new(500, "internal", e.to_string())),
+        Err(e) => return problem(&crate::join_failed(e)),
     };
     if !sse {
         return json_response(200, &json!({"changes": recs, "position": pos}), &[]);
@@ -1367,4 +1457,11 @@ pub async fn serve_ha(ha: Arc<HaListener>, listener: tokio::net::TcpListener, tl
         })
     })
     .await
+}
+
+/// The problem for a request task that panicked or was cancelled: the client gets a plain
+/// message, the details (the panic text, lock names) go to the log only.
+pub fn join_failed(e: tokio::task::JoinError) -> Problem {
+    elog!("request task failed: {e}");
+    Problem::new(500, "internal", "internal error; the request was not completed")
 }

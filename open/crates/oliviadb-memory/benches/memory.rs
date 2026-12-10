@@ -120,6 +120,7 @@ fn main() {
             known_at: None,
             valid_at: None,
             already: vec![],
+            alternatives: false,
         };
         let s = Instant::now();
         let p = m.recall(&q).unwrap();

@@ -53,6 +53,9 @@
 //! latest 1000 events each, 64 entities or paths each, deleted after an hour unread; event
 //! streams 8 per principal, 256 in all).
 //!
+//! `change_interval_ms` (optional, default 250): how often an open change stream (SSE, the
+//! native protocol's `/v1/changes` stream) looks for new changes, 10 to 60000.
+//!
 //! `txn_limits` (optional): `{"default_records", "max_records", "max_bytes"}`, each optional
 //! (spec/server-limits.md 7: 16 records for `txn scope cross` without `max`, at most 256
 //! records and 4 MiB written by one transaction). `cross_txn` (optional, default true): false
@@ -62,6 +65,14 @@
 //! databases) out of MCP sessions: `POST /mcp` then offers memory and agent state only, while
 //! the REST routes and the native protocol still serve the data (docs/mcp.md, "Data of the
 //! server").
+//!
+//! `api_keys[].mcp_data` (optional, default true): false keeps the data tools out of the MCP
+//! sessions of that key's principal while the server-wide `mcp_data` stays on (all keys of one
+//! principal must agree). Independently, under access profiles a caller whose profile grants
+//! nothing, or who has no profile, is not offered the aggregate tools.
+//!
+//! `proposals` (optional, default true): false switches the proposals routes off (404) and keeps
+//! the proposal tools out of MCP; stored proposals stay (docs/proposals.md).
 //!
 //! `cdc_sinks` (optional): file sinks of the change stream (`crate::cdc`), each
 //! `{"tenant": T, "principal": P, "paths": [...], "file": F, "from": "start"|"now",
@@ -95,6 +106,9 @@ use oliviadb_mcp::{Identity, Profile};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+/// The bounds of `change_interval_ms`, in milliseconds.
+const CHANGE_INTERVAL_MS: (u64, u64) = (10, 60_000);
+
 pub struct Config {
     pub listen: String,
     /// The URL clients and operators reach the HTTP API at (`public_url`); confirmation
@@ -116,8 +130,14 @@ pub struct Config {
     /// Transactions (spec `server-limits.md` 7) and the kill switch of `txn scope cross`.
     pub txn_limits: crate::TxnLimits,
     pub cross_txn: bool,
+    /// How often open change streams look for new changes (`change_interval_ms`).
+    pub change_interval: std::time::Duration,
     /// The server's data offered to MCP sessions (`mcp_data`, default true).
     pub mcp_data: bool,
+    /// Principals whose API keys say `"mcp_data": false` (no data tools in their MCP sessions).
+    pub mcp_data_off: Vec<(String, String)>,
+    /// The proposals routes and tools (`proposals`, default true).
+    pub proposals: bool,
     pub dir: PathBuf,
     pub tls: Option<(PathBuf, PathBuf)>,
     pub auth: AuthConfig,
@@ -408,6 +428,14 @@ impl Config {
                 return Err(format!("txn_limits: default_records ({}) is over max_records ({})", txn_limits.default_records, txn_limits.max_records));
             }
         }
+        let change_interval = match &v["change_interval_ms"] {
+            Value::Null => std::time::Duration::from_millis(250),
+            x => std::time::Duration::from_millis(
+                x.as_u64()
+                    .filter(|n| (CHANGE_INTERVAL_MS.0..=CHANGE_INTERVAL_MS.1).contains(n))
+                    .ok_or_else(|| format!("change_interval_ms: a whole number of milliseconds, {} to {}", CHANGE_INTERVAL_MS.0, CHANGE_INTERVAL_MS.1))?,
+            ),
+        };
         let cross_txn = match &v["cross_txn"] {
             Value::Null => true,
             Value::Bool(b) => *b,
@@ -417,6 +445,31 @@ impl Config {
             Value::Null => true,
             Value::Bool(b) => *b,
             _ => return Err("mcp_data: true or false".into()),
+        };
+        // A key's `mcp_data: false` keeps the data tools out of its MCP sessions. Keys of one
+        // principal share its sessions' tool list, so they must agree.
+        let mut mcp_data_off: Vec<(String, String)> = vec![];
+        {
+            let mut seen: std::collections::HashMap<(String, String), bool> = Default::default();
+            for k in v["api_keys"].as_array().cloned().unwrap_or_default() {
+                let on = match &k["mcp_data"] {
+                    Value::Null => true,
+                    Value::Bool(b) => *b,
+                    _ => return Err("api_keys[].mcp_data: true or false".into()),
+                };
+                let who = (k["tenant"].as_str().unwrap_or("").to_string(), k["principal"].as_str().unwrap_or("").to_string());
+                if seen.insert(who.clone(), on).is_some_and(|p| p != on) {
+                    return Err(format!("api_keys: the keys of principal {:?} (tenant {:?}) disagree on mcp_data", who.1, who.0));
+                }
+                if !on && !mcp_data_off.contains(&who) {
+                    mcp_data_off.push(who);
+                }
+            }
+        }
+        let proposals = match &v["proposals"] {
+            Value::Null => true,
+            Value::Bool(b) => *b,
+            _ => return Err("proposals: true or false".into()),
         };
         let dli = match &v["dli"] {
             Value::Null => None,
@@ -440,7 +493,10 @@ impl Config {
             stream_limits,
             txn_limits,
             cross_txn,
+            change_interval,
             mcp_data,
+            mcp_data_off,
+            proposals,
             cache_bytes,
             recall_index_bytes,
             cdc_sinks,
@@ -563,6 +619,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// `change_interval_ms`: 250 ms unless set; whole milliseconds from 10 to 60000.
+    #[test]
+    fn change_interval() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-interval-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let load = |extra: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x"{extra}}}"#)).unwrap();
+            Config::load(&p).map(|c| c.change_interval.as_millis())
+        };
+        assert_eq!(load(""), Ok(250));
+        assert_eq!(load(r#", "change_interval_ms": 10"#), Ok(10));
+        assert_eq!(load(r#", "change_interval_ms": 60000"#), Ok(60000));
+        let bad = Err("change_interval_ms: a whole number of milliseconds, 10 to 60000".to_string());
+        for v in ["9", "0", "60001", "-5", "2.5", "\"fast\"", "true"] {
+            assert_eq!(load(&format!(r#", "change_interval_ms": {v}"#)), bad, "{v}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// `api_keys[].mcp_data`: false keeps the data tools out of that principal's MCP sessions;
+    /// keys of one principal must agree.
+    #[test]
+    fn mcp_data_per_key() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-mcp-key-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let h = "00".repeat(32);
+        let load = |keys: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x", "api_keys": [{keys}]}}"#)).unwrap();
+            Config::load(&p).map(|c| c.mcp_data_off)
+        };
+        let key =
+            |id: &str, p: &str, extra: &str| format!(r#"{{"id": "{id}", "sha256": "{h}", "tenant": "t", "principal": "{p}", "profiles": ["read"]{extra}}}"#);
+        assert_eq!(load(&key("a", "agent", "")), Ok(vec![]));
+        assert_eq!(load(&format!("{}, {}", key("a", "agent", r#", "mcp_data": false"#), key("b", "app", ""))), Ok(vec![("t".into(), "agent".into())]));
+        assert_eq!(load(&key("a", "agent", r#", "mcp_data": "no""#)), Err("api_keys[].mcp_data: true or false".into()));
+        assert!(load(&format!("{}, {}", key("a", "agent", r#", "mcp_data": false"#), key("b", "agent", ""))).unwrap_err().contains("disagree on mcp_data"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// `mcp_data`: on unless false; nothing but a boolean.
     #[test]
     fn mcp_data() {
@@ -576,6 +673,12 @@ mod tests {
         assert_eq!(load(""), Ok(true));
         assert_eq!(load(r#", "mcp_data": false"#), Ok(false));
         assert_eq!(load(r#", "mcp_data": "off""#), Err("mcp_data: true or false".into()));
+        let load = |extra: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x"{extra}}}"#)).unwrap();
+            Config::load(&p).map(|c| c.proposals)
+        };
+        assert_eq!((load(""), load(r#", "proposals": false"#)), (Ok(true), Ok(false)));
+        assert_eq!(load(r#", "proposals": 0"#), Err("proposals: true or false".into()));
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -241,6 +241,7 @@ pub fn recall(m: &Memory, tenant: &str, q: &str, budget: usize, valid_at: Option
         known_at: None,
         valid_at,
         already: vec![],
+        alternatives: false,
     })
     .unwrap()
 }

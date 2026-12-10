@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+// Release smoke: the schema of the `features` step. A vector index (docs/vector-search.md) and
+// proposals (docs/proposals.md), each written after the page's own example.
+schema features version 1
+
+aggregate Library {
+  key id: string(8)
+
+  child Passage [number: int32] unique {
+    1 title: string(80)
+    2 body: text
+    3 topic: string(16)
+  }
+}
+
+index passages vector on Library/Passage(title, body) using lexical
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)
+  2 region: string(4)
+}
+
+aggregate Ledger {
+  key id: string(8)
+  1 total: decimal(18,2)
+}
+
+// Loads the data and changes it directly, behind a proposal's back.
+profile loader for service "loader" {
+  insert Customer
+  update Customer/{id}
+  get Customer/{id}
+  insert Ledger
+  get Ledger/{id}
+}
+
+profile catalog for service "catalog" {
+  get Library/{id}/**
+  search Library by text budget 2000 tokens
+  insert Library
+  insert Library/{id}/Passage
+}
+
+profile advisor for agent "advisor" {
+  txn scope cross max 3 records on (Customer, Ledger)
+  get Customer/{id}                         fields(name, region)
+  propose update Customer/{id}              fields(region)
+  propose update Ledger/{id}
+}
+
+profile reviewer for service "reviewer" {
+  approve proposals of advisor
+  get Customer/{id}/**
+  get Ledger/{id}
+}

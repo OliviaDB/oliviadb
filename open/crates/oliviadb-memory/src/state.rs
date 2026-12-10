@@ -25,14 +25,15 @@
 //!   Search structures are derived in memory at open, never stored.
 
 use crate::crypto::{KeyStore, b64url, open_raw, seal_raw, unb64url};
-use crate::text::{Bm25, Embedder, VecIndex, cosine, unit};
+use crate::policy::{Policy, mask_value};
+use crate::text::{Bm25, Embedder, TextMasker, VecIndex, apply_mask, cosine, unit};
 use oliviadb_core::clock::Clock;
 use oliviadb_core::otx::{OTx, TxDb};
 pub use oliviadb_core::otx::{TxPolicy, TxReport};
 use oliviadb_core::vfs::OsVfs;
 use oliviadb_core::{Db, Options};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 
 const SEP: u8 = 0x00;
@@ -48,6 +49,10 @@ pub const NATIVE_LAYOUTS: &[u8] = b"\xFF\xFFL";
 const KEY_MARK: u8 = 0x01;
 /// The scope of items every principal of a tenant sees.
 pub const TENANT_SCOPE: &str = "*";
+/// The namespaces used by the Mem0 facade, including its extra copies of memory text.
+pub const MEM0_MEMORIES: [&str; 2] = ["mem0", "memories"];
+pub const MEM0_HISTORY: &str = "~history";
+pub const MEM0_EVENTS: &str = "~events";
 
 /// One stored item as callers see it.
 #[derive(Debug, Clone, PartialEq)]
@@ -146,6 +151,13 @@ pub struct Search {
     /// Rank a text query by the embedder's cosine similarity only (scores are cosines,
     /// comparable with a threshold), instead of fusing it with BM25 ranks.
     pub semantic: bool,
+    /// Leave out documents scoring below this. The score's scale is the mode's: reciprocal
+    /// rank fusion (the sum of 1/(60+rank) over BM25 and vectors; about 0.01 to 0.05) for a
+    /// text query, the embedder's cosine (-1 to 1) with `semantic` or a vector.
+    pub min_score: Option<f32>,
+    /// Only documents that match the query: with a text query, those that share a word with
+    /// it (a BM25 hit); with `semantic` or a vector, those with a positive cosine.
+    pub only_matches: bool,
 }
 
 #[derive(Debug)]
@@ -272,6 +284,115 @@ pub struct StateStore {
     gate: Option<Arc<dyn crate::memory::ReplicationGate>>,
     /// Stored items read by listings ([`StateStore::records_read`]).
     records_read: std::sync::atomic::AtomicU64,
+}
+
+/// State reads for one caller. A projection applies before selection, scoring and
+/// serialization. Trusted engine users can instead call the unprojected store methods.
+pub struct StateView<'a> {
+    store: &'a StateStore,
+    tenant: &'a str,
+    principal: &'a str,
+    private_only: bool,
+    projection: Option<Projection<'a>>,
+}
+
+/// An item and the cursor position it carries (score bits or scope, stored key).
+type Positioned = (Item, u32, Vec<u8>);
+
+struct Projection<'a> {
+    policy: &'a Policy,
+    masker: Option<&'a dyn TextMasker>,
+    key: [u8; 32],
+}
+
+impl Projection<'_> {
+    fn render(&self, value: &mut Value, history: bool, memory: bool) {
+        match value {
+            Value::Object(o) => {
+                for (field, v) in o {
+                    if (history && field == "input" && self.policy.mask_of("memory").is_some())
+                        || (memory && field == "structured_attributes" && self.policy.mask_of("created_at").is_some())
+                    {
+                        *v = json!("[masked]");
+                        continue;
+                    }
+                    self.render(v, false, false);
+                    let (name, alias) = match (history, memory, field.as_str()) {
+                        (true, _, "old_memory" | "new_memory") => ("memory", field.as_str()),
+                        (true, _, "session_id") | (_, true, "run_id") => ("run_id", "session_id"),
+                        _ => (field.as_str(), field.as_str()),
+                    };
+                    if !v.is_null()
+                        && let Some(how) = self.policy.mask_of(name).or_else(|| self.policy.mask_of(alias))
+                    {
+                        *v = json!(mask_value(how, &v.as_str().map_or_else(|| v.to_string(), str::to_owned), &self.key));
+                    }
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|v| self.render(v, false, false)),
+            Value::String(_) | Value::Number(_) if self.policy.mask_personal_data => {
+                let text = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+                let masked = self.masker.map_or_else(|| "[masked]".into(), |m| apply_mask(&text, &m.spans(&text)));
+                if masked != text {
+                    *value = Value::String(masked);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl StateView<'_> {
+    fn scopes(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.principal).chain((!self.private_only).then_some(TENANT_SCOPE))
+    }
+
+    /// Project a value returned by a state write, without rewriting the stored document.
+    pub fn render(&self, ns: &[String], value: &mut Value) {
+        if let Some(p) = &self.projection {
+            let mem0 = ns.get(..MEM0_MEMORIES.len()).is_some_and(|p| p == MEM0_MEMORIES);
+            let history = mem0 && ns.len() == 4 && ns[2] == MEM0_HISTORY;
+            p.render(value, history, mem0 && ns.len() == 2);
+        }
+    }
+
+    /// Validate read-dependent operations against the view first, so an increment or a
+    /// traversal into a masked field cannot probe the hidden type or value.
+    pub fn apply_update(&self, ns: &[String], current: Option<&Item>, ops: &[Value], create_parents: bool) -> Result<Value> {
+        let raw = current.map(|i| &i.value);
+        if self.projection.is_some()
+            && let Some(raw) = raw
+        {
+            let mut shown = raw.clone();
+            self.render(ns, &mut shown);
+            if shown != *raw {
+                apply_update_with(Some(shown), ops, create_parents).map_err(StateError::Invalid)?;
+            }
+        }
+        apply_update_with(raw.cloned(), ops, create_parents).map_err(StateError::Invalid)
+    }
+
+    fn show(&self, mut item: Item) -> Item {
+        self.render(&item.namespace, &mut item.value);
+        item
+    }
+
+    pub fn get(&self, ns: &[String], key: &str) -> Result<Option<Item>> {
+        let scopes = StateStore::scopes(self.principal);
+        Ok(self.store.get_in(self.tenant, &scopes[..if self.private_only { 1 } else { 2 }], ns, key)?.map(|i| self.show(i)))
+    }
+
+    pub fn list_page(&self, ns: &[String], after: Option<&str>, limit: usize, reverse: bool) -> Result<Page<Item>> {
+        let mut page = self.store.list_page_in(self.tenant, self.principal, self.private_only, ns, after, limit, reverse)?;
+        for item in &mut page.items {
+            self.render(&item.namespace, &mut item.value);
+        }
+        Ok(page)
+    }
+
+    pub fn search_page(&self, s: &Search, after: Option<&str>) -> Result<Page<Item>> {
+        self.store.search_in(self, s, after)
+    }
 }
 
 fn check_part(s: &str, what: &str) -> Result<()> {
@@ -546,6 +667,29 @@ impl StateStore {
         self.keys.kek(&format!("state:{tenant}"), true).map_err(|e| StateError::Invalid(format!("key store: {e}")))
     }
 
+    /// Reject caller identifiers that could overlap another scope's storage prefix.
+    pub fn validate_identity(tenant: &str, principal: &str) -> Result<()> {
+        check_part(tenant, "tenant")?;
+        check_part(principal, "principal")?;
+        if principal == TENANT_SCOPE {
+            return Err(StateError::Invalid("principal is reserved for tenant state".into()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn view<'a>(
+        &'a self,
+        tenant: &'a str,
+        principal: &'a str,
+        policy: &'a Policy,
+        masker: Option<&'a dyn TextMasker>,
+        private_only: bool,
+    ) -> Result<StateView<'a>> {
+        let projection =
+            if policy.mask_personal_data || !policy.masks.is_empty() { Some(Projection { policy, masker, key: self.tenant_key(tenant)? }) } else { None };
+        Ok(StateView { store: self, tenant, principal, private_only, projection })
+    }
+
     fn seal(&self, tenant: &str, k: &[u8], r: &Rec) -> Result<Vec<u8>> {
         Ok(seal_raw(&self.tenant_key(tenant)?, &serde_json::to_vec(r).unwrap(), k))
     }
@@ -722,7 +866,10 @@ impl StateStore {
     }
 
     fn item(&self, tenant: &str, k: &[u8], raw: &[u8], version: u64, now: u64) -> Option<Item> {
-        let r = self.unseal(tenant, k, raw)?;
+        Self::item_from_rec(k, self.unseal(tenant, k, raw)?, version, now)
+    }
+
+    fn item_from_rec(k: &[u8], r: Rec, version: u64, now: u64) -> Option<Item> {
         if r.exp.is_some_and(|e| e <= now) {
             return None;
         }
@@ -816,7 +963,16 @@ impl StateStore {
     /// Add an item under a fresh key greater than every key the namespace has (a
     /// zero-padded decimal); returns (key, version).
     pub fn append(&self, tenant: &str, principal: &str, ns: &[String], value: Value, opt: &Put) -> Result<(String, u64)> {
-        let last = self.list(tenant, principal, ns, None, 1, true)?;
+        self.append_in(tenant, principal, ns, value, opt, false)
+    }
+
+    pub fn append_private(&self, tenant: &str, principal: &str, ns: &[String], value: Value, opt: &Put) -> Result<(String, u64)> {
+        self.append_in(tenant, principal, ns, value, opt, true)
+    }
+
+    fn append_in(&self, tenant: &str, principal: &str, ns: &[String], value: Value, opt: &Put, private_only: bool) -> Result<(String, u64)> {
+        let scopes = Self::scopes(principal);
+        let last = self.list_n(tenant, &scopes[..if private_only { 1 } else { 2 }], ns, None, 1, true)?;
         let floor = last.first().and_then(|i| i.key.parse::<u64>().ok()).map_or(0, |n| n + 1);
         let n = floor.max(self.now() * 1000);
         let key = format!("{n:020}");
@@ -824,11 +980,21 @@ impl StateStore {
         Ok((key, v))
     }
 
-    /// Read an item; `refresh_ttl` extends its expiry by its original TTL.
+    /// Read an item (own first, then the tenant's).
     pub fn get(&self, tenant: &str, principal: &str, ns: &[String], key: &str) -> Result<Option<Item>> {
+        self.get_in(tenant, &Self::scopes(principal), ns, key)
+    }
+
+    /// Read only the writer's private item (used by the facade to preserve raw fields in a write).
+    pub fn get_private(&self, tenant: &str, principal: &str, ns: &[String], key: &str) -> Result<Option<Item>> {
+        Self::validate_identity(tenant, principal)?;
+        self.get_in(tenant, &[principal], ns, key)
+    }
+
+    fn get_in(&self, tenant: &str, scopes: &[&str], ns: &[String], key: &str) -> Result<Option<Item>> {
         let db = self.db.lock().unwrap();
         let now = self.now();
-        for scope in Self::scopes(principal) {
+        for &scope in scopes {
             let k = item_key(tenant, scope, ns, key);
             if let Some(v) = db.get(&k, Self::read_ts(&db, scope))? {
                 let ver = Self::version_of(&db, &k)?;
@@ -883,22 +1049,34 @@ impl StateStore {
 
     /// Delete one item (own first, else the tenant's); whether one was deleted.
     pub fn delete(&self, tenant: &str, principal: &str, ns: &[String], key: &str) -> Result<bool> {
+        self.delete_in(tenant, principal, &Self::scopes(principal), ns, key)
+    }
+
+    pub fn delete_private(&self, tenant: &str, principal: &str, ns: &[String], key: &str) -> Result<bool> {
+        self.delete_in(tenant, principal, &[principal], ns, key)
+    }
+
+    fn delete_in(&self, tenant: &str, principal: &str, scopes: &[&str], ns: &[String], key: &str) -> Result<bool> {
         self.admit()?;
-        let ks: Vec<Vec<u8>> = Self::scopes(principal).iter().map(|sc| item_key(tenant, sc, ns, key)).collect();
-        let mut db = self.db.lock_for_write(&[&ks[0], &ks[1]], WRITE_LOCK_WAIT)?;
-        for scope in Self::scopes(principal) {
+        let ks: Vec<Vec<u8>> = scopes.iter().map(|sc| item_key(tenant, sc, ns, key)).collect();
+        let mut db = self.db.lock_for_write(&ks.iter().map(Vec::as_slice).collect::<Vec<_>>(), WRITE_LOCK_WAIT)?;
+        for &scope in scopes {
             let k = item_key(tenant, scope, ns, key);
             if let Some(raw) = db.get(&k, u64::MAX)? {
+                let rec = self.unseal(tenant, &k, &raw);
+                let expired = rec.as_ref().is_some_and(|r| r.exp.is_some_and(|e| e <= self.now()));
                 if scope == TENANT_SCOPE
-                    && let Some(r) = self.unseal(tenant, &k, &raw)
+                    && !expired
+                    && let Some(r) = &rec
                 {
-                    may_change(&r, principal, None, true, &format!("{}/{key}", ns.join("/")))?;
+                    may_change(r, principal, None, true, &format!("{}/{key}", ns.join("/")))?;
                 }
                 db.commit(&[(k.clone(), None)])?;
                 drop(db);
                 self.unindex(tenant, scope, &k);
                 self.durable()?;
-                return Ok(true);
+                // An expired document is already "not found": removing it is not a delete.
+                return Ok(!expired);
             }
         }
         Ok(false)
@@ -907,30 +1085,43 @@ impl StateStore {
     /// Delete every item under a namespace prefix the principal owns (and, when
     /// `tenant_too`, the tenant's items it created); the number deleted.
     pub fn delete_prefix(&self, tenant: &str, principal: &str, prefix: &[String], tenant_too: bool) -> Result<usize> {
+        Ok(self.delete_prefix_counted(tenant, principal, prefix, tenant_too)?.0)
+    }
+
+    /// [`StateStore::delete_prefix`] with the count of documents that were visible (live) and
+    /// of expired ones removed with them: an expired document answers "not found" to a read
+    /// and is not listed, so it is not counted as deleted; it stays on disk until something
+    /// deletes it (this call does) or the store is compacted.
+    pub fn delete_prefix_counted(&self, tenant: &str, principal: &str, prefix: &[String], tenant_too: bool) -> Result<(usize, usize)> {
         self.admit()?;
+        let now = self.now();
+        let mut expired = 0;
         let mut n = 0;
         let scopes: Vec<&str> = if tenant_too { vec![principal, TENANT_SCOPE] } else { vec![principal] };
         for scope in scopes {
             let mut p = scope_prefix(tenant, scope);
             p.extend(ns_bytes(prefix));
-            let keys: Vec<Vec<u8>> = {
+            let found: Vec<(Vec<u8>, bool)> = {
                 let db = self.db.lock().unwrap();
                 let mut it = db.iter(u64::MAX);
                 it.seek(&p)?;
                 let mut v = vec![];
                 while it.valid() && it.key().starts_with(&p) {
                     // Of the tenant's items, only those this principal created.
-                    let own = scope != TENANT_SCOPE || self.unseal(tenant, it.key(), it.value()).is_some_and(|r| r.owner.as_deref() == Some(principal));
+                    let rec = self.unseal(tenant, it.key(), it.value());
+                    let own = scope != TENANT_SCOPE || rec.as_ref().is_some_and(|r| r.owner.as_deref() == Some(principal));
                     if own {
-                        v.push(it.key().to_vec());
+                        v.push((it.key().to_vec(), rec.as_ref().is_some_and(|r| r.exp.is_some_and(|e| e <= now))));
                     }
                     it.next()?;
                 }
                 v
             };
-            if keys.is_empty() {
+            if found.is_empty() {
                 continue;
             }
+            expired += found.iter().filter(|f| f.1).count();
+            let keys: Vec<Vec<u8>> = found.into_iter().map(|f| f.0).collect();
             let mut ops = vec![];
             for k in &keys {
                 ops.push((k.clone(), None));
@@ -945,7 +1136,7 @@ impl StateStore {
         if n > 0 {
             self.durable()?;
         }
-        Ok(n)
+        Ok((n - expired, expired))
     }
 
     /// A tenant-visible item as this node holds it, newer than what replication lets
@@ -966,21 +1157,39 @@ impl StateStore {
     /// `after` (before it, reversed).
     pub fn list(&self, tenant: &str, principal: &str, ns: &[String], after: Option<&str>, limit: usize, reverse: bool) -> Result<Vec<Item>> {
         page(limit, 0)?;
-        self.list_n(tenant, principal, ns, after, limit, reverse)
+        self.list_n(tenant, &Self::scopes(principal), ns, after, limit, reverse)
     }
 
     /// A page of [`StateStore::list`] and its cursor. `after` is a cursor of an earlier page
     /// of the same listing, or (not starting with [`CURSOR_PREFIX`]) a key.
     pub fn list_page(&self, tenant: &str, principal: &str, ns: &[String], after: Option<&str>, limit: usize, reverse: bool) -> Result<Page<Item>> {
+        self.list_page_in(tenant, principal, false, ns, after, limit, reverse)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn list_page_in(
+        &self,
+        tenant: &str,
+        principal: &str,
+        private_only: bool,
+        ns: &[String],
+        after: Option<&str>,
+        limit: usize,
+        reverse: bool,
+    ) -> Result<Page<Item>> {
         page(limit, 0)?;
-        let request = json!({"namespace": ns, "reverse": reverse});
+        let mut request = json!({"namespace": ns, "reverse": reverse});
+        if private_only {
+            request["private_only"] = json!(true);
+        }
         let key = match after {
             Some(c) if c.starts_with(CURSOR_PREFIX) => {
                 Some(self.open_cursor(tenant, principal, "list", &request, c)?["k"].as_str().ok_or_else(bad_cursor)?.to_string())
             }
             a => a.map(String::from),
         };
-        let mut items = self.list_n(tenant, principal, ns, key.as_deref(), limit + 1, reverse)?;
+        let scopes = Self::scopes(principal);
+        let mut items = self.list_n(tenant, &scopes[..if private_only { 1 } else { 2 }], ns, key.as_deref(), limit + 1, reverse)?;
         let next = if items.len() > limit {
             items.truncate(limit);
             Some(self.seal_cursor(tenant, principal, "list", &request, &json!({"k": items[limit - 1].key}))?)
@@ -990,7 +1199,7 @@ impl StateStore {
         Ok(Page { items, next })
     }
 
-    fn list_n(&self, tenant: &str, principal: &str, ns: &[String], after: Option<&str>, limit: usize, reverse: bool) -> Result<Vec<Item>> {
+    fn list_n(&self, tenant: &str, scopes: &[&str], ns: &[String], after: Option<&str>, limit: usize, reverse: bool) -> Result<Vec<Item>> {
         let db = self.db.lock().unwrap();
         let now = self.now();
         let mut merged: BTreeMap<String, Item> = BTreeMap::new();
@@ -998,7 +1207,7 @@ impl StateStore {
         // after it, stopping at `limit`), or its last `limit` before it (reverse: read from the
         // namespace's start, keeping only the last `limit`): the page of the two merged is
         // among them, and no more than `limit` items per scope are held at a time.
-        for scope in Self::scopes(principal) {
+        for &scope in scopes {
             let mut p = scope_prefix(tenant, scope);
             p.extend(ns_bytes(ns));
             p.push(KEY_MARK);
@@ -1155,6 +1364,96 @@ impl StateStore {
     /// score then stored key, the cursor holding the last score and key: an item whose
     /// score changes between pages (the index changed) may move across the cursor.
     pub fn search_page(&self, tenant: &str, principal: &str, s: &Search, after: Option<&str>) -> Result<Page<Item>> {
+        self.search_in(&StateView { store: self, tenant, principal, private_only: false, projection: None }, s, after)
+    }
+
+    /// The raw index is not safe for a masked caller: even a score or order can reveal
+    /// terms. Build a temporary index from the projected, live values in the requested
+    /// scopes. Never reuse a stored vector (including a writer-supplied one).
+    fn search_projected(&self, view: &StateView, s: &Search, prefix: &[u8], now: u64) -> Result<Vec<Positioned>> {
+        let mut query_vec = match (&s.vector, &s.query) {
+            (Some(v), _) => v.clone(),
+            (None, Some(q)) => self.embed_text(q)?,
+            _ => vec![],
+        };
+        unit(&mut query_vec);
+        let mut out = vec![];
+        for scope in view.scopes() {
+            let records = {
+                let mut records = vec![];
+                let db = self.db.lock().unwrap();
+                let mut p = scope_prefix(view.tenant, scope);
+                p.extend_from_slice(prefix);
+                let mut it = db.iter(Self::read_ts(&db, scope));
+                it.seek(&p)?;
+                while it.valid() && it.key().starts_with(&p) {
+                    let k = it.key();
+                    if let Some(r) = self.unseal(view.tenant, k, it.value())
+                        && !r.index.as_ref().is_some_and(Vec::is_empty)
+                    {
+                        let index = r.index.clone();
+                        let version = Self::version_of(&db, k)?;
+                        if let Some(item) = Self::item_from_rec(k, r, version, now) {
+                            records.push((k.to_vec(), index, item));
+                        }
+                    }
+                    it.next()?;
+                }
+                records
+            };
+            let mut candidates = vec![];
+            let mut texts = vec![];
+            for (key, index, item) in records {
+                let item = view.show(item);
+                if matches(&item.value, &s.filter) {
+                    let text = text_of(&item.value, &index);
+                    if !text.trim().is_empty() {
+                        texts.push(text);
+                        candidates.push((item, key));
+                    }
+                }
+            }
+            let mut by_vec = vec![];
+            let e = &self.embedder;
+            for chunk in texts.chunks(256) {
+                let refs: Vec<_> = chunk.iter().map(String::as_str).collect();
+                let vectors = e.try_embed_batch(&refs).map_err(|why| StateError::Unavailable(format!("the embedder {}: {why}", e.model_id())))?;
+                if vectors.len() != refs.len() || vectors.iter().any(|v| v.len() != e.dims()) {
+                    return Err(StateError::Unavailable(format!("the embedder {} returned an invalid state vector batch", e.model_id())));
+                }
+                for mut v in vectors {
+                    unit(&mut v);
+                    by_vec.push((by_vec.len(), cosine(&v, &query_vec)));
+                }
+            }
+            let mut scores = vec![0.0; candidates.len()];
+            if s.vector.is_some() || s.semantic {
+                for (id, sim) in by_vec {
+                    scores[id] = sim;
+                }
+            } else {
+                let mut bm25 = Bm25::default();
+                for (id, text) in texts.iter().enumerate() {
+                    bm25.add(id as u64, text);
+                }
+                for (rank, (id, _)) in bm25.search(s.query.as_deref().unwrap_or_default(), candidates.len(), |_| true).into_iter().enumerate() {
+                    scores[id as usize] = 1.0 / (60.0 + rank as f32);
+                }
+                by_vec.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+                for (rank, (id, _)) in by_vec.into_iter().enumerate() {
+                    scores[id] += 1.0 / (60.0 + rank as f32);
+                }
+            }
+            out.extend(candidates.into_iter().zip(scores).map(|((mut item, key), score)| {
+                item.score = Some(score);
+                (item, score.to_bits(), key)
+            }));
+        }
+        Ok(out)
+    }
+
+    fn search_in(&self, view: &StateView, s: &Search, after: Option<&str>) -> Result<Page<Item>> {
+        let (tenant, principal) = (view.tenant, view.principal);
         page(s.limit, s.offset)?;
         if after.is_some() && s.offset > 0 {
             return Err(StateError::Invalid("offset must be 0 with a cursor (after)".into()));
@@ -1165,7 +1464,13 @@ impl StateStore {
             return Err(StateError::Invalid(format!("vector must have at most {MAX_VECTOR_DIMS} components, got {}", v.len())));
         }
         let ranked = s.query.as_deref().is_some_and(|q| !q.trim().is_empty()) || s.vector.is_some();
-        let request = json!({"prefix": s.prefix, "query": s.query, "vector": s.vector, "filter": s.filter, "semantic": s.semantic});
+        let mut request = json!({"prefix": s.prefix, "query": s.query, "vector": s.vector, "filter": s.filter, "semantic": s.semantic, "min_score": s.min_score, "only_matches": s.only_matches});
+        if view.private_only {
+            request["private_only"] = json!(true);
+        }
+        if let Some(p) = &view.projection {
+            request["masks"] = json!([p.policy.masks, p.policy.mask_personal_data, p.masker.map(TextMasker::masker_id)]);
+        }
         // The position after which this page starts: (score bits or scope index, stored key).
         let from: Option<(u32, Vec<u8>)> = match after {
             Some(c) => {
@@ -1179,8 +1484,19 @@ impl StateStore {
         let want = s.limit + s.offset + 1;
         let prefix = ns_bytes(&s.prefix);
         // (item, its position) in the order of the result.
-        let mut out: Vec<(Item, u32, Vec<u8>)> = vec![];
-        if ranked {
+        let mut out: Vec<Positioned> = vec![];
+        if ranked && view.projection.is_some() {
+            out = self.search_projected(view, s, &prefix, now)?;
+            out.sort_unstable_by(|a, b| f32::from_bits(b.1).total_cmp(&f32::from_bits(a.1)).then(a.2.cmp(&b.2)));
+            if let Some((bits, k)) = &from {
+                out.retain(|(_, cp, ck)| match f32::from_bits(*cp).total_cmp(&f32::from_bits(*bits)) {
+                    std::cmp::Ordering::Less => true,
+                    std::cmp::Ordering::Equal => ck > k,
+                    std::cmp::Ordering::Greater => false,
+                });
+            }
+            out.truncate(want);
+        } else if ranked {
             let mut cands: Vec<(Vec<u8>, f32)> = vec![];
             // The query's vector before the index's lock is taken (an embedder that is a
             // service answers in its own time; one that fails refuses the search as
@@ -1191,7 +1507,7 @@ impl StateStore {
             };
             {
                 let sp = self.spaces.read().unwrap();
-                for scope in Self::scopes(principal) {
+                for scope in view.scopes() {
                     let Some(space) = sp.get(&(tenant.to_string(), scope.to_string())) else { continue };
                     let spre = scope_prefix(tenant, scope);
                     let inside = |id: u64| space.keys.get(&id).is_some_and(|k| k[spre.len()..].starts_with(&prefix));
@@ -1212,12 +1528,14 @@ impl StateStore {
                     // Reciprocal rank fusion of BM25 and vectors (vectors only when the
                     // caller gives one).
                     let mut fused: HashMap<u64, f32> = HashMap::new();
+                    let mut lexical: HashSet<u64> = HashSet::new();
                     if s.vector.is_none()
                         && !s.semantic
                         && let Some(q) = &s.query
                     {
                         for (r, (id, _)) in space.bm25.search(q, n, inside).into_iter().enumerate() {
                             *fused.entry(id).or_default() += 1.0 / (60.0 + r as f32);
+                            lexical.insert(id);
                         }
                     }
                     let mut by_vec: Vec<(u64, f32)> =
@@ -1231,7 +1549,11 @@ impl StateStore {
                             *e += 1.0 / (60.0 + r as f32);
                         }
                     }
+                    let by_meaning = s.vector.is_some() || s.semantic;
                     for (id, sc) in fused {
+                        if s.min_score.is_some_and(|m| sc < m) || (s.only_matches && if by_meaning { sc <= 0.0 } else { !lexical.contains(&id) }) {
+                            continue;
+                        }
                         cands.push((space.keys[&id].clone(), sc));
                     }
                 }
@@ -1260,7 +1582,7 @@ impl StateStore {
         } else {
             // In key order per scope, reading only as far as the page needs.
             let db = self.db.lock().unwrap();
-            'scopes: for (si, scope) in Self::scopes(principal).into_iter().enumerate() {
+            'scopes: for (si, scope) in view.scopes().enumerate() {
                 let si = si as u32;
                 let mut p = scope_prefix(tenant, scope);
                 p.extend_from_slice(&prefix);
@@ -1274,7 +1596,7 @@ impl StateStore {
                 while it.valid() && it.key().starts_with(&p) {
                     let k = it.key().to_vec();
                     let ver = Self::version_of(&db, &k)?;
-                    if let Some(i) = self.item(tenant, &k, it.value(), ver, now)
+                    if let Some(i) = self.item(tenant, &k, it.value(), ver, now).map(|i| view.show(i))
                         && matches(&i.value, &s.filter)
                     {
                         out.push((i, si, k));
@@ -1286,7 +1608,7 @@ impl StateStore {
                 }
             }
         }
-        let mut page: Vec<(Item, u32, Vec<u8>)> = out.into_iter().skip(s.offset).collect();
+        let mut page: Vec<Positioned> = out.into_iter().skip(s.offset).collect();
         let next = if page.len() > s.limit {
             page.truncate(s.limit);
             let (_, p, k) = &page[s.limit - 1];
@@ -1397,15 +1719,31 @@ impl StateTx<'_, '_, '_> {
 /// `{"op": "inc", "path": P, "by": N}` adds N to the number at P (a missing value counts
 /// as 0; integers stay exact), `{"op": "set", "path": P, "value": V}`,
 /// `{"op": "remove", "path": P}`, `{"op": "merge", "value": {..}}` (top-level fields).
-/// P is a JSON pointer (`/a/b`); missing objects on the way are created.
+/// P is a JSON pointer (`/a/b`); missing objects on the way are created by `inc` and `set`
+/// (unless `create_parents` is false, [`apply_update_with`]); `remove` of a missing path and
+/// `merge` of fields do nothing special.
 pub fn apply_update(doc: Option<Value>, ops: &[Value]) -> std::result::Result<Value, String> {
-    /// The value at `parts`, objects created on the way.
-    fn slot<'v>(mut cur: &'v mut Value, parts: &[String], path: &str) -> std::result::Result<&'v mut Value, String> {
-        for p in parts {
+    apply_update_with(doc, ops, true)
+}
+
+/// [`apply_update`] with `create_parents`: when false, an `inc` or `set` whose path has a
+/// missing object on the way fails (as an operation on a missing parent does in JSON Patch,
+/// RFC 6902 section 4.1) instead of creating the objects; the last step may still be new. An
+/// operation can override it with its own `"create_parents"`.
+pub fn apply_update_with(doc: Option<Value>, ops: &[Value], create_parents: bool) -> std::result::Result<Value, String> {
+    /// The value at `parts`, objects created on the way when `create`.
+    fn slot<'v>(mut cur: &'v mut Value, parts: &[String], path: &str, create: bool) -> std::result::Result<&'v mut Value, String> {
+        for (i, p) in parts.iter().enumerate() {
             if cur.is_null() {
+                if !create {
+                    return Err(format!("{path}: a parent object is missing (create_parents is false)"));
+                }
                 *cur = json!({});
             }
             let m = cur.as_object_mut().ok_or_else(|| format!("{path}: not an object on the way"))?;
+            if !create && i + 1 < parts.len() && !m.contains_key(p) {
+                return Err(format!("{path}: parent /{} does not exist (create_parents is false)", parts[..=i].join("/")));
+            }
             cur = m.entry(p.clone()).or_insert(Value::Null);
         }
         Ok(cur)
@@ -1420,17 +1758,17 @@ pub fn apply_update(doc: Option<Value>, ops: &[Value]) -> std::result::Result<Va
                     return Err("inc needs a path".into());
                 }
                 let by = &op["by"];
-                let t = slot(&mut d, &parts, path)?;
+                let t = slot(&mut d, &parts, path, op["create_parents"].as_bool().unwrap_or(create_parents))?;
                 *t = match (t.clone(), by) {
                     (Value::Null, b) if b.is_number() => b.clone(),
                     (Value::Number(a), Value::Number(b)) => match (a.as_i64(), b.as_i64()) {
                         (Some(x), Some(y)) => json!(x.checked_add(y).ok_or("inc overflows")?),
                         _ => json!(a.as_f64().unwrap_or(0.0) + b.as_f64().unwrap_or(0.0)),
                     },
-                    (cur, b) => return Err(format!("inc: {path} holds {cur}, by {b}: numbers only")),
+                    _ => return Err(format!("inc: {path}: numbers only")),
                 };
             }
-            Some("set") => *slot(&mut d, &parts, path)? = op["value"].clone(),
+            Some("set") => *slot(&mut d, &parts, path, op["create_parents"].as_bool().unwrap_or(create_parents))? = op["value"].clone(),
             Some("remove") => {
                 if let Some((last, head)) = parts.split_last() {
                     let mut cur = Some(&mut d);

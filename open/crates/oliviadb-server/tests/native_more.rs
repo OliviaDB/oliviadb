@@ -400,6 +400,20 @@ fn a_tree_read_with_at_most_each_children_per_listing() {
     assert_eq!(accts, ["a1", "b2"]);
     assert_eq!(two["fields"], all["fields"]);
     assert!(two["version"].is_u64() || two["version"].is_string());
+    // Issue 15: a listing that `each` cut says where it went on, as a plain listing's `next`
+    // (the last key shown); one that ended within `each` says nothing; no cut, no member.
+    // Line is a twin type: its key text carries the position (`2~02`), as a listing's `next` does.
+    let (_, plain) = q("/v1/aggregates/Doc/D1/Line?limit=2");
+    assert_eq!(two["next"], json!({"Doc/D1/Acct": "b2", "Doc/D1/Line": plain["next"]}), "{two}");
+    assert!(all.get("next").is_none(), "{all}");
+    let (_, three) = q("/v1/aggregates/Doc/D1?tree=true&each=3");
+    assert_eq!(three["next"], json!({"Doc/D1/Line": q("/v1/aggregates/Doc/D1/Line?limit=3").1["next"]}), "Acct has exactly 3: {three}");
+    let (_, four) = q("/v1/aggregates/Doc/D1?tree=true&each=4");
+    assert!(four.get("next").is_none(), "{four}");
+    // The `next` is an `after` of the listing (`as_of` the tree's version where the profile allows it).
+    let (_, rest) = q(&format!("/v1/aggregates/Doc/D1/Line?limit=10&after={}", two["next"]["Doc/D1/Line"].as_str().unwrap()));
+    let rest: Vec<i64> = rest["nodes"].as_array().unwrap().iter().map(|n| n["fields"]["qty"].as_i64().unwrap()).collect();
+    assert_eq!(rest, [3, 4]);
     assert_eq!(t.run("GET", "/v1/aggregates/Doc/D1?each=2", Value::Null).unwrap_err().0, 400, "each needs tree=true");
     assert_eq!(t.run("GET", "/v1/aggregates/Doc/D1?tree=true&each=0", Value::Null).unwrap_err().0, 400);
 }

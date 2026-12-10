@@ -15,14 +15,14 @@ key, the master key and the backups apart from the application.
 
 ## 1. Deploy
 
-**The image** (`ghcr.io/oliviadb/oliviadb:<version>`, Linux amd64/arm64; pin `0.3.0`, the tag
-`0.2` moves), hardened:
+**The image** (`ghcr.io/oliviadb/oliviadb:<version>`, Linux amd64/arm64; pin `0.4.0`, the tag
+`0.4` moves), hardened:
 
 ```sh
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 -p 5432:5432 \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --cap-drop ALL --security-opt no-new-privileges \
-  -e OLIVIADB_NATIVE=1 -e OLIVIADB_DEMO=0 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.3.0
+  -e OLIVIADB_NATIVE=1 -e OLIVIADB_DEMO=0 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.4.0
 ```
 
 It runs as uid 10001 and writes only `/data`. Ports: 8443 HTTPS (API, `/console`, `/mcp`,

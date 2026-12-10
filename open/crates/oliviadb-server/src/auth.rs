@@ -163,11 +163,11 @@ impl JwtConfig {
             let new = match std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string())) {
                 Ok(v) if v["keys"].is_array() => v,
                 Ok(_) => {
-                    eprintln!("oliviadb-server: {}: no keys array; the keys stay as they were", f.display());
+                    crate::elog!("oliviadb-server: {}: no keys array; the keys stay as they were", f.display());
                     old
                 }
                 Err(e) => {
-                    eprintln!("oliviadb-server: {}: {e}; the keys stay as they were", f.display());
+                    crate::elog!("oliviadb-server: {}: {e}; the keys stay as they were", f.display());
                     old
                 }
             };

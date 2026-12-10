@@ -154,7 +154,9 @@ written: every stored version records the layout it was written with, and reads 
 fields a newer layout adds with their defaults. Before restarting with the new file, plan
 it against the deployed one; the plan refuses changes that would break stored data or
 callers, and a server started with such a schema refuses to start, naming them ([schema evolution](spec/schema.md#45-schema-evolution-checks)): changing a key, reusing
-a field number with another type, removing a field a profile grants, moving a type.
+a field number with another type, removing a field a profile grants, moving a type. The
+deployed schema is the one the server first served, recorded when it starts, not when the first
+record is written: a later schema is checked against it even if nothing was stored under it.
 
 Version 2 adds the customer's e-mail address (which the `app` profile may update), a `Card`
 type before `Account`, lets `app` watch the accounts' changes, and lets one transaction of

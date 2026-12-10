@@ -102,6 +102,7 @@ fn five_times_the_budget_of_episodes_stays_within_it() {
         known_at: None,
         valid_at: None,
         already: vec![],
+        alternatives: false,
     };
     let mut base = 0;
     let mut peak_resident = 0;

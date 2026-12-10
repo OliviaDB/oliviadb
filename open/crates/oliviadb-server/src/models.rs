@@ -173,7 +173,7 @@ fn external(m: &ModelsConfig, mc: &mut oliviadb_memory::Config) -> Result<(), St
         let e = OpenAiEmbedder::new(x, mc.masker.clone())?;
         match e.probe() {
             Ok(None) => {}
-            Ok(Some(why)) => eprintln!(
+            Ok(Some(why)) => crate::elog!(
                 "oliviadb-server: models.embedder {} does not answer now ({why}); memory requests that need it are refused with 503 until it does",
                 x.id()
             ),

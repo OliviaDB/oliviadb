@@ -85,7 +85,53 @@ It prints three answers (your versions and layout id differ):
   read the record as it was then).
 * `curl -f` turns an HTTP error into a non-zero exit code; leave it out to see the error's JSON.
 
-More requests, each one run in CI: [HTTP API by example](http-examples.md).
+### Read, look up, search and follow changes
+
+With the same schema and variables, make a single transaction on the shelf above.
+Then read the new book three ways: directly by path, by its indexed ISBN, and by
+a text query. The change feed shows how the book was added. These examples run in
+order; the change request needs the schema's `watch Shelf/**` grant.
+
+<!-- test: http/00a-network-txn.sh -->
+```sh
+curl -fsS "$OLIVIADB_URL/v1/txn" \
+  -H "Authorization: Token $OLIVIADB_KEY" -H 'Content-Type: application/json' \
+  -d '{"ops":[{"op":"update","path":"Shelf/first","fields":{"count":1}},
+              {"op":"insert","path":"Shelf/first/Book/9780000000093","fields":{"title":"Field guide","price":"8.50"}}]}' \
+  | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["results"]) == 2'
+```
+
+<!-- test: http/00b-network-read.sh -->
+```sh
+curl -fsS "$OLIVIADB_URL/v1/aggregates/Shelf/first/Book/9780000000093" \
+  -H "Authorization: Token $OLIVIADB_KEY" \
+  | python3 -c 'import json,sys; assert json.load(sys.stdin)["fields"]["title"] == "Field guide"'
+```
+
+<!-- test: http/00c-network-lookup.sh -->
+```sh
+curl -fsS "$OLIVIADB_URL/v1/lookup/book_by_isbn?key=9780000000093" \
+  -H "Authorization: Token $OLIVIADB_KEY" \
+  | python3 -c 'import json,sys; assert json.load(sys.stdin)["results"][0]["record"] == "Shelf/first"'
+```
+
+<!-- test: http/00d-network-search.sh -->
+```sh
+curl -fsS "$OLIVIADB_URL/v1/search/Shelf" \
+  -H "Authorization: Token $OLIVIADB_KEY" -H 'Content-Type: application/json' \
+  -d '{"query":"Field guide","budget":500}' \
+  | python3 -c 'import json,sys; assert any(r["path"] == "Shelf/first/Book/9780000000093" for r in json.load(sys.stdin)["results"])'
+```
+
+<!-- test: http/00e-network-changes.sh -->
+```sh
+curl -fsS "$OLIVIADB_URL/v1/changes?path=Shelf/first/Book&from=start&limit=10" \
+  -H "Authorization: Token $OLIVIADB_KEY" \
+  | python3 -c 'import json,sys; r = json.load(sys.stdin); assert r["position"]; assert any(c["op"] == "insert" and c["path"] == "Shelf/first/Book/9780000000093" for c in r["changes"])'
+```
+
+Pass the returned position as `from` on the next batch. More requests, each
+one run in CI: [HTTP API by example](http-examples.md).
 
 !!! agent "Ask your agent"
     ```text
@@ -139,12 +185,12 @@ attributes).
 | `POST /v1/memory/recall` | `memory_recall` (`valid_at`, `known_at`, `min_ts`) | read |
 | `POST /v1/memory/expand` | `memory_expand` | read |
 | `POST /v1/memory/feedback` | `memory_feedback` | memory |
-| `POST /v1/memory/facts`, `/facts/retract` | `memory_assert`, `memory_retract` | memory |
+| `POST /v1/memory/facts`, `/facts/retract`, `/attributes` | `memory_assert`, `memory_retract`, `memory_attribute` | memory |
 | `POST /v1/memory/consolidate` | `memory_consolidate` | admin |
 | `POST /v1/admin/subjects/export`, `/erase` | export; erase: 202 with the confirmation URL and `request_state`, repeated after approval (`purge`: the recall index's purge after it) | admin |
 | `GET`, `POST /v1/admin/confirmations/{nonce}` | the confirmation URL of an erasure (`<public_url>/v1/admin/confirmations/<nonce>`, `public_url` in the configuration, default the listen address): GET shows the waiting request, POST confirms it; another principal than the one that asked (403 for that one), 404 when unknown, expired or used | admin |
 | `POST /v1/admin/memory/index/purge` | `memory_index_purge`: flush and full compaction of the memory trees (spec `memory-index.md`, "Erasure") | admin |
-| `POST /v1/state/put`, `/append`, `/delete`, `/get`, `/list`, `/namespaces`, `/search` | agent state: namespaced JSON documents (`state_*` tools); an item written with `"visibility": "tenant"` is read by the whole tenant but changed and deleted only by the principal that created it, or, created with `"shared": true`, changed by any principal with `expected_version` (403 `forbidden` otherwise) | memory (writes) / read |
+| `POST /v1/state/put`, `/update`, `/append`, `/delete`, `/get`, `/list`, `/namespaces`, `/search` | [agent state](agent-memory.md#agent-state): namespaced JSON documents (`state_*` tools); a tenant-visible item is read under each caller's masks; only its creator deletes it, and only its creator changes it unless it is `"shared": true` and the change is conditional on its version (403 `forbidden` otherwise) | memory (writes) / read |
 | `GET /v1/path?p=` | the path language (memory and layer 1, `?as_of=`, pages) | read |
 | `GET /v1/data/catalog`, `POST /v1/data/recall` | layer-1 catalog and search | read |
 | `POST /v1/watches`, `GET /v1/watches/{id}`, `GET /v1/watches/{id}/events` | watches; events as SSE (`id:` position, resume with `Last-Event-ID`) | memory / read |
@@ -152,8 +198,9 @@ attributes).
 | `GET /v1/aggregates/<path>` | native aggregates: a node, a listing (`limit`, `after`, `prefix`), `?as_of=`, `?tree=true`; see "Native aggregates" | read |
 | `POST`, `PATCH`, `DELETE /v1/aggregates/<path>`, `POST /v1/txn` | native aggregates: insert, update, delete, several writes as one transaction | memory |
 | `GET /v1/lookup/<index>`, `POST /v1/search/<aggregate>` | native aggregates: entry through a declared index; ranked text within a token budget | read |
+| `POST /v1/vector-search/<index>` | [native aggregates: nearest neighbors through a vector index](vector-search.md) | read |
 | `GET /v1/layouts/<id>` | a layout of the registry by the id a node answer names: its numbered fields with their types (typed clients read older versions by it) | read |
-| `POST /v1/admin/aggregates/erase` | native aggregates: erase a data subject (crypto-shredding) | admin |
+| `POST /v1/admin/aggregates/erase` | native aggregates: erase a data subject (crypto-shredding); needs the confirmation of a second admin principal (202, then repeat with `request_state`) | admin |
 | `GET /v1/dli/<path>` | DL/I databases, read only: a segment (`DBD/SEG/key/...`), `?tree=true`, a listing (`limit`, `after`); see "DL/I databases" | read |
 | `POST /mcp` | MCP over HTTP (Streamable HTTP, revision 2026-07-28; `docs/mcp.md`) | as the tool called |
 | `GET /v1/admin/stats`, `/v1/admin/check` | operator reports: the server's own storage (each tree of memory, agent state and native aggregates: counters, last version, write freeze; the storage check of `oliviadb check`, same JSON shape, code `storage`; `src/reports.rs`), or the provider's when it has them (`oliviadb-agent-server`: the replica's statistics and integrity check) | admin |
@@ -181,6 +228,17 @@ quota or the request rate (`rate-limited`: by default 1 000 requests a second fr
 address and 500 of one caller, `http_limits` in `spec/server-limits.md` 8), 503 unavailable
 (or `busy`: more requests in work than `http_limits.max_blocking`), 504 outcome unknown. Data responses carry `Cache-Control: private,
 no-store`.
+
+A problem names what `detail` says in words also as members of the document (RFC 9457,
+section 3.2), so that a client need not parse the text: `index` and `existing` on a 409 from
+a unique index (the index and the path of the node that has the key: `{"index":
+"entry_by_ref", "existing": "Account/A-1/Entry/5"}`), `grant` and `limit` on the 403 of a
+listing over its grant's limit (`{"grant": "range Account/{n}/Entry", "limit": 100}`),
+`field` and `target` on the 422 of a reference to a node that does not exist (`{"field":
+"customer", "target": "Customer/NOPE"}`), and `path`, `field`, `op` and `expected` on the 412
+of a failed `check` (below). The standard members keep their meaning; a member a problem does
+not have is absent. The same document is the body of the native protocol's ERROR and of a
+tool call's error. Test: `open/crates/oliviadb-server/tests/native_problems.rs`.
 
 `retryable: true` (with `Retry-After`) means sending the same request again, here after
 `Retry-After` or to the node the answer names, cannot apply it twice: on 429 and 503 the
@@ -222,7 +280,10 @@ confirmed) instead of writing the episode twice.
 `GET /v1/changes` streams the changes of operational data (layer 1) under one or more
 paths (`path=` repeated; paths of the path language, as for watches), after `from`
 (`start`, `now` (the default), or a record's `position`). Each record is one change the
-source applied, as the caller sees it:
+source applied, as the caller sees it. **`limit`** is the size of one batch: 1 to 1000, default
+100. A value outside that range, or not a number, is refused with 422 naming the maximum; a
+batch is never silently cut below what was asked. A batch shorter than `limit` means the
+stream is caught up; a full one means ask again from its `position`.
 
 ```json
 {"key": "5da67ffa22c5b6d5771cbcc2b3bbca59", "position": "cdc_...", "collection": "CUSTDB",
@@ -248,6 +309,19 @@ source applied, as the caller sees it:
   the same on the primary and on the standby (each applies the same IMS change stream),
   so a consumer resumes on the standby after a failover (SSE: reconnect with
   `Last-Event-ID`).
+* **Delivery interval.** A change stream (SSE, and the native protocol's `/v1/changes`
+  stream) looks for new changes every **250 ms** while it is open (one notifier per server,
+  whatever the number of streams), so a change reaches an open stream between 0 and about
+  250 ms after it commits (about 125 ms on average), plus the network; the first change of a
+  stream that is idle takes the same. `"change_interval_ms"` in the configuration sets the
+  interval: a whole number of milliseconds from **10** to **60000** (a value outside that, or
+  not a whole number, stops the server at start); in the container image
+  `OLIVIADB_CHANGE_INTERVAL_MS`. At 10 ms every open stream of native aggregates reads for its
+  changes 100 times a second (for the agent memory's streams the server compares two
+  counters first and wakes a stream only when one moved), which is why 10 ms is the bound; a
+  plain `GET /v1/changes` batch is answered at once with what has committed. Test: `change_interval` in
+  `open/crates/oliviadb-server/src/config.rs`, and the tests of `tests/http.rs` that run
+  streams at 20 ms and 50 ms.
 * **File sink.** `"cdc_sinks"` in the configuration (`{"tenant", "principal", "paths",
   "file", "from", "interval_ms"}`) appends records as JSON lines to `file` and keeps the
   position in `file.position`, written (synced, renamed) only after the lines are synced:
@@ -304,12 +378,31 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   `?tree=true` adds its subtree (`children` by type, each listing the profile must grant;
   at most 1000 nodes); `&each=N` (1 to 1000) keeps the first N children of every listing in
   the subtree, in key order (a customer with its accounts and each account's newest 100
-  transactions is one request: `?tree=true&each=100`). `GET` a listing: `{"nodes", "next", "version"}` in key order
+  transactions is one request: `?tree=true&each=100`). A listing that `each` cut is not left
+  to a guess: the node carries `"next": {"<listing path>": "<next>"}`, one member per cut
+  listing (`"Customer/C9/Note": "~06"`), and no `next` member when nothing was cut. Each value
+  is the `next` a plain listing of that type would give after the same last child: pass it as
+  `after` to `GET <listing path>?limit=...` (and the tree's `version` as `as_of` where the
+  profile allows it) to continue. It is the key's text as the listing prints it (twin types
+  carry their position, `2~02`); pass it back unchanged (the form is the one `next` of a listing documents above). The
+  native protocol's tree rows carry the same map in the last frame (`cuts`, `spec/native-protocol.md`
+  section 6; `open/crates/oliviadb-server/tests/wire.rs`), and the typed clients of the
+  other repositories expose it as the listing's page (`Page<Note>` with `next`, continued with
+  `after` and the tree's version as `as_of`). A tree over 1000 nodes is still refused (422),
+  not cut: read the growing child as a listing, or lower `each`. `GET` a listing: `{"nodes", "next", "version"}` in key order
   (descending key parts reversed), `limit` (1 to 1000, default 100, within the grant's
-  limit), `after` (the `next` of the previous page), `prefix` (the first key parts), `to`
+  limit), `after` (the `next` of the previous page, or the key of any node of the listing), `prefix` (the first key parts), `to`
   (through these first key parts: the listing ends before the first node whose first key
   parts sort after them in listing order, so `after` and `to` together read a key range, a
   week of transactions for instance). `?as_of=<version>` reads as of a version when the profile says `as_of allowed`.
+  **`next` is the text of the last key shown**, in the form the path uses for that level
+  (key parts separated by commas, percent-encoded; `~<ordinal>` for an ordered twin, such as
+  `~04`; `<key>~<ordinal>` for a twin with a key), and `null` when the listing ended. It is a
+  documented form, not an opaque cursor: `after` takes that text for **any** node of the
+  listing, so a caller may build it from the key of a node it knows (`after=A-0041`) and
+  continue from there. The text must name the level the listing is of: `after=06` on a type without a
+  key is refused with 422 (`name a node by ~ordinal or @position`). Page with `after`
+  and, to see one version of all pages, `as_of` the first page's `version`.
 * **Values** are shown as `oliviadb_schema::codec` decodes them: strings without their padding,
   decimals as strings at their scale (`"100.50"`), dates `YYYY-MM-DD`, timestamps
   `YYYY-MM-DDTHH:MM:SS.ffffffZ`, bytes in hexadecimal, enum members by name, integers as
@@ -353,6 +446,10 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   taken out are not searched), and returns the best within the budget (about four
   characters a token). It reads the tenant's nodes of the aggregate at each call (at most
   100 000; beyond that 501: a text index is not built yet).
+* **Vector search.** `POST /v1/vector-search/<index>` takes either `query` (text) or
+  `vector`, optional equality `filter`, `limit`, `min_version`, `wait_ms`, `budget` and
+  `rerank`. It returns visible neighbors with cosine `distance` and an `applied_through`
+  checkpoint. It does not change BM25 search. See [Aggregate vector search](vector-search.md).
 * **Writes.** `POST` inserts the node the path names (`{"fields": {...}}`: every field of
   the type and of the variant case its discriminator selects; 409 when it exists, 404
   without its parent); `PATCH` changes the fields given (a new discriminator value drops
@@ -367,7 +464,36 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   with `"if_exists": true` (a missing node deletes nothing) and `unchanged` with `"since":
   <version>` (a precondition needing `get`: 412 `precondition-failed` when the node's
   stored value differs from its value at that version, 410 when the version is older
-  than the history kept). Every write is an optimistic transaction (`oliviadb_core::otx`):
+  than the history kept). An `update` with `add` answers the new values of the fields it added to (`"values": {"next_seq": 7}`,
+  the ones the caller's profile shows unmasked), and `"as"` names them for the operations after it in
+  the same transaction: `{"op": "update", "path": "Account/A-1", "add": {"next_seq": 1}, "as": "s"}`
+  (one added field; with several, `"as": {"s": "next_seq"}`) and then `{"op": "insert", "path":
+  "Account/A-1/Entry/$s", ...}`: a path segment that is exactly `$s` is the bound value's text.
+  A server-assigned sequence for child keys, with no read and no `unchanged` precondition: the
+  transaction is retried by the server on a conflict, so postings to one hot account all
+  commit and take distinct numbers (`open/crates/oliviadb-server/tests/native_txn.rs`: 8 threads
+  of 10 postings, numbers 1 to 80, none refused). A name is letters, digits and `_`, bound once,
+  and used only after the operation that binds it (422 otherwise, before anything is done); a
+  bound value is a number, so it is a key part of an integer or decimal type, not a field value
+  (use the `values` of the answer for that); a field the profile masks or does not show cannot
+  be bound (403). The path of an operation with `$name` is checked against the profile again
+  with the value in it.
+  `check` is a precondition on field values: `{"op": "check", "path": "Account/A-1", "where":
+  {"status": "open"}}` fails the transaction with 412 `precondition-failed` (members `path`,
+  `field`, `op`, `expected`) only when a field differs, and so does not fail when another
+  field of the node changed (`unchanged` fails on any change of the node; 8 threads posting
+  to one account with `check` on its status are all accepted,
+  `open/crates/oliviadb-server/tests/native_check.rs`). Each field of `where` is a value
+  (equal) or one comparison, `{"balance": {"ge": "0.00"}}` with `eq`, `ne`, `gt`, `ge`, `lt`
+  or `le`: numbers by value (a decimal at the field's scale at most), strings, dates and
+  timestamps by their text in the form the node shows them, a boolean, an enum member,
+  bytes and a reference only with `eq` and `ne` (422 otherwise). All fields of one `where`
+  must hold. A check reads the node as the transaction sees it, after the operations before
+  it, needs the `get` grant, refuses a field the profile masks or does not show (403: the
+  answer would tell its value), and answers 404 for a node that is missing or that rows hide.
+  It needs no `since` version, so no read before it. Writes of the same transaction after it
+  are not applied when it fails.
+  Every write is an optimistic transaction (`oliviadb_core::otx`):
   serializable, retried on a conflict, pessimistic after three; a lock not granted in 5 s
   is 503 (retryable). Under `txn scope aggregate` (the default) a transaction writes one
   aggregate record (the aggregate and its root key), otherwise 403; under `txn scope cross`
@@ -395,7 +521,8 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
 * **Profiles.** A read needs `get` (a node, or `get .../**` for anything under one), `list`
   or `range` (a listing); a write `insert` (a grant ending with the type covers any key),
   `update` (its `fields(...)` bound the fields changed; `except` fields cannot be changed)
-  or `delete`; `propose` grants are not writes. `fields(...)` and `except` bound the fields
+  or `delete`; `propose` grants are not writes (they are for [proposals](proposals.md):
+  `POST /v1/proposals`, `GET /v1/proposals[/{id}]`, `POST /v1/proposals/{id}/approve|reject|withdraw`). `fields(...)` and `except` bound the fields
   shown; `rows <type> where <field> <op> <values>` hides nodes (and what is under them)
   whose field does not match, with `$user.<attribute>` from the caller's credentials (a
   write that would leave such a node is refused); `mask` and `pii masked` mask values as
@@ -405,7 +532,9 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   (XChaCha20-Poly1305, the node's key as associated data) under a key of its record's
   subject, held in the key store as agent memory's subject keys are (replicated with the
   key material on an HA pair). `POST /v1/admin/aggregates/erase` with `{"aggregate",
-  "subject"}` (admin) deletes the record, its index and reference entries in one
+  "subject"}` (admin) answers 202 with `input_required` and a `request_state`; another
+  principal with the admin profile confirms at `POST /v1/admin/confirmations/{nonce}` (as for
+  `memory_erase_subject`), and the same request with `request_state` then deletes the record, its index and reference entries in one
   transaction (no reference stops an erasure; referrers keep a reference to nothing),
   then destroys the key: every copy of the record's data, in history, logs and backups,
   is unreadable from then on. Reads as of an earlier version find nothing; the change
@@ -630,8 +759,13 @@ On the same listener: the routes of Mem0's platform API that its clients call
 `/v1/entities/`, `DELETE /v2/entities/{type}/{name}/`, `/v1/batch/`, `/v1/feedback/`,
 `/v1/event/{id}/`), with Mem0's payloads and response shapes (docs.mem0.ai API reference;
 requests as the `mem0ai` 2.2.1 client sends them), authenticated with OliviaDB API keys (`Token`)
-or tokens. An application changes only `host=`. Memories are agent-state documents of the
-caller (`oliviadb-server/src/mem0.rs`). Differences: Mem0's LLM extraction (`infer`) is not run,
+or tokens. An application changes only `host=`. Memories, their history and events are
+private agent-state documents of the caller (`oliviadb-server/src/mem0.rs`); the facade does
+not read tenant-visible documents. The caller's state masks apply to all returned values,
+including write replies and history. The `memory` mask covers history's `old_memory` and
+`new_memory` and withholds the original `input`; the `run_id` mask also covers history's
+`session_id`. Masking `created_at` also withholds the date parts derived from it. Filters and
+scores use the masked view. Differences: Mem0's LLM extraction (`infer`) is not run,
 each user or assistant message is one memory as written; search ranks by the server's
 embedder (cosine, `threshold` applies); filters `AND`/`OR`/`NOT`, `in`, `gte`, `lte`, `gt`,
 `lt`, `ne`, `contains`, `icontains`, `*` on entity ids, dates, categories and metadata, other

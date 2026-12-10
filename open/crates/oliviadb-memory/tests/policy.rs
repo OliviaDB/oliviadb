@@ -57,6 +57,7 @@ fn q(text: &str) -> Recall {
         known_at: None,
         valid_at: None,
         already: vec![],
+        alternatives: false,
     }
 }
 
@@ -123,4 +124,18 @@ fn policies_filter_and_mask_before_ranking() {
     let m2 = Memory::open(Config::new(d.join("plain"), oliviadb_testkit::key("master-7"))).unwrap();
     assert!(matches!(m2.recall_as(&q("x"), &pii, &user), Err(MemError::Invalid(_))));
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// `PartialFixed(n)` shows the last n characters after `***`, whatever the value's length
+/// (issue 24); `Partial(n)` shows one `*` for each hidden character. A value of n characters
+/// or fewer is shown whole in both.
+#[test]
+fn a_fixed_partial_mask_does_not_show_the_length() {
+    use oliviadb_memory::policy::mask_value;
+    let key = [7u8; 32];
+    assert_eq!(mask_value(&MaskHow::Partial(4), "Ada Lovelace", &key), "********lace");
+    assert_eq!(mask_value(&MaskHow::PartialFixed(4), "Ada Lovelace", &key), "***lace");
+    assert_eq!(mask_value(&MaskHow::PartialFixed(4), "Alan Mathison Turing", &key), "***ring");
+    assert_eq!(mask_value(&MaskHow::PartialFixed(2), "Zoë Ångström", &key), "***öm", "characters, not bytes");
+    assert_eq!(mask_value(&MaskHow::PartialFixed(4), "abc", &key), "***abc");
 }

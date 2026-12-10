@@ -107,6 +107,23 @@ The models need the `models` feature:
 without it refuses to start with a block that asks for a model, and says so. The stdio MCP
 server takes `oliviadb-mcp --models` (and `--no-rerank`) instead of a block.
 
+## What a client is told
+
+An agent cannot tell from the answers alone whether search by meaning is on, so the MCP server
+says so: `server/discover` has `_meta["io.oliviadb/models"]` (`embedder`, `meaning_search`,
+`reranker`, `guard`; the embedder is `oliviadb-hash-v1`, word hashing, when no embedding model
+is loaded) and an `instructions` sentence ("Search by meaning is off ..."); `memory_recall`,
+`memory_search` and `state_search` return the same object as `models`, and `memory_search`
+adds a line to its text when only words are matched. With meaning search off, write queries in
+the language and the words of the stored text. Nothing to switch: it reports the state of
+`OLIVIADB_MODELS`.
+
+!!! agent "Ask your agent"
+    ```text
+    Call server/discover on my OliviaDB MCP server and tell me which models it has loaded, and
+    whether a query in another language than my notes can find them.
+    ```
+
 ## Switch off or replace
 
 * **One model off**: set its key to `false` (`0` in the image). The guard and the reranker
@@ -151,8 +168,9 @@ forwards to Bedrock or another provider; Ollama answers on the same machine.</fi
 | `recall` | the question (and, for a question in parts, each part) | the question and the text of the best candidates (80 by default) |
 | agent state `put`; `search` with a query | the item's indexed text; the query | nothing |
 | `memory-index reindex` and `build` | every episode and fact once, in batches | nothing |
+| [aggregate vector index](vector-search.md) build and maintenance; text query | declared index fields; the search text | on request, only eligible indexed fields of visible neighbors |
 
-Keys, ids, tenants, principals and other records are never sent. With `"send_masked": true`
+Keys, ids, tenants, principals and other records are not sent as model request metadata. With `"send_masked": true`
 (it needs `"masker": true`, the built-in personal-data detector) each text goes through the
 masker first, so the service sees text such as `[PER] moved to [LOC]`; the vectors are then
 those of the masked text.

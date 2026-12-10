@@ -36,6 +36,10 @@ profile app for service "app" {
   update Merchant/{id}
   delete Merchant/{id}
 }
+profile masked for service "masked" {
+  get Customer/{id} fields(name, tax_id)
+  mask Customer.tax_id partial(4)
+}
 "#;
 
 const C1: &str = r#"{"name": "Ada Lovelace", "tax_id": "123456789012", "branch": "B1", "kind": "retail", "birth_date": "1815-12-10"}"#;
@@ -69,7 +73,8 @@ fn server(tag: &str) -> Server {
     let mem = Arc::new(Memory::open(Config::new(&dir, oliviadb_testkit::key("master-9"))).unwrap());
     let text = format!("{}{APP}", include_str!("../../../../spec/schema/examples/bank.olv"));
     let schema = oliviadb_schema::load(&text).unwrap();
-    let auth = AuthConfig { jwt: None, api_keys: vec![key("k-app", "app", &[]), key("k-teller", "teller-ui", &[("branch", "B1")])] };
+    let auth =
+        AuthConfig { jwt: None, api_keys: vec![key("k-app", "app", &[]), key("k-teller", "teller-ui", &[("branch", "B1")]), key("k-masked", "masked", &[])] };
     let app =
         Arc::new(App::new(Core::new(mem), auth, Arc::new(MemoryOnly)).with_profiles(AccessProfiles::new(schema, false).unwrap()).with_native_data().unwrap());
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
@@ -185,6 +190,25 @@ fn json_of(r: &Reply) -> serde_json::Value {
     match r {
         Reply::Bulk(b) => serde_json::from_slice(b).unwrap(),
         r => panic!("a bulk string, not {r:?}"),
+    }
+}
+
+#[test]
+fn a_masked_field_stays_masked_in_hash_and_json_reads() {
+    let s = server("masked");
+    let a = s.listen("127.0.0.1:0", None);
+    let mut writer = connect(a);
+    assert_eq!(writer.cmd(&["AUTH", "k-app"]), ok());
+    assert_eq!(writer.cmd(&["SET", "Customer/C1", C1, "NX"]), ok());
+    assert_eq!(writer.cmd(&["HGET", "Customer/C1", "tax_id"]), bulk("123456789012"));
+
+    let mut reader = connect(a);
+    assert_eq!(reader.cmd(&["AUTH", "k-masked"]), ok());
+    assert_eq!(reader.cmd(&["HGET", "Customer/C1", "tax_id"]), bulk("********9012"));
+    assert_eq!(reader.cmd(&["HGETALL", "Customer/C1"]), bulks(&["name", "Ada Lovelace", "tax_id", "********9012"]));
+    for cmd in ["GET", "JSON.GET"] {
+        let v = json_of(&reader.cmd(&[cmd, "Customer/C1"]));
+        assert_eq!(v["fields"]["tax_id"], "********9012", "{cmd}");
     }
 }
 
@@ -310,6 +334,25 @@ fn the_protocol_under_profiles() {
     // Plain text only on loopback.
     let l = s.rt.block_on(tokio::net::TcpListener::bind("0.0.0.0:0")).unwrap();
     assert!(s.rt.block_on(oliviadb_server::resp::serve(s.app.clone(), l, None)).is_err());
+}
+
+#[test]
+fn redis_returns_the_native_mask_and_never_resolves_agent_state_keys() {
+    let s = server("masked-state");
+    let a = s.listen("127.0.0.1:0", None);
+    let mut c = connect(a);
+    assert_eq!(c.cmd(&["AUTH", "k-app"]), ok());
+    assert_eq!(c.cmd(&["SET", "Customer/C1", C1]), ok());
+    assert_eq!(c.cmd(&["HGET", "Customer/C1", "tax_id"]), bulk("123456789012"));
+    assert_eq!(c.cmd(&["AUTH", "k-masked"]), ok());
+    assert_eq!(c.cmd(&["HGET", "Customer/C1", "tax_id"]), bulk("********9012"));
+    for r in [c.cmd(&["GET", "Customer/C1"]), c.cmd(&["JSON.GET", "Customer/C1", "$"])] {
+        assert_eq!(json_of(&r)["fields"]["tax_id"], "********9012");
+    }
+    let state = &s.app.core.memory().state;
+    state.put("bank", "masked", &["Customer".into()], "state-only", serde_json::json!({"tax_id": "123456789012"}), &Default::default()).unwrap();
+    assert_eq!(c.cmd(&["GET", "Customer/state-only"]), Reply::Nil);
+    assert_eq!(c.cmd(&["HGET", "Customer/state-only", "tax_id"]), Reply::Nil);
 }
 
 #[test]

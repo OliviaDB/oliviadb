@@ -59,7 +59,10 @@ fn check_fmt_and_profile_check() {
     let (c, o) = oliviadb(&["profile", "check", bank]);
     assert_eq!(c, 0, "{o}");
     // Aggregate search ranks a bounded scan, not a text index (docs/network-api.md).
-    assert!(o.lines().any(|l| l == "ok   kyc_agent: search Customer by text budget 4000 tokens -> BM25 scan"), "{o}");
+    assert!(
+        o.lines().any(|l| l == "ok   kyc_agent: search Customer by text budget 4000 tokens -> BM25 scan (at most 100 000 nodes of the aggregate; 501 beyond)"),
+        "{o}"
+    );
     let scan = d.join("scan.olv");
     std::fs::write(
         &scan,
@@ -176,4 +179,24 @@ fn client_generation() {
     assert!(o.contains("no profile nobody"), "{o}");
     let (c, _) = oliviadb(&["schema", "client", bank, "--lang", "go", "--profile", "teller", "-o", p(&out)]);
     assert_eq!(c, 3);
+}
+
+/// Issue 22: `--help` and `-h` print the usage with exit 0, for the whole program and for a
+/// command; the usage names `codegen` and every `--lang` value of the generators.
+#[test]
+fn help_prints_the_usage() {
+    for flag in ["--help", "-h"] {
+        let (c, o) = oliviadb(&[flag]);
+        assert_eq!(c, 0, "{o}");
+        assert!(o.starts_with("usage:\n") && o.contains("oliviadb codegen FILE --lang rust|ts|python|java"), "{o}");
+        assert!(o.contains("oliviadb schema  client FILE --lang rust|ts|python|java"), "{o}");
+    }
+    let (c, o) = oliviadb(&["schema", "client", "--help"]);
+    assert_eq!(c, 0, "{o}");
+    assert!(o.contains("schema  client") && !o.contains("oliviadb backup"), "{o}");
+    let (c, o) = oliviadb(&["codegen", "-h"]);
+    assert_eq!(c, 0, "{o}");
+    assert!(o.starts_with("usage:\n  oliviadb codegen FILE --lang") && !o.contains("oliviadb backup"), "{o}");
+    let (c, o) = oliviadb(&["backup", "--help"]);
+    assert!(c == 0 && o.contains("oliviadb backup  --store") && o.contains("--server-dir") && !o.contains("oliviadb restore"), "{o}");
 }

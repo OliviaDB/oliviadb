@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Typed models and queries in the SDKs
 
-**Status: implemented in the four SDKs for 0.1.2 (`oliviadb codegen --lang rust|ts|python|java`).**
+**Status: implemented in the four SDKs for 0.1.2 (`oliviadb codegen --lang rust|ts|python|java`); the Java runtime interface is number 2 since 0.4.0 (section 4).**
 
 Applications name OliviaDB data through the schema's own types: `Customer`, its `Account`s,
 their `Txn`s. No SDK call takes a path as a string or options as a map of strings. This
@@ -65,10 +65,11 @@ For a node type `T` (an aggregate root or a child type):
 
 | item | Rust | Java | TypeScript | Python |
 |---|---|---|---|---|
-| model: fields and, for tree reads, child collections | `struct Customer { id, name, .., accounts: Vec<Account>, cards: Vec<Card>, notes: Vec<Note> }` | `record Customer(String id, String name, .., List<Account> accounts, ..)` | `interface Customer { id: string; name: string; ..; accounts?: Account[] }` | `@dataclass(frozen=True) class Customer: id: str; name: str; ..; accounts: list[Account]` |
+| model: fields and, for tree reads, child collections | `struct Customer { id, name, .., accounts: Vec<Account>, cards: Vec<Card>, notes: Vec<Note> }` | `record Customer(String id, String name, .., List<Account> accounts, .., Path path)` (the last component is the node's own path, section 4) | `interface Customer { id: string; name: string; ..; accounts?: Account[] }` | `@dataclass(frozen=True) class Customer: id: str; name: str; ..; accounts: list[Account]` |
 | key | `CustomerKey { id }` | `Customer.Key(String id)` | `{ id: string }` | `Customer.Key(id=...)` |
 | node path (one node) | `CustomerPath` | `CustomerPath` | `CustomerRef` | `CustomerPath` |
 | collection path (a type under a parent) | `Coll<Account>` | `AccountColl` | `AccountColl` | `AccountColl` |
+| description the runtime decodes and writes the type by | not generated (derives and impls) | `Customer.TYPE`, a `ModelType` built from `FieldType` descriptors (`FieldType.string(16)`, `FieldType.INT32`, ..): `ModelType.of(name, layoutId).key(..).field(n, name, type).child(..).build(row -> new Customer(..))` | not generated (the module's table) | not generated (the dataclass's table) |
 | patch (fields to set, numbers to add) | `AccountPatch` | `Account.Patch` | `AccountPatch` | `Account.Patch` |
 | new node (all fields of the type) | `NewAccount` | `Account.New` | `NewAccount` | `Account.New` |
 
@@ -127,7 +128,7 @@ answer and errors are as documented there.
 | `update(node, patch)` | a node path | `PATCH` with `fields` and `add` |
 | `delete(node)`, `.if_exists()` | a node path | `DELETE` |
 | `txn(|t| ..)` | the above, inside one transaction; `t.unchanged_since(node, v)` | `POST /v1/txn` with their ops, all or none and serialisable, over any records the profile may write (`schema.md` 6.2: one aggregate record under `txn scope aggregate`, several under `txn scope cross`) |
-| `watch(paths)`, `.from(position)`, `.limit(n)` | node or collection paths a `watch` grant covers, `*` for a key (`Customer::any().accounts()`); a change's `before` and `after` are models of the watched type or a type under it | one batch of `GET /v1/changes` over HTTP; over the native protocol the change stream as it comes (`stream()`, TypeScript `watchStream`, Python `watch_stream`). A batch over the native protocol, and the stream over HTTP, fail with an error that says which to use |
+| `watch(paths)`, `.from(position)`, `.limit(n)` | node or collection paths a `watch` grant covers, `*` for a key (`Customer::any().accounts()`); a change's `before` and `after` are models of the watched type or a type under it | one batch of `GET /v1/changes` over HTTP; over the native protocol the change stream as it comes (`stream()`, TypeScript `watchStream`, Python `watch_stream`). A batch over the native protocol, and the stream over HTTP, fail with an error that says which to use; Java does not compile them: the batch (`send()`) is on `HttpDb` only and the stream (`stream()`) on `NativeDb` only (section 4) |
 
 A patch sets fields (`set`) and adds to numeric fields (`add`, the network API's relative
 update: no read, exact for integers and decimals). A patch cannot name a field the profile
@@ -139,6 +140,23 @@ and record the version they read; `t.update_checked(node, f)` reads the node, ap
 to the model, and sends the difference with `unchanged since` that version (412 when another
 writer changed it; the SDK retries the closure, by default three times, only on 412).
 
+A precondition on a value: `t.check(node, where)` (`where`: field and value, or field and one
+of `eq`, `ne`, `gt`, `ge`, `lt`, `le` with a value, built from the node's generated field
+names) is sent as `{"op": "check", "path", "where"}`. It is refused (412, `precondition-failed`,
+members `path`, `field`, `op`, `expected`) only when a value differs, not when another field of
+the node was changed. The SDK's retry of the closure on 412 is for `unchanged`; a 412 that has
+the members `field` and `op` is the answer of a `check`, not a race, and is raised to the caller.
+A field the profile masks or hides is not offered by the generated `where`; sending it is 403.
+
+A number taken inside the transaction: `t.update(node, patch)` with an `add` returns, besides
+the operation, a **bound value** for each added field (`t.update(account, patch.add_next_seq(1))
+.bind("next_seq")`, spelled alike in the four languages as the SDK's naming allows), which can
+be a key part of a later node path of the same closure (`account.child(Entry.key(seq))`). The
+SDK sends `"as"` on the update and `$name` as that path segment (`POST /v1/txn`); the answer of
+the update holds the new values (`values`). No read is made, so no `unchanged` precondition and
+no 412 retry on a hot record: the server retries the transaction itself on a conflict. A bound
+value is a number, a key part of an integer or decimal type.
+
 ## 4. Runtime
 
 * **One decoder for both transports.** A read is decoded into the model from the node form of
@@ -147,6 +165,22 @@ writer changed it; the SDK retries the closure, by default three times, only on 
   (`Rows::to_json`, which decodes each value by the layout of its descriptor,
   `native-protocol.md` 5). The same read therefore gives equal models over both, and the
   layout check is one. Rust's `get(..).rows()` gives the rows themselves, undecoded.
+* **Java runtime interface 2.** Generated Java code names the release of the generator and the
+  runtime interface number it was written for (`ModelType.requireRuntime("0.4.0", 2)`, checked
+  when the generated class loads); a runtime of another interface number refuses it, naming both,
+  so code generated by an older `oliviadb` is regenerated, never half-working. Number 2 is the
+  shape of this section: descriptors built by `ModelType.of(..)` and `FieldType` (the ten-argument
+  `ModelType` constructor of interface 1 is gone), enum fields as `Coded` (the stored code is
+  written once, by the enum), and the node's path as the last component of every model
+  (`entry.path()`, and `entry.node()` for the typed path, so a child read in a tree can be
+  addressed: `db.delete(entry.node())`).
+* **One typed class per transport.** `Db` is the transport-neutral base. A profile that grants a
+  watch also gets `<Schema>HttpDb` (extends `HttpDb`: `watch(..).send()`, a batch) and
+  `<Schema>NativeDb` (extends `NativeDb`: `watch(..).stream()`, the change stream as it comes), so
+  a watch the transport cannot serve does not compile. `NativeDb` takes a `NativeTransport`, which
+  is a `NativeClient` (one connection) or a `NativePool` (opens connections when requests need
+  them, replaces one that ended, tries a list of nodes in order, sends a read again once and
+  never a write that was sent and got no answer: that is `OutcomeUnknownException`).
 * **One client per database**, as today: `Client` (Rust), `OliviaDbClient` (Java, TS,
   Python) or `NativeClient`; a generated `Db` wraps either: `Db::new(client)`.
 * **Untyped paths**, for dynamic schemas and tools: `Path::root("Customer").key(["42"])
@@ -155,7 +189,14 @@ writer changed it; the SDK retries the closure, by default three times, only on 
   answers generic nodes (`Node { type, key, fields: map of values }`). Key parts are encoded by the
   runtime (percent-encoding, `,` between parts, `~ordinal`), never by the caller.
 * Errors keep the network API's: problem documents with `status`, `retryable`, and the
-  version of a write whose outcome is unknown.
+  version of a write whose outcome is unknown. A problem also carries what its `detail`
+  says in words as extension members (RFC 9457, section 3.2): `index` and `existing` (409,
+  a unique index and the path of the node that has the key), `grant` and `limit` (403, a
+  grant and the most nodes it gives per call), `field` and `target` (422, a reference to
+  a node that does not exist). A client exposes them as accessors of its error type
+  (`index()`, `existing()`, `grant()`, `limit()`, `field()`, `target()`, each empty when the
+  problem has no such member) and the whole document as a map, so that no client parses
+  `detail`.
 
 ## 5. Examples
 
@@ -189,7 +230,7 @@ let any: oliviadb::Node = db.get_untyped(oliviadb::Path::root("Customer").key(["
 ### Java
 
 ```java
-var db = new BankDb(OliviaDbClient.builder(uri).apiKey(key).build());
+var db = new BankHttpDb(OliviaDbClient.builder(uri).apiKey(key).build());   // BankNativeDb(NativePool.tcp(..)) for the native protocol
 // 1
 Customer c = db.get(Customer.key("42")).tree().send();
 c.accounts().forEach(a -> System.out.println(a.number() + " " + a.balance()));
@@ -261,7 +302,8 @@ it again on a 412, as the other languages' `txn`; `update_checked` belongs there
 * Java: models and paths are records; grants are interfaces the operations bound
   (`<M, P extends CanGet & NodePath<M>>`); `tree()` exists only on the request of a path that
   may be read as a tree; `update(path, a -> a.addBalance(..))` builds the patch from an empty
-  one, `updateWith(path, patch)` takes one built before.
+  one, `updateWith(path, patch)` takes one built before; `watch(..)` is on `HttpDb` (`send()`) and
+  `NativeDb` (`stream()`) only, not on `Db`.
 
 ## 6. Tests the implementation carries
 

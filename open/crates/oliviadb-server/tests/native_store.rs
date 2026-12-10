@@ -136,3 +136,52 @@ profile p for service "test" {
     drop((local, n, mem));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A limit, stated in docs/proposals.md ("Limits"): proposals are kept in the built-in native
+/// store, so a server whose native data sit in an alternate store answers every proposals
+/// route with 501 `not-implemented` and does not store anything there.
+#[test]
+fn proposals_are_not_supported_by_an_alternate_store() {
+    let schema = oliviadb_schema::load(
+        r#"schema seam version 1
+aggregate Reg {
+  key id: int32
+  1 val: int32
+}
+profile ag for agent "agent" {
+  get Reg/{id}
+  propose update Reg/{id}
+}
+profile p for service "test" {
+  get Reg/{id}
+  approve proposals of ag
+}
+"#,
+    );
+    let schema = schema.unwrap();
+    let dir = std::env::temp_dir().join(format!("oliviadb-native-store-proposals-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let mem = Arc::new(Memory::open(Config::new(&dir, oliviadb_testkit::key("backend-seam-2"))).unwrap());
+    let backend = Arc::new(Backend::default());
+    let app = App::new(Core::new(mem.clone()), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
+        .with_profiles(AccessProfiles::new(schema, false).unwrap())
+        .with_native_store(backend)
+        .unwrap();
+    let caller = Caller {
+        key_id: None,
+        identity: Identity { tenant: "t".into(), principal: "test".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
+        user: None,
+        attrs: HashMap::new(),
+        method: "test",
+    };
+    let body = br#"{"reason":"r","ops":[{"op":"update","path":"Reg/1","fields":{"val":2}}]}"#;
+    for (m, p, b) in
+        [("POST", "/v1/proposals", &body[..]), ("GET", "/v1/proposals", b""), ("GET", "/v1/proposals/x", b""), ("POST", "/v1/proposals/x/approve", b"{}")]
+    {
+        let e = native::handle(&app, &caller, m, p, &BTreeMap::new(), b).unwrap().unwrap_err();
+        assert_eq!((e.status, e.kind), (501, "not-implemented"), "{m} {p}");
+    }
+    drop((app, mem));
+    std::fs::remove_dir_all(dir).unwrap();
+}

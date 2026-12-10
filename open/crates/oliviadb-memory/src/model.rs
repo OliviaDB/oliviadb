@@ -115,6 +115,18 @@ pub struct EntityRec {
     pub attrs: Vec<(String, String)>,
 }
 
+/// How many current values an attribute holds for an entity (and scope). `One`: a new value
+/// supersedes the one that holds (the default). `Many`: every distinct value is its own claim
+/// with its own validity; asserting adds a value, retracting a claim removes that one value.
+/// Declared per attribute name for a tenant ([`crate::Memory::declare_cardinality`]), as Datomic
+/// declares `:db.cardinality/many` per attribute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Cardinality {
+    One,
+    Many,
+}
+
 /// A claim to remember with an episode.
 #[derive(Debug, Clone)]
 pub struct ClaimIn {
@@ -188,6 +200,36 @@ pub struct Recall {
     pub valid_at: Option<u64>,
     /// Refs already given to the agent this task (delta mode leaves them out).
     pub already: Vec<String>,
+    /// Show every visible scope's value of an attribute (private, team, tenant), not only
+    /// the most specific one; the claim lines then name the scope.
+    pub alternatives: bool,
+}
+
+/// Options of a recall that narrow what may enter the pack.
+#[derive(Debug, Clone, Default)]
+pub struct RecallOpts {
+    /// Leave out items whose score (the one the pack reports for them) is below this.
+    pub min_score: Option<f32>,
+    /// Only records that name an entity of the query or share a word with it: an unrelated
+    /// query then gives an empty pack instead of the best of what is stored.
+    pub only_matches: bool,
+}
+
+/// A fact of a context pack item, as structured data (what the item's text says).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackFact {
+    /// The fact's id (what `memory_retract` takes).
+    pub id: u64,
+    pub entity: String,
+    /// The attribute's canonical name.
+    pub attr: String,
+    pub value: String,
+    /// `private`, `team:<name>` or `tenant`.
+    pub scope: String,
+    /// The attribute's version in that scope: the number of decisions on it, what
+    /// `memory_assert`'s `expected_version` compares.
+    #[serde(default)]
+    pub version: u64,
 }
 
 /// One item of a context pack.
@@ -198,8 +240,18 @@ pub struct PackItem {
     /// Stable node id and kind (`claim`, `episode`, `digest`).
     pub node: u64,
     pub kind: String,
+    /// The facts of a `claim` item (one) or a `digest` item (all of the entity's current
+    /// candidates, in the order shown); empty for an episode. `memory_expand` of a digest
+    /// returns all of them.
+    #[serde(default)]
+    pub facts: Vec<PackFact>,
+    /// An episode that stated facts which were replaced since: the current facts that
+    /// replaced them (the item's text says so too); empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub superseded_by: Vec<PackFact>,
     pub text: String,
     pub tokens: usize,
+    #[serde(serialize_with = "serialize_f32")]
     pub score: f32,
     /// Rank of the node in each channel that found it (for feedback credit).
     pub channels: Vec<(String, usize)>,
@@ -218,6 +270,10 @@ pub struct ContextPack {
     pub weights_version: u64,
     /// Read timestamp of the pack.
     pub ts: u64,
+    /// Set when the pack is empty because the best-ranked item does not fit the budget even
+    /// in its smallest form (a less relevant item that fits is not taken instead): the
+    /// tokens that item needs.
+    pub needs_budget: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -257,6 +313,12 @@ pub struct Viewer {
     pub teams: Vec<String>,
 }
 
+/// A float32 as the number it prints as (`0.6`, not the double nearest to the float,
+/// `0.6000000238418579`): no precision is claimed that the value does not have.
+pub fn serialize_f32<S: serde::Serializer>(v: &f32, s: S) -> std::result::Result<S::Ok, S::Error> {
+    s.serialize_f64(format!("{v}").parse::<f64>().unwrap_or(*v as f64))
+}
+
 /// A fact as navigation shows it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FactView {
@@ -266,7 +328,43 @@ pub struct FactView {
     pub valid_from: u64,
     pub valid_to: Option<u64>,
     pub status: String,
+    #[serde(serialize_with = "serialize_f32")]
     pub trust: f32,
+    /// The visibility scope of the fact's timeline: `private`, `team:<name>` or `tenant`.
+    #[serde(default)]
+    pub scope: String,
+    /// The attribute's decision counter in that scope (what `memory_assert`'s
+    /// `expected_version` compares).
+    #[serde(default)]
+    pub version: u64,
+}
+
+/// A page of [`crate::Memory::own_records`]: the records and the `(recorded time, id)` to continue
+/// after (`None` on the last page).
+pub type OwnPage = (Vec<serde_json::Value>, Option<(u64, u64)>);
+
+/// Which of a principal's own records [`crate::Memory::own_records`] lists.
+#[derive(Debug, Clone, Default)]
+pub struct OwnFilter {
+    /// `fact`, `episode`; `None`: both.
+    pub kind: Option<String>,
+    /// Facts: the entity's name starts with this (case-insensitive); episodes: one of the
+    /// entities it is about does.
+    pub entity_prefix: Option<String>,
+    /// Facts only: the canonical attribute.
+    pub attr: Option<String>,
+    /// `active` (the default), `superseded`, `disputed`, `retracted` or `any`. An episode is
+    /// `active` or `retracted`.
+    pub status: Option<String>,
+    /// Episodes only: the thread.
+    pub thread: Option<String>,
+    /// A time range over a fact's `valid_from` and an episode's time (ms since the epoch).
+    pub since: Option<u64>,
+    pub until: Option<u64>,
+    /// Show the text of episodes the injection guard flagged (withheld otherwise).
+    pub include_untrusted: bool,
+    /// Whole episode text (an export) instead of a preview of 200 characters.
+    pub full_text: bool,
 }
 
 /// An episode as navigation shows it.

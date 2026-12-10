@@ -61,6 +61,14 @@ curl -fsS -H "Authorization: Bearer $(cat ops-key)" -H 'Content-Type: applicatio
 **When**: always. A load balancer asks `/readyz`, a supervisor `/healthz`, Prometheus scrapes
 `/metrics`.
 
+Keep the server's standard error in a persistent log (the example above sends it to
+`server.log`). Fatal errors and Rust panics are reported there, with a backtrace for
+panics. Also have the supervisor record the process exit status or termination signal:
+the process cannot write its own diagnostic when the OS stops it with `SIGKILL`.
+SIGTERM and SIGINT are logged before the exit (status 128 plus the signal number). SIGHUP
+is logged and ignored, so closing the terminal that started the server does not end it, and
+SIGPIPE is ignored, so a log pipe whose reader has gone away does not end it.
+
 <!-- test: guide-ops/02-health.sh -->
 ```sh
 curl -fsS http://127.0.0.1:8080/healthz; echo
@@ -130,7 +138,9 @@ restore the last good backup into a new directory (next section) and check that.
 </figure>
 
 The server's data directory holds three trees (`memory/durable`, `memory/session`,
-`memory/state`: agent memory, agent state and native aggregates), the per-tenant keys
+`memory/state`: agent memory, agent state and native aggregates; the **native aggregates, the
+business data of a ledger, are in `memory/state`**, so a server that uses no agent memory still
+has its data there, and the report names it), the per-tenant keys
 (`memory/keys`) and the master key (`master.key`) that wraps them. `oliviadb backup
 --server-dir` takes all of it in one command while the server writes: the trees consistent
 at one version, then the keys (so every key the copied data needs is in the backup), then
@@ -142,9 +152,9 @@ oliviadb backup --server-dir data --out backup
 ```
 
 ```text
-tree data/memory/durable -> backup/0: 0 tables, 25 entries, last version 117729148226568192
-tree data/memory/session -> backup/1: 0 tables, 1 entries, last version 117729148213460992
-tree data/memory/state -> backup/2: 0 tables, 0 entries, last version 0
+tree data/memory/durable (agent memory, durable) -> backup/0: 0 tables, 25 entries, last version 117729148226568192
+tree data/memory/session (agent memory, session) -> backup/1: 0 tables, 1 entries, last version 117729148213460992
+tree data/memory/state (native aggregates and agent state) -> backup/2: 0 tables, 0 entries, last version 0
 keys -> backup/keys: 3 files (0 destroyed); master key -> backup/master.key
 backup of data at version 117729148231155711 in 2 ms
 ```
@@ -366,10 +376,14 @@ oliviadb schema  check FILE... | fmt FILE [--write] | json FILE
 oliviadb schema  export --lib DIR... [--name NAME] [--json]
 oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json]
 oliviadb schema  apply FILE --store DIR [--lib DIR...]
+oliviadb codegen FILE --lang rust|ts|python|java --out DIR [--profile NAME] [--package NAME]
 oliviadb profile check FILE [--profile NAME]
 oliviadb layouts list|show ID|copybook ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--json] [--out FILE]
 oliviadb layouts copybook --from FILE|- [--out FILE]
 ```
+
+`oliviadb --help` (or `-h`) prints the complete usage with exit code 0; `oliviadb COMMAND
+--help` (for example `oliviadb schema client --help`) prints the lines of that command.
 
 `--store` is a DL/I system's directory, `--map` a database kept in a store of its own (as
 `System::map_database`), `--lib` a directory of DBDGEN and PSBGEN sources (`*.dbd`,

@@ -1,0 +1,113 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Agent memory: retrieval over the log (draft)
+
+What a server answers to `memory_search`, `memory_read` and `memory_query` (MCP tools; HTTP
+`POST /v1/memory/search`, `/v1/memory/read`, `/v1/memory/query`; the request and response
+schemas are in `oliviadb-api.openapi.json`), and the guarantee they rest on. The recall index
+they read is [`memory-index.md`](memory-index.md). Key words MUST, SHOULD, MAY as in RFC 2119.
+
+## 1. The log is the source
+
+1. A REMEMBER (`memory_remember`) that answers success has stored the episode text, byte for
+   byte as given, in the same commit as the entries derived from it. A claim of the call that
+   cannot be stored (empty entity, attribute or value; an entity or attribute longer than 512
+   bytes; a value longer than 65 536 bytes; a value or entity the text does not contain and
+   that is not marked inferred; an error while writing the claim) MUST be answered as a
+   `Rejected` decision and MUST NOT prevent the episode from being stored. A call that fails
+   stores nothing; sending the same step id again is safe.
+2. No operation except erasure of a data subject changes or deletes an episode: not the
+   retraction or supersession of a fact, not consolidation. Consolidation is optional
+   maintenance (decay of learned utilities, a count of contradictions, release of tree history
+   older than the history window); it MUST NOT replace an episode's text by a summary.
+3. Digests (recall packs, entity digests) and facts are derived views: a server MAY drop and
+   rebuild them; it MUST NOT do so with the episodes.
+
+## 2. What a caller sees
+
+All three operations read the records the caller may read for RECALL, and no others: records
+of the caller's tenant; private records only of their author; team records of the author's
+team; no record about an entity restricted at this time or excluded by the caller's row
+predicates; no retracted claim; no claim of an attribute the caller's policy hides; values
+and text as the policy masks them. With `known_at` (a transaction time) a record written
+after it is not visible and claims have the validity the claims recorded by then give them;
+with `valid_at` claims are those valid at that moment (facts: now by default). A record of
+an erased subject is in none of the answers. A request for an episode the caller may not see
+answers as a request for a missing one.
+
+Visibility is one of three values, written by the caller with `visibility` on a memory write
+(`memory_remember`, `memory_assert`): `private` (the default; the author), `team:<name>` (the
+author and every principal whose credential lists the team `<name>`), `tenant` (every principal
+of the tenant). A server MUST refuse any other value, and a `team:<name>` whose team is not one
+of the writer's own, with an invalid-request error (HTTP 422); it MUST NOT store an unknown
+value as private. The `visibility` column of `memory.episodes` and `memory.facts` shows
+`private`, `team:<name>` or `tenant`. Agent state items have two visibilities, `private` and
+`tenant`; a server MUST refuse `team:<name>` for them.
+
+Episode text flagged by the injection guard (risk 0.5 or more) MUST be withheld from snippets
+and windows ("withheld" placeholder with its length) unless the request sets
+`include_untrusted`, and then is preceded by a warning line.
+
+## 3. `memory_search`
+
+Request: `query` (required), `kind` (`any`, `episodes`, `facts`), `thread`, `since`, `until`
+(a time: ms since 1970, a decimal string, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]Z`; inclusive),
+`entity` (a name), `limit` (1 to 100, default 10), `known_at`, `valid_at`, `min_ts` (the
+request fails with `not-yet-visible` unless every write up to it is applied).
+
+Ranking: BM25 with k1 = 1.2 and b = 0.75 over the index's term tokens of the query
+(`memory-index.md`, "Term tokens"), the index of the masked class when the policy masks
+personal data. The filters (kind, thread, time, entity, visibility, policy) apply before the
+limit: the answer holds the `limit` best records that pass them. `thread` leaves out facts.
+`since` and `until` compare with an episode's time, and with a fact's `valid_from`. A fact
+whose attribute the policy masks is not found by its value. Hits are in decreasing score,
+ties by id.
+
+Response: `hits`, each with `kind` (`episode`, `fact`), `id`, `score`, `thread`, `at_ms`
+(an episode's time, a fact's `valid_from`), `principal` (the author), `entities` (names),
+`snippet` (at most 240 characters around the first query word in the text as the policy shows
+it, ellipses at cut ends), `truncated` (the text is longer), `untrusted`, `attr` (facts).
+Ids and times above 2^53 are decimal strings in JSON.
+
+## 4. `memory_read`
+
+Request: `thread` (required) and one of `around` (an episode id of that thread, with `before`
+and `after`, default 5 each, `before + after + 1` at most 200) or a time range `since` and
+`until` (inclusive). `descending` (default false) reads newest first. `cursor` continues
+after a page. `limit` (1 to 200, default 20), `budget` (16 to 100 000 tokens, default 4000),
+`include_untrusted`, `known_at`.
+
+Response: `episodes` in reading order (around: oldest first), each with `id`, `at_ms`,
+`principal`, `thread`, `text` (verbatim as the policy shows it), `truncated`, `chars` (the
+full length), `untrusted`; `next` (an opaque cursor, `null` at the end); `tokens`; `cut` (a
+window `around` an episode was cut to the budget). Episodes are ordered by (time, id). A page
+holds at most `limit` episodes and at most `budget` tokens, but always at least one episode:
+one larger than the whole budget is cut and flagged `truncated`. Reading all pages from the
+start with one cursor chain gives every visible episode of the range exactly once. An
+`around` episode not visible to the caller, or not in the thread, is `not-found`.
+
+## 5. `memory_query`
+
+Request: `sql` (one statement), `max_rows` (1 to 1000, default 100), `known_at`, `valid_at`.
+Only `SELECT` and `EXPLAIN` are accepted; `INSERT`, `UPDATE`, `DELETE` fail with SQLSTATE
+25006, anything else with 42601. The statement reads two tables of schema `memory` (the
+schema may be left out), as views of the caller (section 2):
+
+* `episodes`: `id` int8, `thread` text, `at` timestamptz, `at_ms` int8, `principal` text,
+  `visibility` text (`private`, `tenant`, `team:<name>`), `body` text (the episode as the
+  policy shows it; withheld placeholder when flagged), `chars` int4, `risk` float8, `entities`
+  text (names, comma separated), `recorded_ts` int8 (the commit timestamp).
+* `facts`: `id` int8, `entity` text, `attr` text, `value` text (as the policy masks it),
+  `valid_from` and `valid_to` timestamptz, `recorded_ts` int8, `status` text, `trust` and
+  `confidence` float8, `author` text, `visibility` text.
+
+Limits: a statement MAY read at most `scan_rows` records without a key (default 100 000) and
+run at most `timeout_ms` (default 10 000); over them it fails with SQLSTATE 54000 or 57014.
+A condition `thread = '...'` on `episodes` is a key: the statement reads the thread's
+episodes only. The answer holds at most `max_rows` rows; `truncated` says more existed.
+Response: `columns` (`name`, `type`), `rows`, `row_count`, `truncated`.
+
+## 6. Profiles and errors
+
+The three operations need the `read` profile. `memory_query` is offered only by a server that
+has the SQL engine. Errors are problem documents (`oliviadb-api.openapi.json`); statement
+errors carry their SQLSTATE in the text.

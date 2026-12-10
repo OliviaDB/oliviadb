@@ -146,7 +146,7 @@ profile app for service "app" {             // for service|agent|program "<princ
 
 profile support for agent "support" {
   rows Customer where branch = $user.branch   // attribute from the key's "attrs" or the JWT
-  mask Customer.name partial(4)                // redact | token | partial(n)
+  mask Customer.name partial(4, fixed)         // redact | token | partial(n) | partial(n, fixed)
   get  Customer/{id}/**  except Customer/Account/Entry.memo
 }
 ```
@@ -161,7 +161,7 @@ Rules that matter when modelling:
 * **A transaction is all or none over any records the profile may write.** `txn scope
   aggregate` (the default) keeps it to one aggregate record; `txn scope cross [max N
   records] [on (A, B)]` lets a service write several (a transfer between two customers is
-  one transaction). Agents get `cross` only for `propose` writes. Use a saga (a record of the
+  one transaction). Agents get `cross` only for `propose` writes (see Proposals, section 7). Use a saga (a record of the
   operation with a state, idempotent steps keyed by the operation id) only for work that
   leaves the database, such as a transfer to another bank. `txn scope cross` for services is
   newer than release 0.1.3: the 0.1.x binaries and the `:0.1` image refuse it in `oliviadb
@@ -254,8 +254,8 @@ HTTP routes (any language): `GET /v1/aggregates/<path>` (`?tree=true`, `&each=N`
 listing `GET .../<Type>?limit=&after=&prefix=&to=` -> `{nodes, next, version}`;
 `POST /v1/aggregates/<path>` `{"fields": {...}}` insert (201; 409 exists; 404 no parent);
 `PATCH` `{"fields": {...}, "add": {"balance": "-12.50"}}`; `DELETE`; `POST /v1/txn`
-`{"ops": [{"op": "insert|update|put|delete|unchanged", "path", "fields", "add", "since",
-"if_exists"}]}` all or none; `GET /v1/lookup/<index>?key=<parts>`; `POST /v1/search/<agg>`
+`{"ops": [{"op": "insert|update|put|delete|unchanged|check", "path", "fields", "add", "as", "since",
+"if_exists", "where"}]}` all or none; `GET /v1/lookup/<index>?key=<parts>`; `POST /v1/search/<agg>`
 `{"query", "budget"}`; `GET /v1/changes?path=&from=start|now|<position>`. Decimals,
 dates, timestamps are strings in JSON; integers beyond 2^53-1 strings.
 
@@ -328,9 +328,21 @@ Idiomatic patterns:
 * Read-check-write: read the node (its `version`), then a txn with `{"op": "unchanged",
   "path": p, "since": version}` plus the writes; on 412 read again and retry (bounded).
 * Relative updates: `"add": {"balance": "-12.50"}` instead of read-modify-write.
+* A condition on a value (an account must be open to post): `{"op": "check", "path":
+  "Account/A1", "where": {"status": "open"}}` (or `{"balance": {"ge": "0.00"}}`) first in the
+  txn. 412 only when the value differs; unlike `unchanged` it does not fail because another
+  field changed. Not on a masked field (403).
+* A per-record sequence for child keys: `{"op": "update", "path": "Account/A1", "add":
+  {"next_seq": 1}, "as": "s"}` then `{"op": "insert", "path": "Account/A1/Entry/$s", ...}` in
+  the same txn. No read, no `unchanged`, no 412 under contention; the answer's `values` has the
+  number.
 * Idempotency: a unique index on an operation id; on 409, look the id up to know it was done.
 * Errors: problem documents with `status` and `retryable`. Retry only `retryable: true`
   (429, 503). A 504 `outcome-unknown` means the write may have happened: read, then decide.
+  Read what went wrong from the document's members, not from `detail`: `index` and
+  `existing` (409 on a unique index: the idempotency path knows the node that did it),
+  `grant` and `limit` (403 over a grant's per-call limit), `field` and `target` (422 on a
+  reference to a missing node).
 * 403: the profile does not grant the call (or `txn scope aggregate`, or `on (...)` of `txn scope cross`, was crossed); 413 `txn-too-large`: over the profile's `max N records` or the server's limits; 404 also
   for nodes a `rows` rule hides.
 
@@ -389,8 +401,46 @@ Every server has agent memory; no setting switches it on. Page: Agent memory.
     `assert_fact(entity, attr, value, evidence, expected_version)`, `retract(fact_id, reason)`,
     `export_subject(entity)`, `erase_subject(entity, request_state)`. MCP: the same members as
   tool arguments (`memory_remember`, `memory_recall`, ...) at `POST /mcp` or `oliviadb-mcp`.
+* Retrieval for agents (closed loop): an agent that uses memory starts a task with
+  `memory_recall` (digest within a budget) and `memory_search` (verbatim hits: query, optional
+  `thread`, `since`/`until`, `entity`, `kind`; ids, thread, time, snippet), reads the
+  conversation around a hit with `memory_read` (`thread`, `around` an episode id with `before`
+  and `after`, or `since`/`until`; `cursor` for the next page; `budget` in tokens), and uses
+  `memory_query` for counts, groupings and orderings (`memory.episodes`, `memory.facts`;
+  SELECT only; give a `thread = '...'` condition to read one thread cheaply). HTTP:
+  `POST /v1/memory/search`, `/read`, `/query`. All three are in the `read` profile and see only
+  the caller's own records, those of its teams and those shared with tenant visibility. `memory_remember` always
+  keeps the episode text verbatim, whatever happens to its facts (a rejected fact appears as
+  `Rejected` in `decisions`); consolidation never removes or replaces the log. Tell the agent in
+  its system prompt: before planning, call `memory_recall` and `memory_search`.
+* Swarm memory (several agents sharing one memory): give every agent its own API key
+  (`api_keys[].teams`, a JWT's `groups` claim, or `oliviadb-mcp --teams`); never share one key
+  between agents. Visibility of a write (`memory_remember`, `memory_assert`, HTTP
+  `/v1/memory/remember` and `/v1/memory/facts`): `private` (default), `team:<name>` (the author
+  and the principals whose key lists that team) or `tenant`. Any other value, and a team the
+  writer is not in, is refused with 422, never written as private. Pattern: one `thread` per task;
+  task state as private episodes; a reusable lesson, when the task ends, as an episode with its
+  fact and `team:<name>`; notices for everyone as `tenant`. Two agents writing one fact into the same
+  scope (one timeline per visibility scope, entity and attribute) overwrite each other:
+  send `expected_version` (the length of the scope's history, `?history=true`), on 409 read again
+  and decide. A private value does not supersede the team's or the tenant's: readers get the most
+  specific visible value, `alternatives` the others. `step_id` is per principal: two agents may use the
+  same name and each writes its own episode; name steps by task (`task-42-step-3`). Agent state
+  is `private` or `tenant` only. Page: Agent memory, "Swarm memory". Test it with three keys
+  (two in one team, one outside): record each visibility, assert who finds what through recall
+  and search, assert the 409.
+* Your own memory: `memory_list_facts` / `memory_list_episodes` (paged, filtered, own records
+  only) and `memory_export` (JSON lines) show everything the principal wrote;
+  an attribute with several values (tags, languages) is declared once with `memory_attribute`
+  (`cardinality: many`, tenant-wide, permanent, needs the admin profile; reading is open): assert adds a value, `memory_retract` removes one,
+  recall shows the set; `memory_retract` and `memory_episode_retract` mark a fact or an episode wrong (kept for audit,
+  never recalled; episodes cannot be edited or deleted); `memory_remember` refuses a reused
+  `step_id` with another body; the attribute `version` (writes, recall facts, `memory_browse`) is
+  `memory_assert`'s `expected_version`; `memory_recall` takes `only_matches` and `min_score`;
+  `memory_watch` (`expires_ms`), `memory_watch_list` and `memory_watch_delete` manage watches
+  (old names `oliviadb_path`, `watch_create` are deprecated aliases for one release).
 * Framework adapters: use one when the application already uses that framework (table on the
-  Agent memory page). How to install each (0.3.0):
+  Agent memory page). How to install each (0.4.0):
   * PyPI: `pip install oliviadb-langgraph`, `oliviadb-llamaindex`, `oliviadb-crewai`,
     `oliviadb-agent-framework`, `oliviadb-google-adk`, `oliviadb-openai-agents`.
   * npm: `npm install @olivia-db/ai-sdk`, `@olivia-db/mastra`.
@@ -402,13 +452,29 @@ Every server has agent memory; no setting switches it on. Page: Agent memory.
   (assert `Supersede` and the new value), recall with `known_at` = the first `wts` (assert the
   old value), and for erasure that the requester cannot confirm its own request.
 
+### Proposals: an agent proposes, a person applies
+
+An agent profile with `propose update|insert|delete PATH` grants cannot write; it submits a
+change set that a service profile with `approve proposals of AGENT_PROFILE` decides
+(docs/proposals.md). Submit: `POST /v1/proposals` `{"reason", "ops": [{"op", "path",
+"fields"}], "expires_in"?}` (MCP `proposal_submit`; clients `proposal_submit`, Java
+`proposalSubmit`). The agent's `txn scope cross [max N records] [on (...)]` bounds a
+multi-record proposal. Approve: `POST /v1/proposals/{id}/approve` applies all of it as one
+transaction against the versions the proposal read; a record that changed since is 409
+`proposal-stale` and nothing is written (propose again from the new state). Reject needs a
+`reason`. The approver's inspection (`GET /v1/proposals/{id}`) shows the difference under the
+approver's own masks. Approval is never an agent tool. Test: submit, inspect, approve, check
+the data; submit, change the record, approve and expect 409; reject without a reason and
+expect 422. `"proposals": false` switches it off.
+
 ## 8. Rules your code meets
 
 **Security defaults** (an agent's code must expect them):
 
 * Agent memory is **private by default**: episodes and facts are read only by the principal
-  that wrote them. Write with `"visibility": "tenant"` to let every principal of the tenant read
-  them. A fact is retracted by its author, or by a principal with the `admin` profile that can
+  that wrote them. Write with `"visibility": "team:<name>"` to let the principals whose key lists
+  that team read them (and the author), or `"visibility": "tenant"` for every principal of the
+  tenant. A fact is retracted by its author, or by a principal with the `admin` profile that can
   see it; anyone else gets the answer a missing fact gets.
 * Agent state items (`/v1/state/put`) with `"visibility": "tenant"` are read by the whole
   tenant but changed and deleted only by the principal that created them; created with
@@ -469,13 +535,23 @@ caller and the request that got it (422 `invalid cursor` otherwise).
   listener, for applications written against the `mem0ai` client: change only `host=` and use
   an OliviaDB key. No LLM extraction (`infer`): each message is one memory.
 * **MCP**: `POST /mcp` (Streamable HTTP) or the `oliviadb-mcp` binary, for agents (docs page
-  "MCP server"). On `oliviadb-server` an agent also gets the server's data under its access
+  "MCP server"). Revision 2026-07-28 is stateless (`MCP-Protocol-Version`, `Mcp-Method`, `_meta` version);
+  hosts of 2025-06-18 and 2025-11-25 connect too: `initialize`, then the header only, no session id
+  (heading "Clients of earlier revisions"). On `oliviadb-server` an agent also gets the server's data under its access
   profile: `aggregate_read` (`path`, `as_of`, `limit`, `after`, `tree`, ...), `aggregate_lookup`
   (`index`, `key`), `aggregate_search` (`aggregate`, `query`, `budget`), `aggregate_txn` (`ops`,
   memory profile) and `dli_read` (`path`; data described by a DBD/PSB under the view PSB), each
   the same answer as its network API route; refusals are tool errors carrying the problem
   document (403, 404, 429 retryable). `"mcp_data": false` in the configuration turns them off
-  (docs page "MCP server", heading "Data of the server").
+  (docs page "MCP server", heading "Data of the server"). Memory results (heading "Results, ids
+  and names"): `memory_recall` items carry `text` and `facts`; `memory_expand` of a digest
+  returns all its facts; ids above 2^53 are strings in text and structured content (send ids
+  as strings); an attribute has one canonical name (`build server` is `build_server`); a fact's
+  timeline is per visibility scope (private, team, tenant): a write supersedes only within its
+  scope and a reader sees the most specific visible value (`alternatives` for the rest);
+  `state_update` takes `create_parents: false`; over HTTP a watch is read with `resources/read`
+  (no `subscriptions/listen`), and a 401 names the `Token` and `Bearer` schemes (OAuth:
+  `/.well-known/oauth-protected-resource`).
 * **External models for agent memory** (docs page "Models", "Your own models"): the `models`
   block's `embedder` (`{"provider": "openai", "url", "model", "dims", "api_key_env"}`: OpenAI,
   Azure OpenAI, LiteLLM in front of Bedrock, Ollama, vLLM) and `reranker` (`{"provider":

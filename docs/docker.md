@@ -6,7 +6,7 @@ protocol, MCP for agents and the web console (`oliviadb-server`), and the SQL pr
 (`oliviadb-sql-server`), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd64` and
-`arm64`, tagged by release (`0.2`, `0.3.0`).
+`arm64`, tagged by release (`0.4`, `0.4.0`).
 
 <figure class="olv-diagram" markdown>
 
@@ -86,6 +86,7 @@ the container.
 | `OLIVIADB_TXN_DEFAULT_RECORDS` | `16` | `txn_limits.default_records`: records allowed for `txn scope cross` without `max N records` | |
 | `OLIVIADB_TXN_MAX_RECORDS` | `256` | `txn_limits.max_records`: server ceiling for records written in one aggregate transaction | |
 | `OLIVIADB_TXN_MAX_BYTES` | `4194304` (4 MiB) | `txn_limits.max_bytes`: buffered write bytes per aggregate transaction, not the incoming body size ([limits](limits.md)) | |
+| `OLIVIADB_CHANGE_INTERVAL_MS` | `250` | `change_interval_ms`: how often an open change stream looks for new changes, 10 to 60000 ([Network API](network-api.md#native-aggregates)) | |
 | `OLIVIADB_CACHE_MB` | none: 64 MiB per tree | one block cache of that many MiB for every tree | unset |
 | `OLIVIADB_RECALL_INDEX_MB` | 256 | the agent memory's recall index budget in MiB | |
 | `OLIVIADB_HTTP_LIMITS` | on | `off` removes the HTTP listener's request-rate limits ([limits](limits.md)); for measuring behind Docker's one gateway address | |
@@ -154,10 +155,27 @@ docker run -d --name oliviadb -v oliviadb-data:/data -v "$PWD/dli:/dli:ro" -p 76
 
 The variables cover one identity. For several keys or JWT issuers, an audit log, a
 `public_url`, or limits, write `oliviadb-server`'s configuration yourself, mount it, and run
-the server with it instead of the entrypoint (`docker run --entrypoint /usr/bin/tini ...
-ghcr.io/oliviadb/oliviadb:0.1 -- oliviadb-server --config /etc/oliviadb/server.json`; the
-entrypoint takes no arguments): its keys are described in the
-[network API](network-api.md) and on [run the server](run.md).
+the server with it instead of the entrypoint (the entrypoint takes no arguments):
+
+```sh
+docker run --rm -v "$PWD/conf:/etc/oliviadb:ro" -v oliviadb-data:/data \
+  --entrypoint /usr/bin/tini ghcr.io/oliviadb/oliviadb:0.3 -- \
+  oliviadb-server --config /etc/oliviadb/server.json
+```
+
+Its keys are described in the [network API](network-api.md) and on [run the server](run.md).
+Two things the entrypoint does for you are yours to do now:
+
+* **Relative paths resolve against the configuration file's directory**, not the working
+  directory and not `/data`. With the file mounted read-only at `/etc/oliviadb`, `"dir":
+  "state"` means `/etc/oliviadb/state` and the server stops with `key store:
+  /etc/oliviadb/state: Read-only file system`. Give absolute paths into the volume:
+  `"dir": "/data/state"`, `"tls": {"cert": "/data/tls/server.pem", "key":
+  "/data/tls/server.key"}`.
+* **The SQL projection (`oliviadb-sql-server`, port 5432) is not started**; only the
+  entrypoint starts it. To have it, start a second container or process with
+  `oliviadb-sql-server --config sql.json` (the file is described in
+  [SQL](sql.md)), or use the entrypoint with variables.
 
 ## Run it hardened
 
@@ -245,7 +263,7 @@ clone), and, to rebuild it yourself, check that commit out and build with
 
 3. Check: `/readyz` answers, and `GET /v1/admin/check` reports `"result":"clean"`.
 
-A tag such as `0.2` moves to the newest 0.2 release; pin `0.3.0` to choose when you move.
+A tag such as `0.4` moves to the newest 0.4 release; pin `0.4.0` to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: `docker run --rm --entrypoint oliviadb-server -v

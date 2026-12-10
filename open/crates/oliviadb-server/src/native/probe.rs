@@ -140,7 +140,7 @@ fn probe_dossier_stages() {
     let sample: Vec<u64> = (0..200).map(|k| k * n / 200).collect();
     let q: BTreeMap<String, String> = [("tree".to_string(), "true".to_string()), ("each".to_string(), "100".to_string())].into_iter().collect();
     let view = native.view(&app, &caller).unwrap();
-    let d_all = Decision { allowed: true, observed: false, reason: String::new(), fields: None, except: vec![], status: 200 };
+    let d_all = Decision { allowed: true, observed: false, reason: String::new(), fields: None, except: vec![], status: 200, limit: None };
 
     for (label, compact) in [("as loaded (memtable and the tables flushed so far)", false), ("after a full compaction", true)] {
         if compact {

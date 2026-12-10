@@ -13,6 +13,7 @@
 
 pub mod data;
 pub mod exec;
+pub mod memsql;
 pub mod model;
 pub mod pgcat;
 pub mod regex;

@@ -436,6 +436,35 @@ pub fn add_value(ty: &Type, cur: &Json, delta: &Json) -> Result<Json, String> {
     }
 }
 
+/// Compare two values of a field of type `ty` (a precondition on a field's value,
+/// `docs/network-api.md`, `check`): integers and decimals by number (a decimal with more
+/// fraction digits than the field's scale is refused), `float64` as binary floating point,
+/// strings, dates and timestamps by their text (both in the form the node shows them), a
+/// boolean, an enum member, bytes or a reference only by equality: `None` for the order of
+/// those: the answer is (equal, order), the order `None` there, so that the caller refuses `gt`,
+/// `ge`, `lt` and `le` on them.
+pub fn compare_value(ty: &Type, a: &Json, b: &Json) -> Result<(bool, Option<std::cmp::Ordering>), String> {
+    let text = |v: &Json| -> Result<String, String> {
+        match v {
+            Json::Int(i) => Ok(i.to_string()),
+            Json::Str(s) | Json::Num(s) => Ok(s.clone()),
+            Json::Bool(x) => Ok(x.to_string()),
+            _ => Err("a scalar value expected".into()),
+        }
+    };
+    let ord = match ty {
+        Type::Int { .. } => Some(json_int(a)?.cmp(&json_int(b)?)),
+        Type::Decimal { scale, .. } => Some(parse_decimal(&text(a)?, 38, *scale as u32)?.cmp(&parse_decimal(&text(b)?, 38, *scale as u32)?)),
+        Type::Float64 => {
+            let f = |v: &Json| -> Result<f64, String> { text(v)?.parse::<f64>().map_err(|_| "a number expected".to_string()) };
+            f(a)?.partial_cmp(&f(b)?)
+        }
+        Type::String { .. } | Type::Text | Type::Date | Type::Timestamp => Some(text(a)?.cmp(&text(b)?)),
+        Type::Bool | Type::Enum(_) | Type::Bytes(_) | Type::Ref { .. } => return Ok((text(a)? == text(b)?, None)),
+    };
+    Ok((ord == Some(std::cmp::Ordering::Equal), ord))
+}
+
 fn decimal_text(unscaled: i128, scale: u32) -> String {
     let neg = unscaled < 0;
     let digits = unscaled.unsigned_abs().to_string();

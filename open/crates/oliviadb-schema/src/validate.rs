@@ -193,6 +193,41 @@ impl V<'_> {
         if i.parts.is_empty() {
             self.bad(&at, format!("index {}: no indexed field", i.name));
         }
+        if let Some(v) = &i.vector {
+            if i.name.is_empty() || i.name.contains('\0') || i.name.len() > 128 {
+                self.bad(&at, "vector index names must be 1–128 bytes without NUL");
+            }
+            if i.unique || !i.asynchronous || i.ims.is_some() || i.parts.iter().any(|p| p.desc) {
+                self.bad(&at, "vector indexes are asynchronous and do not support unique, desc or ims");
+            }
+            if v.embedder.as_ref().is_some_and(|e| e.is_empty()) {
+                self.bad(&at, "vector index embedder id cannot be empty");
+            }
+            if i.parts.len() > 8 {
+                self.bad(&at, "a vector index supports at most 8 fields");
+            }
+            let mut fields = HashSet::new();
+            for p in &i.parts {
+                if !fields.insert(&p.field) {
+                    self.bad(&at, format!("{}: indexed twice", p.field));
+                }
+                match n.field(&p.field) {
+                    Some(f) if matches!(f.ty, Type::String { .. } | Type::Text) => {
+                        if f.pii.is_some() && !v.pii.contains(&f.name) {
+                            self.bad(&at, format!("{}: personal data; add pii to this index part to allow embedding", f.name));
+                        }
+                    }
+                    _ => self.bad(&at, format!("{}: a vector index needs a text or string field of {}", p.field, i.on)),
+                }
+            }
+            let mut marked = HashSet::new();
+            for p in &v.pii {
+                if !fields.contains(p) || !marked.insert(p) {
+                    self.bad(&at, format!("{p}: invalid vector index pii opt-in"));
+                }
+            }
+            return;
+        }
         // An indexed field is a field of the indexed type or of a type under it (the
         // source of an imported secondary index).
         let mut sub = vec![];
@@ -255,6 +290,24 @@ impl V<'_> {
         {
             self.bad(&pat, format!("profile {}: quota needs calls > 0 per s, min or h", p.name));
         }
+        // `approve proposals of X` (spec/schema.md 6.3): a service or program, not an agent
+        // (an agent's proposal is applied by someone else), of agents' profiles that propose.
+        if !p.approves.is_empty() && p.kind == PrincipalKind::Agent {
+            self.bad(&pat, format!("profile {}: an agent does not approve proposals; `approve proposals of` is for a service profile", p.name));
+        }
+        for (i, a) in p.approves.iter().enumerate() {
+            match self.sc.profiles.iter().find(|x| x.name == *a) {
+                None => self.bad(&pat, format!("profile {}: approve proposals of {a}: no profile of that name", p.name)),
+                Some(x) if x.kind != PrincipalKind::Agent => {
+                    self.bad(&pat, format!("profile {}: approve proposals of {a}: {a} is not an agent profile", p.name))
+                }
+                Some(x) if !x.grants.iter().any(|g| g.propose) => {
+                    self.bad(&pat, format!("profile {}: approve proposals of {a}: {a} has no propose grant", p.name))
+                }
+                Some(_) if p.approves[..i].contains(a) => self.bad(&pat, format!("profile {}: approve proposals of {a}: named twice", p.name)),
+                Some(_) => {}
+            }
+        }
         for a in &p.pii_masked {
             if a != "*" && self.sc.aggregate(a).is_none() {
                 self.bad(&pat, format!("profile {}: pii masked on {a}, which is no aggregate", p.name));
@@ -296,6 +349,9 @@ impl V<'_> {
         match g.verb {
             Verb::Lookup => {
                 let ix = self.sc.index(&g.path).ok_or_else(|| format!("no index {}", g.path))?;
+                if ix.vector.is_some() {
+                    return Err(format!("{} is a vector index; grant search on its aggregate instead", ix.name));
+                }
                 let t = g.target.as_deref().unwrap_or("");
                 if ix.on.split('/').next() != Some(t) {
                     return Err(format!("index {} is on {}, not in {t}", ix.name, ix.on));

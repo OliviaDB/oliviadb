@@ -69,7 +69,7 @@ keys never do.
 ### Term tokens
 
 The indexed text of a claim is `<entity name> <attribute with "_" as " ">: <value>`; of an
-episode its text (its summary once cooled). Its terms are its words (maximal runs of
+episode its text (stores written by versions that cooled episodes may hold a summary in place of the text; no version cools any more). Its terms are its words (maximal runs of
 Unicode letters and digits, lower-cased; apostrophes are dropped, any other character ends
 a word), without the stop words of the analyzer `oliviadb-terms-v1`, each with one suffix
 removed (the first of `ing`, `ed`, `es`, `s` that ends the word, when at least three
@@ -185,7 +185,7 @@ from it:
 |---|---|
 | a claim or episode is written | document entry, postings, masked postings, vector entry, mentions; for an episode thread and day entries; a statistics delta |
 | a claim is superseded, disputed or retracted, an episode retracted or its risk changed | the document entry rewritten (postings unchanged); a claim's active-claim entry deleted or written with its status |
-| an episode is cooled (its text replaced by its summary) | document entry, postings, masked postings, vector entry and day entries replaced (old ones deleted by the old entry's token list and days); a statistics delta |
+| an episode is cooled (older versions only: its text replaced by its summary) | document entry, postings, masked postings, vector entry and day entries replaced (old ones deleted by the old entry's token list and days); a statistics delta. Current versions never write this change |
 | a record is deleted (erasure, consolidation) | every entry of the document deleted (the token lists, mentions, thread and days found from its document entry); a statistics delta |
 
 No index entry is written in any other commit, except by the build tool (below).
@@ -240,6 +240,19 @@ wrote it.
   after `k` was open at `k`). With `valid_at` v as well, the claims of that timeline that
   hold at `v`; without it, those that hold now.
 * Retracted claims are hidden at every `known_at` (the retraction keeps no time).
+* **Attributes with several values (cardinality `many`).** A tenant may declare an attribute
+  `many` (the route `POST /v1/memory/attributes`, the tool `memory_attribute`; Datomic's
+  `:db.cardinality/many`, docs.datomic.com, "Schema Reference", "Attribute Cardinality"; the
+  properties of RDF and the statements of Wikidata are multi-valued the same way). The declaration is
+  per attribute name (canonical) for the whole tenant, may be made at any time and is permanent:
+  the values that hold when it is made stay, each as one of the set. For such an attribute the
+  timeline above is per distinct value (compared as for reinforcement): a write of a value
+  holds that value from its `valid_from` and never closes, supersedes or disputes a claim of
+  another value; a write of a value that holds at `f` reinforces it. Retracting a claim removes
+  that one value. The attribute's version counter is still one per attribute and scope (the
+  number of decisions on it). A current read shows every value of every scope the reader sees
+  (a more specific scope's values do not hide the others'); a read `as of` a transaction time
+  closes a claim only by its own recorded closing, since claims of other values do not bound it.
 
 Index keys keep a short history (section "Erasure"); the short watermark never passes a
 read version in use: the writer moves it to the oldest read version of the calls still

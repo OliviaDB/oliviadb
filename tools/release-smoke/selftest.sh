@@ -13,7 +13,7 @@ python3 -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$HERE/site.
 reg=$("$HERE/smoke.sh" --list-steps)
 loc=$("$HERE/smoke.sh" --local /nonexistent --list-steps)
 [ "$reg" = "$loc" ] || fail "registry and --local resolve different steps: [$(echo $reg)] vs [$(echo $loc)]"
-want="release image clients dli sql adapters getstarted spring layouts skills site"
+want="release image clients dli features sql adapters getstarted spring layouts skills site"
 [ "$(echo $reg)" = "$want" ] || fail "default steps are [$(echo $reg)], expected [$want]"
 # Named steps resolve the same way in both modes, aliases included.
 a=$("$HERE/smoke.sh" --list-steps call-layouts dli)

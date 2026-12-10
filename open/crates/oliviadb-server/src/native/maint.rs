@@ -63,11 +63,12 @@ impl Native {
             rep.index_ops += self.apply_async(&ix.name).map_err(|p| p.detail)?;
         }
         rep.gc_watermark = self.collect_history().map_err(|p| p.detail)?;
+        rep.index_ops += self.maintain_vectors().map_err(|p| p.detail)?;
         Ok(rep)
     }
 
     /// The (tenant, aggregate) of a native node key.
-    fn owner(k: &[u8]) -> Option<(String, String)> {
+    pub(super) fn owner(k: &[u8]) -> Option<(String, String)> {
         let rest = k.strip_prefix(NATIVE)?;
         let z = rest.iter().position(|&b| b == 0)?;
         let tenant = std::str::from_utf8(&rest[..z]).ok()?.to_string();
@@ -426,8 +427,11 @@ impl Native {
         })
     }
 
-    /// `POST /v1/admin/aggregates/erase`.
-    pub(crate) fn erase(&self, app: &App, caller: &Caller, body: &BTreeMap<String, Json>) -> Result<Value, Problem> {
+    /// `POST /v1/admin/aggregates/erase`: like `memory_erase_subject`, in two calls. The first
+    /// (`{"aggregate", "subject"}`) answers 202 with `input_required` (the URL where another
+    /// principal with the admin profile confirms) and a `request_state`; the same request
+    /// repeated with that `request_state` erases once it is confirmed.
+    pub(crate) fn erase(&self, app: &App, caller: &Caller, body: &BTreeMap<String, Json>) -> Result<(u16, Value), Problem> {
         self.local_only("subject erasure")?;
         let aname = body.get("aggregate").and_then(|x| x.as_str()).ok_or_else(|| inv("aggregate missing"))?;
         let subject = body.get("subject").and_then(|x| x.as_str()).ok_or_else(|| inv("subject missing"))?;
@@ -435,8 +439,50 @@ impl Native {
         if !agg.subject {
             return Err(inv(format!("{aname} declares no subject")));
         }
-        let _ = app;
+        const ACTION: &str = "aggregate_erase";
+        let entity = format!("{aname}/{subject}");
         let tenant = caller.identity.tenant.clone();
+        match body.get("request_state").filter(|v| !matches!(v, Json::Null)) {
+            None => {
+                let nonce: String = oliviadb_memory::crypto::random::<12>().iter().map(|b| format!("{b:02x}")).collect();
+                let ttl = 15 * 60 * 1000;
+                let url = app.core.request_confirmation(
+                    &nonce,
+                    oliviadb_mcp::Pending {
+                        tenant: tenant.clone(),
+                        requested_by: caller.identity.principal.clone(),
+                        action: ACTION.into(),
+                        entity: entity.clone(),
+                        purge: false,
+                        expires_ms: super::now_ms() + ttl,
+                    },
+                );
+                let message = format!("Erasing everything about {entity} cannot be undone. Another operator with the admin profile confirms it at the URL.");
+                return Ok((
+                    202,
+                    json!({
+                        "input_required": {"confirm": {"method": "elicitation/create", "params": {"mode": "url", "message": message, "url": url}}},
+                        "request_state": format!("ae_{nonce}"),
+                    }),
+                ));
+            }
+            Some(rs) => {
+                let nonce = rs.as_str().and_then(|t| t.strip_prefix("ae_")).ok_or_else(|| inv("request_state: the value the first call returned"))?;
+                app.core.take_confirmation(nonce, &tenant, &caller.identity.principal, ACTION, &entity).map_err(|(st, m)| {
+                    Problem::new(
+                        st,
+                        if st == 404 {
+                            "not-found"
+                        } else if st == 409 {
+                            "confirmation-required"
+                        } else {
+                            "invalid-request"
+                        },
+                        m,
+                    )
+                })?;
+            }
+        }
         let root = Step { ty: 0, key: vec![oliviadb_schema::codec::key_from_text(&agg.types[0].key[0].ty, subject).map_err(inv)?], ord: None };
         let k = agg.key(&tenant, std::slice::from_ref(&root))?;
         let mut failed = None;
@@ -461,7 +507,11 @@ impl Native {
             Err(e) => return Err(failed.take().unwrap_or_else(|| super::state_problem(e))),
         };
         let destroyed = self.mem.keys.destroy(&Native::subject_kek(agg, &tenant, &root)).map_err(|e| internal(format!("key store: {e}")))?;
-        Ok(json!({"aggregate": aname, "subject": subject, "nodes_deleted": deleted, "key_destroyed": destroyed, "version": big(rep.version)}))
+        let (proposals, scrubbed) = self.erase_proposals(app, &tenant, aname, subject)?;
+        Ok((
+            200,
+            json!({"aggregate": aname, "subject": subject, "nodes_deleted": deleted, "key_destroyed": destroyed, "proposals_closed": proposals, "proposals_scrubbed": scrubbed, "version": big(rep.version)}),
+        ))
     }
 }
 
@@ -480,7 +530,7 @@ impl App {
                 if let Some(n) = &app.native
                     && let Err(e) = n.maintain()
                 {
-                    eprintln!("{}", json!({"native_maintenance": e}));
+                    crate::elog!("{}", json!({"native_maintenance": e}));
                 }
             }
         });

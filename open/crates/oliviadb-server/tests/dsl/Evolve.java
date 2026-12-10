@@ -43,7 +43,7 @@ public class Evolve {
             }
             // updateChecked over HTTP: read by the older layout, written back in the generated one.
             http.txn(t -> t.updateChecked(Customer.key("C1").account("A1"), a -> new Account(
-                    a.number(), a.currency(), a.balance(), a.status(), "moved", a.txns(), a.isTree())));
+                    a.number(), a.currency(), a.balance(), a.status(), "moved", a.txns(), a.path())));
             eq(layout(http, "A1"), Account.TYPE.layout(), "A1 written back");
             // A patch over the native protocol, the same.
             rows.update(Customer.key("C1").account("A2"), a -> a.setMemo("n2"));

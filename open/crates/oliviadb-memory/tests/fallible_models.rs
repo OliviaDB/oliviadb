@@ -113,6 +113,7 @@ fn q(text: &str) -> Recall {
         known_at: None,
         valid_at: None,
         already: vec![],
+        alternatives: false,
     }
 }
 

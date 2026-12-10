@@ -177,13 +177,93 @@ byte for byte.
 | `0x04 TXN` | `POST /v1/txn` | JSON (the commit's version and results) |
 | `0x05 WRITE` | `POST`/`PATCH`/`DELETE /v1/aggregates/{path}` (`params` `method`) | JSON |
 | `0x07 DLI` | `GET /v1/dli/{path}` (DL/I databases, read only: a segment; `tree=true`; a listing: `limit`, `after`; section 6.4) | ROWS |
+| `0x08 PROPOSAL` | `/v1/proposals[/{id}[/approve|reject|withdraw]]`: `path` is what follows `/v1/proposals` (empty, `{id}` or `{id}/action`), `params` `method` (`GET` default, or `POST`) and the listing's `status`, `limit`, `after` (`spec/schema.md` 6.3) | JSON |
 | `0x06 CHANGES` | `GET /v1/changes` (`path`: the paths, separated by spaces, which paths never contain unencoded; `from`; `limit`), as with `text/event-stream` | CHANGE frames until CANCEL, then END; each CHANGE body is one record in binary form (section 6.2), its descriptors sent on the stream before it |
+| `0x09 VECTOR_SEARCH` | `POST /v1/vector-search/{index}` (section 4.1) | JSON |
+| `0x0A LAYOUT_GET` | `GET /v1/layouts/{id}`: `path` is the layout id (one segment, not empty); `params` empty (section 4.2) | JSON |
+| `0x0B ADMIN_LAYOUTS` | `GET /v1/admin/layouts` (empty `path`) or `GET /v1/admin/layouts/{id}` (`path` is one layout id); `params` empty (section 4.2) | JSON |
+| `0x0C AGG_ERASE_SUBJECT` | `POST /v1/admin/aggregates/erase` (empty `path`; section 4.2) | JSON |
+| `0x0D ADMIN_STATS` | `GET /v1/admin/stats` (empty `path`; section 4.2) | JSON |
+| `0x0E ADMIN_CHECK` | `GET /v1/admin/check` (empty `path`; section 4.2) | JSON |
+| `0x0F MEMORY_INDEX_PURGE` | `POST /v1/admin/memory/index/purge` (empty `path`; section 4.2) | JSON |
 
-Every read answers in binary form: GET, LOOKUP and SEARCH as ROWS, and the change stream as
-CHANGE frames. Only the answers to writes (TXN, WRITE), which are versions and small
-results, are the HTTP JSON. Write bodies are the HTTP JSON bodies too. A later version may send field values
+GET, LOOKUP, SEARCH and DLI have a binary row form, and CHANGES has CHANGE frames. VECTOR_SEARCH,
+TXN and WRITE use the HTTP JSON result. Write bodies are HTTP JSON too. A later version may send field values
 as layout bytes, encoded by the client from the descriptor of the type's current layout
 (open point 2).
+
+### 4.1 Vector search
+
+In a VECTOR_SEARCH request, `path` is the percent-encoded name of a declared vector
+index. `params` must be empty. `body` is a UTF-8 JSON object:
+
+| Member | Meaning |
+|---|---|
+| `query` or `vector` | exactly one: nonblank query text, embedded with the index's model, or a numeric array with the model's dimensions, finite float32 values and nonzero norm |
+| `filter` | optional object of non-indexed value-field names of the indexed type and their decoded JSON scalar values; all must equal (JSON representations as read), with current field access checked |
+| `limit` | most results, 1–100, default 10 |
+| `budget` | optional whole-result token budget, within the search grant and server limit; without it the lower applicable cap applies |
+| `min_version` | unsigned native write version (a JSON integer or decimal string); wait for the index to have applied at least this version |
+| `wait_ms` | maximum wait for index readiness, default 2000 with `min_version`, 0 otherwise; 0 polls once |
+| `rerank` | boolean, default false; requires query text and a configured reranker |
+| `exact` | boolean, default false; true requests the exact scan |
+| `ef_search` | optional search breadth for approximate graph traversal, 1–4096; cannot be combined with `exact: true` |
+
+The result is a JSON frame even on a connection using ROWS for other reads:
+`{"results":[...],"version":...,"applied_through":...,"tokens":...,"search_method":...}`.
+`search_method` is `"hnsw"` if the result used graph candidates or `"exact"` if it used a scan. A result is a
+native node (`path`, `type`, `key`, `fields`, `layout`) plus `distance`. Versions follow
+the native JSON version convention: a decimal string above the exact JSON integer
+range. `version` identifies the snapshot for rights, filtering and the returned records;
+`applied_through` is the last fully applied data version, which can be earlier.
+
+Large eligible sets can use an approximate HNSW candidate search by default. It can miss
+neighbors even when the index is up to date. An exact fallback can be used for small sets,
+restricted profiles, unavailable graphs, or if too few eligible candidates are found.
+All candidates, including approximate candidates, are subject to the same current rights,
+text validity, and filter checks. Per-field distance is one minus cosine similarity.
+Returned neighbors are ordered by the lowest
+distance among the node's eligible indexed fields, ascending, then by stored path-key
+order. Blank or zero-vector fields are not indexed. Document text is trimmed and
+truncated at a character boundary. With reranking, take up to max(80, limit) eligible neighbors from the selected search, concatenate each neighbor's eligible indexed texts in declaration
+order, and rank by descending `rerank_score` (ties keep distance order). `distance`
+still reports cosine distance. Only complete nodes within the budget are returned.
+
+A `min_version` above the latest version this node has committed cannot be reached by
+waiting: it is refused at once with 422. An index still building, catching up on a partial batch, or below `min_version` when the
+wait expires answers retryable 503. It does not answer with a partial scan or silently
+drop filters. The aggregate's search grant and current read permissions apply (see
+[schema section 4.9](schema.md#49-aggregate-vector-indexes)). HTTP uses the same JSON
+objects and statuses. MCP `aggregate_vector_search` takes these members plus `index`.
+In the native SQL projection, standalone `SELECT vector_search(index, json_text)`
+returns the same response as a text value (not a table); it is unavailable in a
+transaction or as-of query. `cosine_distance(json_vector_text, json_vector_text)`
+computes distance between two explicit vectors without consulting an index.
+
+### 4.2 Layout and operator routes
+
+Routes `0x0A` to `0x0F` carry the HTTP requests named in the table, with the same
+authorization, the same answers and the same audit record as the HTTP route; a server
+that implements them gives no caller more than the HTTP route would. `params` must be
+empty, and `path` must be as the table says (a route that takes no path with a
+nonempty `path`, `LAYOUT_GET` with an empty one, and a layout id that contains `/` are
+each P04). `body` is empty for the GET routes and, for the POST routes, the JSON object
+the HTTP route takes (an empty body is `{}`).
+
+| Route | Needs | Answer (the HTTP body) |
+|---|---|---|
+| `LAYOUT_GET` | `read` with an access profile | `{id, node_type, fields: [{name, number, type}]}` |
+| `ADMIN_LAYOUTS` | `admin` | the list: `{layouts: [{id, node_type, registry: {kind, ...}, ...}]}`; with an id: that layout's `id` and `layout` |
+| `AGG_ERASE_SUBJECT` | `admin` | body `{aggregate, subject}` asks for the erasure and answers status 202 `{input_required, request_state}`: another principal with the admin profile confirms it at the URL in `input_required` (`POST /v1/admin/confirmations/{nonce}`), then the same body with `request_state` added erases and answers `{nodes_deleted, key_destroyed, ...}`. The principal that asked cannot confirm; a confirmation is used once and expires after 15 minutes (as for `memory_erase_subject`) |
+| `ADMIN_STATS` | `admin` | `{frozen, trees: [{tree, ...}], ...}` |
+| `ADMIN_CHECK` | `admin` | `{result, exit_code, listing_indexes, ...}` |
+| `MEMORY_INDEX_PURGE` | `admin` | body `{}`; answers `{purged: true, ...}` |
+
+The answer is one JSON frame, or ERROR with the HTTP problem document (status in the
+frame, `status` in the document). Aggregate erasure and index purge run at once, as on
+HTTP; they are not the memory subject erasure that a second administrator confirms. A JSON
+answer longer than `max_frame` is ERROR 413 (`frame-too-large`); the client reads that
+answer over HTTP or raises `max_frame`.
 
 ## 5. Type descriptors
 
@@ -247,6 +327,7 @@ flags   : bit 0 version present (reads: the snapshot's version)
           its next page when it ends, and frames before it are sent as they fill
           bit 2 base present, in the result's first frame only: the canonical path text of the
           depth-0 nodes' parent (empty for roots), as JSON's `path` writes it
+cuts    = varint count, (listing:str, next:str)*       ; a tree read with `each`, last frame
 node    = desc:varint  depth:varint  key:lp  value:lp  nflags:u8  [lists]  [masks]
 nflags  : bit 0 lists present, bit 1 masks present, bit 2 parent present, bit 3 score present,
           bit 4 hit present
@@ -258,6 +339,13 @@ score   = u32        ; the bits of an IEEE 754 binary32, big-endian (SEARCH; the
 hit     = str        ; LOOKUP: the path of the indexed node, when it is not this node
 ```
 
+* **cuts**: the last frame's flags have bit 5 set when a tree read with `each` cut a listing,
+  and then `cuts` follows the other fields of the last frame (after `tokens`). Each entry is
+  the canonical path of a listing that `each` cut (`Customer/C9/Note`) and the `next` that
+  continues it, which is what the HTTP answer's `next` member of the tree node maps (the
+  `next` a plain listing gives after the same last child; pass it as `after`). A listing
+  that ends exactly at `each` children is not cut and has no entry; without a cut the bit is
+  clear. A client builds the node's `next` member from the entries.
 * **depth** is 0 for the request's node, or for each node of a listing, and the parent's depth
   plus 1 below it. Nodes come in key order, which is pre-order (`path-keys.md`, "Order"), so a
   node's parent is the nearest earlier node with depth one less. Paths are not repeated. The
@@ -428,7 +516,7 @@ The rows are those of section 6, with these differences.
 * **Field grants** (`fields(...)`, `except`): the descriptor marks those fields `hidden`. In the
   server's copy of the value, a hidden fixed field's bytes are zeros and a hidden tail field
   has length 0. A hidden field's stored bytes never leave the server.
-* **Masks** (`mask ... redact | token | partial(n)`, `pii masked`): the masked text is a string
+* **Masks** (`mask ... redact | token | partial(n) | partial(n, fixed)`, `pii masked`): the masked text is a string
   that may not fit the field's type or width, so it travels in the node's `masks`. The field's
   bytes in the copy are zeros, as for a hidden field, and the descriptor marks it `masked`.
   The text is the one JSON shows.
@@ -444,7 +532,9 @@ rows decoded to JSON must equal the HTTP answer, and each restored value must eq
 ## 8. Errors
 
 ERROR carries the HTTP status and the HTTP problem body (`kind`, `detail`, `retryable`,
-`version`) unchanged, so both front ends report errors with the same codes and words.
+`version`, and the extension members `index`, `existing`, `grant`, `limit`, `field`,
+`target` and the others the network API names) unchanged, so both front ends report errors
+with the same codes, words and members.
 
 Errors of the protocol itself have the kind `protocol-error` and a `code`:
 
