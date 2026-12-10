@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1544,6 +1574,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-mem0-client" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A Mem0 client
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reference" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1728,6 +1769,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1836,6 +1881,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent-data/" class="md-nav__link">
         
   
@@ -1844,6 +1917,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2437,6 +2538,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2497,6 +2602,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2749,6 +2882,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3230,6 +3391,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-mem0-client" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A Mem0 client
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reference" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3481,13 +3653,31 @@ of our schema, group related writes in MULTI/EXEC, and replace the commands the 
 refuses. Then run its tests against a local oliviadb-server with resp_listen set.
 </code></pre></div>
 </div>
+<h2 id="a-mem0-client">A Mem0 client<a class="headerlink" href="#a-mem0-client" title="Permanent link">&para;</a></h2>
+<p>For an existing Mem0 application, use the same network API listener and an API key
+with the <code>read</code> and <code>memory</code> profiles. This example adds a message as a memory and
+fetches it again by id; no extraction model is needed. It uses the TLS and key
+variables from the <a href="../http-examples/">HTTP API by example</a>.</p>
+<!-- test: http/08-mem0.sh -->
+<div class="highlight"><pre><span></span><code><span class="nv">id</span><span class="o">=</span><span class="k">$(</span>curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v3/memories/add/"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"user_id":"demo","messages":[{"role":"user","content":"I prefer email receipts."}],"infer":false}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(json.load(sys.stdin)["results"][0]["id"])'</span><span class="k">)</span>
+curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/memories/</span><span class="nv">$id</span><span class="s2">/"</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; assert json.load(sys.stdin)["memory"] == "I prefer email receipts."'</span>
+</code></pre></div>
+<p>Unlike Redis, these routes don't need a listener switch; the API profiles control
+access. For new agents, prefer <a href="../mcp/">MCP</a>. See the
+<a href="../network-api/#mem0-compatible-api">Mem0 route differences</a> before switching a client.</p>
 <h2 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link">&para;</a></h2>
 <p>OliviaDB's own protocols come first: the native binary protocol (typed clients) and MCP (AI
 agents), then DL/I (IMS programs), then the PostgreSQL wire protocol (the
 <a href="../sql/">SQL projection</a>) and HTTP (<a href="../protocols/">protocols</a>). Facades such as this one and the
 Mem0-compatible routes come last: they let an existing client keep its protocol. This reference is about facades for the native mode:
 aggregates of the schema language (<code>spec/schema.md</code>) served by <code>oliviadb-server</code>
-(<a href="../network-api/#native-aggregates">network API</a>).</p>
+(<a href="../network-api/#native-aggregates">network API</a>). Redis cannot read agent-state namespaces
+or Mem0 memories. The <a href="../network-api/#mem0-compatible-api">Mem0 routes</a> use the agent-state
+plane instead, with the same masks as direct state reads.</p>
 <h3 id="principles">Principles<a class="headerlink" href="#principles" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>A facade is a front end, not a second data plane.</strong> Every request becomes a call of

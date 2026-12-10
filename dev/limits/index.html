@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1223,6 +1253,17 @@
     <span class="md-ellipsis">
       
         The limits your application meets
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#try-a-quota-refusal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Try a quota refusal
       
     </span>
   </a>
@@ -1617,6 +1658,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1725,6 +1770,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent-data/" class="md-nav__link">
         
   
@@ -1733,6 +1806,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2326,6 +2427,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2386,6 +2491,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2638,6 +2771,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3108,6 +3269,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#try-a-quota-refusal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Try a quota refusal
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#everything-the-code-enforces" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3295,6 +3467,37 @@ offset, and keep each transaction small. Then write a test that sends 1,500 requ
 second from one address against a local server and shows the 429s are retried.
 </code></pre></div>
 </div>
+<h2 id="try-a-quota-refusal">Try a quota refusal<a class="headerlink" href="#try-a-quota-refusal" title="Permanent link">&para;</a></h2>
+<p>Give a test service a quota of one call per hour in its access profile. This is a
+profile quota, not an HTTP listener rate limit: it also applies to the native and MCP
+aggregate routes. Run this with the API key for service <code>app</code> on a fresh test server:</p>
+<!-- test: http-quota/shelf.olv -->
+<div class="highlight"><pre><span></span><code>schema quota_demo version 1
+
+aggregate Shelf {
+  key id: string(16)
+  1 label: string(40)
+}
+
+profile limited for service "app" {
+  get Shelf/{id}
+  insert Shelf
+  quota 1 calls/h
+}
+</code></pre></div>
+<p>Creating the shelf uses the call. Reading it with the same principal returns a
+retryable 429:</p>
+<!-- test: http-quota/01-quota.sh -->
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/aggregates/Shelf/demo"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"fields":{"label":"Workshop"}}'</span>
+<span class="nv">status</span><span class="o">=</span><span class="k">$(</span>curl<span class="w"> </span>-sS<span class="w"> </span>-o<span class="w"> </span>refusal.json<span class="w"> </span>-w<span class="w"> </span><span class="s1">'%{http_code}'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/aggregates/Shelf/demo"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="k">)</span>
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="nv">$status</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">429</span>
+python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json; r = json.load(open("refusal.json")); assert r["status"] == 429 and r["retryable"] is True'</span>
+</code></pre></div>
+<p>Change or remove the profile's <code>quota</code> to adjust the budget. A retry in the same
+spent quota window can still be refused.</p>
 <h2 id="everything-the-code-enforces">Everything the code enforces<a class="headerlink" href="#everything-the-code-enforces" title="Permanent link">&para;</a></h2>
 <p>What OliviaDB enforces today, read from the code as of 2026-12-01 (operations utilities: <code>docs/operations.md</code>), and what has no limit yet.
 "No limit" means the code does not check one; such a value is bounded only by memory and

@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1534,6 +1564,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1645,6 +1679,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent-data/" class="md-nav__link">
         
   
@@ -1653,6 +1715,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -1818,6 +1908,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-client-is-told" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a client is told
+      
+    </span>
+  </a>
   
 </li>
       
@@ -2481,6 +2582,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2541,6 +2646,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2793,6 +2926,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3313,6 +3474,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-a-client-is-told" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a client is told
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#switch-off-or-replace" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3685,6 +3857,21 @@ other variables are the block's switches (<a href="../docker/">The container ima
 <code>cargo build --release -p oliviadb-server --features oliviadb-server/models</code>. A server built
 without it refuses to start with a block that asks for a model, and says so. The stdio MCP
 server takes <code>oliviadb-mcp --models</code> (and <code>--no-rerank</code>) instead of a block.</p>
+<h2 id="what-a-client-is-told">What a client is told<a class="headerlink" href="#what-a-client-is-told" title="Permanent link">&para;</a></h2>
+<p>An agent cannot tell from the answers alone whether search by meaning is on, so the MCP server
+says so: <code>server/discover</code> has <code>_meta["io.oliviadb/models"]</code> (<code>embedder</code>, <code>meaning_search</code>,
+<code>reranker</code>, <code>guard</code>; the embedder is <code>oliviadb-hash-v1</code>, word hashing, when no embedding model
+is loaded) and an <code>instructions</code> sentence ("Search by meaning is off ..."); <code>memory_recall</code>,
+<code>memory_search</code> and <code>state_search</code> return the same object as <code>models</code>, and <code>memory_search</code>
+adds a line to its text when only words are matched. With meaning search off, write queries in
+the language and the words of the stored text. Nothing to switch: it reports the state of
+<code>OLIVIADB_MODELS</code>.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Call server/discover on my OliviaDB MCP server and tell me which models it has loaded, and
+whether a query in another language than my notes can find them.
+</code></pre></div>
+</div>
 <h2 id="switch-off-or-replace">Switch off or replace<a class="headerlink" href="#switch-off-or-replace" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>One model off</strong>: set its key to <code>false</code> (<code>0</code> in the image). The guard and the reranker
@@ -3788,9 +3975,14 @@ forwards to Bedrock or another provider; Ollama answers on the same machine.</fi
 <td>every episode and fact once, in batches</td>
 <td>nothing</td>
 </tr>
+<tr>
+<td><a href="../vector-search/">aggregate vector index</a> build and maintenance; text query</td>
+<td>declared index fields; the search text</td>
+<td>on request, only eligible indexed fields of visible neighbors</td>
+</tr>
 </tbody>
 </table>
-<p>Keys, ids, tenants, principals and other records are never sent. With <code>"send_masked": true</code>
+<p>Keys, ids, tenants, principals and other records are not sent as model request metadata. With <code>"send_masked": true</code>
 (it needs <code>"masker": true</code>, the built-in personal-data detector) each text goes through the
 masker first, so the service sees text such as <code>[PER] moved to [LOC]</code>; the vectors are then
 those of the masked text.</p>

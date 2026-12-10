@@ -989,6 +989,8 @@
       
         
       
+        
+      
     
     
     
@@ -1049,6 +1051,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1656,6 +1686,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1764,6 +1798,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent-data/" class="md-nav__link">
         
   
@@ -1772,6 +1834,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2365,6 +2455,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2425,6 +2519,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2677,6 +2799,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3397,7 +3547,9 @@ written: every stored version records the layout it was written with, and reads 
 fields a newer layout adds with their defaults. Before restarting with the new file, plan
 it against the deployed one; the plan refuses changes that would break stored data or
 callers, and a server started with such a schema refuses to start, naming them (<a href="../spec/schema/#45-schema-evolution-checks">schema evolution</a>): changing a key, reusing
-a field number with another type, removing a field a profile grants, moving a type.</p>
+a field number with another type, removing a field a profile grants, moving a type. The
+deployed schema is the one the server first served, recorded when it starts, not when the first
+record is written: a later schema is checked against it even if nothing was stored under it.</p>
 <p>Version 2 adds the customer's e-mail address (which the <code>app</code> profile may update), a <code>Card</code>
 type before <code>Account</code>, lets <code>app</code> watch the accounts' changes, and lets one transaction of
 <code>app</code> write up to four customers (<code>txn scope cross max 4 records</code>: a transfer between two

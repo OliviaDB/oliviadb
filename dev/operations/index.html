@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1532,6 +1562,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1640,6 +1674,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent-data/" class="md-nav__link">
         
   
@@ -1648,6 +1710,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2541,6 +2631,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2601,6 +2695,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2853,6 +2975,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3664,6 +3814,13 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </spa
 <h2 id="monitor">Monitor<a class="headerlink" href="#monitor" title="Permanent link">&para;</a></h2>
 <p><strong>When</strong>: always. A load balancer asks <code>/readyz</code>, a supervisor <code>/healthz</code>, Prometheus scrapes
 <code>/metrics</code>.</p>
+<p>Keep the server's standard error in a persistent log (the example above sends it to
+<code>server.log</code>). Fatal errors and Rust panics are reported there, with a backtrace for
+panics. Also have the supervisor record the process exit status or termination signal:
+the process cannot write its own diagnostic when the OS stops it with <code>SIGKILL</code>.
+SIGTERM and SIGINT are logged before the exit (status 128 plus the signal number). SIGHUP
+is logged and ignored, so closing the terminal that started the server does not end it, and
+SIGPIPE is ignored, so a log pipe whose reader has gone away does not end it.</p>
 <!-- test: guide-ops/02-health.sh -->
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/healthz<span class="p">;</span><span class="w"> </span><span class="nb">echo</span>
 curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/readyz<span class="p">;</span><span class="w"> </span><span class="nb">echo</span>
@@ -3745,7 +3902,9 @@ restore the last good backup into a new directory (next section) and check that.
 <figcaption>One command copies the trees while the server runs, then the keys and the master key; a restore goes to a new directory, which the server is started on</figcaption>
 </figure>
 <p>The server's data directory holds three trees (<code>memory/durable</code>, <code>memory/session</code>,
-<code>memory/state</code>: agent memory, agent state and native aggregates), the per-tenant keys
+<code>memory/state</code>: agent memory, agent state and native aggregates; the <strong>native aggregates, the
+business data of a ledger, are in <code>memory/state</code></strong>, so a server that uses no agent memory still
+has its data there, and the report names it), the per-tenant keys
 (<code>memory/keys</code>) and the master key (<code>master.key</code>) that wraps them. <code>oliviadb backup
 --server-dir</code> takes all of it in one command while the server writes: the trees consistent
 at one version, then the keys (so every key the copied data needs is in the backup), then
@@ -3753,9 +3912,9 @@ the master key; it checks that every key opens with that master key:</p>
 <!-- test: guide-ops/04-backup.sh -->
 <div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>backup<span class="w"> </span>--server-dir<span class="w"> </span>data<span class="w"> </span>--out<span class="w"> </span>backup
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>tree data/memory/durable -&gt; backup/0: 0 tables, 25 entries, last version 117729148226568192
-tree data/memory/session -&gt; backup/1: 0 tables, 1 entries, last version 117729148213460992
-tree data/memory/state -&gt; backup/2: 0 tables, 0 entries, last version 0
+<div class="highlight"><pre><span></span><code>tree data/memory/durable (agent memory, durable) -&gt; backup/0: 0 tables, 25 entries, last version 117729148226568192
+tree data/memory/session (agent memory, session) -&gt; backup/1: 0 tables, 1 entries, last version 117729148213460992
+tree data/memory/state (native aggregates and agent state) -&gt; backup/2: 0 tables, 0 entries, last version 0
 keys -&gt; backup/keys: 3 files (0 destroyed); master key -&gt; backup/master.key
 backup of data at version 117729148231155711 in 2 ms
 </code></pre></div>
@@ -3967,10 +4126,13 @@ oliviadb schema  check FILE... | fmt FILE [--write] | json FILE
 oliviadb schema  export --lib DIR... [--name NAME] [--json]
 oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json]
 oliviadb schema  apply FILE --store DIR [--lib DIR...]
+oliviadb codegen FILE --lang rust|ts|python|java --out DIR [--profile NAME] [--package NAME]
 oliviadb profile check FILE [--profile NAME]
 oliviadb layouts list|show ID|copybook ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--json] [--out FILE]
 oliviadb layouts copybook --from FILE|- [--out FILE]
 </code></pre></div>
+<p><code>oliviadb --help</code> (or <code>-h</code>) prints the complete usage with exit code 0; <code>oliviadb COMMAND
+--help</code> (for example <code>oliviadb schema client --help</code>) prints the lines of that command.</p>
 <p><code>--store</code> is a DL/I system's directory, <code>--map</code> a database kept in a store of its own (as
 <code>System::map_database</code>), <code>--lib</code> a directory of DBDGEN and PSBGEN sources (<code>*.dbd</code>,
 <code>*.psb</code>; DBDs are not kept in the store). <code>--ascii</code> selects ASCII data (NULLVAL characters,

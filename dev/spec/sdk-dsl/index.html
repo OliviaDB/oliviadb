@@ -859,6 +859,8 @@
       
         
       
+        
+      
     
     
     
@@ -919,6 +921,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1526,6 +1556,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1634,6 +1668,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../agent-data/" class="md-nav__link">
         
   
@@ -1642,6 +1704,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2235,6 +2325,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2295,6 +2389,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2547,6 +2669,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3154,7 +3304,7 @@
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <h1 id="typed-models-and-queries-in-the-sdks">Typed models and queries in the SDKs<a class="headerlink" href="#typed-models-and-queries-in-the-sdks" title="Permanent link">&para;</a></h1>
-<p><strong>Status: implemented in the four SDKs for 0.1.2 (<code>oliviadb codegen --lang rust|ts|python|java</code>).</strong></p>
+<p><strong>Status: implemented in the four SDKs for 0.1.2 (<code>oliviadb codegen --lang rust|ts|python|java</code>); the Java runtime interface is number 2 since 0.4.0 (section 4).</strong></p>
 <p>Applications name OliviaDB data through the schema's own types: <code>Customer</code>, its <code>Account</code>s,
 their <code>Txn</code>s. No SDK call takes a path as a string or options as a map of strings. This
 document is the contract the four SDKs (Rust, Java, TypeScript, Python) and the generator
@@ -3223,7 +3373,7 @@ and how the names and types of a schema become names and types of each language.
 <tr>
 <td>model: fields and, for tree reads, child collections</td>
 <td><code>struct Customer { id, name, .., accounts: Vec&lt;Account&gt;, cards: Vec&lt;Card&gt;, notes: Vec&lt;Note&gt; }</code></td>
-<td><code>record Customer(String id, String name, .., List&lt;Account&gt; accounts, ..)</code></td>
+<td><code>record Customer(String id, String name, .., List&lt;Account&gt; accounts, .., Path path)</code> (the last component is the node's own path, section 4)</td>
 <td><code>interface Customer { id: string; name: string; ..; accounts?: Account[] }</code></td>
 <td><code>@dataclass(frozen=True) class Customer: id: str; name: str; ..; accounts: list[Account]</code></td>
 </tr>
@@ -3247,6 +3397,13 @@ and how the names and types of a schema become names and types of each language.
 <td><code>AccountColl</code></td>
 <td><code>AccountColl</code></td>
 <td><code>AccountColl</code></td>
+</tr>
+<tr>
+<td>description the runtime decodes and writes the type by</td>
+<td>not generated (derives and impls)</td>
+<td><code>Customer.TYPE</code>, a <code>ModelType</code> built from <code>FieldType</code> descriptors (<code>FieldType.string(16)</code>, <code>FieldType.INT32</code>, ..): <code>ModelType.of(name, layoutId).key(..).field(n, name, type).child(..).build(row -&gt; new Customer(..))</code></td>
+<td>not generated (the module's table)</td>
+<td>not generated (the dataclass's table)</td>
 </tr>
 <tr>
 <td>patch (fields to set, numbers to add)</td>
@@ -3445,7 +3602,7 @@ answer and errors are as documented there.</p>
 <tr>
 <td><code>watch(paths)</code>, <code>.from(position)</code>, <code>.limit(n)</code></td>
 <td>node or collection paths a <code>watch</code> grant covers, <code>*</code> for a key (<code>Customer::any().accounts()</code>); a change's <code>before</code> and <code>after</code> are models of the watched type or a type under it</td>
-<td>one batch of <code>GET /v1/changes</code> over HTTP; over the native protocol the change stream as it comes (<code>stream()</code>, TypeScript <code>watchStream</code>, Python <code>watch_stream</code>). A batch over the native protocol, and the stream over HTTP, fail with an error that says which to use</td>
+<td>one batch of <code>GET /v1/changes</code> over HTTP; over the native protocol the change stream as it comes (<code>stream()</code>, TypeScript <code>watchStream</code>, Python <code>watch_stream</code>). A batch over the native protocol, and the stream over HTTP, fail with an error that says which to use; Java does not compile them: the batch (<code>send()</code>) is on <code>HttpDb</code> only and the stream (<code>stream()</code>) on <code>NativeDb</code> only (section 4)</td>
 </tr>
 </tbody>
 </table>
@@ -3457,6 +3614,21 @@ the transaction is one <code>POST /v1/txn</code>. Reads inside the closure (<cod
 and record the version they read; <code>t.update_checked(node, f)</code> reads the node, applies <code>f</code>
 to the model, and sends the difference with <code>unchanged since</code> that version (412 when another
 writer changed it; the SDK retries the closure, by default three times, only on 412).</p>
+<p>A precondition on a value: <code>t.check(node, where)</code> (<code>where</code>: field and value, or field and one
+of <code>eq</code>, <code>ne</code>, <code>gt</code>, <code>ge</code>, <code>lt</code>, <code>le</code> with a value, built from the node's generated field
+names) is sent as <code>{"op": "check", "path", "where"}</code>. It is refused (412, <code>precondition-failed</code>,
+members <code>path</code>, <code>field</code>, <code>op</code>, <code>expected</code>) only when a value differs, not when another field of
+the node was changed. The SDK's retry of the closure on 412 is for <code>unchanged</code>; a 412 that has
+the members <code>field</code> and <code>op</code> is the answer of a <code>check</code>, not a race, and is raised to the caller.
+A field the profile masks or hides is not offered by the generated <code>where</code>; sending it is 403.</p>
+<p>A number taken inside the transaction: <code>t.update(node, patch)</code> with an <code>add</code> returns, besides
+the operation, a <strong>bound value</strong> for each added field (<code>t.update(account, patch.add_next_seq(1))
+.bind("next_seq")</code>, spelled alike in the four languages as the SDK's naming allows), which can
+be a key part of a later node path of the same closure (<code>account.child(Entry.key(seq))</code>). The
+SDK sends <code>"as"</code> on the update and <code>$name</code> as that path segment (<code>POST /v1/txn</code>); the answer of
+the update holds the new values (<code>values</code>). No read is made, so no <code>unchanged</code> precondition and
+no 412 retry on a hot record: the server retries the transaction itself on a conflict. A bound
+value is a number, a key part of an integer or decimal type.</p>
 <h2 id="4-runtime">4. Runtime<a class="headerlink" href="#4-runtime" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>One decoder for both transports.</strong> A read is decoded into the model from the node form of
@@ -3465,6 +3637,22 @@ writer changed it; the SDK retries the closure, by default three times, only on 
   (<code>Rows::to_json</code>, which decodes each value by the layout of its descriptor,
   <code>native-protocol.md</code> 5). The same read therefore gives equal models over both, and the
   layout check is one. Rust's <code>get(..).rows()</code> gives the rows themselves, undecoded.</li>
+<li><strong>Java runtime interface 2.</strong> Generated Java code names the release of the generator and the
+  runtime interface number it was written for (<code>ModelType.requireRuntime("0.4.0", 2)</code>, checked
+  when the generated class loads); a runtime of another interface number refuses it, naming both,
+  so code generated by an older <code>oliviadb</code> is regenerated, never half-working. Number 2 is the
+  shape of this section: descriptors built by <code>ModelType.of(..)</code> and <code>FieldType</code> (the ten-argument
+  <code>ModelType</code> constructor of interface 1 is gone), enum fields as <code>Coded</code> (the stored code is
+  written once, by the enum), and the node's path as the last component of every model
+  (<code>entry.path()</code>, and <code>entry.node()</code> for the typed path, so a child read in a tree can be
+  addressed: <code>db.delete(entry.node())</code>).</li>
+<li><strong>One typed class per transport.</strong> <code>Db</code> is the transport-neutral base. A profile that grants a
+  watch also gets <code>&lt;Schema&gt;HttpDb</code> (extends <code>HttpDb</code>: <code>watch(..).send()</code>, a batch) and
+  <code>&lt;Schema&gt;NativeDb</code> (extends <code>NativeDb</code>: <code>watch(..).stream()</code>, the change stream as it comes), so
+  a watch the transport cannot serve does not compile. <code>NativeDb</code> takes a <code>NativeTransport</code>, which
+  is a <code>NativeClient</code> (one connection) or a <code>NativePool</code> (opens connections when requests need
+  them, replaces one that ended, tries a list of nodes in order, sends a read again once and
+  never a write that was sent and got no answer: that is <code>OutcomeUnknownException</code>).</li>
 <li><strong>One client per database</strong>, as today: <code>Client</code> (Rust), <code>OliviaDbClient</code> (Java, TS,
   Python) or <code>NativeClient</code>; a generated <code>Db</code> wraps either: <code>Db::new(client)</code>.</li>
 <li><strong>Untyped paths</strong>, for dynamic schemas and tools: <code>Path::root("Customer").key(["42"])
@@ -3473,7 +3661,14 @@ writer changed it; the SDK retries the closure, by default three times, only on 
   answers generic nodes (<code>Node { type, key, fields: map of values }</code>). Key parts are encoded by the
   runtime (percent-encoding, <code>,</code> between parts, <code>~ordinal</code>), never by the caller.</li>
 <li>Errors keep the network API's: problem documents with <code>status</code>, <code>retryable</code>, and the
-  version of a write whose outcome is unknown.</li>
+  version of a write whose outcome is unknown. A problem also carries what its <code>detail</code>
+  says in words as extension members (RFC 9457, section 3.2): <code>index</code> and <code>existing</code> (409,
+  a unique index and the path of the node that has the key), <code>grant</code> and <code>limit</code> (403, a
+  grant and the most nodes it gives per call), <code>field</code> and <code>target</code> (422, a reference to
+  a node that does not exist). A client exposes them as accessors of its error type
+  (<code>index()</code>, <code>existing()</code>, <code>grant()</code>, <code>limit()</code>, <code>field()</code>, <code>target()</code>, each empty when the
+  problem has no such member) and the whole document as a map, so that no client parses
+  <code>detail</code>.</li>
 </ul>
 <h2 id="5-examples">5. Examples<a class="headerlink" href="#5-examples" title="Permanent link">&para;</a></h2>
 <p>The same four tasks in each language: (1) a customer with all accounts and their cards;
@@ -3500,7 +3695,7 @@ card through an index, and an untyped read.</p>
 <span class="kd">let</span><span class="w"> </span><span class="n">any</span><span class="p">:</span><span class="w"> </span><span class="nc">oliviadb</span><span class="p">::</span><span class="n">Node</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">get_untyped</span><span class="p">(</span><span class="n">oliviadb</span><span class="p">::</span><span class="n">Path</span><span class="p">::</span><span class="n">root</span><span class="p">(</span><span class="s">"Customer"</span><span class="p">).</span><span class="n">key</span><span class="p">([</span><span class="s">"42"</span><span class="p">])).</span><span class="n">send</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
 </code></pre></div>
 <h3 id="java">Java<a class="headerlink" href="#java" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><span class="kd">var</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">BankDb</span><span class="p">(</span><span class="n">OliviaDbClient</span><span class="p">.</span><span class="na">builder</span><span class="p">(</span><span class="n">uri</span><span class="p">).</span><span class="na">apiKey</span><span class="p">(</span><span class="n">key</span><span class="p">).</span><span class="na">build</span><span class="p">());</span>
+<div class="highlight"><pre><span></span><code><span class="kd">var</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">BankHttpDb</span><span class="p">(</span><span class="n">OliviaDbClient</span><span class="p">.</span><span class="na">builder</span><span class="p">(</span><span class="n">uri</span><span class="p">).</span><span class="na">apiKey</span><span class="p">(</span><span class="n">key</span><span class="p">).</span><span class="na">build</span><span class="p">());</span><span class="w">   </span><span class="c1">// BankNativeDb(NativePool.tcp(..)) for the native protocol</span>
 <span class="c1">// 1</span>
 <span class="n">Customer</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">key</span><span class="p">(</span><span class="s">"42"</span><span class="p">)).</span><span class="na">tree</span><span class="p">().</span><span class="na">send</span><span class="p">();</span>
 <span class="n">c</span><span class="p">.</span><span class="na">accounts</span><span class="p">().</span><span class="na">forEach</span><span class="p">(</span><span class="n">a</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">System</span><span class="p">.</span><span class="na">out</span><span class="p">.</span><span class="na">println</span><span class="p">(</span><span class="n">a</span><span class="p">.</span><span class="na">number</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="na">balance</span><span class="p">()));</span>
@@ -3564,7 +3759,8 @@ it again on a 412, as the other languages' <code>txn</code>; <code>update_checke
 <li>Java: models and paths are records; grants are interfaces the operations bound
   (<code>&lt;M, P extends CanGet &amp; NodePath&lt;M&gt;&gt;</code>); <code>tree()</code> exists only on the request of a path that
   may be read as a tree; <code>update(path, a -&gt; a.addBalance(..))</code> builds the patch from an empty
-  one, <code>updateWith(path, patch)</code> takes one built before.</li>
+  one, <code>updateWith(path, patch)</code> takes one built before; <code>watch(..)</code> is on <code>HttpDb</code> (<code>send()</code>) and
+  <code>NativeDb</code> (<code>stream()</code>) only, not on <code>Db</code>.</li>
 </ul>
 <h2 id="6-tests-the-implementation-carries">6. Tests the implementation carries<a class="headerlink" href="#6-tests-the-implementation-carries" title="Permanent link">&para;</a></h2>
 <ul>

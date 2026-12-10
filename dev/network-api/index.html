@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1429,6 +1459,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Your first request">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#read-look-up-search-and-follow-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read, look up, search and follow changes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1799,6 +1846,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1907,6 +1958,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent-data/" class="md-nav__link">
         
   
@@ -1915,6 +1994,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2508,6 +2615,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2568,6 +2679,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2820,6 +2959,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3298,6 +3465,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Your first request">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#read-look-up-search-and-follow-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read, look up, search and follow changes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3623,7 +3807,41 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-w<span class="w"> </spa
   read the record as it was then).</li>
 <li><code>curl -f</code> turns an HTTP error into a non-zero exit code; leave it out to see the error's JSON.</li>
 </ul>
-<p>More requests, each one run in CI: <a href="../http-examples/">HTTP API by example</a>.</p>
+<h3 id="read-look-up-search-and-follow-changes">Read, look up, search and follow changes<a class="headerlink" href="#read-look-up-search-and-follow-changes" title="Permanent link">&para;</a></h3>
+<p>With the same schema and variables, make a single transaction on the shelf above.
+Then read the new book three ways: directly by path, by its indexed ISBN, and by
+a text query. The change feed shows how the book was added. These examples run in
+order; the change request needs the schema's <code>watch Shelf/**</code> grant.</p>
+<!-- test: http/00a-network-txn.sh -->
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/txn"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"ops":[{"op":"update","path":"Shelf/first","fields":{"count":1}},</span>
+<span class="s1">              {"op":"insert","path":"Shelf/first/Book/9780000000093","fields":{"title":"Field guide","price":"8.50"}}]}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; assert len(json.load(sys.stdin)["results"]) == 2'</span>
+</code></pre></div>
+<!-- test: http/00b-network-read.sh -->
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/aggregates/Shelf/first/Book/9780000000093"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; assert json.load(sys.stdin)["fields"]["title"] == "Field guide"'</span>
+</code></pre></div>
+<!-- test: http/00c-network-lookup.sh -->
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/lookup/book_by_isbn?key=9780000000093"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; assert json.load(sys.stdin)["results"][0]["record"] == "Shelf/first"'</span>
+</code></pre></div>
+<!-- test: http/00d-network-search.sh -->
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/search/Shelf"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"query":"Field guide","budget":500}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; assert any(r["path"] == "Shelf/first/Book/9780000000093" for r in json.load(sys.stdin)["results"])'</span>
+</code></pre></div>
+<!-- test: http/00e-network-changes.sh -->
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/changes?path=Shelf/first/Book&amp;from=start&amp;limit=10"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; r = json.load(sys.stdin); assert r["position"]; assert any(c["op"] == "insert" and c["path"] == "Shelf/first/Book/9780000000093" for c in r["changes"])'</span>
+</code></pre></div>
+<p>Pass the returned position as <code>from</code> on the next batch. More requests, each
+one run in CI: <a href="../http-examples/">HTTP API by example</a>.</p>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
 <div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, write a small HTTP client for our service that reads
@@ -3724,8 +3942,8 @@ attributes).</p>
 <td>memory</td>
 </tr>
 <tr>
-<td><code>POST /v1/memory/facts</code>, <code>/facts/retract</code></td>
-<td><code>memory_assert</code>, <code>memory_retract</code></td>
+<td><code>POST /v1/memory/facts</code>, <code>/facts/retract</code>, <code>/attributes</code></td>
+<td><code>memory_assert</code>, <code>memory_retract</code>, <code>memory_attribute</code></td>
 <td>memory</td>
 </tr>
 <tr>
@@ -3749,8 +3967,8 @@ attributes).</p>
 <td>admin</td>
 </tr>
 <tr>
-<td><code>POST /v1/state/put</code>, <code>/append</code>, <code>/delete</code>, <code>/get</code>, <code>/list</code>, <code>/namespaces</code>, <code>/search</code></td>
-<td>agent state: namespaced JSON documents (<code>state_*</code> tools); an item written with <code>"visibility": "tenant"</code> is read by the whole tenant but changed and deleted only by the principal that created it, or, created with <code>"shared": true</code>, changed by any principal with <code>expected_version</code> (403 <code>forbidden</code> otherwise)</td>
+<td><code>POST /v1/state/put</code>, <code>/update</code>, <code>/append</code>, <code>/delete</code>, <code>/get</code>, <code>/list</code>, <code>/namespaces</code>, <code>/search</code></td>
+<td><a href="../agent-memory/#agent-state">agent state</a>: namespaced JSON documents (<code>state_*</code> tools); a tenant-visible item is read under each caller's masks; only its creator deletes it, and only its creator changes it unless it is <code>"shared": true</code> and the change is conditional on its version (403 <code>forbidden</code> otherwise)</td>
 <td>memory (writes) / read</td>
 </tr>
 <tr>
@@ -3789,13 +4007,18 @@ attributes).</p>
 <td>read</td>
 </tr>
 <tr>
+<td><code>POST /v1/vector-search/&lt;index&gt;</code></td>
+<td><a href="../vector-search/">native aggregates: nearest neighbors through a vector index</a></td>
+<td>read</td>
+</tr>
+<tr>
 <td><code>GET /v1/layouts/&lt;id&gt;</code></td>
 <td>a layout of the registry by the id a node answer names: its numbered fields with their types (typed clients read older versions by it)</td>
 <td>read</td>
 </tr>
 <tr>
 <td><code>POST /v1/admin/aggregates/erase</code></td>
-<td>native aggregates: erase a data subject (crypto-shredding)</td>
+<td>native aggregates: erase a data subject (crypto-shredding); needs the confirmation of a second admin principal (202, then repeat with <code>request_state</code>)</td>
 <td>admin</td>
 </tr>
 <tr>
@@ -3848,6 +4071,16 @@ quota or the request rate (<code>rate-limited</code>: by default 1 000 requests 
 address and 500 of one caller, <code>http_limits</code> in <code>spec/server-limits.md</code> 8), 503 unavailable
 (or <code>busy</code>: more requests in work than <code>http_limits.max_blocking</code>), 504 outcome unknown. Data responses carry <code>Cache-Control: private,
 no-store</code>.</p>
+<p>A problem names what <code>detail</code> says in words also as members of the document (RFC 9457,
+section 3.2), so that a client need not parse the text: <code>index</code> and <code>existing</code> on a 409 from
+a unique index (the index and the path of the node that has the key: <code>{"index":
+"entry_by_ref", "existing": "Account/A-1/Entry/5"}</code>), <code>grant</code> and <code>limit</code> on the 403 of a
+listing over its grant's limit (<code>{"grant": "range Account/{n}/Entry", "limit": 100}</code>),
+<code>field</code> and <code>target</code> on the 422 of a reference to a node that does not exist (<code>{"field":
+"customer", "target": "Customer/NOPE"}</code>), and <code>path</code>, <code>field</code>, <code>op</code> and <code>expected</code> on the 412
+of a failed <code>check</code> (below). The standard members keep their meaning; a member a problem does
+not have is absent. The same document is the body of the native protocol's ERROR and of a
+tool call's error. Test: <code>open/crates/oliviadb-server/tests/native_problems.rs</code>.</p>
 <p><code>retryable: true</code> (with <code>Retry-After</code>) means sending the same request again, here after
 <code>Retry-After</code> or to the node the answer names, cannot apply it twice: on 429 and 503 the
 request was <strong>not done</strong>. Every other answer is not retryable, except the one below for
@@ -3886,7 +4119,10 @@ confirmed) instead of writing the episode twice.</p>
 <p><code>GET /v1/changes</code> streams the changes of operational data (layer 1) under one or more
 paths (<code>path=</code> repeated; paths of the path language, as for watches), after <code>from</code>
 (<code>start</code>, <code>now</code> (the default), or a record's <code>position</code>). Each record is one change the
-source applied, as the caller sees it:</p>
+source applied, as the caller sees it. <strong><code>limit</code></strong> is the size of one batch: 1 to 1000, default
+100. A value outside that range, or not a number, is refused with 422 naming the maximum; a
+batch is never silently cut below what was asked. A batch shorter than <code>limit</code> means the
+stream is caught up; a full one means ask again from its <code>position</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"5da67ffa22c5b6d5771cbcc2b3bbca59"</span><span class="p">,</span><span class="w"> </span><span class="nt">"position"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cdc_..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"collection"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CUSTDB"</span><span class="p">,</span>
 <span class="w"> </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CUSTDB/CUST=C001"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CUST"</span><span class="p">,</span><span class="w"> </span><span class="nt">"op"</span><span class="p">:</span><span class="w"> </span><span class="s2">"replace"</span><span class="p">,</span><span class="w"> </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">4711</span><span class="p">,</span>
 <span class="w"> </span><span class="nt">"source_time"</span><span class="p">:</span><span class="w"> </span><span class="mi">13</span><span class="p">,</span><span class="w"> </span><span class="nt">"before"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"CNO"</span><span class="p">:</span><span class="w"> </span><span class="s2">"C001"</span><span class="p">,</span><span class="w"> </span><span class="nt">"BAL"</span><span class="p">:</span><span class="w"> </span><span class="s2">"12550"</span><span class="p">},</span>
@@ -3910,6 +4146,19 @@ source applied, as the caller sees it:</p>
   the same on the primary and on the standby (each applies the same IMS change stream),
   so a consumer resumes on the standby after a failover (SSE: reconnect with
   <code>Last-Event-ID</code>).</li>
+<li><strong>Delivery interval.</strong> A change stream (SSE, and the native protocol's <code>/v1/changes</code>
+  stream) looks for new changes every <strong>250 ms</strong> while it is open (one notifier per server,
+  whatever the number of streams), so a change reaches an open stream between 0 and about
+  250 ms after it commits (about 125 ms on average), plus the network; the first change of a
+  stream that is idle takes the same. <code>"change_interval_ms"</code> in the configuration sets the
+  interval: a whole number of milliseconds from <strong>10</strong> to <strong>60000</strong> (a value outside that, or
+  not a whole number, stops the server at start); in the container image
+  <code>OLIVIADB_CHANGE_INTERVAL_MS</code>. At 10 ms every open stream of native aggregates reads for its
+  changes 100 times a second (for the agent memory's streams the server compares two
+  counters first and wakes a stream only when one moved), which is why 10 ms is the bound; a
+  plain <code>GET /v1/changes</code> batch is answered at once with what has committed. Test: <code>change_interval</code> in
+  <code>open/crates/oliviadb-server/src/config.rs</code>, and the tests of <code>tests/http.rs</code> that run
+  streams at 20 ms and 50 ms.</li>
 <li>
 <p><strong>File sink.</strong> <code>"cdc_sinks"</code> in the configuration (<code>{"tenant", "principal", "paths",
   "file", "from", "interval_ms"}</code>) appends records as JSON lines to <code>file</code> and keeps the
@@ -3967,12 +4216,31 @@ callers' access profiles (<code>spec/schema.md</code> 6). Code: <code>open/crate
   <code>?tree=true</code> adds its subtree (<code>children</code> by type, each listing the profile must grant;
   at most 1000 nodes); <code>&amp;each=N</code> (1 to 1000) keeps the first N children of every listing in
   the subtree, in key order (a customer with its accounts and each account's newest 100
-  transactions is one request: <code>?tree=true&amp;each=100</code>). <code>GET</code> a listing: <code>{"nodes", "next", "version"}</code> in key order
+  transactions is one request: <code>?tree=true&amp;each=100</code>). A listing that <code>each</code> cut is not left
+  to a guess: the node carries <code>"next": {"&lt;listing path&gt;": "&lt;next&gt;"}</code>, one member per cut
+  listing (<code>"Customer/C9/Note": "~06"</code>), and no <code>next</code> member when nothing was cut. Each value
+  is the <code>next</code> a plain listing of that type would give after the same last child: pass it as
+  <code>after</code> to <code>GET &lt;listing path&gt;?limit=...</code> (and the tree's <code>version</code> as <code>as_of</code> where the
+  profile allows it) to continue. It is the key's text as the listing prints it (twin types
+  carry their position, <code>2~02</code>); pass it back unchanged (the form is the one <code>next</code> of a listing documents above). The
+  native protocol's tree rows carry the same map in the last frame (<code>cuts</code>, <code>spec/native-protocol.md</code>
+  section 6; <code>open/crates/oliviadb-server/tests/wire.rs</code>), and the typed clients of the
+  other repositories expose it as the listing's page (<code>Page&lt;Note&gt;</code> with <code>next</code>, continued with
+  <code>after</code> and the tree's version as <code>as_of</code>). A tree over 1000 nodes is still refused (422),
+  not cut: read the growing child as a listing, or lower <code>each</code>. <code>GET</code> a listing: <code>{"nodes", "next", "version"}</code> in key order
   (descending key parts reversed), <code>limit</code> (1 to 1000, default 100, within the grant's
-  limit), <code>after</code> (the <code>next</code> of the previous page), <code>prefix</code> (the first key parts), <code>to</code>
+  limit), <code>after</code> (the <code>next</code> of the previous page, or the key of any node of the listing), <code>prefix</code> (the first key parts), <code>to</code>
   (through these first key parts: the listing ends before the first node whose first key
   parts sort after them in listing order, so <code>after</code> and <code>to</code> together read a key range, a
-  week of transactions for instance). <code>?as_of=&lt;version&gt;</code> reads as of a version when the profile says <code>as_of allowed</code>.</li>
+  week of transactions for instance). <code>?as_of=&lt;version&gt;</code> reads as of a version when the profile says <code>as_of allowed</code>.
+  <strong><code>next</code> is the text of the last key shown</strong>, in the form the path uses for that level
+  (key parts separated by commas, percent-encoded; <code>~&lt;ordinal&gt;</code> for an ordered twin, such as
+  <code>~04</code>; <code>&lt;key&gt;~&lt;ordinal&gt;</code> for a twin with a key), and <code>null</code> when the listing ended. It is a
+  documented form, not an opaque cursor: <code>after</code> takes that text for <strong>any</strong> node of the
+  listing, so a caller may build it from the key of a node it knows (<code>after=A-0041</code>) and
+  continue from there. The text must name the level the listing is of: <code>after=06</code> on a type without a
+  key is refused with 422 (<code>name a node by ~ordinal or @position</code>). Page with <code>after</code>
+  and, to see one version of all pages, <code>as_of</code> the first page's <code>version</code>.</li>
 <li><strong>Values</strong> are shown as <code>oliviadb_schema::codec</code> decodes them: strings without their padding,
   decimals as strings at their scale (<code>"100.50"</code>), dates <code>YYYY-MM-DD</code>, timestamps
   <code>YYYY-MM-DDTHH:MM:SS.ffffffZ</code>, bytes in hexadecimal, enum members by name, integers as
@@ -4016,6 +4284,10 @@ callers' access profiles (<code>spec/schema.md</code> 6). Code: <code>open/crate
   taken out are not searched), and returns the best within the budget (about four
   characters a token). It reads the tenant's nodes of the aggregate at each call (at most
   100 000; beyond that 501: a text index is not built yet).</li>
+<li><strong>Vector search.</strong> <code>POST /v1/vector-search/&lt;index&gt;</code> takes either <code>query</code> (text) or
+  <code>vector</code>, optional equality <code>filter</code>, <code>limit</code>, <code>min_version</code>, <code>wait_ms</code>, <code>budget</code> and
+  <code>rerank</code>. It returns visible neighbors with cosine <code>distance</code> and an <code>applied_through</code>
+  checkpoint. It does not change BM25 search. See <a href="../vector-search/">Aggregate vector search</a>.</li>
 <li><strong>Writes.</strong> <code>POST</code> inserts the node the path names (<code>{"fields": {...}}</code>: every field of
   the type and of the variant case its discriminator selects; 409 when it exists, 404
   without its parent); <code>PATCH</code> changes the fields given (a new discriminator value drops
@@ -4030,7 +4302,36 @@ callers' access profiles (<code>spec/schema.md</code> 6). Code: <code>open/crate
   with <code>"if_exists": true</code> (a missing node deletes nothing) and <code>unchanged</code> with <code>"since":
   &lt;version&gt;</code> (a precondition needing <code>get</code>: 412 <code>precondition-failed</code> when the node's
   stored value differs from its value at that version, 410 when the version is older
-  than the history kept). Every write is an optimistic transaction (<code>oliviadb_core::otx</code>):
+  than the history kept). An <code>update</code> with <code>add</code> answers the new values of the fields it added to (<code>"values": {"next_seq": 7}</code>,
+  the ones the caller's profile shows unmasked), and <code>"as"</code> names them for the operations after it in
+  the same transaction: <code>{"op": "update", "path": "Account/A-1", "add": {"next_seq": 1}, "as": "s"}</code>
+  (one added field; with several, <code>"as": {"s": "next_seq"}</code>) and then <code>{"op": "insert", "path":
+  "Account/A-1/Entry/$s", ...}</code>: a path segment that is exactly <code>$s</code> is the bound value's text.
+  A server-assigned sequence for child keys, with no read and no <code>unchanged</code> precondition: the
+  transaction is retried by the server on a conflict, so postings to one hot account all
+  commit and take distinct numbers (<code>open/crates/oliviadb-server/tests/native_txn.rs</code>: 8 threads
+  of 10 postings, numbers 1 to 80, none refused). A name is letters, digits and <code>_</code>, bound once,
+  and used only after the operation that binds it (422 otherwise, before anything is done); a
+  bound value is a number, so it is a key part of an integer or decimal type, not a field value
+  (use the <code>values</code> of the answer for that); a field the profile masks or does not show cannot
+  be bound (403). The path of an operation with <code>$name</code> is checked against the profile again
+  with the value in it.
+  <code>check</code> is a precondition on field values: <code>{"op": "check", "path": "Account/A-1", "where":
+  {"status": "open"}}</code> fails the transaction with 412 <code>precondition-failed</code> (members <code>path</code>,
+  <code>field</code>, <code>op</code>, <code>expected</code>) only when a field differs, and so does not fail when another
+  field of the node changed (<code>unchanged</code> fails on any change of the node; 8 threads posting
+  to one account with <code>check</code> on its status are all accepted,
+  <code>open/crates/oliviadb-server/tests/native_check.rs</code>). Each field of <code>where</code> is a value
+  (equal) or one comparison, <code>{"balance": {"ge": "0.00"}}</code> with <code>eq</code>, <code>ne</code>, <code>gt</code>, <code>ge</code>, <code>lt</code>
+  or <code>le</code>: numbers by value (a decimal at the field's scale at most), strings, dates and
+  timestamps by their text in the form the node shows them, a boolean, an enum member,
+  bytes and a reference only with <code>eq</code> and <code>ne</code> (422 otherwise). All fields of one <code>where</code>
+  must hold. A check reads the node as the transaction sees it, after the operations before
+  it, needs the <code>get</code> grant, refuses a field the profile masks or does not show (403: the
+  answer would tell its value), and answers 404 for a node that is missing or that rows hide.
+  It needs no <code>since</code> version, so no read before it. Writes of the same transaction after it
+  are not applied when it fails.
+  Every write is an optimistic transaction (<code>oliviadb_core::otx</code>):
   serializable, retried on a conflict, pessimistic after three; a lock not granted in 5 s
   is 503 (retryable). Under <code>txn scope aggregate</code> (the default) a transaction writes one
   aggregate record (the aggregate and its root key), otherwise 403; under <code>txn scope cross</code>
@@ -4058,7 +4359,8 @@ callers' access profiles (<code>spec/schema.md</code> 6). Code: <code>open/crate
 <li><strong>Profiles.</strong> A read needs <code>get</code> (a node, or <code>get .../**</code> for anything under one), <code>list</code>
   or <code>range</code> (a listing); a write <code>insert</code> (a grant ending with the type covers any key),
   <code>update</code> (its <code>fields(...)</code> bound the fields changed; <code>except</code> fields cannot be changed)
-  or <code>delete</code>; <code>propose</code> grants are not writes. <code>fields(...)</code> and <code>except</code> bound the fields
+  or <code>delete</code>; <code>propose</code> grants are not writes (they are for <a href="../proposals/">proposals</a>:
+  <code>POST /v1/proposals</code>, <code>GET /v1/proposals[/{id}]</code>, <code>POST /v1/proposals/{id}/approve|reject|withdraw</code>). <code>fields(...)</code> and <code>except</code> bound the fields
   shown; <code>rows &lt;type&gt; where &lt;field&gt; &lt;op&gt; &lt;values&gt;</code> hides nodes (and what is under them)
   whose field does not match, with <code>$user.&lt;attribute&gt;</code> from the caller's credentials (a
   write that would leave such a node is refused); <code>mask</code> and <code>pii masked</code> mask values as
@@ -4068,7 +4370,9 @@ callers' access profiles (<code>spec/schema.md</code> 6). Code: <code>open/crate
   (XChaCha20-Poly1305, the node's key as associated data) under a key of its record's
   subject, held in the key store as agent memory's subject keys are (replicated with the
   key material on an HA pair). <code>POST /v1/admin/aggregates/erase</code> with <code>{"aggregate",
-  "subject"}</code> (admin) deletes the record, its index and reference entries in one
+  "subject"}</code> (admin) answers 202 with <code>input_required</code> and a <code>request_state</code>; another
+  principal with the admin profile confirms at <code>POST /v1/admin/confirmations/{nonce}</code> (as for
+  <code>memory_erase_subject</code>), and the same request with <code>request_state</code> then deletes the record, its index and reference entries in one
   transaction (no reference stops an erasure; referrers keep a reference to nothing),
   then destroys the key: every copy of the record's data, in history, logs and backups,
   is unreadable from then on. Reads as of an earlier version find nothing; the change
@@ -4269,8 +4573,13 @@ directly.</p>
 <code>/v1/entities/</code>, <code>DELETE /v2/entities/{type}/{name}/</code>, <code>/v1/batch/</code>, <code>/v1/feedback/</code>,
 <code>/v1/event/{id}/</code>), with Mem0's payloads and response shapes (docs.mem0.ai API reference;
 requests as the <code>mem0ai</code> 2.2.1 client sends them), authenticated with OliviaDB API keys (<code>Token</code>)
-or tokens. An application changes only <code>host=</code>. Memories are agent-state documents of the
-caller (<code>oliviadb-server/src/mem0.rs</code>). Differences: Mem0's LLM extraction (<code>infer</code>) is not run,
+or tokens. An application changes only <code>host=</code>. Memories, their history and events are
+private agent-state documents of the caller (<code>oliviadb-server/src/mem0.rs</code>); the facade does
+not read tenant-visible documents. The caller's state masks apply to all returned values,
+including write replies and history. The <code>memory</code> mask covers history's <code>old_memory</code> and
+<code>new_memory</code> and withholds the original <code>input</code>; the <code>run_id</code> mask also covers history's
+<code>session_id</code>. Masking <code>created_at</code> also withholds the date parts derived from it. Filters and
+scores use the masked view. Differences: Mem0's LLM extraction (<code>infer</code>) is not run,
 each user or assistant message is one memory as written; search ranks by the server's
 embedder (cosine, <code>threshold</code> applies); filters <code>AND</code>/<code>OR</code>/<code>NOT</code>, <code>in</code>, <code>gte</code>, <code>lte</code>, <code>gt</code>,
 <code>lt</code>, <code>ne</code>, <code>contains</code>, <code>icontains</code>, <code>*</code> on entity ids, dates, categories and metadata, other

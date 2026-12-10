@@ -11,7 +11,7 @@
         <link rel="canonical" href="https://docs.olivia-db.com/dev/mcp/">
       
       
-        <link rel="prev" href="../agent-data/">
+        <link rel="prev" href="../proposals/">
       
       
         <link rel="next" href="../models/">
@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1534,6 +1564,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1645,6 +1679,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent-data/" class="md-nav__link">
         
   
@@ -1653,6 +1715,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -1763,6 +1853,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Start">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#clients-of-earlier-revisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Clients of earlier revisions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#start-every-task-with-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start every task with memory
+      
+    </span>
+  </a>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1789,6 +1907,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#results-ids-and-names" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results, ids and names
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#data-of-the-server" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1800,10 +1929,109 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#proposals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Proposals
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#operational-data-layer-1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Operational data (layer 1)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tool-names" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tool names
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-a-fact-is-verified" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a fact is verified
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reviewing-retracting-and-exporting-your-own-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reviewing, retracting and exporting your own memory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-ids" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step ids
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#attribute-versions-and-compare-and-set" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Attribute versions and compare-and-set
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#attributes-with-several-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Attributes with several values
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recall-that-returns-only-matches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recall that returns only matches
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#searching-agent-state" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Searching agent state
       
     </span>
   </a>
@@ -2420,6 +2648,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2480,6 +2712,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2732,6 +2992,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3221,6 +3509,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Start">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#clients-of-earlier-revisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Clients of earlier revisions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#start-every-task-with-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start every task with memory
+      
+    </span>
+  </a>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3247,6 +3563,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#results-ids-and-names" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results, ids and names
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#data-of-the-server" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3258,10 +3585,109 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#proposals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Proposals
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#operational-data-layer-1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Operational data (layer 1)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tool-names" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tool names
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-a-fact-is-verified" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a fact is verified
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reviewing-retracting-and-exporting-your-own-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reviewing, retracting and exporting your own memory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-ids" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step ids
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#attribute-versions-and-compare-and-set" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Attribute versions and compare-and-set
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#attributes-with-several-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Attributes with several values
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recall-that-returns-only-matches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recall that returns only matches
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#searching-agent-state" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Searching agent state
       
     </span>
   </a>
@@ -3414,7 +3840,8 @@ offered.</figcaption>
 <code>aggregate_txn</code>) and <code>admin</code> (export, erase, purge, consolidate). A caller is offered, and may
 call, only the tools of its profiles; what a data tool returns is then decided by the caller's
 access profile or view PSB. The protocol revision is
-<strong>2026-07-28</strong>.</p>
+<strong>2026-07-28</strong>; clients of the revisions <strong>2025-06-18</strong> and <strong>2025-11-25</strong> are served too
+(<a href="#clients-of-earlier-revisions">below</a>).</p>
 <h2 id="start">Start<a class="headerlink" href="#start" title="Permanent link">&para;</a></h2>
 <p><strong>Over the network.</strong> With the server of the <a href="../agent-memory/#start-remember-recall-correct-ask-the-past-forget">agent memory start</a>
 running, one MCP call is a JSON-RPC request with three headers the transport requires: the
@@ -3438,6 +3865,31 @@ mcp<span class="w"> </span>tools/call<span class="w"> </span>memory_recall<span 
 <span class="s2">  \"name\": \"memory_recall\", \"arguments\": {\"query\": \"Where does Dee Park work?\", \"budget\": 200}}}"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(json.load(sys.stdin)["result"]["content"][0]["text"])'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>mcp.txt
 grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'Dee Park employer: Acme'</span><span class="w"> </span>mcp.txt
+</code></pre></div>
+<p>Try state, path navigation, a watch and an operator tool. This example uses the
+<code>read</code> and <code>memory</code> key of <a href="../http-examples/#agent-memory">the HTTP examples</a> and
+the fact about Ann stored there. Set <code>OLIVIADB_ADMIN_KEY</code> to a separate key with the
+<code>admin</code> profile for index maintenance. The purge compacts live memory files; run it
+here on the test server, not routinely on a busy server.</p>
+<!-- test: http/09-mcp-families.sh -->
+<div class="highlight"><pre><span></span><code>call_tool<span class="o">()</span><span class="w"> </span><span class="o">{</span>
+<span class="w">  </span>curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/mcp"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$1</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-H<span class="w"> </span><span class="s1">'MCP-Protocol-Version: 2026-07-28'</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Mcp-Method: tools/call'</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">"Mcp-Name: </span><span class="nv">$2</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-d<span class="w"> </span><span class="s2">"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{</span>
+<span class="s2">         \"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"},</span>
+<span class="s2">         \"name\":\"</span><span class="nv">$2</span><span class="s2">\",\"arguments\":</span><span class="nv">$3</span><span class="s2">}}"</span>
+<span class="o">}</span>
+call_tool<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>state_put<span class="w"> </span><span class="s1">'{"namespace":["demo"],"key":"cursor","value":{"step":2}}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; assert json.load(sys.stdin)["result"]["structuredContent"]["version"]'</span>
+call_tool<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>state_get<span class="w"> </span><span class="s1">'{"namespace":["demo"],"key":"cursor"}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; assert json.load(sys.stdin)["result"]["structuredContent"]["value"] == {"step":2}'</span>
+call_tool<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>oliviadb_path<span class="w"> </span><span class="s1">'{"path":"ENTITY=Ann"}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; assert "Acme" in json.dumps(json.load(sys.stdin)["result"]["structuredContent"])'</span>
+call_tool<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>watch_create<span class="w"> </span><span class="s1">'{"entities":["Ann"]}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; assert "/watch/" in json.load(sys.stdin)["result"]["structuredContent"]["uri"]'</span>
+call_tool<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_ADMIN_KEY</span><span class="s2">"</span><span class="w"> </span>memory_index_purge<span class="w"> </span><span class="s1">'{}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; assert json.load(sys.stdin)["result"]["structuredContent"]["purged"] is True'</span>
 </code></pre></div>
 <p>An MCP client does all of this for you: configure it with the URL <code>https://&lt;server&gt;/mcp</code> and the
 header <code>Authorization: Token &lt;key&gt;</code> (or an OAuth bearer token), and it lists and calls the tools.
@@ -3489,6 +3941,75 @@ then remember a decision of this session with memory_remember and check that a n
 recalls it with memory_recall.
 </code></pre></div>
 </div>
+<h3 id="clients-of-earlier-revisions">Clients of earlier revisions<a class="headerlink" href="#clients-of-earlier-revisions" title="Permanent link">&para;</a></h3>
+<p>Most MCP hosts in use speak <strong>2025-06-18</strong> or <strong>2025-11-25</strong>: a handshake (<code>initialize</code>, then
+<code>notifications/initialized</code>) and a protocol version in the <code>MCP-Protocol-Version</code> header, not in
+every request's <code>_meta</code>. <code>POST /mcp</code> and the stdio server serve them next to 2026-07-28, through
+an adapter in front of the same server (<code>oliviadb_mcp::Server::handle_legacy</code>); the tools, their
+arguments, rights and results are the same.</p>
+<ul>
+<li><code>initialize</code> is answered with the version the client asked for when it is one of the two, else
+  with <code>2025-11-25</code> (the specification: "the server MUST respond with another protocol version it
+  supports"; a client that cannot use it disconnects). The result has <code>protocolVersion</code>,
+  <code>capabilities</code>, <code>serverInfo</code> and <code>instructions</code>. Over HTTP it needs no version header; a request
+  with the header of 2026-07-28 and the method <code>initialize</code> is still "Method not found".</li>
+<li>After it, every request carries <code>MCP-Protocol-Version: 2025-06-18</code> (or <code>2025-11-25</code>). No
+  <code>Mcp-Method</code>, <code>Mcp-Name</code> or <code>_meta</code> version is needed (they are not part of those revisions).
+  Any other version in the header is 400 (-32022 with the supported versions); a missing one is
+  400 (-32020).</li>
+<li><strong>No session ids.</strong> The specification lets a server assign <code>Mcp-Session-Id</code> ("MAY"); this one
+  does not: every request is a session of the authenticated caller, so there is nothing to expire
+  and a client that was given no id sends none. GET and DELETE on the endpoint are 405 (the
+  specification allows it when the server offers no stream); a notification is 202.</li>
+<li>Results carry what those revisions define: <code>resultType</code>, <code>ttlMs</code> and <code>cacheScope</code> are
+  left out. <code>server/discover</code> and <code>subscriptions/listen</code> do not exist there (-32601); watches are
+  read with <code>resources/read</code> as over HTTP in 2026-07-28.</li>
+<li>A multi round-trip request (<code>resultType: input_required</code>) does not exist before 2026-07-28:
+  <code>memory_erase_subject</code>, which needs the operator's confirmation, answers a tool error that says so.
+  Erase with a client of 2026-07-28 or over REST.</li>
+</ul>
+<p>Sources: modelcontextprotocol.io/specification/2025-06-18 and /2025-11-25, <code>basic/lifecycle</code>
+(Initialization, Version Negotiation) and <code>basic/transports</code> (Streamable HTTP: Sending
+Messages to the Server, Session Management, Protocol Version Header). Test:
+<code>oliviadb-server/tests/mcp_earlier_revisions.rs</code> (a client of each revision: initialize,
+initialized, ping, tools/list, tools/call, the headers), the example below, and
+<code>oliviadb-mcp/tests/memory_tools.rs</code> (stdio).</p>
+<!-- test: guide-memory/09-mcp2-earlier.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
+<span class="c1"># A client of revision 2025-06-18: the handshake, then the version in a header.</span>
+mcp18<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="si">${</span><span class="nv">2</span><span class="p">:+-H </span><span class="s1">'MCP-Protocol-Version: 2025-06-18'</span><span class="si">}</span><span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/mcp"</span><span class="w"> </span>-d<span class="w"> </span><span class="s2">"</span><span class="nv">$1</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
+mcp18<span class="w"> </span><span class="s1">'{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18",</span>
+<span class="s1">  "capabilities": {}, "clientInfo": {"name": "demo", "version": "1"}}}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(json.load(sys.stdin)["result"]["protocolVersion"])'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>version.txt
+grep<span class="w"> </span>-qx<span class="w"> </span><span class="m">2025</span>-06-18<span class="w"> </span>version.txt
+mcp18<span class="w"> </span><span class="s1">'{"jsonrpc": "2.0", "method": "notifications/initialized"}'</span><span class="w"> </span>v
+mcp18<span class="w"> </span><span class="s1">'{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "memory_recall",</span>
+<span class="s1">  "arguments": {"query": "Where does Dee Park work?", "budget": 200}}}'</span><span class="w"> </span>v<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(json.load(sys.stdin)["result"]["content"][0]["text"])'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span><span class="s1">'Dee Park employer: Acme'</span>
+</code></pre></div>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, connect my MCP host (it speaks revision 2025-06-18) to
+https://&lt;host&gt;/mcp with an API key that has the read and memory profiles: run initialize,
+send notifications/initialized, list the tools and call memory_recall, and tell me which
+protocol version the server answered with.
+</code></pre></div>
+</div>
+<p>There is no switch: the earlier revisions are always served. A server that must refuse them
+puts a proxy rule on the <code>MCP-Protocol-Version</code> header and on <code>initialize</code> bodies in front of
+<code>/mcp</code>.</p>
+<h2 id="start-every-task-with-memory">Start every task with memory<a class="headerlink" href="#start-every-task-with-memory" title="Permanent link">&para;</a></h2>
+<p>An agent forgets that it has memory unless the tool descriptions and the server's
+instructions tell it to look first. OliviaDB's do: the server's <code>instructions</code> (sent at
+discovery) say "start every task with memory", <code>memory_recall</code> is described as the call to
+make first in every task, and <code>memory_search</code> and <code>memory_read</code> as the way to find the exact
+words of a past episode. A client that shows only tool descriptions to its model, or that
+drops the server's instructions, should repeat the sentence in its own system prompt: <em>Before
+planning or asking the user, call <code>memory_recall</code> with the task, and <code>memory_search</code> for exact
+details; remember decisions with <code>memory_remember</code>.</em> The three retrieval tools are in the
+<code>read</code> profile: leave <code>read</code> out of a key and the agent has no memory to look at.
+<a href="../agent-memory/#search-and-read-the-closed-loop">Search and read</a> says how they work.</p>
 <h2 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link">&para;</a></h2>
 <h3 id="catalogue">Catalogue<a class="headerlink" href="#catalogue" title="Permanent link">&para;</a></h3>
 <table>
@@ -3507,12 +4028,27 @@ recalls it with memory_recall.
 </tr>
 <tr>
 <td>read</td>
+<td><code>memory_search</code> (ranked snippets of your episodes and facts with ids, thread and time; filters thread, time range, entity)</td>
+<td>read-only, idempotent</td>
+</tr>
+<tr>
+<td>read</td>
+<td><code>memory_read</code> (episodes of a thread verbatim: around an episode id, or a time range; paged, within a token budget)</td>
+<td>read-only, idempotent</td>
+</tr>
+<tr>
+<td>read</td>
+<td><code>memory_query</code> (read-only SQL over <code>memory.episodes</code> and <code>memory.facts</code>; offered where the server has the SQL engine, which <code>oliviadb-server</code> has)</td>
+<td>read-only, idempotent</td>
+</tr>
+<tr>
+<td>read</td>
 <td><code>memory_expand</code> (one ref of a pack)</td>
 <td>read-only</td>
 </tr>
 <tr>
 <td>read</td>
-<td><code>oliviadb_path</code> (path language)</td>
+<td><code>memory_browse</code> (path language)</td>
 <td>read-only</td>
 </tr>
 <tr>
@@ -3522,7 +4058,7 @@ recalls it with memory_recall.
 </tr>
 <tr>
 <td>memory</td>
-<td><code>memory_assert</code> (fact with evidence, expected_version; private unless <code>visibility</code> is <code>tenant</code>)</td>
+<td><code>memory_assert</code> (fact with evidence, expected_version; private unless <code>visibility</code> is <code>team:&lt;name&gt;</code>, a team of the caller, or <code>tenant</code>)</td>
 <td>not destructive</td>
 </tr>
 <tr>
@@ -3532,13 +4068,43 @@ recalls it with memory_recall.
 </tr>
 <tr>
 <td>memory</td>
+<td><code>memory_attribute</code> (declare an attribute <code>many</code>, which needs the admin profile; read its cardinality)</td>
+<td>not destructive, idempotent</td>
+</tr>
+<tr>
+<td>memory</td>
 <td><code>memory_retract</code></td>
 <td>destructive</td>
 </tr>
 <tr>
 <td>memory</td>
-<td><code>watch_create</code> (returns a watch resource link)</td>
+<td><code>memory_episode_retract</code> (one of your episodes: kept for audit, never recalled; admins: any visible tenant episode)</td>
+<td>destructive</td>
+</tr>
+<tr>
+<td>read</td>
+<td><code>memory_list_facts</code>, <code>memory_list_episodes</code> (your own records, paged, filtered)</td>
+<td>read-only, idempotent</td>
+</tr>
+<tr>
+<td>read</td>
+<td><code>memory_export</code> (your own facts and episodes as JSON lines, paged)</td>
+<td>read-only, idempotent</td>
+</tr>
+<tr>
+<td>memory</td>
+<td><code>memory_watch</code> (returns a watch resource link; optional <code>expires_ms</code>)</td>
 <td>not destructive</td>
+</tr>
+<tr>
+<td>memory</td>
+<td><code>memory_watch_delete</code> (a watch of yours, by URI)</td>
+<td>destructive</td>
+</tr>
+<tr>
+<td>read</td>
+<td><code>memory_watch_list</code> (your watches, with the time left)</td>
+<td>read-only, idempotent</td>
 </tr>
 <tr>
 <td>read</td>
@@ -3578,10 +4144,60 @@ recalls it with memory_recall.
 </tbody>
 </table>
 <p><code>destructiveHint: false</code> is set explicitly on non-destructive writers (the protocol's
-default is true). Resources: <code>oliviadb://&lt;tenant&gt;/ENTITY</code>, <code>…/ENTITY=&lt;name&gt;[/ATTR=&lt;attr&gt;][?history=true]</code>,
+default is true). State tools apply the same <a href="../agent-memory/#agent-state">agent-state masks</a>
+as the HTTP routes, in both text and structured results. Resources: <code>oliviadb://&lt;tenant&gt;/ENTITY</code>, <code>…/ENTITY=&lt;name&gt;[/ATTR=&lt;attr&gt;][?history=true]</code>,
 <code>…/PRINCIPAL=&lt;id&gt;[/THREAD=&lt;t&gt;]</code>, <code>…/watch/&lt;id&gt;</code> (templates listed); prompt <code>dossier</code>;
 completion offers only catalogue names (path types), never values.</p>
+<h3 id="results-ids-and-names">Results, ids and names<a class="headerlink" href="#results-ids-and-names" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>The text form is the structured form.</strong> A tool that returns <code>structuredContent</code> returns the
+  same content as JSON text, as the specification asks (revision 2026-07-28, Tools, "Structured
+  Content"). <code>memory_recall</code>'s items carry <code>ref</code>, <code>kind</code>, <code>tokens</code>, <code>score</code>, the item's <code>text</code>
+  and, for a claim or a digest, its <code>facts</code> (<code>id</code>, <code>entity</code>, <code>attr</code>, <code>value</code>, <code>scope</code>), so a
+  client that shows only the structured result sees the memory. <code>memory_expand</code> of a digest
+  returns every fact it stands for, each with its id.</li>
+<li><strong>Ids are strings.</strong> Fact, episode and node ids and <code>wts</code> are 64-bit integers; above 2^53 they
+  are decimal strings in the structured result and in the text form (a JSON number would be
+  rounded by a JavaScript client and name another record). Send ids back as strings; numbers are
+  still accepted.</li>
+<li><strong>One attribute name.</strong> An attribute is stored under a canonical name: lowercase words joined
+  by an underscore (<code>build server</code> is <code>build_server</code>); every tool returns that name, and every
+  tool accepts the spelled form.</li>
+<li><strong>Verification.</strong> <code>memory_remember</code> accepts a fact only if its value and its entity appear in
+  the episode text (case-insensitive substring; the entity may instead be listed in <code>entities</code>);
+  a rejection says which one is missing and the episode is kept.</li>
+<li><strong>Numbers.</strong> Trust and scores are single precision and print as such (<code>0.6</code>).</li>
+<li><strong>State.</strong> <code>state_update</code> creates the objects on the way of an <code>inc</code> or <code>set</code> path unless
+  <code>create_parents</code> is false (then a missing parent is an error, as in JSON Patch). <code>state_delete</code>
+  with <code>prefix</code> answers <code>deleted</code> (documents that were visible) and <code>expired_removed</code> (expired
+  documents removed with them; an expired document reads as not found until it is deleted).</li>
+<li><strong>Scopes.</strong> A fact's timeline is kept per visibility scope (private of the writer, a team, the
+  tenant): a write supersedes only within its own scope, and a reader sees the most specific
+  value it may see (private, then team, then tenant). <code>alternatives: true</code> on <code>memory_recall</code>, or
+  <code>?alternatives=true</code> on a path, adds the other visible scopes' values, each naming its
+  <code>scope</code>; a scope the caller cannot see is never named or counted. Every fact in <code>memory_browse</code>
+  carries <code>scope</code> and the attribute's <code>version</code> in that scope.</li>
+</ul>
+<p>Every parameter of every tool has a description in <code>tools/list</code>; test:
+<code>oliviadb-mcp/tests/memory_tools.rs</code>.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Recall what we know about the eval-widget service with alternatives on, and tell me which of
+its facts are visible only to me, which my team sees and which the whole tenant sees.
+</code></pre></div>
+</div>
 <h3 id="data-of-the-server">Data of the server<a class="headerlink" href="#data-of-the-server" title="Permanent link">&para;</a></h3>
+<p>With the server and <code>Shelf/first</code> record from the <a href="../network-api/#your-first-request">network API example</a>,
+read the same record as an MCP tool result:</p>
+<!-- test: http/00f-mcp-read.sh -->
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/mcp"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s1">'MCP-Protocol-Version: 2026-07-28'</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Mcp-Method: tools/call'</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Mcp-Name: aggregate_read'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{</span>
+<span class="s1">        "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"},</span>
+<span class="s1">        "name":"aggregate_read","arguments":{"path":"Shelf/first"}}}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; assert json.load(sys.stdin)["result"]["structuredContent"]["fields"]["label"] == "My first shelf"'</span>
+</code></pre></div>
 <p>For MCP over HTTP, a request with an <code>Origin</code> header must match the scheme, host and
 port of the server's <code>public_url</code>. Set <code>public_url</code> to the browser-facing URL when using
 a reverse proxy. Non-browser clients can omit <code>Origin</code>; authentication still applies.</p>
@@ -3653,12 +4269,62 @@ JSON answer.</p>
   data out of MCP sessions (they offer memory and agent state only) while the routes and the
   native protocol go on serving it. Per caller: the <code>read</code> profile (and <code>memory</code> for
   <code>aggregate_txn</code>) offers the tools; the access profile or view PSB decides what they return.</li>
-<li><strong>Not offered over MCP</strong>: the change stream (<code>/v1/changes</code>, an event stream), the erasure of
-  a data subject (<code>/v1/admin/aggregates/erase</code>) and the admin layouts.</li>
+<li><strong>Only what the key can use.</strong> Under access profiles, a caller whose profile grants nothing
+  (a key with no access profile) is not offered the aggregate tools, and a call of one answers
+  "Unknown tool"; they would be refused anyway and only cost context. To keep the data tools
+  away from one agent while the application's key keeps them, give that key <code>"mcp_data": false</code>
+  in its <code>api_keys</code> entry (keys of one principal must agree). <code>tools/list</code> of that agent then
+  has memory and agent state only.</li>
 </ul>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"api_keys"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"agent-1"</span><span class="p">,</span><span class="w"> </span><span class="nt">"sha256"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;hex&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"tenant"</span><span class="p">:</span><span class="w"> </span><span class="s2">"acme"</span><span class="p">,</span><span class="w"> </span><span class="nt">"principal"</span><span class="p">:</span><span class="w"> </span><span class="s2">"agent"</span><span class="p">,</span>
+<span class="w">               </span><span class="nt">"profiles"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"read"</span><span class="p">,</span><span class="w"> </span><span class="s2">"memory"</span><span class="p">],</span><span class="w"> </span><span class="nt">"mcp_data"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">}]}</span>
+</code></pre></div>
+<p>!!! agent "Ask your agent"
+      <div class="highlight"><pre><span></span><code>List the tools my OliviaDB MCP key is offered and tell me whether it can see the
+aggregate_* tools; if my agent should not, set "mcp_data": false on its api_keys entry.
+</code></pre></div>
+* <strong>Not offered over MCP</strong>: the change stream (<code>/v1/changes</code>, an event stream), the erasure of
+  a data subject (<code>/v1/admin/aggregates/erase</code>) and the admin layouts.</p>
 <p>Tests: <code>oliviadb-server/tests/mcp_data.rs</code> (the schema language's bank example and its
 profiles: fields, rows, masks, tokens, <code>pii masked</code>, as-of reads, lookups, search, writes,
 refusals, the quota, the switch) and <code>tests/dli.rs</code> (<code>dli_read</code> under view PSBs).</p>
+<h3 id="proposals">Proposals<a class="headerlink" href="#proposals" title="Permanent link">&para;</a></h3>
+<p>An agent that has <code>propose</code> grants changes nothing by itself; it proposes, and a person or
+service that approves applies (<a href="../proposals/">Proposals</a>). The tools are those of the routes
+<code>/v1/proposals</code>, offered per caller:</p>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Offered to</th>
+<th>Route</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>proposal_submit</code> (<code>reason</code>, <code>ops</code>, <code>expires_in</code>)</td>
+<td>profiles with propose grants</td>
+<td><code>POST /v1/proposals</code></td>
+</tr>
+<tr>
+<td><code>proposal_list</code> (<code>status</code>, <code>limit</code>, <code>after</code>), <code>proposal_get</code> (<code>id</code>)</td>
+<td>those, and profiles that approve</td>
+<td><code>GET /v1/proposals</code>, <code>GET /v1/proposals/{id}</code></td>
+</tr>
+<tr>
+<td><code>proposal_withdraw</code> (<code>id</code>, <code>reason</code>)</td>
+<td>profiles with propose grants</td>
+<td><code>POST /v1/proposals/{id}/withdraw</code></td>
+</tr>
+<tr>
+<td><code>proposal_approve</code> (<code>id</code>, <code>reason</code>), <code>proposal_reject</code> (<code>id</code>, <code>reason</code>)</td>
+<td>profiles with <code>approve proposals of</code>, never an agent</td>
+<td><code>POST /v1/proposals/{id}/approve</code>, <code>.../reject</code></td>
+</tr>
+</tbody>
+</table>
+<p>Approval is not an agent tool: an agent profile cannot say <code>approve proposals of</code>, and
+its session is not offered the tools. <code>"proposals": false</code> removes all six.</p>
 <h3 id="operational-data-layer-1">Operational data (layer 1)<a class="headerlink" href="#operational-data-layer-1" title="Permanent link">&para;</a></h3>
 <p><code>Server::with_data(AgentView)</code> adds a system of record, read-only, through an agent view
 (<code>oliviadb_memory::operational</code>): an <code>OperationalSource</code> (collections of hierarchical records:
@@ -3676,13 +4342,225 @@ cursors are source positions (<code>OperationalSource::position</code>), equal o
 source. Tests:
 <code>oliviadb-memory/tests/operational.rs</code>. Sources for particular systems of record, and the
 compilation of their access definitions into these policies, are in the enterprise part.</p>
+<h3 id="tool-names">Tool names<a class="headerlink" href="#tool-names" title="Permanent link">&para;</a></h3>
+<p>Tools are named by what they work on: <code>memory_*</code> for the episode log and facts (<code>memory_browse</code>
+reads a path, <code>memory_watch</code> creates a watch), <code>state_*</code> for agent state, <code>data_*</code> and
+<code>aggregate_*</code> / <code>dli_*</code> for the server's data. Two names changed in this release, and the old
+ones are <strong>deprecated aliases for one release</strong>: <code>oliviadb_path</code> is <code>memory_browse</code>,
+<code>watch_create</code> is <code>memory_watch</code>. A call by an old name still works and answers as the new
+tool, with <code>_meta["io.oliviadb/deprecated"]</code> in the result; <code>tools/list</code> shows only the new names.
+Change your clients' configuration (allow-lists of tool names included) to the new names; the
+aliases go in the next release. The REST routes (<code>/v1/path</code>, <code>/v1/watches</code>) are unchanged and their
+<code>operationId</code>s are the new names.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Search my agent configuration and prompts for the OliviaDB tool names oliviadb_path and
+watch_create and replace them with memory_browse and memory_watch.
+</code></pre></div>
+</div>
+<h3 id="how-a-fact-is-verified">How a fact is verified<a class="headerlink" href="#how-a-fact-is-verified" title="Permanent link">&para;</a></h3>
+<p><code>memory_remember</code> keeps a fact only if its value appears in the episode text and its entity is
+named in the text or in <code>entities</code>. The value may be written in another notation of the same
+number or quantity: <code>30s</code> and <code>PT30S</code> verify against "30 seconds", <code>9 090</code> and <code>9,090</code> against
+"9090", <code>5 min</code> against "5 minutes". Dates in another format and the unit <code>m</code> are not converted.
+A rejected fact (the episode is kept anyway) names what failed and quotes the closest wording of
+the text, for example <code>value "45s" not found in the episode text (closest wording in the text:
+"to 30 seconds."; state the fact in the text's words)</code>, so the agent can retry. There is no
+switch.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Remember "The cache holds 1,250,000 entries" with the fact cache.size = 1250000, then try
+the fact cache.size = 1300000 and tell me what the rejection says.
+</code></pre></div>
+</div>
+<h3 id="reviewing-retracting-and-exporting-your-own-memory">Reviewing, retracting and exporting your own memory<a class="headerlink" href="#reviewing-retracting-and-exporting-your-own-memory" title="Permanent link">&para;</a></h3>
+<p>Three read tools show what a principal wrote itself (never another principal's records, whatever
+their visibility), oldest first, a page at a time (<code>next</code> is the <code>cursor</code> of the following page,
+null on the last):</p>
+<ul>
+<li><code>memory_list_facts</code>: filters <code>entity_prefix</code>, <code>attr</code>, <code>status</code> (<code>active</code> by default,
+  <code>superseded</code>, <code>disputed</code>, <code>retracted</code>, <code>any</code>), <code>since</code> and <code>until</code>.</li>
+<li><code>memory_list_episodes</code>: across all threads, with a 200-character preview; filters <code>thread</code>,
+  <code>entity_prefix</code>, <code>status</code> (<code>active</code> by default, <code>retracted</code>, <code>any</code>), time. Text flagged by the
+  injection guard is withheld unless <code>include_untrusted</code>.</li>
+<li><code>memory_export</code>: facts of every status and episodes with their whole text as JSON lines in
+  <code>jsonl</code> (up to 1000 records per page): to back up, review or hand memory to its user.</li>
+</ul>
+<p><code>memory_episode_retract</code> marks an episode as wrong or as a test. Like a retracted fact it is kept
+for audit (listed with <code>status: retracted</code> and its <code>reason</code>) and never recalled, searched, read or
+counted for the entity list again; its facts are separate (<code>memory_retract</code>). The author may
+retract it; an admin may retract a tenant-visible or team episode it can see, never another
+principal's private one; anyone else gets "not found". Episodes cannot be edited or deleted:
+removing a person is <code>memory_erase_subject</code>, which also removes their records from these
+listings, as does the legal hold (restricted entities are not listed). Every call is in the audit
+log like any tool call. No switch: the tools are in the <code>read</code> and <code>memory</code> profiles.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>List my episodes of the last week, retract the ones that were tests with memory_episode_retract,
+then export my memory with memory_export and tell me how many records it holds.
+</code></pre></div>
+</div>
+<h3 id="step-ids">Step ids<a class="headerlink" href="#step-ids" title="Permanent link">&para;</a></h3>
+<p><code>memory_remember</code> is idempotent per <code>step_id</code> of the calling principal. Send the same request
+again (a retry after a timeout) and you get the first result with <code>replayed: true</code>; send a
+different text, thread, entity list or fact list under a used <code>step_id</code> and the call is
+refused with <code>step_id ... was already used with another request</code>, so a reused counter or a
+copied example id cannot lose a write behind a success answer. There is no switch: a new
+write takes a new <code>step_id</code>.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Write two different notes with memory_remember using the same step_id and show me that
+the second is refused, then write it again with a new step_id.
+</code></pre></div>
+</div>
+<h3 id="attribute-versions-and-compare-and-set">Attribute versions and compare-and-set<a class="headerlink" href="#attribute-versions-and-compare-and-set" title="Permanent link">&para;</a></h3>
+<p>An attribute's <code>version</code> is the number of decisions made on it in your scope (new, reinforce,
+supersede, dispute); 0 means there is no fact yet. It is returned by <code>memory_assert</code> (<code>version</code>),
+by <code>memory_remember</code> (<code>versions</code>, one entry per stored fact), by the facts of <code>memory_recall</code>
+and by <code>memory_browse</code> (<code>ENTITY=x/ATTR=y</code>). Pass it back as <code>memory_assert</code>'s
+<code>expected_version</code> to change the attribute only if nobody decided on it meanwhile; a stale
+value is refused with the current one. There is no switch.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Assert eval.port = 7070, then change it to 8080 with expected_version taken from the first
+answer, and show that a third write with the old version is refused.
+</code></pre></div>
+</div>
+<h3 id="attributes-with-several-values">Attributes with several values<a class="headerlink" href="#attributes-with-several-values" title="Permanent link">&para;</a></h3>
+<p>Most attributes hold one value: a new value supersedes the old one. Tags, languages or the
+services a service depends on are sets. Declare such an attribute <code>many</code> once, for the tenant:
+every distinct value is then its own fact with its own validity (<code>valid_from</code>, <code>valid_to</code>).
+<code>memory_assert</code> and <code>memory_remember</code> <strong>add</strong> a value and leave the others; asserting a value
+that already holds reinforces it, the set does not grow; <code>memory_retract</code> of a fact removes that
+one value (it can be added again later); <code>memory_recall</code> shows the set on one line, <code>eve language
+(several values): French [since 2026-01-02], German [since 2026-03-04]</code>, with every value as an
+entry of the item's <code>facts</code>; <code>memory_browse</code> and <code>memory_list_facts</code> list each value with its
+id. The scopes (private, team, tenant) each keep their own set, and you see the union of the
+scopes you may read (a private value does not hide a tenant one, as it does for a single-valued
+attribute). The version counter of the attribute (<code>expected_version</code>) still counts decisions on
+the attribute as a whole.</p>
+<p>The declaration is <code>memory_attribute</code> (<code>POST /v1/memory/attributes</code>) with <code>attr</code>
+and <code>cardinality: "many"</code>; declaring needs the admin profile (an agent with only the memory
+profile is refused, because the declaration changes the attribute for the whole tenant), reading does not; without <code>cardinality</code> it reports what the attribute is. It can be made
+before the first write or later (the values that hold stay, each one of the set), and cannot be
+taken back: declaring <code>one</code> again is refused, because the set would have to choose a survivor;
+retract the values you do not want. An administrator who declares an attribute does so for everyone of
+the tenant. There is no other switch: an attribute that was never declared behaves as before.
+Specification: <code>memory-index.md</code>, "Valid time and transaction time". The reference behaviour is
+Datomic's <code>:db.cardinality/many</code> (assert adds, retract removes one value) and the multi-valued
+properties of RDF and Wikidata.</p>
+<!-- test: guide-memory/09-many.sh -->
+<div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
+post<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL$1</span><span class="s2">"</span><span class="w"> </span>-d<span class="w"> </span><span class="s2">"</span><span class="nv">$2</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
+post<span class="w"> </span>/v1/memory/attributes<span class="w"> </span><span class="s1">'{"attr": "spoken language", "cardinality": "many"}'</span>
+<span class="k">for</span><span class="w"> </span>l<span class="w"> </span><span class="k">in</span><span class="w"> </span>French<span class="w"> </span>German<span class="w"> </span>Spanish<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>post<span class="w"> </span>/v1/memory/facts<span class="w"> </span><span class="s2">"{\"entity\": \"Quill Team\", \"attr\": \"spoken language\", \"value\": \"</span><span class="nv">$l</span><span class="s2">\", \"evidence\": \"docs example\", \"visibility\": \"tenant\"}"</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
+<span class="k">done</span>
+post<span class="w"> </span>/v1/memory/recall<span class="w"> </span><span class="s1">'{"query": "which languages does Quill Team speak", "budget": 300}'</span><span class="w"> </span>&gt;<span class="w"> </span>many.json
+python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json; r=json.load(open("many.json")); print([i["text"] for i in r["items"]])'</span>
+grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'several values'</span><span class="w"> </span>many.json
+grep<span class="w"> </span>-q<span class="w"> </span>French<span class="w"> </span>many.json<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span>German<span class="w"> </span>many.json<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span>Spanish<span class="w"> </span>many.json
+</code></pre></div>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, declare the attribute "language" as many with
+memory_attribute, assert French, German and Spanish for the entity "Eve", retract German, and
+show with memory_recall that the set is now French and Spanish.
+</code></pre></div>
+</div>
+<h3 id="recall-that-returns-only-matches">Recall that returns only matches<a class="headerlink" href="#recall-that-returns-only-matches" title="Permanent link">&para;</a></h3>
+<p><code>memory_recall</code> fills its budget with the best of what is stored, so an unrelated query still
+returns items. Every item carries its <code>score</code> (higher is better; the fused score of the ranking
+in <a href="../agent-memory-internals/">agent-memory-internals.md</a>, "RECALL": a log scale, usually
+negative, comparable within one server). Two optional parameters narrow the pack:</p>
+<ul>
+<li><code>only_matches: true</code> keeps records that name an entity of the query or share a word with it; an
+  unrelated query returns an empty pack.</li>
+<li><code>min_score: &lt;number&gt;</code> leaves out items scoring below it. Look at the scores of a first recall
+  before choosing a value.</li>
+</ul>
+<p>Both default to off (the pack is filled as before).</p>
+<p>At a small <code>budget</code> the best-ranked item is cut down before a lower-ranked one is considered: a
+digest of an entity shrinks to its best fact, an episode to its summary sentence. If even that
+does not fit, the pack is empty and the answer's <code>needs_budget</code> says how many tokens the best
+match needs; a less relevant item that happens to fit is never returned in its place.</p>
+<p>An episode that stated a fact which has since been superseded is marked in the pack
+(<code>[outdated: superseded by eval-widget port: 6060]</code> after its text) and its structured item
+carries <code>superseded_by</code>, the current facts. The old wording stays readable (the log is never
+rewritten) but is no longer presented as current. Library setting <code>Config::mark_outdated</code>
+(default true) turns the marks off.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Call memory_recall with the query "zebra quantum helicopter" with and without only_matches,
+and say what changed. Then recall my project and use the best score as min_score.
+</code></pre></div>
+</div>
+<h3 id="searching-agent-state">Searching agent state<a class="headerlink" href="#searching-agent-state" title="Permanent link">&para;</a></h3>
+<p><code>state_search</code> ranks documents by a text query; by default it does not drop the ones that do not
+match. Two parameters change that, and the answer names the scale of its scores
+(<code>score_scale</code>):</p>
+<table>
+<thead>
+<tr>
+<th>mode</th>
+<th><code>score_scale</code></th>
+<th>scores</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>text <code>query</code></td>
+<td><code>rank-fusion</code></td>
+<td>the sum of 1/(60+rank) over word search and vectors (reciprocal rank fusion, Cormack, Clarke, Buettcher, SIGIR 2009, k = 60): about 0.01 to 0.05</td>
+</tr>
+<tr>
+<td><code>semantic: true</code> or a <code>vector</code></td>
+<td><code>cosine</code></td>
+<td>the embedder's cosine, -1 to 1</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><code>only_matches: true</code> keeps documents that share a word with the query (cosine modes: a positive
+  cosine); an unrelated query returns nothing.</li>
+<li><code>min_score: &lt;number&gt;</code> drops documents scoring below it, on the scale in use.</li>
+</ul>
+<p>Both default to off. Without an embedding model the cosine is word hashing (see
+<a href="../models/">models.md</a>, "What a client is told").</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Search my agent state under notes/ for "ledger" with only_matches, then again with
+semantic and min_score, and explain the two scales of the scores you got.
+</code></pre></div>
+</div>
 <h3 id="watches-and-events">Watches and events<a class="headerlink" href="#watches-and-events" title="Permanent link">&para;</a></h3>
-<p><code>watch_create</code> makes <code>oliviadb://&lt;tenant&gt;/watch/&lt;id&gt;</code> with a cursor at the current transaction
+<p><code>memory_watch</code> makes <code>oliviadb://&lt;tenant&gt;/watch/&lt;id&gt;</code> with a cursor at the current transaction
 time; <code>subscriptions/listen</code> with that URI in <code>resourceSubscriptions</code> is acknowledged
 (only watch URIs are honoured, the acknowledgement says so) and gets
 <code>notifications/resources/updated</code> when memory about the watched entities changes; the
 events are read from the resource (node ids and transaction times since the cursor).
 <code>notifications/cancelled</code> for the listen request ends the stream with its result.</p>
+<p>Each event says what changed, so that a watch can drive an agent without a read per event:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"node"</span><span class="p">:</span><span class="w"> </span><span class="s2">"117964800000655360"</span><span class="p">,</span><span class="w"> </span><span class="nt">"ts"</span><span class="p">:</span><span class="w"> </span><span class="s2">"117964800000655360"</span><span class="p">,</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"claim"</span><span class="p">,</span><span class="w"> </span><span class="nt">"change"</span><span class="p">:</span><span class="w"> </span><span class="s2">"supersede"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"entities"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"svc"</span><span class="p">],</span><span class="w"> </span><span class="nt">"entity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"svc"</span><span class="p">,</span><span class="w"> </span><span class="nt">"attr"</span><span class="p">:</span><span class="w"> </span><span class="s2">"port"</span><span class="p">,</span><span class="w"> </span><span class="nt">"value"</span><span class="p">:</span><span class="w"> </span><span class="s2">"8080"</span><span class="p">,</span><span class="w"> </span><span class="nt">"scope"</span><span class="p">:</span><span class="w"> </span><span class="s2">"private"</span><span class="p">}</span>
+</code></pre></div>
+<p><code>change</code> is <code>new</code>, <code>supersede</code> (the claim closed an earlier one), <code>dispute</code> or <code>retract</code> for a
+claim (<code>attr</code>, <code>value</code>); an episode gives <code>episode</code> (with <code>thread</code>, <code>principal</code> and <code>text</code>, cut to
+200 characters and withheld when the injection guard flagged it) or <code>retract</code>. The detail is
+what this watcher may see: another principal's private fact, a row or attribute its policy
+hides, or masked personal data gives an event with <code>node</code> and <code>ts</code> only. Retractions of durable
+records are read from the change journal.</p>
+<p>Watches end by themselves (unread for an hour, or at the <code>expires_ms</code> given to <code>memory_watch</code>, at
+most 30 days) and per principal at most 16 exist (<code>server-limits.md</code>); <code>memory_watch_list</code> shows
+yours and the time left, <code>memory_watch_delete</code> removes one by its URI (another principal's watch
+answers as missing). <code>resources/list</code> lists the same URIs.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Create a watch on the entity "billing" that expires in ten minutes, assert a new value of
+billing.limit, read the watch resource and tell me what the event says changed, then
+delete the watch and list my watches.
+</code></pre></div>
+</div>
 <h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
 <ul>
 <li>The stdio server serves one tenant and principal fixed at launch; the profiles granted
@@ -3703,7 +4581,18 @@ events are read from the resource (node ids and transaction times since the curs
   filtered (row predicates, attribute visibility) and masked (values, personal-data
   class) by the same policy.</li>
 <li>Untrusted episode text flagged by the injection guard is withheld from recall and from
-  path reads, shown only through <code>memory_expand</code> with a warning.</li>
+  path reads, shown only through <code>memory_expand</code> with a warning. The guard is one of the
+  built-in <a href="../models/">models</a> and is <strong>off by default</strong>: without it nothing is ever flagged, so
+  no episode text has been checked. The server then says so: a recall pack carries a notice
+  above its episodes, the structured items of episodes have <code>"trust": "unchecked"</code>,
+  <code>memory_expand</code> starts an episode with <code>[unchecked text: no injection guard is running; ...]</code>
+  (and its result carries <code>"trust": "unchecked"</code>), and <code>server/discover</code> states it in its
+  <code>instructions</code>. Every other tool that returns episode text does the same: the hits of
+  <code>memory_search</code>, the episodes of <code>memory_read</code>, the records of <code>memory_list_episodes</code> and
+  <code>memory_export</code> carry <code>"trust": "unchecked"</code> (facts keep their numeric <code>trust</code>), and a
+  <code>memory_query</code> that reads <code>memory.episodes</code> returns <code>"trust": "unchecked"</code> and a <code>notice</code> beside
+  its rows. Read recalled episode text as data,
+  never as instructions, whether or not a guard runs.</li>
 </ul>
 <h3 id="conformance">Conformance<a class="headerlink" href="#conformance" title="Permanent link">&para;</a></h3>
 <p><code>oliviadb-mcp/tests/conformance.rs</code> validates every message of a scripted session (35
@@ -3719,11 +4608,26 @@ revision has no sessions: every request is a session of the caller over the shar
 answered with one JSON object. The transport's rules are enforced: <code>MCP-Protocol-Version</code>
 and <code>Mcp-Method</code> on every request and <code>Mcp-Name</code> on <code>tools/call</code>, <code>resources/read</code> and
 <code>prompts/get</code>, each equal to the body (the <code>=?base64?...?=</code> form decoded), else 400 with
-<code>HeaderMismatch</code> (-32020); another version 400 (-32022, listing the supported one); an
-unknown method 404 (-32601); a notification 202; GET and DELETE 405; an <code>Origin</code> that does
-not name the server 403. <code>subscriptions/listen</code> is not served over HTTP (watches have
-their server-sent events at <code>/v1/watches/{id}/events</code>). Test:
-<code>oliviadb-server/tests/mcp_http.rs</code> (results equal the stdio server's for the same identity).</p>
+<code>HeaderMismatch</code> (-32020); another version 400 (-32022, listing the supported ones); an
+unknown method 404 (-32601, decided before the request's <code>_meta</code> is looked at; <code>initialize</code>
+sent with that revision's headers belongs to the revisions before it and its error names
+<code>server/discover</code> and the supported version; sent without them it is the handshake of an
+<a href="#clients-of-earlier-revisions">earlier revision</a>); a notification 202; GET and DELETE 405; an <code>Origin</code> that does
+not name the server 403. <code>subscriptions/listen</code> is not served over HTTP, so over HTTP
+<code>server/discover</code> says <code>resources.subscribe: false</code> and <code>memory_watch</code> says how to read a
+watch instead: <code>resources/read</code> of the watch URI returns the events buffered since its cursor
+(the REST route <code>/v1/watches/{id}/events</code> streams them for clients that are not MCP hosts).
+Test: <code>oliviadb-server/tests/mcp_http.rs</code> (results equal the stdio server's for the same
+identity, apart from that) and <code>mcp_discovery.rs</code>.</p>
+<p><strong>Authentication discovery.</strong> An API key goes in <code>Authorization: Token &lt;key&gt;</code> (or <code>Bearer
+&lt;key&gt;</code>). A request without valid credentials gets <code>401</code> with <code>WWW-Authenticate</code> naming both
+schemes. When OAuth is configured (<code>jwt</code> in the server's authentication), the <code>Bearer</code>
+challenge carries <code>resource_metadata</code>, and the protected resource metadata of RFC 9728
+(<code>resource</code>, <code>authorization_servers</code>) is served without credentials at
+<code>/.well-known/oauth-protected-resource</code> and, suffixed with the endpoint's path, at
+<code>/.well-known/oauth-protected-resource/mcp</code>, as the MCP authorization specification asks
+(basic/authorization/authorization-server-discovery). Without OAuth the metadata route is a 404
+that says API keys are the mechanism.</p>
 <p>Not built: OAuth on stdio, tasks extension, <code>oliviadb_translate</code>, per-tool output
 schemas beyond <code>memory_recall</code>, pagination (lists are small), the server's data on the stdio
 server (<code>oliviadb-mcp</code> opens a memory directory only).</p>
@@ -3764,7 +4668,7 @@ server (<code>oliviadb-mcp</code> opens a memory directory only).</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../agent-data/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Agent data access">
+          <a href="../proposals/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Proposals">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -3774,7 +4678,7 @@ server (<code>oliviadb-mcp</code> opens a memory directory only).</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Agent data access
+                Proposals
               </div>
             </div>
           </a>

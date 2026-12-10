@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1532,6 +1562,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1640,6 +1674,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent-data/" class="md-nav__link">
         
   
@@ -1648,6 +1710,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2436,6 +2526,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2496,6 +2590,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2748,6 +2870,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3376,7 +3526,7 @@ protocol, MCP for agents and the web console (<code>oliviadb-server</code>), and
 (<code>oliviadb-sql-server</code>), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: <code>ghcr.io/oliviadb/oliviadb</code> and Docker Hub, Linux <code>amd64</code> and
-<code>arm64</code>, tagged by release (<code>0.2</code>, <code>0.3.0</code>).</p>
+<code>arm64</code>, tagged by release (<code>0.4</code>, <code>0.4.0</code>).</p>
 <figure class="olv-diagram">
 <p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="The container: tini starts the entrypoint, which writes the configurations from the environment and starts oliviadb-sql-server and oliviadb-server; ports 8443, 7655 and 5432; everything kept in the /data volume"><title>The container: tini starts the entrypoint, which writes the configurations from the environment and starts oliviadb-sql-server and oliviadb-server; ports 8443, 7655 and 5432; everything kept in the /data volume</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
 <rect class="d-l d-dash" x="200" y="20" width="440" height="262" rx="10"/>
@@ -3589,6 +3739,12 @@ the container.</p>
 <td></td>
 </tr>
 <tr>
+<td><code>OLIVIADB_CHANGE_INTERVAL_MS</code></td>
+<td><code>250</code></td>
+<td><code>change_interval_ms</code>: how often an open change stream looks for new changes, 10 to 60000 (<a href="../network-api/#native-aggregates">Network API</a>)</td>
+<td></td>
+</tr>
+<tr>
 <td><code>OLIVIADB_CACHE_MB</code></td>
 <td>none: 64 MiB per tree</td>
 <td>one block cache of that many MiB for every tree</td>
@@ -3766,10 +3922,25 @@ program's statuses match its in-process run.
 <h2 id="your-own-configuration">Your own configuration<a class="headerlink" href="#your-own-configuration" title="Permanent link">&para;</a></h2>
 <p>The variables cover one identity. For several keys or JWT issuers, an audit log, a
 <code>public_url</code>, or limits, write <code>oliviadb-server</code>'s configuration yourself, mount it, and run
-the server with it instead of the entrypoint (<code>docker run --entrypoint /usr/bin/tini ...
-ghcr.io/oliviadb/oliviadb:0.1 -- oliviadb-server --config /etc/oliviadb/server.json</code>; the
-entrypoint takes no arguments): its keys are described in the
-<a href="../network-api/">network API</a> and on <a href="../run/">run the server</a>.</p>
+the server with it instead of the entrypoint (the entrypoint takes no arguments):</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>-v<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/conf:/etc/oliviadb:ro"</span><span class="w"> </span>-v<span class="w"> </span>oliviadb-data:/data<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--entrypoint<span class="w"> </span>/usr/bin/tini<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.3<span class="w"> </span>--<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>oliviadb-server<span class="w"> </span>--config<span class="w"> </span>/etc/oliviadb/server.json
+</code></pre></div>
+<p>Its keys are described in the <a href="../network-api/">network API</a> and on <a href="../run/">run the server</a>.
+Two things the entrypoint does for you are yours to do now:</p>
+<ul>
+<li><strong>Relative paths resolve against the configuration file's directory</strong>, not the working
+  directory and not <code>/data</code>. With the file mounted read-only at <code>/etc/oliviadb</code>, <code>"dir":
+  "state"</code> means <code>/etc/oliviadb/state</code> and the server stops with <code>key store:
+  /etc/oliviadb/state: Read-only file system</code>. Give absolute paths into the volume:
+  <code>"dir": "/data/state"</code>, <code>"tls": {"cert": "/data/tls/server.pem", "key":
+  "/data/tls/server.key"}</code>.</li>
+<li><strong>The SQL projection (<code>oliviadb-sql-server</code>, port 5432) is not started</strong>; only the
+  entrypoint starts it. To have it, start a second container or process with
+  <code>oliviadb-sql-server --config sql.json</code> (the file is described in
+  <a href="../sql/">SQL</a>), or use the entrypoint with variables.</li>
+</ul>
 <h2 id="run-it-hardened">Run it hardened<a class="headerlink" href="#run-it-hardened" title="Permanent link">&para;</a></h2>
 <p>The image runs as uid 10001 with no setuid or setgid file in it, and needs no capability and
 no writable place but <code>/data</code>. In production, tell Docker so, and the container can do no
@@ -3861,7 +4032,7 @@ docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </sp
 <p>Check: <code>/readyz</code> answers, and <code>GET /v1/admin/check</code> reports <code>"result":"clean"</code>.</p>
 </li>
 </ol>
-<p>A tag such as <code>0.2</code> moves to the newest 0.2 release; pin <code>0.3.0</code> to choose when you move.
+<p>A tag such as <code>0.4</code> moves to the newest 0.4 release; pin <code>0.4.0</code> to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: <code>docker run --rm --entrypoint oliviadb-server -v

@@ -14,7 +14,7 @@
         <link rel="prev" href="../ha/">
       
       
-        <link rel="next" href="../spec/schema/">
+        <link rel="next" href="../vector-search/">
       
       
         
@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1532,6 +1562,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1640,6 +1674,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent-data/" class="md-nav__link">
         
   
@@ -1648,6 +1710,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2243,6 +2333,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2544,6 +2638,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../spec/schema/" class="md-nav__link">
         
   
@@ -2776,6 +2898,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3859,6 +4009,11 @@ index order_by_status   on Customer/Order(status, placed desc) async
   (<a href="../spec/schema/#9-open">specification, open items</a>).</li>
 <li>A profile uses an index with a <a href="#grants"><code>lookup</code></a> grant.</li>
 </ul>
+<p>For nearest-neighbor search, <code>index NAME vector on TYPE-PATH(FIELD, ...) [using MODEL]</code>
+declares a separate, asynchronous <a href="../vector-search/">vector index</a>. Its parts are
+text or string fields of that type. Write <code>FIELD pii</code> in the parts only to explicitly
+allow embedding a field marked personal data. A caller searches through the index with a
+<code>search</code> grant on the aggregate and <code>get</code> grants on the records, not a <code>lookup</code> grant.</p>
 <p>A type that is listed far more than it is read whole may also keep a <strong>listing index</strong>, a
 copy of its keys with no subtrees between them: <code>listing index</code> in the type's body, with
 <code>include (FIELD, ...)</code> for fields a listing shows (<a href="../spec/schema/#48-listing-indexes">listing
@@ -4071,8 +4226,8 @@ holds settings and grants.</p>
 <td></td>
 </tr>
 <tr>
-<td><code>mask TYPE-PATH.FIELD redact\|token\|partial(N)</code></td>
-<td>the field's value is replaced: <code>redact</code> hides it, <code>token</code> replaces it with a token, <code>partial(N)</code> shows only <code>N</code> of its characters</td>
+<td><code>mask TYPE-PATH.FIELD redact\|token\|partial(N)\|partial(N, fixed)</code></td>
+<td>the field's value is replaced: <code>redact</code> hides it, <code>token</code> replaces it with a token, <code>partial(N)</code> shows only the last <code>N</code> characters, <code>partial(N, fixed)</code> the same after a fixed <code>***</code> (below)</td>
 <td></td>
 </tr>
 <tr>
@@ -4080,8 +4235,24 @@ holds settings and grants.</p>
 <td>every <code>pii</code> field is masked, of the aggregates named or of all</td>
 <td></td>
 </tr>
+<tr>
+<td><code>approve proposals of PROFILE, ...</code></td>
+<td>the profile may list, inspect, approve and reject the <a href="../proposals/">proposals</a> of the agent profiles named (each must have <code>propose</code> grants). A service or program profile only: an agent does not approve</td>
+<td>none</td>
+</tr>
 </tbody>
 </table>
+<p><strong>What <code>partial(N)</code> shows.</strong> The last <code>N</code> characters of the value, each earlier character
+replaced by one <code>*</code>: with <code>partial(4)</code>, <code>Ada Lovelace</code> is shown as <code>********lace</code> and a card
+number as <code>************1111</code>. A value of <code>N</code> characters or fewer is shown whole. The number of
+<code>*</code> equals the number of hidden characters, so <strong>the length of the value is disclosed</strong>. That
+is the customary display of a card number (PCI DSS lets the first six and last four digits
+show); for a name or free text it tells the reader more than they asked for.</p>
+<p><strong><code>partial(N, fixed)</code></strong> shows <code>***</code> and the last <code>N</code> characters whatever the length: with
+<code>partial(4, fixed)</code>, <code>Ada Lovelace</code> and <code>Alan Mathison Turing</code> are shown as <code>***lace</code> and
+<code>***ring</code>, so the length is not disclosed (data minimisation for names and free text). A
+value of <code>N</code> characters or fewer is shown whole, after the <code>***</code>. <code>redact</code> (<code>[masked]</code>) or
+<code>token</code> hide the value altogether. Test: <code>open/crates/oliviadb-server/tests/native_mask.rs</code>.</p>
 <h3 id="grants">Grants<a class="headerlink" href="#grants" title="Permanent link">&para;</a></h3>
 <p>A grant is a verb and a path: <strong><code>VERB PATH [options]</code></strong>. The path alternates types and keys from
 the aggregate down: <code>Customer/{id}/Order</code> is the orders of the customer whose key the caller
@@ -4153,13 +4324,25 @@ for any key, and <code>/**</code> at the end for everything under a record.</p>
 <li><strong><code>budget N tokens</code></strong>: the most text a <code>search</code> returns per call.</li>
 <li><strong><code>scan</code></strong>: the grant may read a whole aggregate or type, and says so (<a href="#checking-profiles">below</a>).</li>
 <li><strong><code>propose</code></strong>, before <code>insert</code>, <code>update</code> or <code>delete</code>: the principal may propose the write
-  for someone to approve, not make it.</li>
+  for someone to approve, not make it (<a href="../proposals/">Proposals</a>: the agent submits the
+  change set, a profile that says <code>approve proposals of</code> applies it as one transaction).</li>
 </ul>
 <h3 id="checking-profiles">Checking profiles<a class="headerlink" href="#checking-profiles" title="Permanent link">&para;</a></h3>
 <p><code>oliviadb profile check</code> plans each grant: through the record's key, a key prefix, an index, a
 listing with a limit, a BM25 scan for a search grant, or the change stream. A search grant
-needs no separate <code>scan</code> declaration; see <a href="../network-api/#native-aggregates">Network API</a>
-for its limits. Other grants that would read a whole aggregate or type (for example a
+needs no separate <code>scan</code> declaration, and its plan names the ceiling (<code>BM25 scan (at most 100 000
+nodes of the aggregate; 501 beyond)</code>; see <a href="../network-api/#native-aggregates">Network API</a>).
+A <code>get Type/{id}/**</code> grant whose subtree holds a child type the same profile also reads with
+<code>list</code> or <code>range</code> gets a <code>warn</code> line (it does not fail the check): that type can grow without
+a bound, and a tree read of a record with more than 1000 nodes is refused, so read it with
+<code>each=N</code> or list it. The check cannot know how many nodes a child type will hold: the schema
+language has no way to declare a child <strong>bounded</strong> (<code>child Phone [n: int16] unique max 10</code>
+was considered and is not built, <a href="../considered/">Designs considered</a>), so the warning rests
+on what the profile does: a child type it pages through is treated as growing without a
+bound, and a child type it only reads inside the tree is not warned about, however many nodes
+it ends up with. A subtree that is small by its nature (a customer's phones, a few addresses)
+needs no action; one that grows with time is read with <code>each=N</code> or as a listing, and the
+record is kept small by closing periods (<a href="../design-pitfalls/">design pitfalls</a>). Other grants that would read a whole aggregate or type (for example a
 <code>*</code> key or a listing without a limit) fail the check unless they say <code>scan</code>:</p>
 <!-- test: schema-language/13-scan.bad.olv -->
 <div class="highlight"><pre><span></span><code>schema shop version 1
@@ -4190,6 +4373,12 @@ data cannot follow refuses to start, naming the changes.</p>
 <p><strong>Allowed:</strong> a new field with a new number; renaming a field (its number stays); removing a
 field no profile names; a new child type, anywhere among its siblings; widening an <code>enum</code>; a new
 or changed index (built online); a new or changed profile.</p>
+<p>A new field is accepted with a <code>warn</code> line, not <code>ok</code>: reads of old data and updates by
+older clients work (an update names only the fields it changes), but an <strong>insert</strong> names every
+field of the type, so an insert from a client generated from the older version, which does not
+give the new field, is refused with 422 (<code>field overdraft missing</code>). Roll out a new field in
+this order: deploy the server, regenerate and deploy the clients that insert, and only then
+rely on the field. <code>plan --json</code> carries the same as <code>"warning": true</code>.</p>
 <p><strong>Refused:</strong> changing a key part's type, order, direction (<code>desc</code>) or collation; giving a field
 number to a field of another type; removing a field a profile grants; making a fixed layout
 shorter; changing a variant's discriminator or moving a value to another case; removing a type
@@ -4224,7 +4413,7 @@ aggregate Customer {
 <!-- test: schema-language/14-plan.out -->
 <div class="highlight"><pre><span></span><code>ok      field Customer.name: renamed to full_name (number 1 kept)
 ok      field Customer.status: enum widened
-ok      field Customer.email: added (number 3; older versions read without it)
+warn    field Customer.email: added (number 3; older versions read without it); inserts that do not give it are refused, so clients of the older version cannot insert until they are regenerated
 ok      node Customer/Note: added (a new type in a code gap: online)
 plan accepted
 </code></pre></div>
@@ -4244,7 +4433,7 @@ aggregate Customer {
 </code></pre></div>
 <!-- test: schema-language/15-plan.out -->
 <div class="highlight"><pre><span></span><code>REFUSED node Customer: key part id: type, collation or direction changes ("string(12)" -&gt; "int64")
-REFUSED field Customer.full_name: number 1 reused with another type: "string(80)" -&gt; "int32"
+REFUSED field Customer.full_name: type change "string(80)" -&gt; "int32" is not allowed (only an enum gains members); add a new field with a new number and copy the values (number 1)
 ok      field Customer.email: removed (number 3; stored versions keep their bytes)
 REFUSED node Customer/Note: removed (its stored nodes would be orphaned)
 plan refused: breaking changes
@@ -4385,13 +4574,13 @@ DBDGEN and PSBGEN sources into a schema (<a href="../spec/schema/#5-import">impo
         
         
           
-          <a href="../spec/schema/" class="md-footer__link md-footer__link--next" aria-label="Next: Schema specification">
+          <a href="../vector-search/" class="md-footer__link md-footer__link--next" aria-label="Next: Aggregate vector search">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Schema specification
+                Aggregate vector search
               </div>
             </div>
             <div class="md-footer__button md-icon">

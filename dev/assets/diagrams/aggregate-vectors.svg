@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 176" role="img" aria-labelledby="title desc">
+  <title id="title">How an aggregate vector index is built and read</title>
+  <desc id="desc">The maintenance worker reads committed changes and embeds declared fields. It publishes vectors and a checkpoint. A query checks the caller’s view of the records before returning the nearest neighbors.</desc>
+  <defs>
+    <marker id="vector-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#526484"/></marker>
+  </defs>
+  <g fill="#f2f6ff" stroke="#526484" stroke-width="1.5">
+    <rect x="12" y="18" width="206" height="50" rx="8"/>
+    <rect x="277" y="18" width="206" height="50" rx="8"/>
+    <rect x="542" y="18" width="206" height="50" rx="8"/>
+    <rect x="12" y="107" width="206" height="50" rx="8"/>
+    <rect x="277" y="107" width="206" height="50" rx="8"/>
+    <rect x="542" y="107" width="206" height="50" rx="8"/>
+  </g>
+  <g fill="none" stroke="#526484" stroke-width="2" marker-end="url(#vector-arrow)">
+    <path d="M222 43 H270"/><path d="M487 43 H535"/>
+    <path d="M645 73 V94 H382 V101"/><path d="M222 132 H270"/><path d="M487 132 H535"/>
+  </g>
+  <g fill="#1c2a42" font-family="system-ui,sans-serif" font-size="15" text-anchor="middle">
+    <text x="115" y="48">Committed records</text><text x="380" y="48">Embed declared fields</text><text x="645" y="48">Vectors + checkpoint</text>
+    <text x="115" y="137">Query text or vector</text><text x="380" y="137">Check the caller’s view</text><text x="645" y="137">Nearest neighbors</text>
+  </g>
+</svg>

@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1661,6 +1691,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1769,6 +1803,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent-data/" class="md-nav__link">
         
   
@@ -1777,6 +1839,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2370,6 +2460,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2430,6 +2524,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2682,6 +2804,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3511,7 +3661,7 @@ native protocol; the change stream's batches are HTTP requests, so <code>watch</
 <span class="w">        </span><span class="k">try</span><span class="w"> </span><span class="p">(</span><span class="n">NativeClient</span><span class="w"> </span><span class="n">nat</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">NativeClient</span><span class="p">.</span><span class="na">connectTls</span><span class="p">(</span><span class="n">env</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="s">"OLIVIADB_NATIVE_HOST"</span><span class="p">),</span>
 <span class="w">                </span><span class="n">Integer</span><span class="p">.</span><span class="na">parseInt</span><span class="p">(</span><span class="n">env</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="s">"OLIVIADB_NATIVE_PORT"</span><span class="p">)),</span><span class="w"> </span><span class="n">tls</span><span class="p">,</span><span class="w"> </span><span class="s">"token"</span><span class="p">,</span><span class="w"> </span><span class="n">key</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
 <span class="w">            </span><span class="kd">var</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">BankDb</span><span class="p">(</span><span class="n">nat</span><span class="p">);</span>
-<span class="w">            </span><span class="kd">var</span><span class="w"> </span><span class="n">http</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">BankDb</span><span class="p">(</span><span class="n">OliviaDbClient</span><span class="p">.</span><span class="na">builder</span><span class="p">(</span><span class="n">URI</span><span class="p">.</span><span class="na">create</span><span class="p">(</span><span class="n">env</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="s">"OLIVIADB_URL"</span><span class="p">))).</span><span class="na">apiKey</span><span class="p">(</span><span class="n">key</span><span class="p">).</span><span class="na">build</span><span class="p">());</span>
+<span class="w">            </span><span class="kd">var</span><span class="w"> </span><span class="n">http</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">BankHttpDb</span><span class="p">(</span><span class="n">OliviaDbClient</span><span class="p">.</span><span class="na">builder</span><span class="p">(</span><span class="n">URI</span><span class="p">.</span><span class="na">create</span><span class="p">(</span><span class="n">env</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="s">"OLIVIADB_URL"</span><span class="p">))).</span><span class="na">apiKey</span><span class="p">(</span><span class="n">key</span><span class="p">).</span><span class="na">build</span><span class="p">());</span>
 
 <span class="w">            </span><span class="c1">// Where the accounts' change stream is now: the watch below starts there.</span>
 <span class="w">            </span><span class="n">String</span><span class="w"> </span><span class="n">since</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">http</span><span class="p">.</span><span class="na">watch</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">any</span><span class="p">().</span><span class="na">accounts</span><span class="p">()).</span><span class="na">send</span><span class="p">().</span><span class="na">position</span><span class="p">();</span>
@@ -3556,11 +3706,11 @@ native protocol; the change stream's batches are HTTP requests, so <code>watch</
 
 <span class="w">            </span><span class="c1">// The unique index: the customer of an account number, or none.</span>
 <span class="w">            </span><span class="kd">var</span><span class="w"> </span><span class="n">owner</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="na">lookup</span><span class="p">(</span><span class="n">Index</span><span class="p">.</span><span class="na">accountByNumber</span><span class="p">(</span><span class="s">"TJ1-EUR"</span><span class="p">)).</span><span class="na">send</span><span class="p">();</span>
-<span class="w">            </span><span class="n">check</span><span class="p">(</span><span class="n">owner</span><span class="p">.</span><span class="na">map</span><span class="p">(</span><span class="n">Customer</span><span class="p">::</span><span class="n">id</span><span class="p">).</span><span class="na">orElse</span><span class="p">(</span><span class="s">""</span><span class="p">).</span><span class="na">equals</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">),</span><span class="w"> </span><span class="s">"owner"</span><span class="p">);</span>
+<span class="w">            </span><span class="n">check</span><span class="p">(</span><span class="n">owner</span><span class="p">.</span><span class="na">map</span><span class="p">(</span><span class="n">h</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">h</span><span class="p">.</span><span class="na">root</span><span class="p">().</span><span class="na">id</span><span class="p">()).</span><span class="na">orElse</span><span class="p">(</span><span class="s">""</span><span class="p">).</span><span class="na">equals</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">),</span><span class="w"> </span><span class="s">"owner"</span><span class="p">);</span>
 
 <span class="w">            </span><span class="c1">// Read, change, write back on the condition that nobody wrote in between (retried if so).</span>
 <span class="w">            </span><span class="n">db</span><span class="p">.</span><span class="na">txn</span><span class="p">(</span><span class="n">t</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">t</span><span class="p">.</span><span class="na">updateChecked</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">key</span><span class="p">(</span><span class="s">"TJ1"</span><span class="p">),</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Customer</span><span class="p">(</span>
-<span class="w">                    </span><span class="n">x</span><span class="p">.</span><span class="na">id</span><span class="p">(),</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">name</span><span class="p">(),</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">branch</span><span class="p">(),</span><span class="w"> </span><span class="s">"grace@example.com"</span><span class="p">,</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">cards</span><span class="p">(),</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">accounts</span><span class="p">(),</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">isTree</span><span class="p">())));</span>
+<span class="w">                    </span><span class="n">x</span><span class="p">.</span><span class="na">id</span><span class="p">(),</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">name</span><span class="p">(),</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">branch</span><span class="p">(),</span><span class="w"> </span><span class="s">"grace@example.com"</span><span class="p">,</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">cards</span><span class="p">(),</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">accounts</span><span class="p">(),</span><span class="w"> </span><span class="n">x</span><span class="p">.</span><span class="na">path</span><span class="p">())));</span>
 
 <span class="w">            </span><span class="c1">// What changed under the accounts since `since`, each change as a model.</span>
 <span class="w">            </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kd">var</span><span class="w"> </span><span class="n">ch</span><span class="w"> </span><span class="p">:</span><span class="w"> </span><span class="n">http</span><span class="p">.</span><span class="na">watch</span><span class="p">(</span><span class="n">Customer</span><span class="p">.</span><span class="na">any</span><span class="p">().</span><span class="na">accounts</span><span class="p">()).</span><span class="na">from</span><span class="p">(</span><span class="n">since</span><span class="p">).</span><span class="na">send</span><span class="p">().</span><span class="na">changes</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
@@ -3795,6 +3945,24 @@ java<span class="w"> </span>-Djavax.net.ssl.trustStore<span class="o">=</span>ol
   version), <code>list(collection)</code> (a page; <code>after</code>, <code>to</code>, <code>prefix</code>, <code>limit</code>; give a page's <code>next</code>
   back as <code>after</code> for the next one), <code>lookup(Index.name(parts))</code> (a <code>unique</code> index gives the
   record's root or none, another index a list of hits), <code>search</code> where the profile grants it.</li>
+<li><strong>Java specifics.</strong> The decoder reads through typed accessors: a value that is missing or of
+  another type is a <code>DecodeException</code> that names the node and the field (<code>Account/A-1.next_seq:
+  ...</code>), never a bare <code>NullPointerException</code>. A model read without <code>tree()</code> has an empty list for
+  each kind of children (never <code>null</code>); <code>isTree()</code> and <code>Children.isRead(list)</code> tell whether it was
+  read with its subtree, and the model's equality does not depend on it. A listing that
+  <code>each(n)</code> cut is <code>Children.page(account.entries())</code>, a <code>Page</code> whose <code>next()</code> goes to
+  <code>afterNext</code>. <code>lookup</code> of a <code>unique</code> index gives <code>Optional&lt;LookupHit&lt;R&gt;&gt;</code>: the path of the node the
+  index found (which entry, for an index on a child type), its record's path and the root. A
+  <code>ref</code> field is the target's key (<code>Ref.to(Customer.key("C1"))</code>, text <code>C1</code>, not <code>Customer/C1</code>);
+  <code>db.get(Customer.of(account.customer()))</code> follows it where the profile grants the read. A
+  profile's <code>list ... limit N</code> is the default of that listing and <code>limit(n)</code> above it throws before
+  sending. In Java every model keeps the path the answer named for it (<code>path()</code>, and <code>node()</code> for
+  the typed path), so a child read in a tree can be addressed without its parent
+  (<code>db.delete(entry.node())</code>); fields are described once with typed descriptors
+  (<code>ModelType.of(..).field(1, "balance", FieldType.decimal(18, 2))</code>) and an enum's stored codes
+  are in the enum (<code>OPEN("open", "O")</code>). Generated classes call <code>ModelType.requireRuntime</code> when they load: code generated by one
+  release and run with a client of another interface fails there, with both releases in the
+  message.</li>
 <li><strong>Writes</strong>: <code>insert(collection, new node)</code>, <code>update(path, patch)</code> (a patch sets fields and
   adds to numbers: <code>add</code> changes a value relative to the stored one, in the transaction, without
   a read first), <code>delete(path)</code> where granted.</li>
@@ -3808,7 +3976,9 @@ java<span class="w"> </span>-Djavax.net.ssl.trustStore<span class="o">=</span>ol
 <li><strong>Watch</strong> (<code>watch</code> grants): <code>watch(path)</code> gives a batch of changes after <code>from</code> (<code>now</code> by
   default, <code>start</code>, or a position a batch gave) with the position after them, over HTTP; over
   the native protocol the changes stream as they come (<code>stream()</code>, <code>watchStream</code>,
-  <code>watch_stream</code>). Each change has its operation, path and the node before and after as models
+  <code>watch_stream</code>). In Java the two are different classes, so the wrong one does not compile:
+  <code>watch(..).send()</code> is a method of <code>BankHttpDb</code>, <code>watch(..).stream()</code> of <code>BankNativeDb</code> (both
+  generated when the profile grants a watch); <code>BankDb</code> takes either transport and has no watch. Each change has its operation, path and the node before and after as models
   of the types under the watched path.</li>
 <li><strong>Untyped access</strong> stays for tools and dynamic paths: <code>get_untyped</code>, <code>list_untyped</code>
   (<code>getUntyped</code>, <code>listUntyped</code>) on a <code>Path</code>, with the fields as JSON.</li>

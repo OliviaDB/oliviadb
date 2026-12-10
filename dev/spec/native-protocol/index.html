@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1532,6 +1562,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1640,6 +1674,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../agent-data/" class="md-nav__link">
         
   
@@ -1648,6 +1710,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2243,6 +2333,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2306,6 +2400,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2454,6 +2576,34 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="4. Requests: the HTTP routes, one to one">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-vector-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 Vector search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-layout-and-operator-routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 Layout and operator routes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -2776,6 +2926,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3276,6 +3454,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="4. Requests: the HTTP routes, one to one">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-vector-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 Vector search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-layout-and-operator-routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 Layout and operator routes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3686,17 +3892,187 @@ byte for byte.</p>
 <td>ROWS</td>
 </tr>
 <tr>
+<td><code>0x08 PROPOSAL</code></td>
+<td><code>/v1/proposals[/{id}[/approve|reject|withdraw]]</code>: <code>path</code> is what follows <code>/v1/proposals</code> (empty, <code>{id}</code> or <code>{id}/action</code>), <code>params</code> <code>method</code> (<code>GET</code> default, or <code>POST</code>) and the listing's <code>status</code>, <code>limit</code>, <code>after</code> (<code>spec/schema.md</code> 6.3)</td>
+<td>JSON</td>
+</tr>
+<tr>
 <td><code>0x06 CHANGES</code></td>
 <td><code>GET /v1/changes</code> (<code>path</code>: the paths, separated by spaces, which paths never contain unencoded; <code>from</code>; <code>limit</code>), as with <code>text/event-stream</code></td>
 <td>CHANGE frames until CANCEL, then END; each CHANGE body is one record in binary form (section 6.2), its descriptors sent on the stream before it</td>
 </tr>
+<tr>
+<td><code>0x09 VECTOR_SEARCH</code></td>
+<td><code>POST /v1/vector-search/{index}</code> (section 4.1)</td>
+<td>JSON</td>
+</tr>
+<tr>
+<td><code>0x0A LAYOUT_GET</code></td>
+<td><code>GET /v1/layouts/{id}</code>: <code>path</code> is the layout id (one segment, not empty); <code>params</code> empty (section 4.2)</td>
+<td>JSON</td>
+</tr>
+<tr>
+<td><code>0x0B ADMIN_LAYOUTS</code></td>
+<td><code>GET /v1/admin/layouts</code> (empty <code>path</code>) or <code>GET /v1/admin/layouts/{id}</code> (<code>path</code> is one layout id); <code>params</code> empty (section 4.2)</td>
+<td>JSON</td>
+</tr>
+<tr>
+<td><code>0x0C AGG_ERASE_SUBJECT</code></td>
+<td><code>POST /v1/admin/aggregates/erase</code> (empty <code>path</code>; section 4.2)</td>
+<td>JSON</td>
+</tr>
+<tr>
+<td><code>0x0D ADMIN_STATS</code></td>
+<td><code>GET /v1/admin/stats</code> (empty <code>path</code>; section 4.2)</td>
+<td>JSON</td>
+</tr>
+<tr>
+<td><code>0x0E ADMIN_CHECK</code></td>
+<td><code>GET /v1/admin/check</code> (empty <code>path</code>; section 4.2)</td>
+<td>JSON</td>
+</tr>
+<tr>
+<td><code>0x0F MEMORY_INDEX_PURGE</code></td>
+<td><code>POST /v1/admin/memory/index/purge</code> (empty <code>path</code>; section 4.2)</td>
+<td>JSON</td>
+</tr>
 </tbody>
 </table>
-<p>Every read answers in binary form: GET, LOOKUP and SEARCH as ROWS, and the change stream as
-CHANGE frames. Only the answers to writes (TXN, WRITE), which are versions and small
-results, are the HTTP JSON. Write bodies are the HTTP JSON bodies too. A later version may send field values
+<p>GET, LOOKUP, SEARCH and DLI have a binary row form, and CHANGES has CHANGE frames. VECTOR_SEARCH,
+TXN and WRITE use the HTTP JSON result. Write bodies are HTTP JSON too. A later version may send field values
 as layout bytes, encoded by the client from the descriptor of the type's current layout
 (open point 2).</p>
+<h3 id="41-vector-search">4.1 Vector search<a class="headerlink" href="#41-vector-search" title="Permanent link">&para;</a></h3>
+<p>In a VECTOR_SEARCH request, <code>path</code> is the percent-encoded name of a declared vector
+index. <code>params</code> must be empty. <code>body</code> is a UTF-8 JSON object:</p>
+<table>
+<thead>
+<tr>
+<th>Member</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>query</code> or <code>vector</code></td>
+<td>exactly one: nonblank query text, embedded with the index's model, or a numeric array with the model's dimensions, finite float32 values and nonzero norm</td>
+</tr>
+<tr>
+<td><code>filter</code></td>
+<td>optional object of non-indexed value-field names of the indexed type and their decoded JSON scalar values; all must equal (JSON representations as read), with current field access checked</td>
+</tr>
+<tr>
+<td><code>limit</code></td>
+<td>most results, 1–100, default 10</td>
+</tr>
+<tr>
+<td><code>budget</code></td>
+<td>optional whole-result token budget, within the search grant and server limit; without it the lower applicable cap applies</td>
+</tr>
+<tr>
+<td><code>min_version</code></td>
+<td>unsigned native write version (a JSON integer or decimal string); wait for the index to have applied at least this version</td>
+</tr>
+<tr>
+<td><code>wait_ms</code></td>
+<td>maximum wait for index readiness, default 2000 with <code>min_version</code>, 0 otherwise; 0 polls once</td>
+</tr>
+<tr>
+<td><code>rerank</code></td>
+<td>boolean, default false; requires query text and a configured reranker</td>
+</tr>
+<tr>
+<td><code>exact</code></td>
+<td>boolean, default false; true requests the exact scan</td>
+</tr>
+<tr>
+<td><code>ef_search</code></td>
+<td>optional search breadth for approximate graph traversal, 1–4096; cannot be combined with <code>exact: true</code></td>
+</tr>
+</tbody>
+</table>
+<p>The result is a JSON frame even on a connection using ROWS for other reads:
+<code>{"results":[...],"version":...,"applied_through":...,"tokens":...,"search_method":...}</code>.
+<code>search_method</code> is <code>"hnsw"</code> if the result used graph candidates or <code>"exact"</code> if it used a scan. A result is a
+native node (<code>path</code>, <code>type</code>, <code>key</code>, <code>fields</code>, <code>layout</code>) plus <code>distance</code>. Versions follow
+the native JSON version convention: a decimal string above the exact JSON integer
+range. <code>version</code> identifies the snapshot for rights, filtering and the returned records;
+<code>applied_through</code> is the last fully applied data version, which can be earlier.</p>
+<p>Large eligible sets can use an approximate HNSW candidate search by default. It can miss
+neighbors even when the index is up to date. An exact fallback can be used for small sets,
+restricted profiles, unavailable graphs, or if too few eligible candidates are found.
+All candidates, including approximate candidates, are subject to the same current rights,
+text validity, and filter checks. Per-field distance is one minus cosine similarity.
+Returned neighbors are ordered by the lowest
+distance among the node's eligible indexed fields, ascending, then by stored path-key
+order. Blank or zero-vector fields are not indexed. Document text is trimmed and
+truncated at a character boundary. With reranking, take up to max(80, limit) eligible neighbors from the selected search, concatenate each neighbor's eligible indexed texts in declaration
+order, and rank by descending <code>rerank_score</code> (ties keep distance order). <code>distance</code>
+still reports cosine distance. Only complete nodes within the budget are returned.</p>
+<p>A <code>min_version</code> above the latest version this node has committed cannot be reached by
+waiting: it is refused at once with 422. An index still building, catching up on a partial batch, or below <code>min_version</code> when the
+wait expires answers retryable 503. It does not answer with a partial scan or silently
+drop filters. The aggregate's search grant and current read permissions apply (see
+<a href="../schema/#49-aggregate-vector-indexes">schema section 4.9</a>). HTTP uses the same JSON
+objects and statuses. MCP <code>aggregate_vector_search</code> takes these members plus <code>index</code>.
+In the native SQL projection, standalone <code>SELECT vector_search(index, json_text)</code>
+returns the same response as a text value (not a table); it is unavailable in a
+transaction or as-of query. <code>cosine_distance(json_vector_text, json_vector_text)</code>
+computes distance between two explicit vectors without consulting an index.</p>
+<h3 id="42-layout-and-operator-routes">4.2 Layout and operator routes<a class="headerlink" href="#42-layout-and-operator-routes" title="Permanent link">&para;</a></h3>
+<p>Routes <code>0x0A</code> to <code>0x0F</code> carry the HTTP requests named in the table, with the same
+authorization, the same answers and the same audit record as the HTTP route; a server
+that implements them gives no caller more than the HTTP route would. <code>params</code> must be
+empty, and <code>path</code> must be as the table says (a route that takes no path with a
+nonempty <code>path</code>, <code>LAYOUT_GET</code> with an empty one, and a layout id that contains <code>/</code> are
+each P04). <code>body</code> is empty for the GET routes and, for the POST routes, the JSON object
+the HTTP route takes (an empty body is <code>{}</code>).</p>
+<table>
+<thead>
+<tr>
+<th>Route</th>
+<th>Needs</th>
+<th>Answer (the HTTP body)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>LAYOUT_GET</code></td>
+<td><code>read</code> with an access profile</td>
+<td><code>{id, node_type, fields: [{name, number, type}]}</code></td>
+</tr>
+<tr>
+<td><code>ADMIN_LAYOUTS</code></td>
+<td><code>admin</code></td>
+<td>the list: <code>{layouts: [{id, node_type, registry: {kind, ...}, ...}]}</code>; with an id: that layout's <code>id</code> and <code>layout</code></td>
+</tr>
+<tr>
+<td><code>AGG_ERASE_SUBJECT</code></td>
+<td><code>admin</code></td>
+<td>body <code>{aggregate, subject}</code> asks for the erasure and answers status 202 <code>{input_required, request_state}</code>: another principal with the admin profile confirms it at the URL in <code>input_required</code> (<code>POST /v1/admin/confirmations/{nonce}</code>), then the same body with <code>request_state</code> added erases and answers <code>{nodes_deleted, key_destroyed, ...}</code>. The principal that asked cannot confirm; a confirmation is used once and expires after 15 minutes (as for <code>memory_erase_subject</code>)</td>
+</tr>
+<tr>
+<td><code>ADMIN_STATS</code></td>
+<td><code>admin</code></td>
+<td><code>{frozen, trees: [{tree, ...}], ...}</code></td>
+</tr>
+<tr>
+<td><code>ADMIN_CHECK</code></td>
+<td><code>admin</code></td>
+<td><code>{result, exit_code, listing_indexes, ...}</code></td>
+</tr>
+<tr>
+<td><code>MEMORY_INDEX_PURGE</code></td>
+<td><code>admin</code></td>
+<td>body <code>{}</code>; answers <code>{purged: true, ...}</code></td>
+</tr>
+</tbody>
+</table>
+<p>The answer is one JSON frame, or ERROR with the HTTP problem document (status in the
+frame, <code>status</code> in the document). Aggregate erasure and index purge run at once, as on
+HTTP; they are not the memory subject erasure that a second administrator confirms. A JSON
+answer longer than <code>max_frame</code> is ERROR 413 (<code>frame-too-large</code>); the client reads that
+answer over HTTP or raises <code>max_frame</code>.</p>
 <h2 id="5-type-descriptors">5. Type descriptors<a class="headerlink" href="#5-type-descriptors" title="Permanent link">&para;</a></h2>
 <p>A descriptor tells the client how to read nodes of one type that were written with one
 layout and are shown under one grant. The server numbers descriptors per connection, sends
@@ -3750,6 +4126,7 @@ flags   : bit 0 version present (reads: the snapshot's version)
           its next page when it ends, and frames before it are sent as they fill
           bit 2 base present, in the result's first frame only: the canonical path text of the
           depth-0 nodes' parent (empty for roots), as JSON's `path` writes it
+cuts    = varint count, (listing:str, next:str)*       ; a tree read with `each`, last frame
 node    = desc:varint  depth:varint  key:lp  value:lp  nflags:u8  [lists]  [masks]
 nflags  : bit 0 lists present, bit 1 masks present, bit 2 parent present, bit 3 score present,
           bit 4 hit present
@@ -3761,6 +4138,13 @@ score   = u32        ; the bits of an IEEE 754 binary32, big-endian (SEARCH; the
 hit     = str        ; LOOKUP: the path of the indexed node, when it is not this node
 </code></pre></div>
 <ul>
+<li><strong>cuts</strong>: the last frame's flags have bit 5 set when a tree read with <code>each</code> cut a listing,
+  and then <code>cuts</code> follows the other fields of the last frame (after <code>tokens</code>). Each entry is
+  the canonical path of a listing that <code>each</code> cut (<code>Customer/C9/Note</code>) and the <code>next</code> that
+  continues it, which is what the HTTP answer's <code>next</code> member of the tree node maps (the
+  <code>next</code> a plain listing gives after the same last child; pass it as <code>after</code>). A listing
+  that ends exactly at <code>each</code> children is not cut and has no entry; without a cut the bit is
+  clear. A client builds the node's <code>next</code> member from the entries.</li>
 <li><strong>depth</strong> is 0 for the request's node, or for each node of a listing, and the parent's depth
   plus 1 below it. Nodes come in key order, which is pre-order (<code>path-keys.md</code>, "Order"), so a
   node's parent is the nearest earlier node with depth one less. Paths are not repeated. The
@@ -3908,7 +4292,7 @@ shows its types (<code>decimal</code> as a string, <code>bytes</code> as lower-c
 <li><strong>Field grants</strong> (<code>fields(...)</code>, <code>except</code>): the descriptor marks those fields <code>hidden</code>. In the
   server's copy of the value, a hidden fixed field's bytes are zeros and a hidden tail field
   has length 0. A hidden field's stored bytes never leave the server.</li>
-<li><strong>Masks</strong> (<code>mask ... redact | token | partial(n)</code>, <code>pii masked</code>): the masked text is a string
+<li><strong>Masks</strong> (<code>mask ... redact | token | partial(n) | partial(n, fixed)</code>, <code>pii masked</code>): the masked text is a string
   that may not fit the field's type or width, so it travels in the node's <code>masks</code>. The field's
   bytes in the copy are zeros, as for a hidden field, and the descriptor marks it <code>masked</code>.
   The text is the one JSON shows.</li>
@@ -3922,7 +4306,9 @@ rows decoded to JSON must equal the HTTP answer, and each restored value must eq
 7's copy of the stored value byte for byte.</p>
 <h2 id="8-errors">8. Errors<a class="headerlink" href="#8-errors" title="Permanent link">&para;</a></h2>
 <p>ERROR carries the HTTP status and the HTTP problem body (<code>kind</code>, <code>detail</code>, <code>retryable</code>,
-<code>version</code>) unchanged, so both front ends report errors with the same codes and words.</p>
+<code>version</code>, and the extension members <code>index</code>, <code>existing</code>, <code>grant</code>, <code>limit</code>, <code>field</code>,
+<code>target</code> and the others the network API names) unchanged, so both front ends report errors
+with the same codes, words and members.</p>
 <p>Errors of the protocol itself have the kind <code>protocol-error</code> and a <code>code</code>:</p>
 <table>
 <thead>

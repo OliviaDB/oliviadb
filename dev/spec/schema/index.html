@@ -11,7 +11,7 @@
         <link rel="canonical" href="https://docs.olivia-db.com/dev/spec/schema/">
       
       
-        <link rel="prev" href="../../schema-language/">
+        <link rel="prev" href="../../vector-search/">
       
       
         <link rel="next" href="../native-protocol/">
@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1532,6 +1562,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1640,6 +1674,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../agent-data/" class="md-nav__link">
         
   
@@ -1648,6 +1710,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2243,6 +2333,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2306,6 +2400,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2535,6 +2657,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#49-aggregate-vector-indexes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.9 Aggregate vector indexes
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2579,6 +2712,17 @@
     <span class="md-ellipsis">
       
         6.2 Transactions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#63-proposals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.3 Proposals
       
     </span>
   </a>
@@ -2843,6 +2987,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3451,6 +3623,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#49-aggregate-vector-indexes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.9 Aggregate vector indexes
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3495,6 +3678,17 @@
     <span class="md-ellipsis">
       
         6.2 Transactions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#63-proposals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.3 Proposals
       
     </span>
   </a>
@@ -3722,7 +3916,7 @@ Variant     { discriminator:field-number, cases:[{values:[...], fields:[Field]}]
 Ref         { name, target:path, on_delete:"restrict"|"cascade"|"keep",
               ims?:{rules:"P"|"L"|"V" x3, pair?} }
 Index       { name, on:path, parts:[KeyPart], unique:bool, mode:"sync"|"async",
-              ims?:{lchild, xdfld, procseq_dbd} }
+              vector?:{embedder?:string, pii?:[field]}, ims?:{lchild, xdfld, procseq_dbd} }
 Profile     { name, principal:{kind:"service"|"agent"|"program", id}, identities?,
               mode:"enforce"|"observe", consistency:{level:"strong"|"follower",
               max_lag_ms?, as_of?}, txn_scope:"aggregate"|"cross", txn_max_records?:int,
@@ -4049,6 +4243,39 @@ entries name the children, and their fields are read from the nodes.</p>
 read; removing one deletes its entries. The server's check report (<code>GET /v1/admin/check</code>) gives,
 for each listing index marked complete, the number of entries missing, in excess or different
 from the nodes.</p>
+<h3 id="49-aggregate-vector-indexes">4.9 Aggregate vector indexes<a class="headerlink" href="#49-aggregate-vector-indexes" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>index passages vector on Library/Passage(title, body) using lexical
+index directory vector on Directory(summary, display_name pii)
+</code></pre></div>
+<p>The syntax is <code>index NAME vector on TYPE-PATH(FIELD [pii], …) [using MODEL]</code>.
+<code>TYPE-PATH</code> names a native aggregate or one of its child types, without key
+placeholders. Parts are distinct <code>text</code> or <code>string(n)</code> fields of that type, not key parts,
+and are embedded separately. A <code>pii</code> part is an explicit opt-in to derive a vector from
+that field, required if the field is declared personal data; it does not change any profile.
+In the canonical IR <code>vector</code> is an object (possibly empty), <code>mode</code> is <code>"async"</code>, and
+neither <code>unique</code> nor <code>desc</code> nor <code>ims</code> is present. <code>vector.pii</code> lists the opted-in fields.
+A vector index is not an ordered index or a lookup grant target. To change between
+these index kinds, use a new name.</p>
+<p>If omitted, <code>using</code> selects the server's configured embedder. A model id (an identifier
+or a string) selects that configured model or the built-in <code>lexical</code> embedder
+(<code>oliviadb-hash-v1</code>); an unknown id is rejected at open. Changing the indexed type/layout,
+indexed fields, embedding opt-ins or model id/dimension invalidates the old index.
+Removing the declaration removes its entries in maintenance.</p>
+<p>The initial build walks a snapshot; catch-up replays the native change journal.
+Every bounded write batch commits its resume checkpoint with its vectors. Partial builds,
+including a journal entry too large for one batch, do not answer queries. On restart
+maintenance resumes a valid checkpoint, or rebuilds if the base version fell outside
+the retained history. Deletes remove entries during replay. Subject vectors and their
+text fingerprints are sealed with the subject key, not a separate index key; erasure
+makes them unreadable immediately and replay removes the entries.</p>
+<p>Search uses the caller's aggregate <code>search</code> grant and each candidate's current <code>get</code>
+grant, row predicates and masks. An unreadable or masked field contributes neither
+a vector score nor reranker text, even when it was explicitly opted into embedding.
+An unreadable or masked equality filter cannot match. A deleted node or an indexed
+field whose visible current text differs from the indexed text cannot match through
+an outdated vector. No profile gets a score based on a more privileged projection.
+See <a href="../native-protocol/#41-vector-search">native protocol §4.1</a> and
+<a href="../server-limits/#12-aggregate-vector-search">server limits</a>.</p>
 <h2 id="5-import">5. Import<a class="headerlink" href="#5-import" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -4196,6 +4423,58 @@ transaction of its caller may write (<code>Guard::txn</code>):</p>
   are in several ranges commits with two-phase commit at one hybrid-logical-clock timestamp,
   with the same answers as on one server.</li>
 </ul>
+<h3 id="63-proposals">6.3 Proposals<a class="headerlink" href="#63-proposals" title="Permanent link">&para;</a></h3>
+<p>An agent's <code>propose update|insert|delete</code> grants authorize no write. They let the agent
+submit a <strong>proposal</strong>: a change set of inserts, updates and deletes (no <code>put</code>, no
+<code>unchanged</code>), a reason and an optional expiry, which a person or service applies.</p>
+<ul>
+<li><strong>Rights.</strong> Submitting needs at least one <code>propose</code> grant; each operation is checked against
+  the propose grants only (a direct grant does not propose), with the same path, <code>fields</code> and
+  <code>except</code> rules as a write, then against the profile's <code>txn scope</code> (one aggregate record
+  unless <code>cross</code>; <code>max</code> and <code>on</code> as in 6.2; an agent with <code>cross</code> and a direct write grant is
+  refused by the profile check). A profile says <strong><code>approve proposals of P1, P2</code></strong> to list,
+  inspect, approve and reject the proposals of the agent profiles named; each must have a
+  <code>propose</code> grant, and the statement is refused in an agent profile. Proposals are always
+  enforced, also under a profile in observe mode.</li>
+<li><strong>Stored.</strong> A proposal is a durable record of the database: id, author principal, the
+  author's profile and user attributes (for <code>rows</code> rules), reason, creation time, expiry
+  (default 7 days, at most 30), the operations, the records they touch and the <strong>base
+  version</strong>: the version the change set was tried at. At submission the whole change set runs
+  in a transaction that is then dropped, so a violated reference, unique key, limit or scope
+  refuses it at once (the status of the write it would have been). Values of operations on
+  an aggregate with a data subject are sealed under the subject's key.</li>
+<li><strong>Inspection.</strong> The author and the approvers list and read a proposal; anyone else is told</li>
+<li>Each operation is shown as a difference against the record now, by the <strong>viewer's</strong>
+  profile: its masks, <code>fields</code>, <code>except</code> and <code>rows</code> rules; an operation on a record the
+  viewer's profile does not grant <code>get</code> for is shown as <code>hidden</code>, with its path for the
+  author only. A field the viewer's profile shows masked is listed as changed whatever the
+  proposed value is, so that the difference never tells whether a value equals the stored
+  one. The records a proposal touches are listed to an approver only where its profile
+  grants <code>get</code>. A pending proposal also says whether it applies now.</li>
+<li><strong>Decision.</strong> <em>Approve</em>, by a profile that approves the author's profile, applies the
+  operations in order as one transaction under the author's profile with its propose grants
+  taken as direct ones, with the author's stored attributes, and the profile's scope and
+  bounds. Every node an update or delete names must be unchanged since the base version (a
+  node inserted earlier by the same proposal excepted): otherwise nothing is written and the
+  proposal becomes <code>stale</code> (409 <code>proposal-stale</code>, the detail naming the record). Failures that
+  say the data no longer fits (404, 409, 410, 412) make it stale; refusals by grants or bounds
+  (403, 413) leave it pending. The status change commits in the transaction that applies the
+  change set, so two approvals of one proposal apply it once (409 <code>proposal-decided</code>).
+  <em>Reject</em> needs a reason. The author may <em>withdraw</em>. An expired proposal cannot be approved
+  (409 <code>proposal-expired</code>). Final statuses: <code>approved</code>, <code>rejected</code>, <code>stale</code>, <code>expired</code>,
+  <code>withdrawn</code>, <code>erased</code>.</li>
+<li><strong>Erasure.</strong> Erasing a data subject closes its pending proposals (<code>erased</code>, operations
+  dropped); values in decided proposals become unreadable with the subject's key. In every
+  proposal that names the subject, decided ones included, the subject's records, the paths
+  of its operations and the reason, decision and error texts are removed.</li>
+<li><strong>Audit.</strong> <code>proposal.submit</code>, <code>proposal.approve</code> (with the commit version), <code>proposal.reject</code>,
+  <code>proposal.withdraw</code>, <code>proposal.stale</code>, <code>proposal.erase</code>: tenant, principal, profile,
+  proposal id, author, author's profile, reason, records; never values.</li>
+<li><strong>Routes.</strong> <code>POST /v1/proposals</code>, <code>GET /v1/proposals</code>, <code>GET /v1/proposals/{id}</code>,
+  <code>POST /v1/proposals/{id}/approve|reject|withdraw</code> (<code>oliviadb-api.openapi.json</code>); native
+  protocol route <code>0x08</code>; MCP tools <code>proposal_*</code>, the approval tools offered only to
+  approvers, never to an agent.</li>
+</ul>
 <h2 id="7-the-language">7. The language<a class="headerlink" href="#7-the-language" title="Permanent link">&para;</a></h2>
 <p>The full example is <code>spec/schema/examples/bank.olv</code>. Text is UTF-8; <code>//</code> starts a comment
 to the end of the line; names are letters, digits and <code>_ # @ $ -</code> (not first), or any text
@@ -4236,8 +4515,9 @@ pstmt      = "identity" name name string | "mode" ("enforce"|"observe")
                                          [ "on" "(" names ")" ] )
            | "purpose" string
            | "rows" typepath ( "all" | "where" name ("="|"!="|"in") values )
-           | "mask" typepath "." name ( "redact" | "token" | "partial(" int ")" )
+           | "mask" typepath "." name ( "redact" | "token" | "partial(" int [ "," "fixed" ] ")" )
            | "pii" "masked" [ "on" names ]
+           | "approve" "proposals" "of" name { "," name }
            | "quota" int "calls" "/" ("s"|"min"|"h") | "ims" json
            | [ "propose" ] verb grantpath { "fields(" names ")" | "except" fieldref { "," fieldref }
                                            | "by" name | "limit" int
@@ -4247,6 +4527,12 @@ grantpath  = name { "/" ( "{" name "}" | "*" | name ) } [ "/**" ]
 values     = value | "(" value { "," value } ")"        value = string | "$user." name
 duration   = int ( "ms" | "s" | "min" | "h" | "d" | "w" | "y" )
 </code></pre></div>
+<p>A <code>mask</code> replaces the field's value in what the profile shows: <code>redact</code> by <code>[masked]</code>, <code>token</code> by
+a keyed pseudonym, <code>partial(n)</code> by the last n characters of the value (characters, not bytes)
+with one <code>*</code> for each earlier character, <code>partial(n, fixed)</code> by <code>***</code> and the last n characters
+whatever the value's length, so that the length is not shown. A value of n characters or fewer
+is shown whole by both <code>partial</code> forms. In the JSON form a mask is <code>{on, field, how:"redact"
+|"token"|"partial", keep?:int, fixed?:bool}</code>, <code>fixed</code> only with <code>partial</code>.</p>
 <p>Defaults: a root <code>key</code> is unique; a keyed child without <code>unique</code> has duplicates; an
 unkeyed type is <code>ordered</code>; key format 2 unless <code>format 1</code> (raw bytes, the DL/I format:
 one part of type <code>bytes(n)</code>); consistency <code>strong</code>; <code>txn scope aggregate</code> (<code>cross</code> without
@@ -4333,7 +4619,7 @@ text:</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../../schema-language/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Schema language">
+          <a href="../../vector-search/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Aggregate vector search">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -4343,7 +4629,7 @@ text:</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Schema language
+                Aggregate vector search
               </div>
             </div>
           </a>

@@ -1117,6 +1117,8 @@
       
         
       
+        
+      
     
     
     
@@ -1177,6 +1179,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1784,6 +1814,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1892,6 +1926,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent-data/" class="md-nav__link">
         
   
@@ -1900,6 +1962,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2493,6 +2583,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2553,6 +2647,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2805,6 +2927,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -4067,8 +4217,8 @@ profile assistant for agent "assistant" {
 <td>only matching records exist for the caller (404 otherwise); values may be <code>$user.attribute</code> from the key's <code>attrs</code> or the token's claims</td>
 </tr>
 <tr>
-<td><code>mask Type.field redact\|token\|partial(N)</code></td>
-<td>hide the value / replace it with a keyed pseudonym (equal values give equal tokens, so joins still work; the key is derived per tenant from the master key) / show only N characters</td>
+<td><code>mask Type.field redact\|token\|partial(N)\|partial(N, fixed)</code></td>
+<td>hide the value / replace it with a keyed pseudonym (equal values give equal tokens, so joins still work; the key is derived per tenant from the master key) / show only the last N characters, the rest as one <code>*</code> each (the length of the value shows; <code>partial(N, fixed)</code> puts a fixed <code>***</code> before them instead, <a href="../schema-language/">schema language</a>)</td>
 </tr>
 <tr>
 <td><code>pii masked [on Aggregate]</code></td>
@@ -4098,7 +4248,7 @@ ok   teller: get Customer/{id} -&gt; key
 ok   teller: update Customer/{id} fields(balance) -&gt; key
 ok   teller: lookup order_by_status -&gt; Customer -&gt; index order_by_status
 ok   assistant: get Customer/{id} except Customer/Order.note -&gt; key
-ok   assistant: search Customer by text budget 2000 tokens -&gt; BM25 scan
+ok   assistant: search Customer by text budget 2000 tokens -&gt; BM25 scan (at most 100 000 nodes of the aggregate; 501 beyond)
 5 paths, all with a cheap plan, a search grant or a declared scan
 </code></pre></div>
 <p><strong>Switch.</strong> Profiles are enforced when the configuration has <code>"schema": "shop.olv"</code>; the key's
@@ -4329,8 +4479,8 @@ all or none, serializable. A transfer between two customers is one transaction.
 </tbody>
 </table>
 <p>A committed several-record transaction writes an audit entry and counts in the
-<code>oliviadb_txn_*</code> metrics. <code>POST /v1/txn</code> also takes <code>put</code>, <code>delete</code> with <code>if_exists</code>, and
-<code>unchanged</code> with <code>since</code> (precondition, 412), and <code>PATCH</code> with <code>add</code> is a relative update.
+<code>oliviadb_txn_*</code> metrics. <code>POST /v1/txn</code> also takes <code>put</code>, <code>delete</code> with <code>if_exists</code>, <code>as</code> (the new value of an added field, <code>$name</code> in a later path) and
+<code>unchanged</code> with <code>since</code> (precondition, 412), <code>check</code> with <code>where</code> (a precondition on field values, 412) and <code>PATCH</code> with <code>add</code> is a relative update.
 Details: <a href="../network-api/#native-aggregates">Network API</a>, <a href="../guide-bank/">A banking application</a>.
 In the container image, set <code>OLIVIADB_CROSS_TXN=0</code> to disable cross-record transactions,
 or set <code>OLIVIADB_TXN_DEFAULT_RECORDS</code>, <code>OLIVIADB_TXN_MAX_RECORDS</code> and
@@ -4775,7 +4925,7 @@ writes, and a read-only console.</figcaption>
 </tr>
 <tr>
 <td>Limits</td>
-<td><code>http_limits</code>, <code>native_limits</code>, <code>watch_limits</code>, <code>stream_limits</code>, <code>txn_limits</code>, <code>cache_mb</code>, <code>recall_index_mb</code></td>
+<td><code>http_limits</code>, <code>native_limits</code>, <code>watch_limits</code>, <code>stream_limits</code>, <code>change_interval_ms</code>, <code>txn_limits</code>, <code>cache_mb</code>, <code>recall_index_mb</code></td>
 <td></td>
 <td><a href="../limits/">Limits</a></td>
 </tr>

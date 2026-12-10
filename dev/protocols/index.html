@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1206,6 +1236,17 @@
     <span class="md-ellipsis">
       
         Side by side
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#native-layouts-and-operator-routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Native layouts and operator routes
       
     </span>
   </a>
@@ -1617,6 +1658,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1725,6 +1770,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agent-data/" class="md-nav__link">
         
   
@@ -1733,6 +1806,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2326,6 +2427,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2386,6 +2491,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2638,6 +2771,34 @@
     
   
     Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
   
 
     
@@ -3119,6 +3280,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#native-layouts-and-operator-routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Native layouts and operator routes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-to-use" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3155,6 +3327,12 @@
 <p>One server, several ways in. Every one of them runs under the caller's access profile: the
 same grants, field masks, row rules and transaction scope, whichever protocol carries the
 call.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, choose the protocol for my application. Show me how
+to enable it and give the application only the rights it needs.
+</code></pre></div>
+</div>
 <figure class="olv-diagram">
 <p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 410" role="img" aria-label="Operations per second by protocol"><title>Operations per second by protocol, 16 clients</title>
 <line class="d-grid" x1="270.0" y1="30" x2="270.0" y2="374"/><text class="d-n" x="270.0" y="390" font-size="12" text-anchor="middle">100</text>
@@ -3209,11 +3387,15 @@ frames on one long-lived TLS connection (or a Unix socket), many requests in fli
 Reads come back as <strong>rows</strong>: each node's stored key and value bytes, described once per
 connection by a type descriptor, decoded only when a field is read; the server does no JSON
 and no field decoding on the way out. Writes and transactions are the HTTP routes' (their
-JSON answer). The change stream as binary records. Agent memory and state stay on HTTP.
-Clients: Rust, Java, Node.js, Python.</p>
+JSON answer). The change stream is binary. Layouts and operator operations use JSON on
+the same native connection (see below). For ordinary agent memory and state, use MCP or
+HTTP. Clients: Rust, Java, Node.js, Python.</p>
 <p><strong>MCP</strong> (<a href="../mcp/">MCP server</a>). The Model Context Protocol for AI agents, over HTTP
-(<code>POST /mcp</code>) or stdio (<code>oliviadb-mcp</code>): memory tools (remember, recall, facts, watches) and
-read access to operational data through agent views with their masks and row rules (the sources of systems of record are in OliviaDB Enterprise).</p>
+(<code>POST /mcp</code>) or stdio (<code>oliviadb-mcp</code>): memory and state tools; on the server, tools
+to read, look up, search and transact on aggregates and to read DL/I views. The caller's
+access profile or view PSB controls the data tools. Set <code>mcp_data: false</code> to leave only
+memory and state in MCP sessions. Operational sources through agent views are an
+Enterprise feature.</p>
 <p><strong>DL/I</strong> (<a href="../dli-quickstart/">DL/I quick start</a>). <code>CBLTDLI</code> and its siblings, for COBOL,
 PL/I-style, C, Rust, Java and Python programs written for IMS. <strong>In process</strong>:
 <code>liboliviadb_dli</code> opens the store itself, the fastest path, one process per store. <strong>Through
@@ -3262,8 +3444,8 @@ Mem0 platform API, for agent frameworks already written against it; new agents u
 </tr>
 <tr>
 <td>Data</td>
-<td>aggregates, DL/I views</td>
-<td>memory, operational views</td>
+<td>aggregates, DL/I views, layout registries, operator reports</td>
+<td>memory, state, aggregates, DL/I views, operational views</td>
 <td>DL/I databases</td>
 <td>DL/I databases</td>
 <td>aggregates; data a DBD/PSB describes</td>
@@ -3272,7 +3454,7 @@ Mem0 platform API, for agent frameworks already written against it; new agents u
 </tr>
 <tr>
 <td>Reads</td>
-<td>binary rows, decoded per field</td>
+<td>binary rows, decoded per field; JSON layouts and operator reports</td>
 <td>JSON tool results</td>
 <td>the program's I/O area</td>
 <td>the program's I/O area</td>
@@ -3283,7 +3465,7 @@ Mem0 platform API, for agent frameworks already written against it; new agents u
 <tr>
 <td>Writes</td>
 <td>yes (JSON acknowledgements)</td>
-<td>memory only</td>
+<td>memory, state, aggregates via <code>aggregate_txn</code></td>
 <td>yes</td>
 <td>yes</td>
 <td>no by default; data described by a DBD/PSB as DL/I calls with <code>"writes": true</code> (<a href="../sql/#writes-as-dli-calls">writes as DL/I calls</a>)</td>
@@ -3293,7 +3475,7 @@ Mem0 platform API, for agent frameworks already written against it; new agents u
 <tr>
 <td>Transactions</td>
 <td>as <code>POST /v1/txn</code>: the records the profile's <code>txn scope</code> admits</td>
-<td>per tool call</td>
+<td><code>aggregate_txn</code> within the profile's <code>txn scope</code>; one transaction per call</td>
 <td>sync points (CHKP, end of program)</td>
 <td>sync points, program isolation</td>
 <td>read only; with writes on, a statement or <code>BEGIN</code> ... <code>COMMIT</code> as one unit of work</td>
@@ -3302,8 +3484,8 @@ Mem0 platform API, for agent frameworks already written against it; new agents u
 </tr>
 <tr>
 <td>Streaming</td>
-<td>change stream (binary), results over several frames</td>
-<td>watches</td>
+<td>change stream (binary), row results over several frames</td>
+<td>watch resources and stdio subscriptions; HTTP watch events via SSE, no MCP change stream</td>
 <td>–</td>
 <td>–</td>
 <td>–</td>
@@ -3342,14 +3524,76 @@ Mem0 platform API, for agent frameworks already written against it; new agents u
 </tr>
 </tbody>
 </table>
+<h2 id="native-layouts-and-operator-routes">Native layouts and operator routes<a class="headerlink" href="#native-layouts-and-operator-routes" title="Permanent link">&para;</a></h2>
+<p>Enable <code>native_listen</code> (TCP) or <code>native_socket</code> (Unix socket) in the server configuration.
+The routes below use the version 1 REQUEST envelope from the
+<a href="../spec/native-protocol/#4-requests-the-http-routes-one-to-one">native protocol specification</a>.
+They take no query parameters. Use an empty body for reads and the same JSON request
+body as HTTP for POSTs. Success returns a single JSON frame; refusals return ERROR
+with the same problem document as HTTP.</p>
+<table>
+<thead>
+<tr>
+<th>Route byte</th>
+<th>REQUEST path</th>
+<th>HTTP twin</th>
+<th>Required scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0x0A LAYOUT_GET</code></td>
+<td>layout id</td>
+<td><code>GET /v1/layouts/{id}</code></td>
+<td><code>read</code> with an access profile</td>
+</tr>
+<tr>
+<td><code>0x0B ADMIN_LAYOUTS</code></td>
+<td>empty to list; layout id for detail</td>
+<td><code>GET /v1/admin/layouts</code> or <code>GET /v1/admin/layouts/{id}</code></td>
+<td><code>admin</code></td>
+</tr>
+<tr>
+<td><code>0x0C AGG_ERASE_SUBJECT</code></td>
+<td>empty</td>
+<td><code>POST /v1/admin/aggregates/erase</code> (202 and a <code>request_state</code> until another admin principal confirms; then repeat with it)</td>
+<td><code>admin</code></td>
+</tr>
+<tr>
+<td><code>0x0D ADMIN_STATS</code></td>
+<td>empty</td>
+<td><code>GET /v1/admin/stats</code></td>
+<td><code>admin</code></td>
+</tr>
+<tr>
+<td><code>0x0E ADMIN_CHECK</code></td>
+<td>empty</td>
+<td><code>GET /v1/admin/check</code></td>
+<td><code>admin</code></td>
+</tr>
+<tr>
+<td><code>0x0F MEMORY_INDEX_PURGE</code></td>
+<td>empty</td>
+<td><code>POST /v1/admin/memory/index/purge</code></td>
+<td><code>admin</code></td>
+</tr>
+</tbody>
+</table>
+<p>The operator routes use the same audit log and authorization as HTTP. Layout
+administration is read-only. Aggregate erasure and index purge run immediately, as on
+HTTP; they are not the separate <a href="../agent-memory/">memory subject erasure</a> that requires
+confirmation by a second administrator. See <a href="../layouts/">layouts</a> and the
+<a href="../network-api/">network API</a> for request and response fields. A layout list, source text
+or report that exceeds <code>native_limits.max_frame</code> returns 413; use a larger frame limit
+or read it over HTTP.</p>
 <h2 id="what-to-use">What to use<a class="headerlink" href="#what-to-use" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>A service in Rust, Java, TypeScript (Node.js) or Python</strong>: the native protocol through the
   official client and its typed code, the recommended default. It is the fastest way to read
   whole aggregates, and the clients decode rows lazily.</li>
 <li><strong>AI agents</strong>: MCP, under an agent profile with masks and row rules; agent memory and agent
-  state go through it. For data agents write, give them a service of yours on the native
-  protocol with a narrow profile.</li>
+  state go through it. Give an agent a narrow profile for any writes through
+  <code>aggregate_txn</code>.</li>
 <li><strong>Existing IMS programs</strong>: DL/I. In process for batch jobs that own their databases; through
   the server as soon as several programs, or programs and network clients, share them.</li>
 <li><strong>Reports and BI</strong>: the SQL projection (on the standby of an HA pair); on data described by a

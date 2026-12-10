@@ -11,7 +11,7 @@
         <link rel="canonical" href="https://docs.olivia-db.com/dev/spec/server-limits/">
       
       
-        <link rel="prev" href="../memory-index/">
+        <link rel="prev" href="../memory-retrieval/">
       
       
         <link rel="next" href="../COMPATIBILITY/">
@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1532,6 +1562,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1640,6 +1674,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../agent-data/" class="md-nav__link">
         
   
@@ -1648,6 +1710,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2243,6 +2333,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2306,6 +2400,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2575,6 +2697,34 @@
                 
   
   
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
     
   
   
@@ -2769,6 +2919,17 @@
     <span class="md-ellipsis">
       
         11. Models behind a network service
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#12-aggregate-vector-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Aggregate vector search
       
     </span>
   </a>
@@ -3339,6 +3500,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#12-aggregate-vector-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Aggregate vector search
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3367,7 +3539,7 @@ Clients may rely on the behaviour described here; the numbers are defaults that 
 can change where a setting is named. A limit reached is never a silent drop: the request is
 refused with the status or error given below.</p>
 <h2 id="1-watches">1. Watches<a class="headerlink" href="#1-watches" title="Permanent link">&para;</a></h2>
-<p>A watch (<code>POST /v1/watches</code> of the network API, the MCP tools <code>watch_create</code> and <code>data_watch</code>)
+<p>A watch (<code>POST /v1/watches</code> of the network API, the MCP tools <code>memory_watch</code> and <code>data_watch</code>)
 records the changes to the memory entities or operational data paths it names. It is read
 with <code>GET /v1/watches/{id}</code> (the MCP resource <code>oliviadb://{tenant}/watch/{id}</code>) and streamed
 with <code>GET /v1/watches/{id}/events</code> (section 2).</p>
@@ -3452,6 +3624,8 @@ configuration error and the server does not start.</p>
 </tr>
 </tbody>
 </table>
+<p>The interval at which open streams look for new changes (a change reaches an open stream within
+one interval of its commit) is the top-level <code>change_interval_ms</code>, not a limit.</p>
 <ul>
 <li>One stream more than either limit is refused with <strong>429</strong> (problem type
   <code>too-many-requests</code>, <code>retryable</code> true, <code>Retry-After</code>) before anything is streamed; the
@@ -3461,7 +3635,9 @@ configuration error and the server does not start.</p>
 <li><strong>Work of open streams.</strong> A stream does not look for changes on a timer of its own: one
   notifier per server compares what could change (the agent memory's latest transaction time,
   and the version of the operational data where the server knows it) every
-  <code>watch_interval</code> (250 ms) while any stream is open, and wakes the streams when it moved; a
+  <code>change_interval_ms</code> (250 ms unless the configuration sets it, 10 to 60000: a smaller or
+  larger value, or one that is not a whole number, stops the server at start) while any
+  stream is open, and wakes the streams when it moved; a
   stream also looks at its keep-alive comment (<code>: keep-alive</code>, every 15 s). Where the version
   of the operational data is not known, the notifier wakes the streams every interval.</li>
 <li><strong>Watch stream ids.</strong> Each <code>change</code> event of <code>GET /v1/watches/{id}/events</code> has as <code>id:</code> its
@@ -3900,6 +4076,78 @@ rerank API). The server's client of each:</p>
 <li>A memory or agent-state request whose model fails is answered <strong>503</strong> <code>unavailable</code>
   (<code>retryable</code>), with nothing written.</li>
 </ul>
+<h2 id="12-aggregate-vector-search">12. Aggregate vector search<a class="headerlink" href="#12-aggregate-vector-search" title="Permanent link">&para;</a></h2>
+<p>These limits apply to one server over all protocols (native VECTOR_SEARCH, MCP
+<code>aggregate_vector_search</code>, HTTP, and SQL). They are not tunable.</p>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Indexed fields per declaration</td>
+<td>8</td>
+</tr>
+<tr>
+<td>Index name</td>
+<td>1–128 UTF-8 bytes, without NUL</td>
+</tr>
+<tr>
+<td>Vector dimensions</td>
+<td>1–2048</td>
+</tr>
+<tr>
+<td>Text sent for each field or query</td>
+<td>8192 UTF-8 bytes; oversized queries refused, indexed fields truncated</td>
+</tr>
+<tr>
+<td>Ordinary equality filters per query</td>
+<td>8</td>
+</tr>
+<tr>
+<td>Results and token budget</td>
+<td>100 results; 100 000 tokens, or the search grant's lower bound</td>
+</tr>
+<tr>
+<td>Index readiness wait</td>
+<td>0–5000 ms, default 2000 ms with <code>min_version</code>, 0 without</td>
+</tr>
+<tr>
+<td>Active vector queries per server (scans and model calls; a wait for readiness holds none)</td>
+<td>4</td>
+</tr>
+<tr>
+<td>Vector queries of one caller (tenant and principal) at once, waits included</td>
+<td>2 (429 <code>rate-limited</code>, retryable)</td>
+</tr>
+<tr>
+<td>Exact scan per call</td>
+<td>1 000 000 entries and 4 GiB of stored vector payload, whichever comes first</td>
+</tr>
+<tr>
+<td>Per-call HNSW search breadth override</td>
+<td>1–4096</td>
+</tr>
+</tbody>
+</table>
+<p>Overlarge declarations or unsupported models are refused. An ill-formed JSON
+request gives 400, invalid arguments give 422, and a query that exceeds a scan
+limit gives 413 (<code>vector-index-limit</code>). Saturation, an unavailable index snapshot,
+a missed readiness deadline or a failed model call gives retryable 503. A <code>min_version</code>
+above the latest version the node has committed gives 422 at once.
+The wait limit applies only to index readiness, not to the subsequent scan or model
+calls. SQL's scan and statement time limits also apply.</p>
+<p>Stored components use four bytes each; a vector also has a 32-byte text digest,
+with one presence byte per record, path keys, tree overhead and subject sealing
+where applicable. Disk use depends on compression and retained history. Scan work
+is linear in indexed vectors/dimensions; the retained neighbor set is bounded by the
+result or rerank limit. An HNSW graph may retain an in-memory copy of non-sensitive
+vectors and their graph edges. It uses a separate, configurable memory estimate; the
+exact scan limits still apply when the graph is not used. SQL scan and time limits
+also apply to graph traversal.</p>
 
 
 
@@ -3937,7 +4185,7 @@ rerank API). The server's client of each:</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../memory-index/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Memory index">
+          <a href="../memory-retrieval/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Memory retrieval">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -3947,7 +4195,7 @@ rerank API). The server's client of each:</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Memory index
+                Memory retrieval
               </div>
             </div>
           </a>

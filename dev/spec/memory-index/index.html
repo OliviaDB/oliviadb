@@ -14,7 +14,7 @@
         <link rel="prev" href="../../ha-internals/">
       
       
-        <link rel="next" href="../server-limits/">
+        <link rel="next" href="../memory-retrieval/">
       
       
         
@@ -865,6 +865,8 @@
       
         
       
+        
+      
     
     
     
@@ -925,6 +927,34 @@
     
   
     A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
   
 
     
@@ -1532,6 +1562,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1640,6 +1674,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../agent-data/" class="md-nav__link">
         
   
@@ -1648,6 +1710,34 @@
     
   
     Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
   
 
     
@@ -2243,6 +2333,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2306,6 +2400,34 @@
     
   
     Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
   
 
     
@@ -2779,6 +2901,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -3540,7 +3690,7 @@ keys never do.</p>
 </ul>
 <h3 id="term-tokens">Term tokens<a class="headerlink" href="#term-tokens" title="Permanent link">&para;</a></h3>
 <p>The indexed text of a claim is <code>&lt;entity name&gt; &lt;attribute with "_" as " "&gt;: &lt;value&gt;</code>; of an
-episode its text (its summary once cooled). Its terms are its words (maximal runs of
+episode its text (stores written by versions that cooled episodes may hold a summary in place of the text; no version cools any more). Its terms are its words (maximal runs of
 Unicode letters and digits, lower-cased; apostrophes are dropped, any other character ends
 a word), without the stop words of the analyzer <code>oliviadb-terms-v1</code>, each with one suffix
 removed (the first of <code>ing</code>, <code>ed</code>, <code>es</code>, <code>s</code> that ends the word, when at least three
@@ -3644,8 +3794,8 @@ from it:</p>
 <td>the document entry rewritten (postings unchanged); a claim's active-claim entry deleted or written with its status</td>
 </tr>
 <tr>
-<td>an episode is cooled (its text replaced by its summary)</td>
-<td>document entry, postings, masked postings, vector entry and day entries replaced (old ones deleted by the old entry's token list and days); a statistics delta</td>
+<td>an episode is cooled (older versions only: its text replaced by its summary)</td>
+<td>document entry, postings, masked postings, vector entry and day entries replaced (old ones deleted by the old entry's token list and days); a statistics delta. Current versions never write this change</td>
 </tr>
 <tr>
 <td>a record is deleted (erasure, consolidation)</td>
@@ -3698,6 +3848,19 @@ wrote it.</p>
   after <code>k</code> was open at <code>k</code>). With <code>valid_at</code> v as well, the claims of that timeline that
   hold at <code>v</code>; without it, those that hold now.</li>
 <li>Retracted claims are hidden at every <code>known_at</code> (the retraction keeps no time).</li>
+<li><strong>Attributes with several values (cardinality <code>many</code>).</strong> A tenant may declare an attribute
+  <code>many</code> (the route <code>POST /v1/memory/attributes</code>, the tool <code>memory_attribute</code>; Datomic's
+  <code>:db.cardinality/many</code>, docs.datomic.com, "Schema Reference", "Attribute Cardinality"; the
+  properties of RDF and the statements of Wikidata are multi-valued the same way). The declaration is
+  per attribute name (canonical) for the whole tenant, may be made at any time and is permanent:
+  the values that hold when it is made stay, each as one of the set. For such an attribute the
+  timeline above is per distinct value (compared as for reinforcement): a write of a value
+  holds that value from its <code>valid_from</code> and never closes, supersedes or disputes a claim of
+  another value; a write of a value that holds at <code>f</code> reinforces it. Retracting a claim removes
+  that one value. The attribute's version counter is still one per attribute and scope (the
+  number of decisions on it). A current read shows every value of every scope the reader sees
+  (a more specific scope's values do not hide the others'); a read <code>as of</code> a transaction time
+  closes a claim only by its own recorded closing, since claims of other values do not bound it.</li>
 </ul>
 <p>Index keys keep a short history (section "Erasure"); the short watermark never passes a
 read version in use: the writer moves it to the oldest read version of the calls still
@@ -3824,13 +3987,13 @@ so, if, about, would, could, should, will, can, there, any, all, some</p>
         
         
           
-          <a href="../server-limits/" class="md-footer__link md-footer__link--next" aria-label="Next: Server limits">
+          <a href="../memory-retrieval/" class="md-footer__link md-footer__link--next" aria-label="Next: Memory retrieval">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Server limits
+                Memory retrieval
               </div>
             </div>
             <div class="md-footer__button md-icon">
