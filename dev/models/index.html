@@ -4054,14 +4054,15 @@ lines):</p>
 0
 </code></pre></div>
 <p>Remember and recall as usual; the vectors and the reranker's scores now come from the
-service:</p>
+service. A recall answer carries the pack's <code>text</code> and, again, each item's text in <code>items</code>,
+so the example reads the pack's <code>text</code> alone:</p>
 <!-- test: guide-models/02-use.sh -->
 <div class="highlight"><pre><span></span><code>api<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="k">$(</span>cat<span class="w"> </span>api-key<span class="k">)</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span><span class="s2">"http://127.0.0.1:8080</span><span class="nv">$1</span><span class="s2">"</span><span class="w"> </span>-d<span class="w"> </span><span class="s2">"</span><span class="nv">$2</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
 api<span class="w"> </span>/v1/memory/remember<span class="w"> </span><span class="s1">'{"thread": "t1", "step_id": "s1", "entities": ["Caroline"],</span>
 <span class="s1">  "text": "Caroline works at the Lisbon office of Acme."}'</span><span class="w"> </span>&gt;/dev/null
 api<span class="w"> </span>/v1/memory/recall<span class="w"> </span><span class="s1">'{"query": "Which office does Caroline work at?", "budget": 300}'</span><span class="w"> </span><span class="se">\</span>
-<span class="w">  </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-o<span class="w"> </span><span class="s1">'Lisbon office'</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-r<span class="w"> </span>.text<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-o<span class="w"> </span><span class="s1">'Lisbon office'</span>
 <span class="nb">kill</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>cat<span class="w"> </span>oliviadb.pid<span class="k">)</span><span class="s2">"</span>
 </code></pre></div>
 <!-- test: guide-models/02-use.out -->
