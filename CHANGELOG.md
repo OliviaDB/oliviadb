@@ -7,6 +7,10 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+### Added
+
+- MCP: `server.json` describes the stdio MCP server of the container image; each release publishes it to the Official MCP Registry as `io.github.OliviaDB/oliviadb`, and the image carries the label the registry checks.
+
 ## [0.5.5] - 2026-12-16
 
 ### Changed

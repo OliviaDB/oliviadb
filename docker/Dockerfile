@@ -35,7 +35,8 @@ LABEL org.opencontainers.image.title="OliviaDB" \
       org.opencontainers.image.revision="${OLIVIADB_REVISION}" \
       org.opencontainers.image.version="${OLIVIADB_VERSION}" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.base.name="docker.io/library/debian:trixie-slim"
+      org.opencontainers.image.base.name="docker.io/library/debian:trixie-slim" \
+      io.modelcontextprotocol.server.name="io.github.OliviaDB/oliviadb"
 # Only Debian main packages: certificates, openssl (the self-signed certificate at first
 # start), tini (signals and zombies). No curl: the health check is `oliviadb-server --health`.
 # docker/packages.txt lists what the image may hold; tools/docker-test.sh checks it, and that

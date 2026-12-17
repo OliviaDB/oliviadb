@@ -58,7 +58,10 @@ if [ "${1:-}" != "--no-build" ]; then
   case "$(docker inspect -f '{{ index .Config.Labels "org.opencontainers.image.source" }}' "$IMAGE")" in
     https://github.com/*) ;; *) fail "no source label" ;;
   esac
-  ok "labels: revision $REV, source"
+  # The MCP Registry accepts the image only when this label is the name in server.json.
+  MCP_NAME=$(python3 -c 'import json; print(json.load(open("server.json"))["name"])')
+  [ "$(docker inspect -f '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}' "$IMAGE")" = "$MCP_NAME" ] || fail "MCP server name label is not $MCP_NAME"
+  ok "labels: revision $REV, source, MCP server name"
 fi
 
 # No tool for fetching or building in the image: no curl, wget, compilers, ssh.
