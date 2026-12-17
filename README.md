@@ -76,6 +76,18 @@ memory and state through it), both recommended by default; **DL/I** for programs
 IMS; **SQL** (the PostgreSQL protocol) and the **HTTP API**; the Redis facade and the
 Mem0-compatible routes.
 
+## MCP server
+
+OliviaDB has an MCP server: agents remember, recall and correct facts with it and, on
+`oliviadb-server`, read the data their access profile allows. It runs over stdio
+(`oliviadb-mcp`, for one agent on one machine) or over HTTP (`POST /mcp` on
+`oliviadb-server`, for many callers). How to start each: [MCP server](https://docs.olivia-db.com/latest/mcp/).
+
+[![OliviaDB on Glama](https://glama.ai/mcp/servers/OliviaDB/oliviadb/badges/score.svg)](https://glama.ai/mcp/servers/OliviaDB/oliviadb)
+
+The [listing on Glama](https://glama.ai/mcp/servers/OliviaDB/oliviadb) shows the server's tools
+and its quality score.
+
 ## Layout and licences
 
 | directory | what | licence |
