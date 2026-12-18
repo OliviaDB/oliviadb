@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 378" role="img" aria-label="DL/I programs call a library that runs in process on the store, or in client mode through the server with read-ahead and group commit"><title>DL/I programs call a library that runs in process on the store, or in client mode through the server with read-ahead and group commit</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="10" y="10" width="150" height="62" rx="6"/>
+<text x="85.0" y="29.5" font-size="13" text-anchor="middle" font-weight="650">COBOL, C, Java,</text>
+<text x="85.0" y="45.5" font-size="13" text-anchor="middle">Rust, Python program</text>
+<text x="85.0" y="61.5" font-size="13" text-anchor="middle">CBLTDLI, AIBTDLI</text>
+</g>
+<g class="d-o"><rect x="200" y="10" width="350" height="50" rx="6"/>
+<text x="375.0" y="31.5" font-size="13" text-anchor="middle" font-weight="650">liboliviadb_dli</text>
+<text x="375.0" y="47.5" font-size="13" text-anchor="middle">the C ABI and its bindings</text>
+</g>
+<path class="d-l" d="M160,41 L200,41" marker-end="url(#a)"/>
+<g class="d-s"><rect x="10" y="130" width="255" height="90" rx="6"/>
+<text x="137.5" y="155.5" font-size="13" text-anchor="middle" font-weight="650">in process</text>
+<text x="137.5" y="171.5" font-size="13" text-anchor="middle">opens the store itself</text>
+<text x="137.5" y="187.5" font-size="13" text-anchor="middle">fastest; one process a store</text>
+<text x="137.5" y="203.5" font-size="13" text-anchor="middle">group commit of sync points</text>
+</g>
+<g class="d-s"><rect x="295" y="130" width="255" height="90" rx="6"/>
+<text x="422.5" y="155.5" font-size="13" text-anchor="middle" font-weight="650">through the server</text>
+<text x="422.5" y="171.5" font-size="13" text-anchor="middle">OLIVIADB_DLI_SERVER</text>
+<text x="422.5" y="187.5" font-size="13" text-anchor="middle">native protocol, many programs</text>
+<text x="422.5" y="203.5" font-size="13" text-anchor="middle">read-ahead, group commit</text>
+</g>
+<path class="d-l" d="M375,60 L375,95 L137,95 L137,130" marker-end="url(#a)"/>
+<path class="d-l" d="M375,95 L422,95 L422,130" marker-end="url(#a)"/>
+<g class="d-g"><rect x="10" y="270" width="255" height="50" rx="6"/>
+<text x="137.5" y="291.5" font-size="13" text-anchor="middle" font-weight="650">store, DBD/PSB</text>
+<text x="137.5" y="307.5" font-size="13" text-anchor="middle">HDAM HIDAM HISAM GSAM ...</text>
+</g>
+<path class="d-l" d="M137,220 L137,270" marker-end="url(#a)"/>
+<g class="d-g"><rect x="295" y="270" width="255" height="62" rx="6"/>
+<text x="422.5" y="289.5" font-size="13" text-anchor="middle" font-weight="650">server holds the stores</text>
+<text x="422.5" y="305.5" font-size="13" text-anchor="middle">program isolation, views,</text>
+<text x="422.5" y="321.5" font-size="13" text-anchor="middle">SQL and HTTP beside</text>
+</g>
+<path class="d-l" d="M422,220 L422,270" marker-end="url(#a)"/>
+<text class="d-n" x="10" y="366" font-size="12" text-anchor="start">Read-ahead: OLIVIADB_DLI_READ_AHEAD (64 calls, 0 = off). Group commit: always on.</text>
+</svg>

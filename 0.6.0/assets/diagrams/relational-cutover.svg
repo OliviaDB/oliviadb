@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 250" role="img" aria-label="The migration in five phases: load, shadow, reads switched, writes switched, retire. The source stays the record until the fourth phase"><title>The migration in five phases: load, shadow, reads switched, writes switched, retire</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="24" font-size="13" text-anchor="start" font-weight="650">Phases (each can be undone by switching one setting back until phase 5)</text>
+<g class="d-g"><rect x="20" y="40" width="152" height="64" rx="6"/>
+<text x="96.0" y="68" font-size="14" text-anchor="middle" font-weight="650">1 Load</text>
+<text x="96.0" y="88" font-size="12" text-anchor="middle">copy rows into aggregates</text></g>
+<path class="d-l" d="M172,72 L197,72" marker-end="url(#a)"/>
+<text class="d-n" x="96.0" y="136" font-size="12" text-anchor="middle">reads from</text>
+<g class="d-g"><rect x="26" y="144" width="140" height="30" rx="6"/><text x="96.0" y="164" font-size="13" text-anchor="middle">source</text></g>
+<text class="d-n" x="96.0" y="196" font-size="12" text-anchor="middle">writes to</text>
+<g class="d-g"><rect x="26" y="204" width="140" height="30" rx="6"/><text x="96.0" y="224" font-size="13" text-anchor="middle">source</text></g>
+<g class="d-g"><rect x="197" y="40" width="152" height="64" rx="6"/>
+<text x="273.0" y="68" font-size="14" text-anchor="middle" font-weight="650">2 Shadow</text>
+<text x="273.0" y="88" font-size="12" text-anchor="middle">compare every read</text></g>
+<path class="d-l" d="M349,72 L374,72" marker-end="url(#a)"/>
+<text class="d-n" x="273.0" y="136" font-size="12" text-anchor="middle">reads from</text>
+<g class="d-g"><rect x="203" y="144" width="140" height="30" rx="6"/><text x="273.0" y="164" font-size="13" text-anchor="middle">source</text></g>
+<text class="d-n" x="273.0" y="196" font-size="12" text-anchor="middle">writes to</text>
+<g class="d-g"><rect x="203" y="204" width="140" height="30" rx="6"/><text x="273.0" y="224" font-size="13" text-anchor="middle">source + new</text></g>
+<g class="d-s"><rect x="374" y="40" width="152" height="64" rx="6"/>
+<text x="450.0" y="68" font-size="14" text-anchor="middle" font-weight="650">3 Reads</text>
+<text x="450.0" y="88" font-size="12" text-anchor="middle">reads from OliviaDB</text></g>
+<path class="d-l" d="M526,72 L551,72" marker-end="url(#a)"/>
+<text class="d-n" x="450.0" y="136" font-size="12" text-anchor="middle">reads from</text>
+<g class="d-g"><rect x="380" y="144" width="140" height="30" rx="6"/><text x="450.0" y="164" font-size="13" text-anchor="middle">OliviaDB</text></g>
+<text class="d-n" x="450.0" y="196" font-size="12" text-anchor="middle">writes to</text>
+<g class="d-g"><rect x="380" y="204" width="140" height="30" rx="6"/><text x="450.0" y="224" font-size="13" text-anchor="middle">source + new</text></g>
+<g class="d-o"><rect x="551" y="40" width="152" height="64" rx="6"/>
+<text x="627.0" y="68" font-size="14" text-anchor="middle" font-weight="650">4 Writes</text>
+<text x="627.0" y="88" font-size="12" text-anchor="middle">OliviaDB is the record</text></g>
+<path class="d-l" d="M703,72 L728,72" marker-end="url(#a)"/>
+<text class="d-n" x="627.0" y="136" font-size="12" text-anchor="middle">reads from</text>
+<g class="d-g"><rect x="557" y="144" width="140" height="30" rx="6"/><text x="627.0" y="164" font-size="13" text-anchor="middle">OliviaDB</text></g>
+<text class="d-n" x="627.0" y="196" font-size="12" text-anchor="middle">writes to</text>
+<g class="d-g"><rect x="557" y="204" width="140" height="30" rx="6"/><text x="627.0" y="224" font-size="13" text-anchor="middle">new + source</text></g>
+<g class="d-o"><rect x="728" y="40" width="152" height="64" rx="6"/>
+<text x="804.0" y="68" font-size="14" text-anchor="middle" font-weight="650">5 Retire</text>
+<text x="804.0" y="88" font-size="12" text-anchor="middle">source kept, then off</text></g>
+<text class="d-n" x="804.0" y="136" font-size="12" text-anchor="middle">reads from</text>
+<g class="d-g"><rect x="734" y="144" width="140" height="30" rx="6"/><text x="804.0" y="164" font-size="13" text-anchor="middle">OliviaDB</text></g>
+<text class="d-n" x="804.0" y="196" font-size="12" text-anchor="middle">writes to</text>
+<g class="d-g"><rect x="734" y="204" width="140" height="30" rx="6"/><text x="804.0" y="224" font-size="13" text-anchor="middle">OliviaDB</text></g>
+</svg>
