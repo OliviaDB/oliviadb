@@ -500,7 +500,7 @@ done
 ```sh
 . ./bank.env
 north=$(token NRTH); south=$(token STH)
-get() { curl -sS -o /dev/null -w '%{http_code}' "$OLIVIADB_URL/v1/aggregates/Customer/$1" -H "Authorization: Token $2" "${@:3}"; }
+get() { c=$1 k=$2; shift 2; curl -sS -o /dev/null -w '%{http_code}' "$OLIVIADB_URL/v1/aggregates/Customer/$c" -H "Authorization: Token $k" "$@"; }
 # The gateway acts for each teller: the teller's branch decides what the request sees.
 test "$(get C1 gateway-key -H "OliviaDB-On-Behalf-Of: Bearer $north")" = 200
 test "$(get C2 gateway-key -H "OliviaDB-On-Behalf-Of: Bearer $north")" = 404
