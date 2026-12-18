@@ -8,10 +8,10 @@
       
       
       
-        <link rel="canonical" href="https://docs.olivia-db.com/dev/guide-relational/">
+        <link rel="canonical" href="https://docs.olivia-db.com/latest/guide-relational/">
       
       
-        <link rel="prev" href="../design-pitfalls/">
+        <link rel="prev" href="../multiple-hierarchies/">
       
       
         <link rel="next" href="../guide-mainframe/">
@@ -242,17 +242,20 @@
   
   
   
-    <li class="md-tabs__item">
-      <a href="../features/" class="md-tabs__link">
-        
+    
+    
+      <li class="md-tabs__item">
+        <a href="../features/" class="md-tabs__link">
+          
   
   
     
   
   Features
 
-      </a>
-    </li>
+        </a>
+      </li>
+    
   
 
       
@@ -331,6 +334,13 @@
   
     
     
+      
+  
+  
+  
+  
+    
+    
       <li class="md-tabs__item">
         <a href="../sdks/" class="md-tabs__link">
           
@@ -342,6 +352,9 @@
 
         </a>
       </li>
+    
+  
+
     
   
 
@@ -580,9 +593,31 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../features/" class="md-nav__link">
+    
+    
+      
         
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
   
   
   <span class="md-ellipsis">
@@ -596,7 +631,79 @@
   
   
 
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Features
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features and switches
+  
+
+    
+  </span>
+  
+  
+
       </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tour/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A tour of OliviaDB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -609,6 +716,8 @@
   
     
     
+      
+        
       
         
       
@@ -684,6 +793,34 @@
     
   
     Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-write/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first write (5 minutes)
   
 
     
@@ -891,6 +1028,8 @@
       
         
       
+        
+      
     
     
     
@@ -982,6 +1121,34 @@
     
   
     Designing aggregates: pitfalls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multiple-hierarchies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One record in several hierarchies
   
 
     
@@ -1117,6 +1284,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#convert-the-ddl-to-a-draft" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Convert the DDL to a draft
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1155,6 +1333,17 @@
   
     <nav class="md-nav" aria-label="6. Move the data">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#liquibase-on-the-oliviadb-side" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Liquibase on the OliviaDB side
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#6a-write-ndjson-from-the-source" class="md-nav__link">
@@ -1344,6 +1533,8 @@
       
         
       
+        
+      
     
     
     
@@ -1360,10 +1551,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_4" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_5" >
         
           
-          <label class="md-nav__link" for="__nav_4_4" id="__nav_4_4_label" tabindex="">
+          <label class="md-nav__link" for="__nav_4_5" id="__nav_4_5_label" tabindex="">
             
   
   
@@ -1381,8 +1572,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4_4">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_5">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1407,6 +1598,34 @@
     
   
     Runbook overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ims-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    If you know IMS (DBD, PSB)
   
 
     
@@ -1734,6 +1953,14 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -1794,6 +2021,118 @@
     
   
     How OliviaDB stores data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../identity-access/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Identity and access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../consistency-transactions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Consistency and transaction scope
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary, one name per concept
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storing-trees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storing trees
   
 
     
@@ -1947,24 +2286,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -2005,6 +2326,76 @@
             
   
     Build
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_1" id="__nav_6_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clients and typed code
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Clients and typed code
   
 
           </label>
@@ -2073,6 +2464,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../spring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../code-first/" class="md-nav__link">
         
   
@@ -2081,6 +2500,90 @@
     
   
     Code-first schemas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk-parity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SDK parity by language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-0.6/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Moving to the 0.6 typed API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../embedded-aggregates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedded aggregates (plan)
   
 
     
@@ -2121,6 +2624,80 @@
   
 
               
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reading and writing data
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reading and writing data
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
             
               
                 
@@ -2185,6 +2762,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../write-conditions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conditions on a write
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../moving-a-subtree/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Moving a subtree
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ordered-siblings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ordered siblings (threads, outlines)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migrations/" class="md-nav__link">
         
   
@@ -2206,21 +2867,57 @@
 
               
             
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
               
                 
   
   
   
   
-    <li class="md-nav__item">
-      <a href="../spring/" class="md-nav__link">
+    
+    
+      
         
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_3" id="__nav_6_3_label" tabindex="0">
+            
   
   
   <span class="md-ellipsis">
     
   
-    Spring Boot
+    APIs and integrations
   
 
     
@@ -2228,11 +2925,19 @@
   
   
 
-      </a>
-    </li>
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    APIs and integrations
   
 
-              
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
             
               
                 
@@ -2325,6 +3030,70 @@
   
   
     <li class="md-nav__item">
+      <a href="../kafka/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kafka
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../facades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocol facades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../layouts/" class="md-nav__link">
         
   
@@ -2361,34 +3130,6 @@
     
   
     Storage layout and data set groups
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../facades/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Protocol facades
   
 
     
@@ -2687,9 +3428,33 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../framework-adapters/" class="md-nav__link">
+    
+    
+      
         
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7_7" id="__nav_7_7_label" tabindex="0">
+            
   
   
   <span class="md-ellipsis">
@@ -2703,7 +3468,107 @@
   
   
 
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Framework adapters
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
       </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/langgraph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LangGraph: checkpointer and store
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/langchain/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LangChain: vector store and chat history
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -2853,6 +3718,8 @@
       
         
       
+        
+      
     
     
     
@@ -2969,6 +3836,34 @@
     
   
     Status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-compat-matrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility matrix
   
 
     
@@ -3345,15 +4240,73 @@
   
   
   
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_6" id="__nav_9_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Upgrading
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
     <li class="md-nav__item">
-      <a href="../upgrade-0.5/" class="md-nav__link">
+      <a href="../upgrade-0.6/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Upgrading to 0.5.0
+    Upgrading to 0.6.0
   
 
     
@@ -3362,6 +4315,42 @@
   
 
       </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrade-0.5/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading to 0.5.x
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -3783,6 +4772,8 @@
       
         
       
+        
+      
     
     
     
@@ -3871,6 +4862,34 @@
     
   
     Aggregate vector search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../full-text-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Full-text search
   
 
     
@@ -4280,6 +5299,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -4368,6 +5393,90 @@
     
   
     Lab notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks-trees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks: trees against PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks-dedup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks: memory deduplication
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks: LongMemEval-V2
   
 
     
@@ -4665,6 +5774,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#convert-the-ddl-to-a-draft" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Convert the DDL to a draft
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -4703,6 +5823,17 @@
   
     <nav class="md-nav" aria-label="6. Move the data">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#liquibase-on-the-oliviadb-side" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Liquibase on the OliviaDB side
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#6a-write-ndjson-from-the-source" class="md-nav__link">
@@ -5097,9 +6228,9 @@ a migration is weeks of work and one risky switch.</p>
   PostgreSQL that exist are listed, with their conditions, on the <a href="../performance/">evidence page</a>;
   none is a claim about every workload, so measure your own;</li>
 <li>you need a feature that is not here yet. <a href="../status/#what-is-open">Gaps and plans</a> lists them.
-  The automatic conversion of SQL DDL into a <code>.olv</code> file is planned:
-  <a href="https://github.com/OliviaDB/oliviadb/issues/182">issue 182</a>. <strong>It does not exist
-  today</strong>: step 3 is done by hand or with your coding agent.</li>
+  <code>oliviadb schema import-ddl</code> proposes a <code>.olv</code> file from SQL DDL
+  (<a href="#convert-the-ddl-to-a-draft">convert the DDL</a>); it is a draft for review, and what it
+  refuses is listed.</li>
 </ul>
 <p>A common outcome is a <strong>hybrid</strong>: the operational core (customers, accounts, orders) moves, and
 reporting stays on the relational database fed by the change stream, or reads the new data
@@ -5108,7 +6239,7 @@ through the SQL projection.</p>
 the second list apply. If the second list wins, stop here.</p>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
-<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, read our relational schema (db/schema.sql) and the queries in src/repo/. Say, with the reasons, whether this application should move to OliviaDB: how many of its reads are a parent with its children, which callers need different views of the same data, what is ad-hoc analytics and should stay relational, and which planned feature (the DDL converter, issue 182) we would need and cannot have. Answer yes, no or hybrid, and stop; change no code.
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, read our relational schema (db/schema.sql) and the queries in src/repo/. Say, with the reasons, whether this application should move to OliviaDB: how many of its reads are a parent with its children, which callers need different views of the same data, what is ad-hoc analytics and should stay relational, and which feature we would need and cannot have. Answer yes, no or hybrid, and stop; change no code.
 </code></pre></div>
 </div>
 <h2 id="2-take-an-inventory-of-the-source">2. Take an inventory of the source<a class="headerlink" href="#2-take-an-inventory-of-the-source" title="Permanent link">&para;</a></h2>
@@ -5403,15 +6534,82 @@ oliviadb<span class="w"> </span>profile<span class="w"> </span>check<span class=
 <code>phone IS NULL</code> and <code>LEFT JOIN</code> work as before. Making a required field optional later is
 allowed; the other way is refused until every record has a value. A source column that is not
 NULL stays required: a load that omits it is refused with 422, which is what you want.</p>
-<p><strong>Converting DDL automatically is not available yet.</strong> It is planned as
-<a href="https://github.com/OliviaDB/oliviadb/issues/182">issue 182</a>; until it ships, write the
-<code>.olv</code> by hand, or have your coding agent propose it from the DDL and check it with the two
-commands above.</p>
+<h3 id="convert-the-ddl-to-a-draft">Convert the DDL to a draft<a class="headerlink" href="#convert-the-ddl-to-a-draft" title="Permanent link">&para;</a></h3>
+<p><code>oliviadb schema import-ddl</code> reads <code>CREATE TABLE</code>, <code>CREATE [UNIQUE] INDEX</code> and <code>ALTER TABLE ... ADD</code>
+of keys, and writes a <code>.olv</code> draft on standard output. It decides nothing about your access
+(it writes no profile) and nothing about the four tests; it applies the rules below, and
+puts every choice it made and everything it did not carry at the top of the file as <code>// note:</code> and
+<code>// refused:</code> comments (and the refusals on standard error, exit code 2).</p>
+<!-- test: schema-import-ddl/shop.sql -->
+<div class="highlight"><pre><span></span><code><span class="k">CREATE</span><span class="w"> </span><span class="k">TABLE</span><span class="w"> </span><span class="n">customer</span><span class="w"> </span><span class="p">(</span><span class="n">id</span><span class="w"> </span><span class="nb">INTEGER</span><span class="w"> </span><span class="k">PRIMARY</span><span class="w"> </span><span class="k">KEY</span><span class="p">,</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="nb">VARCHAR</span><span class="p">(</span><span class="mi">80</span><span class="p">)</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span><span class="w"> </span><span class="n">phone</span><span class="w"> </span><span class="nb">TEXT</span><span class="p">);</span>
+<span class="k">CREATE</span><span class="w"> </span><span class="k">TABLE</span><span class="w"> </span><span class="n">orders</span><span class="w"> </span><span class="p">(</span><span class="n">customer_id</span><span class="w"> </span><span class="nb">INTEGER</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">REFERENCES</span><span class="w"> </span><span class="n">customer</span><span class="p">(</span><span class="n">id</span><span class="p">),</span><span class="w"> </span><span class="k">no</span><span class="w"> </span><span class="nb">INTEGER</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span>
+<span class="w">                     </span><span class="n">status</span><span class="w"> </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">CHECK</span><span class="w"> </span><span class="p">(</span><span class="n">status</span><span class="w"> </span><span class="k">IN</span><span class="w"> </span><span class="p">(</span><span class="s1">'O'</span><span class="p">,</span><span class="w"> </span><span class="s1">'S'</span><span class="p">)),</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="nb">NUMERIC</span><span class="p">(</span><span class="mi">18</span><span class="p">,</span><span class="mi">2</span><span class="p">)</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span>
+<span class="w">                     </span><span class="k">PRIMARY</span><span class="w"> </span><span class="k">KEY</span><span class="w"> </span><span class="p">(</span><span class="n">customer_id</span><span class="p">,</span><span class="w"> </span><span class="k">no</span><span class="p">));</span>
+<span class="k">CREATE</span><span class="w"> </span><span class="k">TABLE</span><span class="w"> </span><span class="n">note</span><span class="w"> </span><span class="p">(</span><span class="n">id</span><span class="w"> </span><span class="nb">INTEGER</span><span class="w"> </span><span class="k">PRIMARY</span><span class="w"> </span><span class="k">KEY</span><span class="p">,</span><span class="w"> </span><span class="n">customer_id</span><span class="w"> </span><span class="nb">INTEGER</span><span class="w"> </span><span class="k">REFERENCES</span><span class="w"> </span><span class="n">customer</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="k">DELETE</span><span class="w"> </span><span class="k">CASCADE</span><span class="p">,</span><span class="w"> </span><span class="n">body</span><span class="w"> </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">);</span>
+</code></pre></div>
+<!-- test: schema-import-ddl/01-import.sh -->
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span>import-ddl<span class="w"> </span>shop.sql<span class="w"> </span>--name<span class="w"> </span>shop<span class="w"> </span>&gt;<span class="w"> </span>draft.olv
+oliviadb<span class="w"> </span>schema<span class="w"> </span>check<span class="w"> </span>draft.olv
+</code></pre></div>
+<p>The draft has <code>Customer</code> with the child <code>Orders [no: int32]</code> (the foreign key that covers the
+start of the key makes the child), <code>status</code> as an enum, <code>phone</code> as <code>optional</code>, and <code>Note</code> as an
+aggregate of its own whose <code>customer_id</code> is <code>optional</code> and <code>ref Customer on delete cascade</code>.</p>
+<table>
+<thead>
+<tr>
+<th>In the DDL</th>
+<th>In the draft</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a primary key</td>
+<td>the aggregate's <code>key</code>; a table with no primary key may use a <code>UNIQUE</code> key of <code>NOT NULL</code> columns (noted), else it is refused</td>
+</tr>
+<tr>
+<td>a foreign key to the whole key of another table, covering the first columns of this table's primary key</td>
+<td>this table is a child of that one; the other key columns are the child's key; the foreign key columns are the parent's key and are not repeated</td>
+</tr>
+<tr>
+<td>any other single-column foreign key to a one-column key of a root table</td>
+<td>a <code>ref</code> field; <code>ON DELETE CASCADE</code> is <code>on delete cascade</code>, <code>SET NULL</code> is <code>on delete keep</code> (noted), the default is <code>restrict</code></td>
+</tr>
+<tr>
+<td>a composite foreign key that is not the owner, or one to a child table</td>
+<td>plain columns (noted): a <code>ref</code> is one column to the one-column key of a root</td>
+</tr>
+<tr>
+<td><code>NOT NULL</code>, a primary key column</td>
+<td>a required field; every other column is <code>optional</code>, so <code>NULL</code> is absence</td>
+</tr>
+<tr>
+<td><code>CHECK (c IN ('a','b'))</code> or <code>c = 'a' OR c = 'b'</code> on a text column</td>
+<td>an <code>enum</code> whose members are the values (they must be names)</td>
+</tr>
+<tr>
+<td><code>UNIQUE</code>, <code>CREATE [UNIQUE] INDEX</code></td>
+<td>an <code>index</code>; refused over a nullable column (an index part must be required, issue 217) and when it includes the owning foreign key's column</td>
+</tr>
+<tr>
+<td><code>INTEGER</code>, <code>BIGINT</code>, <code>SMALLINT</code>, <code>BOOLEAN</code>, <code>VARCHAR(n)</code>, <code>TEXT</code>, <code>NUMERIC(p,s)</code>, <code>DATE</code>, <code>TIMESTAMP</code>, <code>REAL</code>/<code>DOUBLE</code>, <code>UUID</code>, <code>BYTEA(n)</code></td>
+<td><code>int32</code>, <code>int64</code>, <code>int16</code>, <code>bool</code>, <code>string(n)</code>, <code>text</code> (<code>string(64)</code> in a key), <code>decimal(p,s)</code>, <code>date</code>, <code>timestamp</code>, <code>float64</code>, <code>string(36)</code>, <code>bytes(n)</code></td>
+</tr>
+</tbody>
+</table>
+<p>Refused, and listed: <code>NUMERIC</code> without precision (give <code>--numeric 18,2</code>), types with no
+OliviaDB type (<code>TIME</code>, <code>INTERVAL</code>, arrays, <code>MONEY</code>), every other <code>CHECK</code>, partial and expression
+indexes, views, triggers, sequences and functions. Defaults and auto-increment are not carried
+(noted): the application or the load gives the values. <code>INSERT</code> and <code>COPY</code> data are not read
+(use <a href="../operations/#export-and-load-data-in-bulk"><code>oliviadb import</code></a>). The importer checks its
+own result with the rules of <code>schema check</code> and lists what fails.</p>
+<p>Read the draft and decide what the tests of the previous step decide: whether a child that
+the foreign key made should be its own aggregate (a large, contended or separately read table),
+and which <code>ref</code>s you want. Then add the profile.</p>
 <p><strong>Check:</strong> both commands exit 0. If <code>profile check</code> says <code>paths scan without declaring scan</code>,
 a grant would read a whole type: add a <code>limit</code>, a key, or an index.</p>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
-<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, take db/schema.sql and propose aggregates: which tables are roots, children (with key parts and sort order), references, enums, indexes and optional fields, and for each decision the reason from the four tests (read together, changed together, contended, bounded). Write schema/app.olv, and run `oliviadb schema check` and `oliviadb profile check` on it until both pass. Do not claim an automatic DDL conversion: it does not exist (issue 182).
+<div class="highlight"><pre><span></span><code>Using the oliviadb-migrate skill, take db/schema.sql and propose aggregates: which tables are roots, children (with key parts and sort order), references, enums, indexes and optional fields, and for each decision the reason from the four tests (read together, changed together, contended, bounded). Write schema/app.olv, and run `oliviadb schema check` and `oliviadb profile check` on it until both pass. Start from `oliviadb schema import-ddl db/schema.sql` and review its draft against those tests.
 </code></pre></div>
 </div>
 <h2 id="4-generate-typed-clients">4. Generate typed clients<a class="headerlink" href="#4-generate-typed-clients" title="Permanent link">&para;</a></h2>
@@ -5485,19 +6683,19 @@ cat<span class="w"> </span>&gt;<span class="w"> </span>config.json<span class="w
 <span class="s">{"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",</span>
 <span class="s"> "tls": {"cert": "server.pem", "key": "server.key"}, "schema": "shop.olv",</span>
 <span class="s"> "api_keys": [</span>
-<span class="s">  {"sha256": "$(h loader)",     "tenant": "shop",     "principal": "loader",  "profiles": ["read", "memory"]},</span>
-<span class="s">  {"sha256": "$(h verify)",     "tenant": "shop",     "principal": "verify",  "profiles": ["read"]},</span>
-<span class="s">  {"sha256": "$(h shop)",       "tenant": "shop",     "principal": "shop",    "profiles": ["read", "memory"]},</span>
-<span class="s">  {"sha256": "$(h sync)",       "tenant": "shop",     "principal": "sync",    "profiles": ["read"]},</span>
-<span class="s">  {"sha256": "$(h loader-sdk)", "tenant": "shop-sdk", "principal": "loader",  "profiles": ["read", "memory"]},</span>
-<span class="s">  {"sha256": "$(h verify-sdk)", "tenant": "shop-sdk", "principal": "verify",  "profiles": ["read"]}],</span>
+<span class="s">  {"sha256": "$(h loader)",     "tenant": "shop",     "principal": "loader",  "scopes": ["read", "write"]},</span>
+<span class="s">  {"sha256": "$(h verify)",     "tenant": "shop",     "principal": "verify",  "scopes": ["read"]},</span>
+<span class="s">  {"sha256": "$(h shop)",       "tenant": "shop",     "principal": "shop",    "scopes": ["read", "write"]},</span>
+<span class="s">  {"sha256": "$(h sync)",       "tenant": "shop",     "principal": "sync",    "scopes": ["read"]},</span>
+<span class="s">  {"sha256": "$(h loader-sdk)", "tenant": "shop-sdk", "principal": "loader",  "scopes": ["read", "write"]},</span>
+<span class="s">  {"sha256": "$(h verify-sdk)", "tenant": "shop-sdk", "principal": "verify",  "scopes": ["read"]}],</span>
 <span class="s"> "sql": {"listen": "127.0.0.1:5433",</span>
 <span class="s">         "users": [{"name": "report", "password": "$(oliviadb-sql-server --scram &lt; reports-password)",</span>
 <span class="s">                    "tenant": "shop", "principal": "reports"}]}}</span>
 <span class="s">EOF2</span>
 oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.json<span class="w"> </span>&gt;&gt;<span class="w"> </span>server.log<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="p">&amp;</span>
 <span class="nb">echo</span><span class="w"> </span><span class="nv">$!</span><span class="w"> </span>&gt;<span class="w"> </span>oliviadb.pid
-<span class="k">until</span><span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>https://localhost:8443/readyz<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">0</span>.2<span class="p">;</span><span class="w"> </span><span class="k">done</span>
+<span class="k">until</span><span class="w"> </span>curl<span class="w"> </span>-fs<span class="w"> </span>-o<span class="w"> </span>/dev/null<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>https://localhost:8443/readyz<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">0</span>.2<span class="p">;</span><span class="w"> </span><span class="k">done</span>
 </code></pre></div>
 <p>The members used, in the order of the file:</p>
 <table>
@@ -5530,7 +6728,7 @@ oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.js
 </tr>
 <tr>
 <td><code>api_keys[]</code></td>
-<td><code>sha256</code> of the key, its <code>tenant</code> (a separate keyspace; two tenants never see each other's data), <code>principal</code> (names the profile) and <code>profiles</code>: <strong>the key's scopes</strong> (<code>read</code>, <code>memory</code> for writes, <code>admin</code> for operators), not to be confused with the schema's profiles</td>
+<td><code>sha256</code> of the key, its <code>tenant</code> (a separate keyspace; two tenants never see each other's data), <code>principal</code> (names the profile) and <code>profiles</code>: <strong>the key's scopes</strong> (<code>read</code>, <code>write</code> for writes, <code>admin</code> for operators), not to be confused with the schema's profiles</td>
 </tr>
 <tr>
 <td><code>sql</code></td>
@@ -5584,16 +6782,36 @@ all its orders and lines is one transaction, so a failed load leaves no half cus
 </tr>
 <tr>
 <td>automatic DDL to <code>.olv</code></td>
-<td><strong>planned</strong>, <a href="https://github.com/OliviaDB/oliviadb/issues/182">issue 182</a></td>
-<td>not available</td>
+<td><code>oliviadb schema import-ddl</code>, a reviewed draft</td>
+<td><a href="#convert-the-ddl-to-a-draft">convert the DDL</a></td>
 </tr>
 <tr>
 <td>Liquibase or Flyway integration</td>
-<td><strong>none ships</strong>; there is no changelog or migration format for them</td>
-<td>keep them running on the source until phase 5; then the schema's history lives in the <code>.olv</code> file and <code>oliviadb migrate</code> steps (<a href="#13-operate-it">step 13</a>)</td>
+<td>the Java libraries <code>oliviadb-liquibase</code> (change types <code>deploySchema</code> and <code>backfillField</code>, the changelog history kept in OliviaDB) and <code>oliviadb-flyway</code> (Java migrations <code>DeploySchemaMigration</code> and <code>BackfillMigration</code>; Flyway's history stays in its JDBC database) deploy OliviaDB schemas and backfills; neither reads your relational source or converts its SQL migrations</td>
+<td>keep them running on the source until phase 5; then the schema's history lives in the <code>.olv</code> file and <code>oliviadb migrate</code> steps (<a href="#13-operate-it">step 13</a>), or in a Liquibase or Flyway project that calls the libraries</td>
 </tr>
 </tbody>
 </table>
+<h4 id="liquibase-on-the-oliviadb-side">Liquibase on the OliviaDB side<a class="headerlink" href="#liquibase-on-the-oliviadb-side" title="Permanent link">&para;</a></h4>
+<p><code>com.olivia-db:oliviadb-liquibase</code> (Java 17 or later, Liquibase 4.33; a <code>provided</code> dependency, so you
+bring Liquibase) is a Liquibase extension whose <strong>target is OliviaDB</strong>: a connection URL
+<code>oliviadb:https://HOST:8443?caFile=...&amp;schemaFile=...</code> with the API key as the password. It keeps
+Liquibase's changelog lock and its history of run changesets in OliviaDB agent state (namespace
+<code>liquibase</code> by default), so the application schema needs no extra aggregate, and it adds two change
+types for XML, YAML or JSON changelogs:</p>
+<ul>
+<li><code>deploySchema</code> takes a <code>.olv</code> file (<code>path</code>, or the text in <code>schema</code>), checks it
+  (<code>oliviadb schema check</code>, and <code>oliviadb profile check</code> with <code>checkProfiles="true"</code>), plans it against
+  the schema deployed before it (<code>oliviadb schema plan</code>), <strong>refuses a breaking change</strong> unless the
+  changeset says <code>allowBreaking="true"</code>, then deploys it: <code>oliviadb schema apply</code> into a local store (<code>store</code>), and/or a replaced <code>schemaFile</code>, since no network call replaces the schema of a running server, so a restart picks it up.</li>
+<li><code>backfillField</code> (<code>type</code>, <code>from</code>, <code>to</code>, and <code>onlyDefault</code>, <code>stepName</code>, <code>pageSize</code>, <code>concurrency</code>,
+  <code>dryRun</code>) copies one field to another in guarded transactions and records its progress as
+  <code>oliviadb migrate</code> does (<a href="../migrations/">data migrations</a>).</li>
+</ul>
+<p>Rollback is refused for both. The extension does not read a relational source and does not translate
+SQL changelogs: keep the source's own Liquibase until the cut-over, then use it for the OliviaDB
+side. The attributes, the connection properties and the lock's behaviour are in the extension's
+README in the <code>hdb-java</code> repository.</p>
 <h3 id="6a-write-ndjson-from-the-source">6a. Write NDJSON from the source<a class="headerlink" href="#6a-write-ndjson-from-the-source" title="Permanent link">&para;</a></h3>
 <p>Write one <strong>tree per line</strong>: <code>path</code> and <code>fields</code> of the root, and <code>children</code> by type. A
 decimal is a <strong>string with its scale</strong> (never a float), a timestamp is <code>YYYY-MM-DDTHH:MM:SSZ</code>,
@@ -5642,7 +6860,7 @@ file, loaded first:</p>
 <h3 id="6b-import">6b. Import<a class="headerlink" href="#6b-import" title="Permanent link">&para;</a></h3>
 <!-- test: guide-relational/05-import.sh -->
 <div class="highlight"><pre><span></span><code>python3<span class="w"> </span>export.py
-imp<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>oliviadb<span class="w"> </span>import<span class="w"> </span>--server<span class="w"> </span>https://localhost:8443<span class="w"> </span>--ca<span class="w"> </span>server.pem<span class="w"> </span>--key-file<span class="w"> </span>key-loader<span class="w"> </span><span class="s2">"</span><span class="nv">$@</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
+imp<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>oliviadb<span class="w"> </span>import<span class="w"> </span>--server<span class="w"> </span>https://localhost:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--key-file<span class="w"> </span>key-loader<span class="w"> </span><span class="s2">"</span><span class="nv">$@</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
 imp<span class="w"> </span>--in<span class="w"> </span>products.ndjson<span class="w"> </span>--mode<span class="w"> </span>insert
 imp<span class="w"> </span>--in<span class="w"> </span>customers.ndjson<span class="w"> </span>--mode<span class="w"> </span>insert<span class="w"> </span>--parallel<span class="w"> </span><span class="m">4</span><span class="w"> </span>--resume<span class="w"> </span>customers.resume<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>import1.txt
 grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'imported 2 of 2'</span><span class="w"> </span>import1.txt
@@ -5659,12 +6877,12 @@ grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'skipped 
 </thead>
 <tbody>
 <tr>
-<td><code>--server URL</code>, <code>--ca FILE</code></td>
+<td><code>--server URL</code>, <code>--ca-file FILE</code> (<code>--ca</code> is the same; the variable <code>OLIVIADB_CA_FILE</code> is the default)</td>
 <td>the server, and the certificate to trust</td>
 </tr>
 <tr>
 <td><code>--key-file FILE</code></td>
-<td>the API key (or the variable <code>OLIVIADB_KEY</code>); the loader's key, whose profile may only insert and update</td>
+<td>the API key (<code>-</code>: standard input; or the variable <code>OLIVIADB_KEY</code>); the loader's key, whose profile may only insert and update</td>
 </tr>
 <tr>
 <td><code>--in FILE</code></td>
@@ -5762,7 +6980,7 @@ python3<span class="w"> </span>-<span class="w"> </span><span class="s">&lt;&lt;
 <span class="s">s.commit()</span>
 <span class="s">PY</span>
 python3<span class="w"> </span>export.py<span class="w">          </span><span class="c1"># a real catch-up exports only the rows changed since the marker</span>
-imp<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>oliviadb<span class="w"> </span>import<span class="w"> </span>--server<span class="w"> </span>https://localhost:8443<span class="w"> </span>--ca<span class="w"> </span>server.pem<span class="w"> </span>--key-file<span class="w"> </span>key-loader<span class="w"> </span><span class="s2">"</span><span class="nv">$@</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
+imp<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>oliviadb<span class="w"> </span>import<span class="w"> </span>--server<span class="w"> </span>https://localhost:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--key-file<span class="w"> </span>key-loader<span class="w"> </span><span class="s2">"</span><span class="nv">$@</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
 imp<span class="w"> </span>--in<span class="w"> </span>customers.ndjson<span class="w"> </span>--mode<span class="w"> </span>put<span class="w"> </span>--parallel<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>catchup.txt
 grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'imported 3 of 3'</span><span class="w"> </span>catchup.txt
 <span class="c1"># The second tenant is brought to the same state by the loader in code (put is not used there):</span>
@@ -6244,7 +7462,7 @@ fresh tenant per test so tests do not see each other's data: <a href="../testing
 <div class="highlight"><pre><span></span><code><span class="c1"># Python: needs Docker and an image of the server.</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.testing</span><span class="w"> </span><span class="kn">import</span> <span class="n">OliviaDbContainer</span>
 
-<span class="k">with</span> <span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s2">"ghcr.io/oliviadb/oliviadb:0.5.5"</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>   <span class="c1"># see testing.md for the calls</span>
+<span class="k">with</span> <span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s2">"ghcr.io/oliviadb/oliviadb:0.6.0"</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>   <span class="c1"># see testing.md for the calls</span>
     <span class="o">...</span>
 </code></pre></div>
 <p><strong>What 0.5.0 adds</strong> (the work of <a href="https://github.com/OliviaDB/oliviadb/issues/119">issue 119</a>; the
@@ -6286,7 +7504,7 @@ details are linked; this is the order to do them in.</p>
    incident, seal log archives, restore to a version (<a href="../operations/#recover-to-a-point-in-time">operations</a>).</li>
 <li><strong>Check storage</strong> (<code>oliviadb check</code>), watch <code>/metrics</code> (admin key), and read the
    <a href="../operations/#the-audit-log">audit log</a>.</li>
-<li><strong>Schema changes</strong> replace Liquibase and Flyway: change the <code>.olv</code> (new fields get new
+<li><strong>Schema changes</strong> replace Flyway, and Liquibase for the data model (or run them from Liquibase with <a href="#liquibase-on-the-oliviadb-side">its OliviaDB extension</a>): change the <code>.olv</code> (new fields get new
    numbers), <code>oliviadb schema plan NEW --against OLD</code> shows what is compatible and refuses what
    would orphan stored data, <code>oliviadb schema apply</code> deploys it. A change of a field's <strong>type</strong>
    is a new field plus a data step, run once and recorded, by <code>oliviadb migrate</code> (steps are
@@ -6483,7 +7701,7 @@ restored directory holds the trees.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../design-pitfalls/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Designing aggregates: pitfalls">
+          <a href="../multiple-hierarchies/" class="md-footer__link md-footer__link--prev" aria-label="Previous: One record in several hierarchies">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -6493,7 +7711,7 @@ restored directory holds the trees.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Designing aggregates: pitfalls
+                One record in several hierarchies
               </div>
             </div>
           </a>
