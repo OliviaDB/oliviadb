@@ -7,6 +7,10 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+### Fixed
+
+- Release: the macOS libraries from the Linux cross build export only their C interface. Zig's Mach-O linker accepts `-exported_symbols_list` and ignores it, so the 0.6.0 build exported thousands of Rust and aws-lc symbols (the `check-macho` step failed), and every global was a root of `-dead_strip` (18-30 MB libraries). `tools/macos/cross-build.sh` now links with `-Zdefault-visibility=hidden` and C `-fvisibility=hidden`, and `tools/macos/hide-exports.py` applies each library's export list to the linked file; `liboliviadb_embedded_ffi` gets its `@rpath` install name (`llvm-install-name-tool`) and `liboliviadb_embedded_node` an `@rpath` install name (`build.rs`), `check-macho.sh` accepts the N-API entry points and no longer dies with `echo: I/O error` when it prints the offending symbols. Refs OliviaDB/oliviadb#274
+
 ## [0.6.0] - 2026-12-18
 
 ### Added

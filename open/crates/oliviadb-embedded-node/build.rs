@@ -9,5 +9,7 @@ fn main() {
         println!("cargo:rustc-cdylib-link-arg=-undefined");
         println!("cargo:rustc-cdylib-link-arg=dynamic_lookup");
         println!("cargo:rustc-cdylib-link-arg=-Wl,-exported_symbols_list,{}", list.display());
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-dead_strip");
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-install_name,@rpath/liboliviadb_embedded_node.dylib");
     }
 }
