@@ -12,9 +12,11 @@ use opentelemetry::trace::{Span, SpanKind, Status, TraceContextExt, Tracer, Trac
 use opentelemetry::{Context, KeyValue};
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::{SdkTracer, SdkTracerProvider};
+use std::borrow::Cow;
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Protocol {
@@ -76,7 +78,12 @@ impl Observe {
             if span.is_recording() { Some(parent.with_span(span)) } else { None }
         });
         Request {
-            scope: Scope { tracer: self.tracer.clone().filter(|_| context.is_some()), context, stats: stats.then(Default::default) },
+            scope: Scope {
+                tracer: self.tracer.clone().filter(|_| context.is_some()),
+                counters: context.is_some().then(Default::default),
+                context,
+                stats: stats.then(Default::default),
+            },
             log: (self.slow.is_some() || self.dli_log && protocol == Protocol::Dli).then(|| Log {
                 start: Instant::now(),
                 protocol,
@@ -156,6 +163,15 @@ impl Request {
         self.scope.run(f)
     }
 
+    /// Name the request's span after what it does (`POST /v1/memory/recall`, `mcp tools/call
+    /// memory_recall`): a route template or a catalogue name, never a path with keys, a
+    /// statement or an argument. The span is first named by its protocol's operation.
+    pub fn name(&self, name: impl Into<Cow<'static, str>>) {
+        if let Some(cx) = &self.scope.context {
+            cx.span().update_name(name);
+        }
+    }
+
     pub fn stats(&self) -> Option<Stats> {
         self.scope.stats.as_ref().map(|s| s.lock().unwrap().clone())
     }
@@ -164,6 +180,26 @@ impl Request {
     pub fn finish(self, status: u16) {
         if let Some(cx) = &self.scope.context {
             let span = cx.span();
+            if let (Some(tracer), Some(c)) = (&self.scope.tracer, &self.scope.counters) {
+                let reads = c.reads.load(Ordering::Relaxed);
+                if reads > 0 {
+                    // One span for all the storage reads of the request: how many, how many bytes, the time in them.
+                    let (end, took) = (SystemTime::now(), Duration::from_nanos(c.read_ns.load(Ordering::Relaxed)));
+                    let mut summary = tracer
+                        .span_builder("storage.read")
+                        .with_start_time(end.checked_sub(took).unwrap_or(end))
+                        .with_attributes([
+                            KeyValue::new("oliviadb.storage.reads", i64::try_from(reads).unwrap_or(i64::MAX)),
+                            KeyValue::new("oliviadb.storage.read_bytes", i64::try_from(c.read_bytes.load(Ordering::Relaxed)).unwrap_or(i64::MAX)),
+                        ])
+                        .start_with_context(tracer, cx);
+                    summary.end_with_timestamp(end);
+                }
+                let omitted = c.omitted.load(Ordering::Relaxed);
+                if omitted > 0 {
+                    span.set_attribute(KeyValue::new("oliviadb.spans_omitted", i64::try_from(omitted).unwrap_or(i64::MAX)));
+                }
+            }
             span.set_attribute(KeyValue::new("oliviadb.status_code", i64::from(status)));
             if status >= 400 {
                 span.set_status(Status::error("request failed"));
@@ -191,10 +227,29 @@ pub struct Scope {
     tracer: Option<SdkTracer>,
     context: Option<Context>,
     stats: Option<Arc<Mutex<Stats>>>,
+    counters: Option<Arc<Counters>>,
 }
 
+/// What a traced request counts instead of exporting one span for each: its storage reads (one
+/// summary span at the end), and the phase spans past a bound (issue 286: one slow memory query
+/// made a trace of 8 553 spans, past what collectors and the batch exporter keep).
+#[derive(Default)]
+struct Counters {
+    reads: AtomicU64,
+    read_bytes: AtomicU64,
+    read_ns: AtomicU64,
+    /// Phase spans started, by phase.
+    spans: [AtomicU32; PHASES.len()],
+    /// Phase spans not started because the phase had its [`MAX_PHASE_SPANS`].
+    omitted: AtomicU64,
+}
+
+/// Most spans of one phase (other than storage reads) one request exports; the time of the rest is
+/// in the request's statistics and counted in `oliviadb.spans_omitted` on the request's span.
+pub const MAX_PHASE_SPANS: u32 = 32;
+
 thread_local! {
-    static ACTIVE: RefCell<Scope> = const { RefCell::new(Scope { tracer: None, context: None, stats: None }) };
+    static ACTIVE: RefCell<Scope> = const { RefCell::new(Scope { tracer: None, context: None, stats: None, counters: None }) };
 }
 
 impl Scope {
@@ -321,20 +376,38 @@ impl Stats {
 pub struct PhaseGuard {
     phase: Phase,
     stats: Option<(Arc<Mutex<Stats>>, Instant)>,
+    /// A storage read of a traced request: counted, not a span.
+    reads: Option<(Arc<Counters>, Instant)>,
     _span: Option<opentelemetry::ContextGuard>,
 }
 
 /// The returned guard belongs to a synchronous section, and must not cross an await.
 #[inline]
 pub fn phase(phase: Phase) -> PhaseGuard {
-    ACTIVE.with_borrow(|active| PhaseGuard {
-        phase,
-        stats: active.stats.as_ref().map(|s| (s.clone(), Instant::now())),
-        _span: active.tracer.as_ref().map(|tracer| {
+    ACTIVE.with_borrow(|active| {
+        let is_read = matches!(phase, Phase::Read);
+        let span = active.tracer.as_ref().and_then(|tracer| {
+            // A storage read is counted on the request (one summary span at its end), not a span of its
+            // own; the other phases export at most MAX_PHASE_SPANS spans each.
+            if is_read {
+                return None;
+            }
+            if let Some(c) = &active.counters
+                && c.spans[phase as usize].fetch_add(1, Ordering::Relaxed) >= MAX_PHASE_SPANS
+            {
+                c.omitted.fetch_add(1, Ordering::Relaxed);
+                return None;
+            }
             let cx = Context::current();
             let span = tracer.start_with_context(phase.name(), &cx);
-            cx.with_span(span).attach()
-        }),
+            Some(cx.with_span(span).attach())
+        });
+        PhaseGuard {
+            phase,
+            stats: active.stats.as_ref().map(|s| (s.clone(), Instant::now())),
+            reads: active.counters.clone().filter(|_| is_read && active.tracer.is_some()).map(|c| (c, Instant::now())),
+            _span: span,
+        }
     })
 }
 
@@ -347,11 +420,18 @@ impl PhaseGuard {
             s.reads = s.reads.saturating_add(1);
             s.bytes = s.bytes.saturating_add(bytes as u64);
         }
+        if let Some((c, _)) = &self.reads {
+            c.reads.fetch_add(1, Ordering::Relaxed);
+            c.read_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+        }
     }
 }
 
 impl Drop for PhaseGuard {
     fn drop(&mut self) {
+        if let Some((c, start)) = &self.reads {
+            c.read_ns.fetch_add(start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64, Ordering::Relaxed);
+        }
         if let Some((stats, start)) = &self.stats {
             let mut s = stats.lock().unwrap();
             let ns = &mut s.times_ns[self.phase as usize];

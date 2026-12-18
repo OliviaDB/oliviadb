@@ -35,7 +35,7 @@ The facade is a listener of `oliviadb-server`, off unless its configuration name
 * `resp_listen`: the address of the Redis protocol. Leave it out (the default) and there is no
   facade. 6380 keeps it apart from a real Redis on 6379.
 * It uses the server's certificate (`tls`), keys (`api_keys`, `jwt`) and access profiles
-  (`schema`); plain connections are accepted only on a loopback address.
+  (`schema`); a listener without `tls` accepts plain connections only on a loopback address (it refuses to start elsewhere); with `tls` configured every connection must use TLS, loopback included.
 * Connections count against the same limits as HTTP (`http_limits`: `max_connections`,
   `max_connections_per_address`, the TLS handshake deadline).
 
@@ -101,7 +101,7 @@ The last three lines are the `SCAN`: the next cursor (0: the listing is complete
 ## A Mem0 client
 
 For an existing Mem0 application, use the same network API listener and an API key
-with the `read` and `memory` profiles. This example adds a message as a memory and
+with the `read` and `write` scope. This example adds a message as a memory and
 fetches it again by id; no extraction model is needed. It uses the TLS and key
 variables from the [HTTP API by example](http-examples.md).
 
@@ -139,8 +139,8 @@ plane instead, with the same masks as direct state reads.
   errors, the same audit log. Nothing a profile refuses over HTTP can be done through a
   facade.
 * **Same credentials, same transport rules.** API keys and OAuth bearer tokens as for
-  HTTP; TLS 1.3 with the server's certificate; plain connections only on a loopback
-  address.
+  HTTP; TLS 1.3 with the server's certificate; a listener without `tls` takes plain
+  connections only on a loopback address, and one with `tls` takes TLS only.
 * **Say what differs.** Where the foreign protocol promises something OliviaDB does not do the
   same way (a key space without types, reads inside a transaction, wildcard patterns), the
   facade refuses with an error that says so rather than imitating it loosely.
@@ -175,22 +175,22 @@ strings (or inline), replies in RESP2, or RESP3 after `HELLO 3`.
 | Command | Does |
 |---|---|
 | `AUTH [user] token`, `HELLO [2\|3] [AUTH user token] [SETNAME n]` | authenticate with an API key or an OAuth access token (the user name is ignored); `HELLO` chooses the protocol. Before that every other command answers `NOAUTH` |
-| `PING`, `ECHO`, `SELECT 0`, `CLIENT ID\|GETNAME\|SETNAME\|SETINFO`, `COMMAND`, `QUIT` | connection housekeeping (one database; `COMMAND` answers an empty list) |
+| `PING`, `ECHO`, `SELECT 0`, `CLIENT ID\|GETNAME\|SETNAME\|SETINFO`, `COMMAND`, `QUIT` | connection housekeeping (one database; `COMMAND` answers an empty list; `CLIENT SETNAME` is kept for `CLIENT GETNAME`, `CLIENT ID` is unique per connection) |
 | `GET key` | the node as `GET /v1/aggregates/<key>` gives it (path, key, fields, layout, version), as JSON text; nil when absent or hidden |
 | `JSON.GET key [$]` | the node with its subtree (`?tree=true`), as JSON text |
 | `HGETALL`, `HGET`, `HMGET`, `HLEN`, `HEXISTS`, `HKEYS`, `HVALS` | the node's fields as the profile shows them, as a hash (values as text: decimals at their scale, enums by name, masked values masked); an absent node is an empty hash |
 | `EXISTS key...` | how many of the nodes exist (and are visible) |
-| `SET key {fields} [NX\|XX]` | the node's fields as a JSON object: `NX` inserts (nil when it exists), `XX` updates (nil when absent), neither inserts or updates (`put`) |
-| `HSET key field value...`, `HMSET` | `put` with these fields (typed by the node type: booleans `true`/`false` or `1`/`0`, floats as numbers, everything else as text, as the native API reads it); `HSET` answers the number of fields when it inserted the node, 0 when it updated it |
-| `DEL key...`, `UNLINK` | deletes the nodes with their subtrees in one transaction; answers how many existed |
-| `SCAN cursor MATCH <listing>[/*] [COUNT n]` | one listing (`Customer/*`, `Customer/C1/Account/*`) in key order, `COUNT` a page (at most 1000); cursors are numbers the connection keeps |
-| `KEYS <listing>[/*]` | the whole listing (at most 10 000 keys) |
+| `SET key {fields} [NX\|XX]` | the node's fields as a JSON object: `NX` inserts (nil when it exists), `XX` updates (nil when absent), neither inserts or replaces (`put`) |
+| `HSET key field value...`, `HMSET` | `put` with `"merge": true` and these fields (typed by the node type: booleans `true`/`false` or `1`/`0`, floats as numbers, everything else as text, as the native API reads it); a field the node type does not have is refused (`ERR Type has no field f`); `HSET` answers the number of fields when it inserted the node, 0 when it updated it |
+| `DEL key...`, `UNLINK` | deletes the nodes with their subtrees in one transaction; answers how many existed. With the default `txn scope aggregate` of a profile, keys of two different records are refused (`NOPERM`), even if one does not exist: `DEL k1 k2` across records needs a wider `txn scope` (see MULTI/EXEC) |
+| `SCAN cursor MATCH <listing>[/*] [COUNT n]` | one listing (`Customer/*`, `Customer/C1/Account/*`) in key order, `COUNT` a page (a hint: at most 1000, and at most the `limit` of the profile's `list` grant); cursors are numbers the connection keeps |
+| `KEYS <listing>[/*]` | the whole listing (at most 10 000 keys), paged within the profile's `list ... limit` |
 | `MULTI`, `EXEC`, `DISCARD` | writes queued and run as one transaction (`POST /v1/txn`): all or none |
 | `WATCH key...`, `UNWATCH` | `EXEC` fails (a nil array) when a watched node changed since `WATCH` |
 
 ### Differences from Redis
 
-* **Keys are typed paths.** A key that is not a path of a served aggregate is an error;
+* **Keys are typed paths.** A key that is not a path of a served aggregate is an error (`GET`, `JSON.GET`, `EXISTS` and the hash reads answer `ERR` for an unknown type or a bare key, and for a path that names a listing such as `Shelf`; a well-formed path of an absent or hidden node answers nil or an empty hash);
   there are no strings, lists, sets, sorted sets or streams, no expiry, no pub/sub.
 * **Values are fields.** `SET` takes and `GET` gives JSON; a hash's fields are the node
   type's fields, typed, and a write is checked as over HTTP (an insert needs every field,
@@ -219,8 +219,9 @@ strings (or inline), replies in RESP2, or RESP3 after `HELLO 3`.
 
 They are part of the network API (`docs/network-api.md`), usable over HTTP too:
 
-* `{"op": "put", "path", "fields"}`: an update when the node exists, an insert when not,
-  each under its own grant.
+* `{"op": "put", "path", "fields"}`: a replacement when the node exists (a field left out is
+  cleared, a required one is refused), an insert when not, each under its own grant;
+  `"merge": true` merges the fields into an existing node instead (what `HSET` sends).
 * `{"op": "delete", "path", "if_exists": true}`: a missing node deletes nothing (no 404).
 * `{"op": "unchanged", "path", "since": <version>}`: a precondition (needs `get`); 412
   `precondition-failed` when the node's stored value differs from its value at `since`,

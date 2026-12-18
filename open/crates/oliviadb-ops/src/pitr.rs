@@ -95,6 +95,17 @@ struct Base {
     version: u64,
     layout: Layout,
     first_log: Vec<u64>,
+    /// An online baseline is taken tree by tree, each at its own version: a restore replays a
+    /// tree's log after that tree's version. Empty for an offline baseline (all at `version`,
+    /// which is the newest of them, the earliest version a restore can name).
+    #[serde(default)]
+    tree_versions: Vec<String>,
+}
+
+impl Base {
+    fn tree_version(&self, i: usize) -> u64 {
+        self.tree_versions.get(i).and_then(|v| v.parse().ok()).unwrap_or(self.version)
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -239,8 +250,16 @@ fn matching_source(layout: &Layout, paths: &[PathBuf], base: &Base, ending: bool
     }
     for (i, p) in paths.iter().enumerate() {
         let p = p.join(WAL_RETENTION_MARKER);
-        if ending && p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        let missing = p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        if ending && missing {
             continue;
+        }
+        if missing {
+            // `pitr end` turns the retention off, and a tree no `pitr begin` was run on never had it.
+            return Err(path_error(
+                &p,
+                "WAL retention is not on for this tree: `pitr end` turned it off, or `pitr begin` was never run on it; run `pitr begin` for a new baseline before the next `pitr archive`",
+            ));
         }
         file(&p)?;
         if fs::read_to_string(&p).map_err(|e| path_error(&p, e))? != marker(base, i) {
@@ -291,7 +310,8 @@ pub fn begin(inventory: &Inventory, out: &Path) -> Result<u64> {
     getrandom::fill(&mut token).map_err(|e| format!("baseline ID: {e}"))?;
     let id = hex(&token);
     let version = cut(&trees)?;
-    let mut base = Base { format: FORMAT, id, version, layout, first_log: vec![] };
+    let layout_server = layout.server;
+    let mut base = Base { format: FORMAT, id, version, layout, first_log: vec![], tree_versions: vec![] };
     let out_parent = canonical(parent(out))?;
     for p in &paths {
         if out_parent.starts_with(p) {
@@ -306,6 +326,16 @@ pub fn begin(inventory: &Inventory, out: &Path) -> Result<u64> {
             db.flush().and_then(|_| db.seal_version(version)).map_err(|e| path_error(p, e))?;
             base.first_log.push(db.wal_sequence());
             copy_tree(p, &out.join(i.to_string()), version)?;
+        }
+        // The format mark of the memory directory (what version wrote the data), kept with the
+        // baseline: a restored server directory carries it, so that a start does not take it for
+        // data of 0.4.0 or earlier (which a start refuses until it is upgraded on purpose).
+        if layout_server {
+            let mark = paths[0].parent().map(|m| m.join(backup::FORMAT_FILE));
+            if let Some(mark) = mark.filter(|m| m.is_file()) {
+                let b = fs::read(&mark).map_err(|e| path_error(&mark, e))?;
+                fs::write(out.join(backup::FORMAT_FILE), b).map_err(|e| path_error(out, e))?;
+            }
         }
         let mut made = vec![];
         let result = (|| {
@@ -332,6 +362,100 @@ pub fn begin(inventory: &Inventory, out: &Path) -> Result<u64> {
         }
         result
     })
+}
+
+/// Make an identifier for an online baseline (see `finish_online_baseline`).
+pub fn baseline_id() -> Result<String> {
+    let mut token = [0; 16];
+    getrandom::fill(&mut token).map_err(|e| format!("baseline ID: {e}"))?;
+    Ok(hex(&token))
+}
+
+/// The text of the `RETAIN-WAL` marker of tree `i` for the baseline `id`.
+pub fn retention_marker(id: &str, i: usize) -> String {
+    format!("{id}:{i}\n")
+}
+
+/// Complete a baseline of the server's three trees taken while the server runs: every tree
+/// was checkpointed (`Db::checkpoint`, into `out/<i>`, with `retention_marker(id, i)`) at its
+/// own version and active log. Writes the manifest, keeps the memory directory's format mark
+/// and opens each copy to check it holds exactly the version it was taken at. Returns the
+/// baseline version: the newest of the trees' versions, the earliest cut a restore can name.
+pub fn finish_online_baseline(server_dir: &Path, out: &Path, id: &str, trees: &[(u64, u64)]) -> Result<u64> {
+    if trees.len() != SERVER_TREES.len() {
+        return Err("a server baseline has three trees".into());
+    }
+    let layout = Layout { server: true, dli: false, maps: BTreeMap::new(), dli_trees: 0 };
+    let mark = server_dir.join("memory").join(backup::FORMAT_FILE);
+    if mark.is_file() {
+        let b = fs::read(&mark).map_err(|e| path_error(&mark, e))?;
+        fs::write(out.join(backup::FORMAT_FILE), b).map_err(|e| path_error(out, e))?;
+    }
+    finish_baseline(out, id, layout, trees)
+}
+
+/// Open each checkpointed tree to check it holds exactly the version it was taken at, then
+/// write the manifest.
+fn finish_baseline(out: &Path, id: &str, layout: Layout, trees: &[(u64, u64)]) -> Result<u64> {
+    let version = trees.iter().map(|t| t.1).max().unwrap_or(0);
+    for (i, (_, v)) in trees.iter().enumerate() {
+        let to = out.join(i.to_string());
+        let db = open(&to, true)?;
+        check_tree(&to, &db)?;
+        if db.last_ts() != *v {
+            return Err(path_error(&to, format!("baseline version {}, expected {v}", db.last_ts())));
+        }
+    }
+    let base = Base {
+        format: FORMAT,
+        id: id.to_string(),
+        version,
+        layout,
+        first_log: trees.iter().map(|t| t.0).collect(),
+        tree_versions: trees.iter().map(|t| t.1.to_string()).collect(),
+    };
+    write_json(&out.join(BASE), &base)?;
+    sync_dir(out)?;
+    sync_dir(parent(out))?;
+    Ok(version)
+}
+
+/// Take the baseline of a running DL/I system (`oliviadb serve --store DIR [--map DBD=DIR]`):
+/// every store is checkpointed (`Db::checkpoint`) under the caller's hold of the system, so no
+/// call or sync point runs meanwhile and all trees are taken at one moment. `dirs` and `maps`
+/// are `System::pitr_trees`'s; `trees` are its trees in the same order. Nothing is written
+/// inside a store. Returns the baseline version.
+pub fn begin_online_dli(dirs: &[String], maps: BTreeMap<String, usize>, trees: Vec<&mut Db>, out: &Path) -> Result<u64> {
+    if out.exists() {
+        return Err(format!("{}: the baseline directory exists; give a new one", out.display()));
+    }
+    if !out.is_absolute() {
+        return Err("the baseline directory must be an absolute path".into());
+    }
+    let out_parent = canonical(parent(out))?;
+    for d in dirs {
+        if out_parent.starts_with(canonical(Path::new(d))?) {
+            return Err("the baseline must be outside the stores".into());
+        }
+    }
+    let id = baseline_id()?;
+    let layout = Layout { server: false, dli: true, maps, dli_trees: trees.len() };
+    if !layout.valid() {
+        return Err("the stores of the DL/I system do not form a valid layout".into());
+    }
+    fs::create_dir(out).map_err(|e| path_error(out, e))?;
+    let result = (|| {
+        let mut taken = vec![];
+        for (i, db) in trees.into_iter().enumerate() {
+            let t = db.checkpoint(&out.join(i.to_string()).to_string_lossy(), Some(&retention_marker(&id, i))).map_err(|e| format!("store {i}: {e}"))?;
+            taken.push(t);
+        }
+        finish_baseline(out, &id, layout, &taken)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(out);
+    }
+    result
 }
 
 /// Seal and copy WAL coverage to an independent artifact. The source must be stopped;
@@ -382,6 +506,394 @@ pub fn archive(inventory: &Inventory, backup: &Path, out: &Path) -> Result<(u64,
     })
 }
 
+const SHIP_PREFIX: &str = "SHIP-";
+const SHIP_SUFFIX: &str = ".json";
+
+/// One piece of one WAL file, shipped from a running tree: bytes `from..from+bytes` of the file
+/// with sequence `seq`. A piece ends on a record boundary.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Chunk {
+    seq: u64,
+    #[serde(with = "decimal")]
+    from: u64,
+    #[serde(with = "decimal")]
+    bytes: u64,
+    sha256: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ShipTree {
+    /// The newest version in the tree's shipped WAL (up to this ship).
+    #[serde(with = "decimal")]
+    last: u64,
+    chunks: Vec<Chunk>,
+}
+
+/// One write-once manifest of the continuous archive: what a ship added and the proof that it
+/// follows the one before (`prev_sha256`: the digest of the previous manifest, or of `BASE.json`).
+#[derive(Debug, Serialize, Deserialize)]
+struct Ship {
+    format: u32,
+    number: u64,
+    base_sha256: String,
+    prev_sha256: String,
+    #[serde(with = "decimal")]
+    version: u64,
+    stores: Vec<ShipTree>,
+}
+
+fn ship_name(n: u64) -> String {
+    format!("{SHIP_PREFIX}{n:08}{SHIP_SUFFIX}")
+}
+fn chunk_name(c: &Chunk) -> String {
+    format!("wal-{:08}.{:016}.part", c.seq, c.from)
+}
+
+/// The state of a continuous archive after its last ship.
+struct Chain {
+    ships: u64,
+    last_sha256: String,
+    version: u64,
+    /// Per tree: the chunks in order, and the newest shipped version.
+    trees: Vec<Vec<Chunk>>,
+    last: Vec<u64>,
+}
+
+impl Chain {
+    /// The sequence and offset the next chunk of tree `i` starts at.
+    fn next(&self, base: &Base, i: usize) -> (u64, u64) {
+        self.trees[i].last().map_or((base.first_log[i], 0), |c| (c.seq, c.from + c.bytes))
+    }
+}
+
+/// Read and check every ship manifest of a continuous archive: numbering without a gap, the hash
+/// chain from the baseline, one baseline, a version that never goes back, chunks that follow each
+/// other byte for byte and sequence by sequence. Chunk files are read by `assemble`.
+fn read_chain(base: &Base, backup: &Path, log: &Path) -> Result<Chain> {
+    let mut names: Vec<(u64, String)> = vec![];
+    for e in fs::read_dir(log).map_err(|e| path_error(log, e))? {
+        let n = e.map_err(|e| path_error(log, e))?.file_name().to_string_lossy().into_owned();
+        if let Some(num) = n.strip_prefix(SHIP_PREFIX).and_then(|s| s.strip_suffix(SHIP_SUFFIX)) {
+            names.push((num.parse().map_err(|_| path_error(log, format!("bad manifest name {n}")))?, n));
+        }
+    }
+    names.sort();
+    let base_sha = digest(&backup.join(BASE))?.sha256;
+    let trees = base.first_log.len();
+    let mut c = Chain { ships: 0, last_sha256: base_sha.clone(), version: base.version, trees: vec![vec![]; trees], last: vec![0; trees] };
+    for (num, name) in names {
+        if num != c.ships + 1 {
+            return Err(path_error(log, format!("gap in the archive: {name} follows ship {}", c.ships)));
+        }
+        let p = log.join(&name);
+        let s: Ship = read_json(&p)?;
+        if s.format != FORMAT || s.number != num || s.base_sha256 != base_sha || s.stores.len() != trees {
+            return Err(path_error(&p, "WAL archive does not match the baseline"));
+        }
+        if s.prev_sha256 != c.last_sha256 {
+            return Err(path_error(&p, "the hash chain is broken: this ship does not follow the one before it"));
+        }
+        if s.version < c.version {
+            return Err(path_error(&p, "the shipped version goes backwards"));
+        }
+        for (i, t) in s.stores.into_iter().enumerate() {
+            for ch in t.chunks {
+                let (seq, from) = c.next(base, i);
+                let ok = if ch.from == 0 && (from != 0 || !c.trees[i].is_empty()) { ch.seq == seq + 1 } else { ch.seq == seq && ch.from == from };
+                if !ok || ch.bytes == 0 {
+                    return Err(path_error(
+                        &p,
+                        format!("gap in the shipped WAL of tree {i}: expected sequence {seq} offset {from}, found sequence {} offset {}", ch.seq, ch.from),
+                    ));
+                }
+                c.trees[i].push(ch);
+            }
+            if t.last < c.last[i] {
+                return Err(path_error(&p, "the shipped version of a tree goes backwards"));
+            }
+            c.last[i] = t.last;
+            if t.last < s.version {
+                return Err(path_error(&p, format!("tree {i} is shipped only through {} of {}", t.last, s.version)));
+            }
+        }
+        c.version = s.version;
+        c.last_sha256 = digest(&p)?.sha256;
+        c.ships = num;
+    }
+    Ok(c)
+}
+
+/// Copy the WAL of running trees that is not archived yet, up to the cut `version` (the answer
+/// of `POST /v1/admin/pitr/seal`), to the continuous archive `out`; the first call creates it,
+/// each later call adds one write-once manifest and the new pieces. The stores are not opened
+/// and not locked: a live log is read through its valid prefix (whole records only), and a
+/// tree that does not yet hold a record at or after `version` is an error, never a guess. Files
+/// are only added: nothing already shipped is rewritten. Returns the ship number and the bytes
+/// copied; with nothing new at the same version it ships nothing (number 0).
+pub fn ship(inventory: &Inventory, backup: &Path, out: &Path, version: u64) -> Result<(u64, u64)> {
+    let base = read_base(backup)?;
+    let (layout, paths) = inventory.resolve()?;
+    matching_source(&layout, &paths, &base, false)?;
+    let out_parent = canonical(parent(out))?;
+    if paths.iter().any(|p| out_parent.starts_with(p)) {
+        return Err("the archive must be outside the stores".into());
+    }
+    if version < base.version {
+        return Err(format!("version {version} is older than the baseline {}", base.version));
+    }
+    if !out.exists() {
+        private_dir(out)?;
+    }
+    if out.join(ARCHIVE).exists() {
+        return Err("this archive was sealed by `pitr archive`: ship to a new directory".into());
+    }
+    let _lock = lock_archive(out)?;
+    let chain = read_chain(&base, backup, out)?;
+    if version < chain.version {
+        return Err(format!("version {version} is older than the archive's {}", chain.version));
+    }
+    let mut stores = vec![];
+    let mut bytes = 0;
+    for (i, p) in paths.iter().enumerate() {
+        let dir = out.join(i.to_string());
+        if !dir.exists() {
+            private_dir(&dir)?;
+        }
+        // Pieces a crashed ship left behind are named by no manifest: ours to replace.
+        let known: BTreeSet<String> = chain.trees[i].iter().map(chunk_name).collect();
+        for e in fs::read_dir(&dir).map_err(|e| path_error(&dir, e))? {
+            let e = e.map_err(|e| path_error(&dir, e))?;
+            if !known.contains(e.file_name().to_string_lossy().as_ref()) {
+                fs::remove_file(e.path()).map_err(|e| path_error(&dir, e))?;
+            }
+        }
+        let (mut seq, mut from) = chain.next(&base, i);
+        let mut last = chain.last[i];
+        let mut chunks = vec![];
+        loop {
+            let src = p.join(wal_name(seq));
+            // A log is final once the next one exists; look before reading it.
+            let is_final = p.join(wal_name(seq + 1)).symlink_metadata().is_ok();
+            let f = OsVfs.open(utf8(&src)?).map_err(|e| path_error(&src, format!("{e} (a retained log is missing: the archive would have a gap)")))?;
+            let len = f.len().map_err(|e| path_error(&src, e))?;
+            let valid = oliviadb_core::wal::visit(f.as_ref(), |r| {
+                last = last.max(r.ts);
+                Ok(())
+            })
+            .map_err(|e| path_error(&src, e))?;
+            if is_final && valid != len {
+                return Err(path_error(&src, "damaged or truncated WAL in a finished log"));
+            }
+            if valid < from {
+                return Err(path_error(&src, "the log is shorter than what was shipped from it"));
+            }
+            if valid > from {
+                let mut r = file(&src)?;
+                std::io::Seek::seek(&mut r, std::io::SeekFrom::Start(from)).map_err(|e| path_error(&src, e))?;
+                let mut part = Chunk { seq, from, bytes: valid - from, sha256: String::new() };
+                let dest = dir.join(chunk_name(&part));
+                let mut w = File::create_new(&dest).map_err(|e| path_error(&dest, e))?;
+                std::io::copy(&mut r.take(part.bytes), &mut w).and_then(|_| w.sync_all()).map_err(|e| path_error(&dest, e))?;
+                let info = digest(&dest)?;
+                if info.bytes != part.bytes {
+                    return Err(path_error(&dest, "the log changed under the copy"));
+                }
+                part.sha256 = info.sha256;
+                bytes += info.bytes;
+                chunks.push(part);
+            }
+            if !is_final {
+                break;
+            }
+            seq += 1;
+            from = 0;
+        }
+        if last < version {
+            return Err(path_error(
+                p,
+                format!("the WAL holds versions only through {last}, not through {version}: seal the cut first (POST /v1/admin/pitr/seal)"),
+            ));
+        }
+        sync_dir(&dir)?;
+        stores.push(ShipTree { last, chunks });
+    }
+    if bytes == 0 && version == chain.version && chain.ships > 0 {
+        return Ok((0, 0));
+    }
+    let number = chain.ships + 1;
+    let ship = Ship { format: FORMAT, number, base_sha256: digest(&backup.join(BASE))?.sha256, prev_sha256: chain.last_sha256, version, stores };
+    let tmp = out.join(format!("{}.tmp", ship_name(number)));
+    let _ = fs::remove_file(&tmp);
+    write_json(&tmp, &ship)?;
+    fs::rename(&tmp, out.join(ship_name(number))).map_err(|e| path_error(out, e))?;
+    sync_dir(out)?;
+    Ok((number, bytes))
+}
+
+/// What `upload` did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Uploaded {
+    /// Ship manifests now in the store (the archive's ship count).
+    pub ships: u64,
+    /// Objects put by this call, and their bytes.
+    pub objects: u64,
+    pub bytes: u64,
+}
+
+fn put_once(sink: &dyn crate::s3::Sink, key: &str, path: &Path, info: &LogFile, done: &mut Uploaded) -> Result<()> {
+    match sink.head(key)? {
+        Some((len, sha)) if len == info.bytes && (sha.is_empty() || sha == info.sha256) => return Ok(()),
+        Some(_) => return Err(format!("{key}: the object store holds a different object under this name (archive files are write-once)")),
+        None => {}
+    }
+    let body = fs::read(path).map_err(|e| path_error(path, e))?;
+    if body.len() as u64 != info.bytes || hex(&Sha256::digest(&body)) != info.sha256 {
+        return Err(path_error(path, "changed while it was uploaded"));
+    }
+    sink.put_new(key, &body, &info.sha256)?;
+    done.objects += 1;
+    done.bytes += info.bytes;
+    Ok(())
+}
+
+fn remote_ships(sink: &dyn crate::s3::Sink) -> Result<Vec<String>> {
+    let mut names: Vec<String> = sink.list(SHIP_PREFIX)?.into_iter().filter(|k| k.ends_with(SHIP_SUFFIX) && !k.contains('/')).collect();
+    names.sort();
+    Ok(names)
+}
+
+/// Copy a continuous archive (`pitr ship`) to an object store under the rules of the directory
+/// archive: files are only added, never replaced (an object that exists must be the same bytes,
+/// else the call fails); the pieces of a ship come first and its manifest last, in ship order,
+/// so that a manifest in the store always has every piece it names; the store's manifests must
+/// be exactly the first ones of the local chain (a manifest the local archive does not have, a
+/// gap or a different one is an error: two archives would have diverged). The local archive is
+/// checked with `read_chain` first.
+pub fn upload(backup: &Path, log: &Path, sink: &dyn crate::s3::Sink) -> Result<Uploaded> {
+    let base = read_base(backup)?;
+    let _lock = lock_archive(log)?;
+    let chain = read_chain(&base, backup, log)?;
+    let mut done = Uploaded { ships: chain.ships, ..Uploaded::default() };
+    let remote = remote_ships(sink)?;
+    for (i, name) in remote.iter().enumerate() {
+        if *name != ship_name(i as u64 + 1) {
+            return Err(format!("the object store's archive has a gap or a stray manifest: found {name} where {} was expected", ship_name(i as u64 + 1)));
+        }
+    }
+    if remote.len() as u64 > chain.ships {
+        return Err(format!("the object store holds {} ships and the local archive {}: they have diverged", remote.len(), chain.ships));
+    }
+    put_once(sink, BASE, &backup.join(BASE), &digest(&backup.join(BASE))?, &mut done)?;
+    for n in 1..=chain.ships {
+        let name = ship_name(n);
+        let manifest = log.join(&name);
+        let info = digest(&manifest)?;
+        let stored = remote.contains(&name);
+        if stored {
+            // Already in the store: it must be this manifest (its pieces came before it).
+            put_once(sink, &name, &manifest, &info, &mut done)?;
+            if n < remote.len() as u64 {
+                continue;
+            }
+            // The newest stored ship's pieces are looked at again (a crash or a lifecycle rule
+            // may have lost one); `pitr fetch` checks every piece.
+        }
+        let s: Ship = read_json(&manifest)?;
+        for (i, t) in s.stores.iter().enumerate() {
+            for c in &t.chunks {
+                let p = log.join(i.to_string()).join(chunk_name(c));
+                put_once(sink, &format!("{i}/{}", chunk_name(c)), &p, &LogFile { bytes: c.bytes, sha256: c.sha256.clone() }, &mut done)?;
+            }
+        }
+        if !stored {
+            put_once(sink, &name, &manifest, &info, &mut done)?;
+        }
+    }
+    Ok(done)
+}
+
+/// Fetch the archive in an object store into the new directory `out` (the layout `pitr
+/// restore --log` reads): manifests, then the pieces they name, each checked against its
+/// manifest as it arrives, and the whole chain checked against `backup` at the end.
+pub fn download(backup: &Path, sink: &dyn crate::s3::Sink, out: &Path) -> Result<u64> {
+    let base = read_base(backup)?;
+    let want = digest(&backup.join(BASE))?;
+    if hex(&Sha256::digest(sink.get(BASE)?)) != want.sha256 {
+        return Err("the archive in the object store belongs to another baseline".into());
+    }
+    output(out, || {
+        for name in remote_ships(sink)? {
+            let dest = out.join(&name);
+            fs::write(&dest, sink.get(&name)?).map_err(|e| path_error(&dest, e))?;
+            let s: Ship = read_json(&dest)?;
+            for (i, t) in s.stores.iter().enumerate() {
+                let dir = out.join(i.to_string());
+                if !dir.exists() {
+                    private_dir(&dir)?;
+                }
+                for c in &t.chunks {
+                    let dest = dir.join(chunk_name(c));
+                    if dest.exists() {
+                        continue;
+                    }
+                    let body = sink.get(&format!("{i}/{}", chunk_name(c)))?;
+                    if body.len() as u64 != c.bytes || hex(&Sha256::digest(&body)) != c.sha256 {
+                        return Err(format!("{i}/{}: length or checksum differs from the manifest", chunk_name(c)));
+                    }
+                    fs::write(&dest, &body).map_err(|e| path_error(&dest, e))?;
+                }
+            }
+        }
+        Ok(read_chain(&base, backup, out)?.ships)
+    })
+}
+
+/// Hold the archive for one ship or upload: two at once would each take the other's pieces for
+/// leftovers of a crash. Waits for the other to finish; released when the file is dropped.
+fn lock_archive(out: &Path) -> Result<File> {
+    let p = out.join(".ship.lock");
+    let f = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&p).map_err(|e| path_error(&p, e))?;
+    f.lock().map_err(|e| path_error(&p, e))?;
+    Ok(f)
+}
+
+/// Join the shipped pieces into whole log files in `scratch`, checking every piece against its
+/// manifest. Returns the files' lengths and digests, per tree in sequence order.
+fn assemble(base: &Base, chain: &Chain, log: &Path, scratch: &Path) -> Result<Vec<Vec<LogFile>>> {
+    private_dir(scratch)?;
+    let mut all = vec![];
+    for (i, chunks) in chain.trees.iter().enumerate() {
+        let dir = scratch.join(i.to_string());
+        private_dir(&dir)?;
+        let mut cur: Option<(u64, File)> = None;
+        for ch in chunks {
+            let p = log.join(i.to_string()).join(chunk_name(ch));
+            let actual = digest(&p)?;
+            if actual.bytes != ch.bytes || actual.sha256 != ch.sha256 {
+                return Err(path_error(&p, "WAL length or checksum does not match the archive"));
+            }
+            if cur.as_ref().is_none_or(|(s, _)| *s != ch.seq) {
+                let dest = dir.join(wal_name(ch.seq));
+                cur = Some((ch.seq, File::create_new(&dest).map_err(|e| path_error(&dest, e))?));
+            }
+            let (_, w) = cur.as_mut().ok_or("no log open")?;
+            std::io::copy(&mut file(&p)?, w).map_err(|e| path_error(&p, e))?;
+        }
+        drop(cur);
+        let mut logs = vec![];
+        let mut seq = base.first_log[i];
+        while dir.join(wal_name(seq)).exists() {
+            logs.push(digest(&dir.join(wal_name(seq)))?);
+            seq += 1;
+        }
+        if logs.is_empty() {
+            return Err(path_error(&dir, "the archive holds no WAL for this tree"));
+        }
+        all.push(logs);
+    }
+    Ok(all)
+}
+
 fn visit(p: &Path, bytes: u64, last: &mut u64, mut replay: impl FnMut(wal::Record) -> oliviadb_core::Result<()>) -> Result<()> {
     let f = OsVfs.open(utf8(p)?).map_err(|e| path_error(p, e))?;
     let valid = oliviadb_core::wal::visit(f.as_ref(), |r| {
@@ -410,12 +922,27 @@ pub fn timestamp_version(millis: u64) -> Result<u64> {
 /// separately held current key state, never historical keys from the baseline.
 pub fn restore(backup: &Path, log: &Path, out: &Path, version: u64, keys_from: Option<&Path>) -> Result<u64> {
     let base = read_base(backup)?;
-    let a: Archive = read_json(&log.join(ARCHIVE))?;
-    if a.format != FORMAT || a.base_sha256 != digest(&backup.join(BASE))?.sha256 || a.stores.len() != base.first_log.len() {
+    let chain = if log.join(ARCHIVE).exists() {
+        None
+    } else {
+        let chain = read_chain(&base, backup, log)?;
+        if chain.ships == 0 {
+            return Err("the WAL archive holds no ship".into());
+        }
+        Some(chain)
+    };
+    let sealed: Option<Archive> = match &chain {
+        None => Some(read_json(&log.join(ARCHIVE))?),
+        Some(_) => None,
+    };
+    if let Some(a) = &sealed
+        && (a.format != FORMAT || a.base_sha256 != digest(&backup.join(BASE))?.sha256 || a.stores.len() != base.first_log.len())
+    {
         return Err("WAL archive does not match the baseline".into());
     }
-    if version < base.version || version > a.version {
-        return Err(format!("version {version} is outside sealed coverage {}..={}", base.version, a.version));
+    let cover = chain.as_ref().map(|c| c.version).or(sealed.as_ref().map(|a| a.version)).ok_or("no archive")?;
+    if version < base.version || version > cover {
+        return Err(format!("version {version} is outside sealed coverage {}..={cover}", base.version));
     }
     if base.layout.server != keys_from.is_some() {
         return Err("--keys-from is required for a server restore and is not used for a store-only restore".into());
@@ -423,23 +950,29 @@ pub fn restore(backup: &Path, log: &Path, out: &Path, version: u64, keys_from: O
     output(out, || {
         let dest = base.layout.paths(out);
         let mut applied = 0;
-        for (i, (d, logs)) in dest.iter().zip(&a.stores).enumerate() {
+        let scratch = out.join(".ship-wal");
+        let assembled = match &chain {
+            Some(c) => Some(assemble(&base, c, log, &scratch)?),
+            None => None,
+        };
+        let stores = assembled.as_deref().or(sealed.as_ref().map(|a| a.stores.as_slice())).ok_or("no archive")?;
+        for (i, (d, logs)) in dest.iter().zip(stores).enumerate() {
             let src = backup.join(i.to_string());
             if !fs::symlink_metadata(&src).map_err(|e| path_error(&src, e))?.is_dir() {
                 return Err(path_error(&src, "not a baseline tree directory"));
             }
-            copy_tree(&src, d, base.version)?;
+            copy_tree(&src, d, base.tree_version(i))?;
             let mut db = open(d, false)?;
             let mut last = 0;
             for (offset, info) in logs.iter().enumerate() {
                 let seq = base.first_log[i].checked_add(offset as u64).ok_or("WAL sequence overflow")?;
-                let p = log.join(i.to_string()).join(wal_name(seq));
+                let p = if chain.is_some() { scratch.join(i.to_string()) } else { log.join(i.to_string()) }.join(wal_name(seq));
                 let actual = digest(&p)?;
                 if actual.bytes != info.bytes || actual.sha256 != info.sha256 {
                     return Err(path_error(&p, "WAL length or checksum does not match the archive"));
                 }
                 visit(&p, info.bytes, &mut last, |r| {
-                    if r.ts > base.version && r.ts <= version {
+                    if r.ts > base.tree_version(i) && r.ts <= version {
                         if r.ts == db.last_ts() {
                             db.apply_replicated_group(r.ts, &r.ops)?;
                         } else {
@@ -450,11 +983,14 @@ pub fn restore(backup: &Path, log: &Path, out: &Path, version: u64, keys_from: O
                     Ok(())
                 })?;
             }
-            if logs.is_empty() || (a.version > base.version && last != a.version) {
+            if logs.is_empty() || (cover > base.version && if chain.is_some() { last < cover } else { last != cover }) {
                 return Err(path_error(d, "incomplete WAL coverage"));
             }
             db.seal_version(version).and_then(|_| db.flush()).map_err(|e| path_error(d, e))?;
             check_tree(d, &db)?;
+        }
+        if chain.is_some() {
+            fs::remove_dir_all(&scratch).map_err(|e| path_error(&scratch, e))?;
         }
         if base.layout.dli {
             let dli = &dest[base.layout.dli_start()..];
@@ -468,6 +1004,12 @@ pub fn restore(backup: &Path, log: &Path, out: &Path, version: u64, keys_from: O
         }
         if let Some(source) = keys_from {
             copy_keys(source, out)?;
+        }
+        // The baseline's format mark (see `begin`), when it has one: a baseline taken by an older
+        // build has none, and the restored directory then has none either.
+        if base.layout.server && backup.join(backup::FORMAT_FILE).is_file() {
+            let b = fs::read(backup.join(backup::FORMAT_FILE)).map_err(|e| path_error(backup, e))?;
+            fs::write(out.join("memory").join(backup::FORMAT_FILE), b).map_err(|e| path_error(out, e))?;
         }
         write_json(&out.join(RESTORED), &Recovery { format: FORMAT, version, layout: base.layout })?;
         sync_dir(out)?;
@@ -509,6 +1051,7 @@ pub fn verify(restored: &Path, reference: &Inventory) -> Result<(u64, u64)> {
         return Err("reference inventory does not match the restored layout".into());
     }
     let want = lock_all(&paths)?;
+    let newest = want.iter().map(|d| d.last_ts()).max().unwrap_or(0);
     let got = lock_all(&layout.paths(restored))?;
     let mut records = 0;
     for (i, (got, want)) in got.iter().zip(&want).enumerate() {
@@ -520,7 +1063,17 @@ pub fn verify(restored: &Path, reference: &Inventory) -> Result<(u64, u64)> {
             a.next().and_then(|_| b.next()).map_err(|e| e.to_string())?;
         }
         if a.valid() || b.valid() {
-            return Err(format!("store {i} differs from the reference at version {}", r.version));
+            // The usual mistake is a reference that ran on past the cut (the live directory of a
+            // server that kept going): say so when its newest version is beyond the cut.
+            let hint = if newest > r.version {
+                format!(
+                    "; the reference holds versions up to {newest}, newer than the cut {}: it must be a stopped copy of the store as it was at the cut",
+                    r.version
+                )
+            } else {
+                String::new()
+            };
+            return Err(format!("store {i} differs from the reference at version {}{hint}", r.version));
         }
     }
     Ok((r.version, records))

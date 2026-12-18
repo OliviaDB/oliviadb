@@ -17,7 +17,7 @@ aggregate Doc {
   key id: string(4)
   history 1s
   child Note ordered { 1 text: text }
-  child Line [n: int32] { 1 qty: int16 }
+  child Line [n: int32] duplicate { 1 qty: int16 }
   child Pin [p: string(2)] unique { 1 line: ref ../Line on delete cascade }
   child Mark [m: string(2)] unique { 1 line: ref ../Line on delete keep }
   child Hold [h: string(2)] unique { 1 line: ref ../Line }
@@ -34,6 +34,7 @@ aggregate Num {
   3 s: string(6)
 }
 profile w for service "svc" {
+  txn scope aggregate
   get Doc/{id}/**
   list Doc limit 100
   list Doc/{id}/Note
@@ -436,7 +437,11 @@ fn a_tree_read_with_at_most_each_children_per_listing() {
     let rest: Vec<i64> = rest["nodes"].as_array().unwrap().iter().map(|n| n["fields"]["qty"].as_i64().unwrap()).collect();
     assert_eq!(rest, [3, 4]);
     assert_eq!(t.run("GET", "/v1/aggregates/Doc/D1?each=2", Value::Null).unwrap_err().0, 400, "each needs tree=true");
-    assert_eq!(t.run("GET", "/v1/aggregates/Doc/D1?tree=true&each=0", Value::Null).unwrap_err().0, 400);
+    assert_eq!(
+        t.run("GET", "/v1/aggregates/Doc/D1?tree=true&each=0", Value::Null).unwrap_err().0,
+        422,
+        "an each out of range is a refused value: 422 (docs/network-api.md)"
+    );
 }
 
 #[test]

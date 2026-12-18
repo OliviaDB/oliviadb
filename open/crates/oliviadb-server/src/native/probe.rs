@@ -324,7 +324,8 @@ fn probe_dossier_stages() {
             for pre in &prefixes {
                 mem.state.native_read(|db, vis| {
                     let txn = Txn::new(vis);
-                    let page = keys::children(&mut keys::ReadView::Tree(Snap { db, txn }), agg, nsl, &base, None, 1, Some(pre.as_slice()), 50, false).unwrap();
+                    let page =
+                        keys::children(&mut keys::ReadView::Tree(Snap { db, txn }), agg, nsl, &base, None, 1, Some(pre.as_slice()), None, 50, false).unwrap();
                     kv += page.len();
                 });
             }
@@ -342,7 +343,8 @@ fn probe_dossier_stages() {
         for pre in &prefixes {
             mem.state.native_read(|db, vis| {
                 let txn = Txn::new(vis);
-                let page = keys::children(&mut keys::ReadView::Tree(Snap { db, txn }), agg, nsl, &base, None, 1, Some(pre.as_slice()), 50, false).unwrap();
+                let page =
+                    keys::children(&mut keys::ReadView::Tree(Snap { db, txn }), agg, nsl, &base, None, 1, Some(pre.as_slice()), None, 50, false).unwrap();
                 listed_keys.push(page.into_iter().map(|(k, _)| k).collect());
             });
         }

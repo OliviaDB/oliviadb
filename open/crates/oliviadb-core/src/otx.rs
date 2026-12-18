@@ -187,6 +187,28 @@ impl OTx<'_> {
         g.get(key, ts).map(Some)
     }
 
+    /// The entries of `[start, end)` as of an earlier version `ts` (not recorded: it cannot conflict),
+    /// at most `limit` of them; `Err` past `limit` is the caller's to turn into a refusal, so the
+    /// answer is `Ok(Some(None))`. `Ok(None)` when `ts` is older than the versions kept.
+    #[allow(clippy::type_complexity)]
+    pub fn scan_at(&self, start: &[u8], end: Option<&[u8]>, ts: u64, limit: usize) -> Result<Option<Option<Vec<(Vec<u8>, Vec<u8>)>>>> {
+        let g = self.db.read();
+        if ts < g.gc_watermark() {
+            return Ok(None);
+        }
+        let mut it = g.iter(ts);
+        it.seek(start)?;
+        let mut out = vec![];
+        while it.valid() && end.is_none_or(|e| it.key() < e) {
+            if out.len() == limit {
+                return Ok(Some(None));
+            }
+            out.push((it.key().to_vec(), it.value().to_vec()));
+            it.next()?;
+        }
+        Ok(Some(Some(out)))
+    }
+
     /// Up to `limit` entries of `[start, end)` in key order, this attempt's writes
     /// merged in. The range read is recorded up to where it stopped (a key that later
     /// appears in it is a conflict).

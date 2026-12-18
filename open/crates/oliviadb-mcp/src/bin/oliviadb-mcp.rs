@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `oliviadb-mcp --dir DIR --tenant T --principal P [--teams a,b] [--profiles read,memory,admin]
+//! `oliviadb-mcp --dir DIR --tenant T --principal P [--teams a,b] [--scopes read,memory,admin]
 //! [--models [--no-rerank]]`: MCP server on stdio. The key file is DIR/master.key (created on first use).
 //! With `--models` (build feature `models`) the CPU embedder, the cross-encoder reranker and
 //! the injection guard are loaded from $OLIVIADB_MODELS (embedder bge-small-en-v1.5; reranker
@@ -11,7 +11,7 @@ use oliviadb_memory::crypto::KeyStore;
 use oliviadb_memory::{Config, Memory};
 use std::sync::Arc;
 
-const USAGE: &str = "usage: oliviadb-mcp --dir DIR --tenant TENANT --principal PRINCIPAL [--teams a,b] [--profiles read,memory,admin,memory_audit] [--models [--no-rerank]]\n       oliviadb-mcp --help | --version";
+const USAGE: &str = "usage: oliviadb-mcp --dir DIR --tenant TENANT --principal PRINCIPAL [--teams a,b] [--scopes read,write,admin,memory_audit] [--models [--no-rerank]]\n       oliviadb-mcp --help | --version";
 
 /// Usage error: the message and the usage on standard error, exit 2 (never a panic).
 fn usage_error(msg: &str) -> ! {
@@ -21,14 +21,14 @@ fn usage_error(msg: &str) -> ! {
 
 /// The profiles of `--profiles`: a comma-separated list of the four names; any other name is
 /// an error, not dropped (a typo in `memory` would silently remove the write tools; #261).
-fn parse_profiles(list: &str) -> Result<Vec<Profile>, String> {
+fn parse_profiles(flag: &str, list: &str) -> Result<Vec<Profile>, String> {
     list.split(',')
         .map(|p| match p.trim() {
             "read" => Ok(Profile::Read),
-            "memory" => Ok(Profile::Memory),
+            "write" | "memory" => Ok(Profile::Memory),
             "admin" => Ok(Profile::Admin),
             "memory_audit" => Ok(Profile::MemoryAudit),
-            other => Err(format!("--profiles: unknown profile {other:?} (read, memory, admin, memory_audit)")),
+            other => Err(format!("{flag}: unknown key scope {other:?} (read, write, admin, memory_audit)")),
         })
         .collect()
 }
@@ -45,7 +45,16 @@ fn main() {
     }
     let get = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
     let need = |k: &str| get(k).unwrap_or_else(|| usage_error(&format!("{k} VALUE is required")));
-    let profiles = parse_profiles(&get("--profiles").unwrap_or_else(|| "read".into())).unwrap_or_else(|e| usage_error(&e));
+    // `--scopes` is the name (issue 257); `--profiles` stays as the deprecated alias.
+    if get("--scopes").is_some() && get("--profiles").is_some() {
+        usage_error("give --scopes or its deprecated alias --profiles, not both");
+    }
+    let (flag, list) = match (get("--scopes"), get("--profiles")) {
+        (Some(l), _) => ("--scopes", l),
+        (None, Some(l)) => ("--profiles", l),
+        (None, None) => ("--scopes", "read".into()),
+    };
+    let profiles = parse_profiles(flag, &list).unwrap_or_else(|e| usage_error(&e));
     let (tenant, principal) = (need("--tenant"), need("--principal"));
     let dir = std::path::PathBuf::from(need("--dir"));
     std::fs::create_dir_all(&dir).expect("data directory");

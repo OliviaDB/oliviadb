@@ -1,51 +1,41 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.OliviaDB/oliviadb",
-  "title": "OliviaDB",
-  "description": "Agent memory that keeps every version of a fact: remember, recall, correct, ask the past.",
-  "version": "0.5.5",
-  "websiteUrl": "https://docs.olivia-db.com/latest/mcp/",
+  "name": "io.github.OliviaDB/oliviadb-mcp",
+  "title": "OliviaDB agent memory",
+  "description": "Persistent, encrypted, erasable memory for AI agents: remember, recall, correct and forget.",
   "repository": {
     "url": "https://github.com/OliviaDB/oliviadb",
     "source": "github"
   },
+  "version": "0.6.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/oliviadb/oliviadb:0.5.5",
-      "runtimeHint": "docker",
-      "transport": { "type": "stdio" },
-      "runtimeArguments": [
+      "identifier": "ghcr.io/oliviadb/oliviadb-mcp:0.6.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
         {
-          "type": "named",
-          "name": "-v",
-          "value": "{volume}:/data",
-          "description": "Docker volume that keeps the memory between runs",
-          "isRequired": true,
-          "variables": {
-            "volume": {
-              "description": "Name of the Docker volume",
-              "default": "oliviadb-memory"
-            }
-          }
+          "name": "OLIVIADB_TENANT",
+          "description": "The tenant the memory belongs to (default demo).",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
         },
         {
-          "type": "named",
-          "name": "--entrypoint",
-          "value": "/usr/local/bin/oliviadb-mcp",
-          "description": "The stdio MCP server of the image",
-          "isRequired": true
-        }
-      ],
-      "packageArguments": [
-        { "type": "named", "name": "--dir", "value": "/data/mcp", "description": "The memory's directory" },
-        { "type": "named", "name": "--tenant", "description": "Whose memory this is", "default": "me", "isRequired": true },
-        { "type": "named", "name": "--principal", "description": "Who writes to the memory", "default": "me", "isRequired": true },
+          "name": "OLIVIADB_PRINCIPAL",
+          "description": "The agent's identity (default agent).",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
         {
-          "type": "named",
-          "name": "--profiles",
-          "description": "Tool groups offered: read (recall) or read,memory (also remember and correct)",
-          "default": "read,memory"
+          "name": "OLIVIADB_PROFILES",
+          "description": "Comma-separated profiles: read, memory, admin, memory_audit (default read,memory).",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
         }
       ]
     }

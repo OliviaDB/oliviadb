@@ -1,8 +1,8 @@
 diff --git a/open/crates/oliviadb-server/src/native/write.rs b/open/crates/oliviadb-server/src/native/write.rs
-index 723c6fbc..b5375fa8 100644
+index fc711392..b9337c6e 100644
 --- a/open/crates/oliviadb-server/src/native/write.rs
 +++ b/open/crates/oliviadb-server/src/native/write.rs
-@@ -131,6 +131,9 @@ pub(crate) struct Batch {
+@@ -284,6 +284,9 @@ pub(crate) struct Batch {
      /// Nodes an `on delete cascade` rule deletes, as (grant path, request path, the rule's
      /// field): each must be a node the profile may delete itself (issue 127).
      pub cascaded: Vec<(String, String, String)>,
@@ -12,7 +12,7 @@ index 723c6fbc..b5375fa8 100644
  }
  
  /// What a dry run of a transaction leaves: its results, records and the version it read.
-@@ -495,6 +498,13 @@ impl Native {
+@@ -939,6 +942,13 @@ impl Native {
              return Err(missing());
          }
          if o.op == "unchanged" {
@@ -24,5 +24,5 @@ index 723c6fbc..b5375fa8 100644
 +                return Ok(());
 +            }
              let k = agg.key(&tenant, &steps)?;
-             let since = o.since.unwrap();
-             if since > tx.read_ts() {
+             self.version_holds(v, tx, agg, &tenant, &k, ty, &path, o.since.unwrap(), o.aggregate, "unchanged")?;
+             b.results.push(json!({"op": "unchanged", "path": path}));

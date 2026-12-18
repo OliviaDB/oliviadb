@@ -55,7 +55,7 @@ OliviaDB agent memory solves these together inside the same `oliviadb-server`:
 
 You need `oliviadb-server` on your `PATH` ([Run the server](run.md)), plus `curl`, `openssl`,
 and `python3`. Memory requires no extra server setting — it is enabled on every
-`oliviadb-server` and controlled by the caller's profiles (`read`, `memory`, `admin`).
+`oliviadb-server` and controlled by the caller's profiles (`read`, `write`, `admin`).
 
 ## 1. Start a server with separate assistant and administrator keys
 
@@ -84,11 +84,11 @@ cat > config.json <<JSON
   "tls": {"cert": "server.pem", "key": "server.key"},
   "api_keys": [
     {"id": "asst-1", "sha256": "$(hash assistant)", "tenant": "acme", "principal": "assistant",
-     "profiles": ["read", "memory"]},
+     "scopes": ["read", "write"]},
     {"id": "dpo-1", "sha256": "$(hash dpo)", "tenant": "acme", "principal": "dpo",
-     "profiles": ["read", "memory", "admin"]},
+     "scopes": ["read", "write", "admin"]},
     {"id": "sec-1", "sha256": "$(hash security)", "tenant": "acme", "principal": "security",
-     "profiles": ["admin"]}
+     "scopes": ["admin"]}
   ]
 }
 JSON
@@ -125,7 +125,7 @@ member of a JSON answer) that the later steps use.
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-operate skill, start oliviadb-server over TLS with three API keys: an
-    assistant (profiles read, memory), a dpo (read, memory, admin) and a security officer (admin
+    assistant (profiles read, memory), a dpo (read, write, admin) and a security officer (admin
     only), each stored with oliviadb-server --hash-key. Verify GET /readyz returns 200 and that
     the assistant key can call POST /v1/memory/remember and POST /v1/memory/recall.
     ```
@@ -235,22 +235,43 @@ near-duplicate suppression.
 
 ### How deduplication works (exact rules and thresholds)
 
-OliviaDB deduplicates at **three distinct layers** (verified in
+OliviaDB deduplicates at **these layers** (verified in
 `open/crates/oliviadb-memory/src/memory.rs`):
 
 | Layer | Mechanism | Exact threshold / rule | Where configured |
 |---|---|---|---|
 | **1. Step idempotency** | `(principal, step_id)` + request hash | Exact match on request hash replays the first result (`replayed: true`); a different payload under the same `step_id` fails with HTTP `422`. | Always on (per call `step_id`). |
-| **2. Fact claim deduplication** | `(tenant, entity, canonical_attr, visibility scope)` at the covering valid-time interval | Normalized value match (`normalize(value)`, case/whitespace folded) triggers **`Reinforce`** instead of creating a new fact: `support_n += 1` and `conf = min(1.0, conf + (1.0 - conf) * 0.3)`. Common attribute aliases fold automatically (`city`/`home`/`residence`/`lives_in` -> `location`; `company`/`workplace`/`works_at` -> `employer`). A different value with equal or higher trust triggers **`Supersede`**; lower trust triggers **`Dispute`**. Multi-valued attributes (`cardinality: "many"`) deduplicate per distinct normalized value in the set. | Always on; use `POST /v1/memory/attributes` (`cardinality: "many"`, admin profile) for set-valued attributes. |
-| **3. Recall near-duplicate suppression** | Embedding cosine similarity between candidate items in one recall pack | After ranking and packing, any candidate whose embedding vector has **`cosine(kept, candidate) > dedupe_cos`** with an already-kept higher-ranked item is dropped from the pack. Default **`dedupe_cos = 0.97`**. | Rust library setting `oliviadb_memory::Config::dedupe_cos` (default `0.97`; set above `1.0`, e.g. `2.0`, to disable). Not currently exposed as a `config.json` key on `oliviadb-server` (the server always uses `0.97`). |
+| **2a. Entity matching** (write time) | The name of a claim's entity against the tenant's entities | A name that no entity has joins the one entity whose name matches it with a score of at least `match_threshold` (default **0.85**): the same words after folding case, marks, punctuation, a title (Dr, Prof, Mr, Ms) and a company form (Corp, Inc, Ltd, LLC) or after "Family, Given" is turned round (0.98 to 1.0); a nickname of the same given name, from a table of about 40 (`Bob` and `Robert`, 0.95); an initial for a given name (`J. Smith`, 0.90); two letters swapped in a word of five or more (0.88). At most one word of a name may differ by a rule below the first, a one-word name is not matched by the lower rules, a generational suffix (Jr, Sr, II) is a word of the name, and when **two or more** entities match, none is chosen: a new one is made. The new form becomes an alias of the entity, so reads under it find it. | `match_threshold` of `memory_matching` in the server configuration, `Config::match_threshold` in the library; `1.0` keeps only the equal-after-folding names, above `1.0` only the exact alias. `POST /v1/admin/memory/aliases` (`memory_add_alias`, admin) joins names the rules cannot. |
+| **2b. Same name, other person** | The qualifier after a name in the episode text, and identity attributes | `Ada Fox (the pianist, not the engineer) lives in Rome.` names a person by the first clause of the parenthesis after the name; a claim about `date_of_birth`, `employee_id` and the other identity attributes names one by its value. An entity found by name that already has a **different** value of the same kind is another entity of that name: a new one is made, filed under the name and that value, and the first keeps the bare name. A call that gives neither goes to the first entity, as before. | `identity_attrs` of `memory_matching` (default `date_of_birth`, `birth_date`, `birthdate`, `employee_id`, `national_id`, `passport_number`, `tax_id`). |
+| **2c. Fact claim deduplication** | `(tenant, entity, canonical_attr, visibility scope)` at the covering valid-time interval | Normalized value match (`normalize(value)`, case/whitespace folded) triggers **`Reinforce`** instead of creating a new fact: `support_n += 1` and `conf = min(1.0, conf + (1.0 - conf) * 0.3)`. Common attribute aliases fold automatically (`city`/`home`/`residence`/`lives_in` -> `location`; `company`/`workplace`/`works_at` -> `employer`), and `attribute_aliases` adds more. A different value with equal or higher trust triggers **`Supersede`**; lower trust triggers **`Dispute`**. Multi-valued attributes (`cardinality: "many"`) deduplicate per distinct normalized value in the set. | Always on; `attribute_aliases` of `memory_matching`; use `POST /v1/memory/attributes` (`cardinality: "many"`, admin profile) for set-valued attributes. |
+| **3. Recall near-duplicate suppression** | Embedding cosine similarity between candidate items in one recall pack | After ranking and packing, any candidate whose embedding vector has **`cosine(kept, candidate) > dedupe_cos`** with an already-kept higher-ranked item is dropped from the pack. Default **`dedupe_cos = 0.97`**. | `dedupe_cos` of `memory_matching` in the server configuration (0 to 1), or `oliviadb_memory::Config::dedupe_cos` (above `1.0`, e.g. `2.0`, disables it). |
+
+What the rules do and do not catch, with the numbers of a labelled set of 920 pairs, is on
+[Write-time deduplication, measured](benchmarks-dedup.md): the trade is that a lower
+`match_threshold` finds more duplicates and, by the same rules, more chances to join two
+people.
+
+### Large episodes
+
+An episode larger than the budget (a page of an accessibility tree, a log, a document) used
+to be left out whole, and the pack was empty. Now a recall that cannot fit it shows **the
+parts that best match the query**: the text is cut at line ends into pieces of about half the
+room, each piece scored by how many distinct terms of the query it holds, and the best are taken
+in reading order, joined by `…`, under a `[N of M parts; memory_expand reads all]` marker.
+`memory_expand` of the ref reads the whole text. The pack still fits `budget`. Switch it off
+with `split_large: false` in `memory_matching` (the pack is then empty and `needs_budget` says
+what the episode needs, as in 0.5). A part is shown only when at least 80 tokens are left for it
+(half of what is left when other items are already in the pack).
 
 ### How token budgets work on `recall`
 
 * `budget` (tokens, minimum `16`): the server guarantees the packed response fits inside
   `budget` (`tokens <= budget`).
-* At tight budgets, the best-ranked item shrinks before lower-ranked items are added. If even
-  the best-ranked item does not fit, `items` is empty and `needs_budget` reports how many
-  tokens the best item requires — a weaker item is never substituted just because it is shorter.
+* At tight budgets, the best-ranked item shrinks before lower-ranked items are added: an
+  episode too large for the budget is shown by its best-matching parts
+  ([Large episodes](#large-episodes)). If even that does not fit, `items` is empty and
+  `needs_budget` reports how many tokens the best item requires — a weaker item is never
+  substituted just because it is shorter.
 * `only_matches: true` drops items that share no query entity or query term (unrelated queries
   return an empty pack); `min_score` drops items below a score floor.
 * `already: ["m..."]` omits references the agent already placed in its prompt (delta recall).
@@ -398,7 +419,7 @@ post /v1/state/put '{
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-develop skill, point our existing Mem0 client at oliviadb-server
-    (base URL and an API key with the memory profile), add a memory with user_id, search it,
+    (base URL and an API key with the write scope), add a memory with user_id, search it,
     update it and read its history. Verify history lists ADD then UPDATE, and that infer is not
     expected to extract facts because OliviaDB stores each message as written.
     ```
@@ -486,7 +507,7 @@ What export and erasure reach (and what they cannot reach):
 Use [MCP](mcp.md) when your agent runtime calls MCP tools directly. Use an adapter when an
 agent framework expects its own checkpointer, chat store, or memory backend. All five adapters
 below exist in the OliviaDB SDK repositories (`oliviadb-python`, `oliviadb-js`, `oliviadb-java`)
-and talk to `oliviadb-server` over HTTPS using an API key with `read` and `memory` profiles.
+and talk to `oliviadb-server` over HTTPS using an API key with `read` and `write` scope.
 
 ### Client lifecycle and concurrency rules
 

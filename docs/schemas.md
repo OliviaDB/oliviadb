@@ -108,13 +108,13 @@ cat > config.json <<EOF
  "tls": {"cert": "server.pem", "key": "server.key"},
  "schema": "bank.olv",
  "api_keys": [
-   {"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "acme", "principal": "app", "profiles": ["read", "memory"]},
-   {"sha256": "$(oliviadb-server --hash-key "$(cat api-key-globex)")", "tenant": "globex", "principal": "app", "profiles": ["read", "memory"]}]}
+   {"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "acme", "principal": "app", "scopes": ["read", "write"]},
+   {"sha256": "$(oliviadb-server --hash-key "$(cat api-key-globex)")", "tenant": "globex", "principal": "app", "scopes": ["read", "write"]}]}
 EOF
 kill "$(cat oliviadb.pid)"; while kill -0 "$(cat oliviadb.pid)" 2>/dev/null; do sleep 0.1; done
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
-until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 ```
 
 With the container image: mount the file and name it, and name the principal whose profile
@@ -125,7 +125,7 @@ docker rm -f oliviadb    # the container of step 1; its data stay in the volume 
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
   -e OLIVIADB_NATIVE=1 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
   -e OLIVIADB_SCHEMA=/etc/oliviadb/bank.olv -v "$PWD/bank.olv:/etc/oliviadb/bank.olv:ro" \
-  -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.5
+  -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
 ```
 
 The server's log names the aggregates it serves (`native aggregates: Customer`) and any it
@@ -148,6 +148,9 @@ test "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Token $(cat ap
 ```
 
 ## Change it later
+
+Code that finds records by a unique index keeps working when a level is added to the tree: see
+[Code that survives a change of the tree](indexes.md#code-that-survives-a-change-of-the-tree).
 
 A schema changes by a new version of the file. Data already stored stays as it was
 written: every stored version records the layout it was written with, and reads show the
@@ -223,7 +226,7 @@ oliviadb schema plan bank.olv --against bank-v1.olv
 kill "$(cat oliviadb.pid)"; while kill -0 "$(cat oliviadb.pid)" 2>/dev/null; do sleep 0.1; done
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
-until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 . ./oliviadb.env
 # What version 1 wrote reads as it was: the customer (with the new field's default, ""),
 # and its account, an Account with its balance.
@@ -233,8 +236,74 @@ echo "$TREE" | grep -q '"path":"Customer/C1/Account/A1","type":"Account"'
 ```
 
 The plan prints one line per change and `plan accepted` (exit code 0), or the refused
-changes (exit code 2). Keep the deployed file under version control: it is what the next
+changes (exit code 2).
+
+A profile that changed is itemized, one line per difference, and what a caller of the deployed
+version loses is marked `warning`:
+
+```text
+warning profile app: loses lookup account_by_iban
+ok      profile app: gains list Customer/Account
+```
+
+Grants of every verb (`get`, `list`, `range`, `lookup`, `search`, `watch`, `insert`, `update`,
+`delete`) are compared: a grant removed, or narrowed (fewer `fields`, more `except`, a lower
+`limit`, another `by` field, writes only by `propose`), loses access; a grant added or widened
+gains it. A row rule, a mask or `pii masked` added, a lower quota, an approval taken away and
+`txn scope cross` removed also lose access; removing them gains it. A plan that loses access is
+still accepted (the schema is valid); callers that still use the lost access are refused after
+the deployment. In CI, `oliviadb schema plan --fail-on-lost-access` exits 2 when access is lost,
+and `--json` carries `loses_access` and `profile_changes`. Keep the deployed file under version control: it is what the next
 plan compares against.
+
+The gate in CI, on two small files (the deployed `shop.olv` and an edit that drops the `list` grant and the
+lookup of the profile):
+
+<!-- test: guide-plan/shop-v1.olv -->
+```text
+schema shop version 1
+
+aggregate Item {
+  key sku: string(20)
+  1 name: string(40)
+}
+
+index item_by_name on Item(name)
+
+profile app for service "app" {
+  get    Item/{sku}
+  list   Item limit 50
+  lookup item_by_name -> Item
+}
+```
+
+<!-- test: guide-plan/shop-v2.olv -->
+```text
+schema shop version 2
+
+aggregate Item {
+  key sku: string(20)
+  1 name: string(40)
+}
+
+index item_by_name on Item(name)
+
+profile app for service "app" {
+  get    Item/{sku}
+}
+```
+
+<!-- test: guide-plan/10-gate.sh -->
+```sh
+# Without the flag a plan that loses access is accepted (exit 0)...
+oliviadb schema plan shop-v2.olv --against shop-v1.olv > plan.txt
+grep -q 'loses list Item' plan.txt
+# ...with it, it fails the build (exit 2).
+rc=0; oliviadb schema plan shop-v2.olv --against shop-v1.olv --fail-on-lost-access > /dev/null || rc=$?
+test "$rc" = 2
+# The reverse direction gains access and passes.
+oliviadb schema plan shop-v1.olv --against shop-v2.olv --fail-on-lost-access > /dev/null
+```
 
 ## With your coding agent
 

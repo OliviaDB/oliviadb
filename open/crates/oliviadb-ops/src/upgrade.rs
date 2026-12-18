@@ -33,6 +33,28 @@ fn level(l: Option<u64>) -> String {
     l.map_or("no mark (0.4.0 or earlier)".to_string(), |l| format!("format {l}"))
 }
 
+/// A start of the server does not raise the mark of a directory of an earlier version unless the
+/// operator asked for it (`--upgrade-format`, or `"upgrade_format": true` in the configuration):
+/// the raise cannot be undone by the earlier version, and a new image started once on a
+/// production volume, even by mistake, must not commit the volume to it (issue 300). `Err`: the
+/// refusal, with the commands that do it on purpose; nothing was touched.
+pub fn require_asked(server_dir: &Path, asked: bool) -> Result<(), String> {
+    if asked {
+        return Ok(());
+    }
+    let Some(p) = format::pending(&server_dir.join("memory"))? else {
+        return Ok(());
+    };
+    Err(format!(
+        "{dir} holds data of an earlier version ({was}); this is {} (format {}). Starting on it would raise its format mark, which the earlier version cannot undo, so the server does not do that by starting. The directory and its mark are untouched. Upgrade it on purpose, with the server stopped: `oliviadb upgrade --server-dir {dir} --backup {backup}` (takes the backup, then raises the mark), then start; or start once with --upgrade-format (\"upgrade_format\": true in the configuration), which takes the backup first as `oliviadb upgrade` does (docs/upgrade-0.5.md)",
+        format::VERSION,
+        format::FORMAT,
+        dir = server_dir.display(),
+        was = level(p.level),
+        backup = default_backup(server_dir).display()
+    ))
+}
+
 /// Make the backup that must exist before `server_dir`'s memory mark is raised, when it has
 /// to be raised. `backup_to`: where (default [`default_backup`]); `skip`: the operator's
 /// opt-out. `log` receives the lines to show the operator. `Err`: do not raise the mark.

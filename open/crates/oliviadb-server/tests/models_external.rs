@@ -414,12 +414,24 @@ fn http(port: u16, method: &str, path: &str, body: Option<&Value>) -> std::io::R
 
 /// The server with a `models` block whose embedder and reranker are at `mock` (model names
 /// `embed`, `rerank`), the key in `OLIVIADB_TEST_SERVER_KEY`; `Err` with its log when it ends.
-fn start(d: &Path, port: u16, mock: u16, embed: &str) -> Result<Proc, String> {
+fn start(d: &Path, port: &mut u16, mock: u16, embed: &str) -> Result<Proc, String> {
     start_with(d, port, mock, embed, r#""retries": 0, "timeout_ms": 2000"#)
 }
 
 /// [`start`] with the embedder's own settings (the members after its `api_key_env`).
-fn start_with(d: &Path, port: u16, mock: u16, embed: &str, embedder: &str) -> Result<Proc, String> {
+/// The port from [`free_port`] is released before the server binds it, so another
+/// process can take it in between: then the server is started again on a new port.
+fn start_with(d: &Path, port: &mut u16, mock: u16, embed: &str, embedder: &str) -> Result<Proc, String> {
+    for _ in 0..5 {
+        match start_on(d, *port, mock, embed, embedder) {
+            Err(e) if e.contains("Address already in use") => *port = free_port(),
+            r => return r,
+        }
+    }
+    start_on(d, *port, mock, embed, embedder)
+}
+
+fn start_on(d: &Path, port: u16, mock: u16, embed: &str, embedder: &str) -> Result<Proc, String> {
     let sha: String = oliviadb_server::auth::sha256(b"k").iter().map(|b| format!("{b:02x}")).collect();
     let c = format!(
         r#"{{"listen": "127.0.0.1:{port}", "dir": "data",
@@ -432,6 +444,7 @@ fn start_with(d: &Path, port: u16, mock: u16, embed: &str, embedder: &str) -> Re
     );
     std::fs::write(d.join("config.json"), c).unwrap();
     let log = d.join("server.log");
+    let _ = std::fs::remove_file(&log);
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb-server"))
         .args(["--config", "config.json"])
         .env("OLIVIADB_TEST_SERVER_KEY", "sk-server-secret-42")
@@ -467,8 +480,8 @@ fn the_server_remembers_and_recalls_through_the_service_and_answers_503_without_
         }),
     );
     let d = tmp("server");
-    let port = free_port();
-    let srv = start(&d, port, m.port, "embed").unwrap();
+    let mut port = free_port();
+    let srv = start(&d, &mut port, m.port, "embed").unwrap();
     let (st, v) = http(
         port,
         "POST",
@@ -498,7 +511,7 @@ fn the_server_remembers_and_recalls_through_the_service_and_answers_503_without_
     drop(srv);
     // Another model of the same service: the store's vectors are not its own, refused at
     // start naming the command that moves the store.
-    let e = start(&d, port, m.port, "other-embed").err().expect("refused");
+    let e = start(&d, &mut port, m.port, "other-embed").err().expect("refused");
     assert!(e.contains("was written with embedder openai:embed (8 dimensions)") && e.contains("memory-index reindex"), "{e}");
     let log = std::fs::read_to_string(d.join("server.log")).unwrap();
     assert!(log.contains("key from $OLIVIADB_TEST_SERVER_KEY"), "{log}");
@@ -557,8 +570,8 @@ fn the_server_answers_a_refusing_service_as_not_retryable_and_reports_it() {
         }),
     );
     let d = tmp("refused");
-    let port = free_port();
-    let _srv = start(&d, port, m.port, "embed").unwrap();
+    let mut port = free_port();
+    let _srv = start(&d, &mut port, m.port, "embed").unwrap();
     mode.store(1, Ordering::SeqCst);
     for i in 0..3 {
         let (st, v) =
@@ -589,8 +602,8 @@ fn the_server_answers_a_refusing_service_as_not_retryable_and_reports_it() {
 fn a_slow_service_ends_the_request_at_the_budget_through_the_server() {
     let m = Mock::start(8, Arc::new(|_, _| (200, vec![], None, Duration::from_secs(3))));
     let d = tmp("slow-budget");
-    let port = free_port();
-    let _srv = start_with(&d, port, m.port, "embed", r#""retries": 10, "timeout_ms": 300, "budget_ms": 1000"#).unwrap();
+    let mut port = free_port();
+    let _srv = start_with(&d, &mut port, m.port, "embed", r#""retries": 10, "timeout_ms": 300, "budget_ms": 1000"#).unwrap();
     let t0 = Instant::now();
     let (st, v) = http(port, "POST", "/v1/memory/remember", Some(&json!({"thread": "t1", "step_id": "s1", "text": "Caroline works in Lisbon."}))).unwrap();
     let took = t0.elapsed();
@@ -600,4 +613,25 @@ fn a_slow_service_ends_the_request_at_the_budget_through_the_server() {
     assert!(detail.contains("budget of 1000 ms") && detail.contains("models.embedder.budget_ms"), "{v}");
     assert!(took < Duration::from_secs(4), "the request took {took:?}, the budget is 1 s");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Issue 275: `budget_ms` is a limit on the whole request, the tries, the waits between them and
+/// the batches of one call together: a call never runs noticeably past it (docs/models.md "never
+/// later than"). Each case is timed against a 1 s budget.
+#[test]
+fn a_call_never_runs_past_its_budget() {
+    let slack = Duration::from_millis(150);
+    // A service that always answers after 3 s, tries of 300 ms, many retries.
+    let m = Mock::start(8, Arc::new(|_, _| (200, vec![], None, Duration::from_secs(3))));
+    let e = OpenAiEmbedder::new(&embedder_cfg(m.port, json!({"retries": 10, "timeout_ms": 300, "budget_ms": 1000})), None).unwrap();
+    let t0 = Instant::now();
+    assert!(e.try_embed("hello").is_err());
+    assert!(t0.elapsed() < Duration::from_millis(1000) + slack, "slow service: {:?}", t0.elapsed());
+    // Several batches of one call, each answered in 400 ms: the third batch cannot start.
+    let m = Mock::start(8, Arc::new(|_, _| (200, vec![], None, Duration::from_millis(400))));
+    let e = OpenAiEmbedder::new(&embedder_cfg(m.port, json!({"batch": 1, "budget_ms": 1000})), None).unwrap();
+    let t0 = Instant::now();
+    let r = e.try_embed_batch(&["a", "b", "c", "d", "e"]);
+    assert!(t0.elapsed() < Duration::from_millis(1000) + slack, "batches: {:?}", t0.elapsed());
+    assert!(r.unwrap_err().contains("budget of 1000 ms"));
 }

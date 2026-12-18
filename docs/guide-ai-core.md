@@ -185,9 +185,9 @@ cat > config.json <<JSON
   "schema": "catalog.olv",
   "api_keys": [
     {"id": "ed-1", "sha256": "$(hash editor)", "tenant": "acme", "principal": "editor",
-     "profiles": ["read", "memory"]},
+     "scopes": ["read", "write"]},
     {"id": "rd-1", "sha256": "$(hash reader)", "tenant": "acme", "principal": "reader",
-     "profiles": ["read", "memory"]}
+     "scopes": ["read", "write"]}
   ]
 }
 JSON
@@ -278,6 +278,27 @@ import json, sys
 r = json.load(sys.stdin)
 assert any(i.get("trust") == "unchecked" for i in r["items"]), r
 print("unchecked episode notice verified")
+'
+```
+
+Equality `filter` is the simple case. `where` takes the conditions of a listing (`eq`, `ne`,
+`gt`, `ge`, `lt`, `le`, `and`, `or`, `not`) and applies them inside the search, so a selective
+condition still returns `limit` results when that many match. The answer's `examined` and
+`matched` say how many candidates were tested and how many passed.
+
+<!-- test: guide-ai-core/02a-where.sh -->
+```sh
+. ./core.env
+
+curl -fsS -X POST "$OLIVIADB_URL/v1/vector-search/articles_vec" \
+  -H "Authorization: Token $EDITOR_KEY" -H 'Content-Type: application/json' \
+  -d '{"query":"Ice safety","where":{"or":[{"topic":"outdoors"},{"topic":"travel"}],"not":{"topic":"finance"}},"limit":2,"wait_ms":4000}' \
+  | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+assert [x["path"] for x in r["results"]] == ["Knowledge/K1/Article/1"], r
+assert r["matched"] == 1 and r["examined"] >= 1, r
+print("where search ok: matched =", r["matched"])
 '
 ```
 

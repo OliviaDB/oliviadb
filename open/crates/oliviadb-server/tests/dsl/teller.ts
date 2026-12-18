@@ -42,28 +42,35 @@ eq([p.nodes.length, p.next], [1, undefined], "accounts");
 const a = p.nodes[0];
 eq([a.number, a.currency, a.balance.toString(), a.status], ["A1", "EUR", "100.00", "open"], "A1");
 
-// range Customer/{id}/Account/{n}/Txn by posted limit 100: newest first, equal keys in the order
-// inserted; pages of two.
+// range Customer/{id}/Account/{n}/Txn by posted limit 100: newest first, equal keys newest first (spec/path-keys.md)
+// too; pages of two.
 const txns = () => Customer.key("C1").account("A1").txns();
 const amounts = (pg: Page<Txn>) => pg.nodes.map((t) => t.amount.toString());
 const p1 = await db.list(txns(), { limit: 2 });
-eq(amounts(p1), ["-12.00", "-4.50"], "page 1");
+eq(amounts(p1), ["-12.00", "-3.00"], "page 1");
 eq([p1.nodes[0].posted.toString(), p1.nodes[0].seq, p1.nodes[1].posted.toString()], [T2, 1, T1], "keys");
 const p2 = await db.list(txns(), { limit: 2, after: { next: p1.next! } });
-eq([amounts(p2), p2.next], [["-3.00"], undefined], "page 2");
+eq([amounts(p2), p2.next], [["-4.50"], undefined], "page 2");
 const all = await db.list(txns());
-eq(amounts(all), ["-12.00", "-4.50", "-3.00"], "all");
-eq([all.nodes[1].merchant.text, all.nodes[1].note], ["M1", "flat white"], "txn fields");
+eq(amounts(all), ["-12.00", "-3.00", "-4.50"], "all");
+eq([all.nodes[1].merchant.text, all.nodes[1].note], ["M1", "espresso"], "txn fields");
 // The two twins with key (T1, 1) are distinct nodes, each named by its ordinal.
 if (!all.nodes[1].ordinal || all.nodes[1].ordinal === all.nodes[2].ordinal) throw new Error("twins' ordinals");
 // prefix: the first key part.
-eq(amounts(await db.list(txns(), { prefix: T1 })), ["-4.50", "-3.00"], "prefix");
+eq(amounts(await db.list(txns(), { prefix: T1 })), ["-3.00", "-4.50"], "prefix");
 // count (native-protocol.md 4.6): the nodes the profile shows. A count past the first page reads at
-// that page's version (as_of), which this profile (consistency strong) does not allow: 403.
+// that page's version (as_of), which this profile (consistency strong) does not allow (403 on the
+// wire); since 0.5.5 the client repeats such a page without as_of, so the count is the real one.
 eq(await db.count(txns()), 3n, "count");
-eq(await status(db.count(txns(), { limit: 2 })), 403, "count pages");
+eq(await db.count(txns(), { limit: 2 }), 3n, "count pages");
+// The refusal itself stays tested: a raw read with as_of is 403 for this profile
+// (spec/schema.md: `as_of` reads only when the profile says `as_of allowed`).
+const raw = await fetch(`${process.env.OLIVIADB_URL}/v1/aggregates/Customer/C1/Account/A1/Txn?count=true&limit=2&as_of=1`, {
+  headers: { authorization: `Token ${process.env.OLIVIADB_KEY}` },
+});
+eq(raw.status, 403, "raw as_of");
 // where: the nodes of a page that hold the value.
-eq(amounts(await db.list(txns(), { where: { merchant: new Ref("M1") } })), ["-4.50", "-3.00"], "where");
+eq(amounts(await db.list(txns(), { where: { merchant: new Ref("M1") } })), ["-3.00", "-4.50"], "where");
 eq(await db.count(txns(), { where: { merchant: new Ref("M2") } }), 1n, "where count");
 // A page of `limit` examined: the first examines the newest only (M2), has no match and goes on.
 const first = await db.list(txns(), { where: { merchant: new Ref("M1") }, limit: 1 });

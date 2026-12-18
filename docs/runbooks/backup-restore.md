@@ -62,7 +62,7 @@ with the `oliviadb-operate` skill, including how it must check its own work.
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data",
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")",
-               "tenant": "acme", "principal": "ops", "profiles": ["read", "memory", "admin"]}]}
+               "tenant": "acme", "principal": "ops", "scopes": ["read", "write", "admin"]}]}
 EOF
 cat > start.sh <<'EOS'
 # start.sh [CONFIG [PORT]]: start a server and wait until /readyz answers.

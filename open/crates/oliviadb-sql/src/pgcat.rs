@@ -65,6 +65,7 @@ fn storage(ty: SqlType) -> &'static str {
 /// A catalog table by (schema, name); `None` when there is no such catalog.
 pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Virtual> {
     const T: SqlType = SqlType::Text;
+    const V: SqlType = SqlType::Int2Vector;
     const I: SqlType = SqlType::Int4;
     const O: SqlType = SqlType::Int8;
     const B: SqlType = SqlType::Bool;
@@ -143,6 +144,33 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                     ("numeric_scale", I),
                     ("udt_name", T),
                     ("is_updatable", T),
+                ]),
+                rows,
+            ))
+        }
+        // PostgreSQL 17, 35.13 "column_privileges": one row per column, grantor and grantee, for
+        // the privileges that have column granularity (SELECT, INSERT, UPDATE, REFERENCES). The
+        // tables are owned by the catalogs' owner, who holds every privilege with grant option
+        // (nothing is granted through SQL), so each column has those four rows, grantor = grantee.
+        (Some("information_schema"), "column_privileges") => {
+            let mut rows = vec![];
+            for x in &s.tables {
+                for c in &x.columns {
+                    for p in ["INSERT", "SELECT", "UPDATE", "REFERENCES"] {
+                        rows.push(vec![t("oliviadb"), t("oliviadb"), t(&db), t(&x.schema), t(&x.name), t(&c.name), t(p), t("YES")]);
+                    }
+                }
+            }
+            Some((
+                cols(&[
+                    ("grantor", T),
+                    ("grantee", T),
+                    ("table_catalog", T),
+                    ("table_schema", T),
+                    ("table_name", T),
+                    ("column_name", T),
+                    ("privilege_type", T),
+                    ("is_grantable", T),
                 ]),
                 rows,
             ))
@@ -280,6 +308,12 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                 ("relpartbound", T),
                 ("relnatts", I),
                 ("reltoastrelid", O),
+                // 53.11 "pg_class": the access privileges; the projection has no GRANT (access is
+                // by the profile), so the list is empty: nothing is granted through SQL.
+                ("relacl", T),
+                // 53.11 "pg_class": true when the table has children by inheritance; none here
+                // (psqlodbc's column query reads it).
+                ("relhassubclass", B),
             ]);
             // psql shows foreign keys only of tables with triggers (as PostgreSQL's
             // foreign keys are): set for tables with a parent or children.
@@ -308,6 +342,8 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                     Val::Null,
                     i(natts as i64),
                     i(0),
+                    t("{}"),
+                    Val::Bool(false),
                 ]
             };
             let mut rows = vec![];
@@ -353,6 +389,7 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                         t(storage(c.ty)),
                         t(""),
                         i(-1),
+                        t("{}"),
                     ]);
                 }
                 if x.kind == TableKind::Base && !x.pk.is_empty() {
@@ -374,6 +411,7 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                             t(storage(col.ty)),
                             t(""),
                             i(-1),
+                            t("{}"),
                         ]);
                     }
                 }
@@ -395,6 +433,9 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                     ("attstorage", T),
                     ("attcompression", T),
                     ("attstattarget", I),
+                    // 53.7 "pg_attribute": column privileges; none are granted (see relacl). An empty list,
+                    // not NULL: pgJDBC reads NULL as the owner's default (all privileges).
+                    ("attacl", T),
                 ]),
                 rows,
             ))
@@ -409,7 +450,13 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                 ("indisclustered", B),
                 ("indisvalid", B),
                 ("indisreplident", B),
-                ("indkey", T),
+                ("indkey", V),
+                // 53.27 "pg_index": the number of key columns (those that are not INCLUDE columns):
+                // all of them here, as indnatts.
+                ("indnkeyatts", I),
+                // 53.27 "pg_index": per-column flag bits (B-tree: DESC, NULLS FIRST); a primary key
+                // ascends with the default null order, so every flag is 0 (psqlodbc's SQLStatistics).
+                ("indoption", V),
             ]),
             s.tables
                 .iter()
@@ -426,6 +473,8 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                         Val::Bool(true),
                         Val::Bool(false),
                         t(&key),
+                        i(x.pk.len() as i64),
+                        t(&x.pk.iter().map(|_| "0").collect::<Vec<_>>().join(" ")),
                     ]
                 })
                 .collect(),
@@ -519,6 +568,10 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
         )),
         (Some("pg_catalog") | None, "pg_statistic_ext") => {
             Some((cols(&[("oid", O), ("stxrelid", O), ("stxname", T), ("stxnamespace", O), ("stxkind", T), ("stxkeys", T), ("stxstattarget", I)]), vec![]))
+        }
+        // pg_extension (https://www.postgresql.org/docs/16/catalog-pg-extension.html): the projection has no extensions (psql \dx).
+        (Some("pg_catalog") | None, "pg_extension") => {
+            Some((cols(&[("oid", O), ("extname", T), ("extowner", O), ("extnamespace", O), ("extrelocatable", B), ("extversion", T)]), vec![]))
         }
         (Some("pg_catalog") | None, "pg_publication") => Some((cols(&[("oid", O), ("pubname", T), ("puballtables", B), ("pubviaroot", B)]), vec![])),
         (Some("pg_catalog") | None, "pg_publication_rel") => Some((cols(&[("oid", O), ("prpubid", O), ("prrelid", O), ("prqual", T), ("prattrs", T)]), vec![])),
@@ -670,8 +723,48 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
             ]),
             vec![vec![i(16300), t(&db), i(10), i(6), t("c"), t("C"), t("C"), Val::Null, Val::Null, Val::Null, Val::Bool(true)]],
         )),
+        // PostgreSQL 16 documentation, Chapter 54 "System Views", pg_tables: one row per base
+        // table, owned by the catalogs' owner, in the default tablespace (NULL), with an index
+        // (the primary key) where the table has one; no rules, triggers or row security.
+        // BI and ETL tools list tables from it.
+        (Some("pg_catalog") | None, "pg_tables") => Some((
+            cols(&[
+                ("schemaname", T),
+                ("tablename", T),
+                ("tableowner", T),
+                ("tablespace", T),
+                ("hasindexes", B),
+                ("hasrules", B),
+                ("hastriggers", B),
+                ("rowsecurity", B),
+            ]),
+            s.tables
+                .iter()
+                .filter(|x| x.kind == TableKind::Base)
+                .map(|x| vec![t(&x.schema), t(&x.name), t(&db), Val::Null, Val::Bool(!x.pk.is_empty()), Val::Bool(false), Val::Bool(false), Val::Bool(false)])
+                .collect(),
+        )),
+        // "pg_views": the projection has no views.
+        (Some("pg_catalog") | None, "pg_views") => Some((cols(&[("schemaname", T), ("viewname", T), ("viewowner", T), ("definition", T)]), vec![])),
         // 53.9 "pg_proc": the projection defines no functions.
-        (Some("pg_catalog") | None, "pg_proc") => Some((cols(&[("oid", O), ("pronamespace", O), ("proname", T), ("prokind", T)]), vec![])),
+        (Some("pg_catalog") | None, "pg_proc") => Some((
+            cols(&[
+                ("oid", O),
+                ("pronamespace", O),
+                ("proname", T),
+                ("prokind", T),
+                ("prorettype", O),
+                // 53.9 "pg_proc": set-returning, number of input arguments, their types, and the
+                // argument lists (psqlodbc's SQLProcedureColumns reads them); no rows, no values.
+                ("proretset", B),
+                ("pronargs", I),
+                ("proargtypes", T),
+                ("proallargtypes", T),
+                ("proargmodes", T),
+                ("proargnames", T),
+            ]),
+            vec![],
+        )),
         // Index rows in the shape of JDBC's DatabaseMetaData.getIndexInfo (pgJDBC's query is
         // rewritten onto it, see `normalize`): the primary key of each table, one row per
         // column; TYPE 3 is tableIndexOther, the keys ascend.
@@ -818,6 +911,11 @@ fn skip_comments(q: &str) -> &str {
 pub fn normalize(q: &str) -> String {
     let mut replaced = false;
     let mut flat: String = q.split_whitespace().collect::<Vec<_>>().join(" ");
+    // psqlodbc writes the qualified operator in lower case; the shapes below are matched on pgJDBC's.
+    if flat.contains("operator(pg_catalog.=)") {
+        flat = flat.replace("operator(pg_catalog.=)", "OPERATOR(pg_catalog.=)");
+        replaced = true;
+    }
     // Parts of psql's describe queries over arrays and sub-selects of catalogs that hold
     // nothing here (no storage options, no TOAST tables, no policies): the value they
     // compute is NULL. (psql 16 `\d+`, PostgreSQL's src/bin/psql/describe.c.)
@@ -840,6 +938,7 @@ pub fn normalize(q: &str) -> String {
         }
         Some(rest.chars().take_while(|c| *c == '$' || c.is_ascii_digit()).collect())
     };
+    let lit = |pat: &str| param_after(pat).filter(|p| !p.is_empty());
     // pgJDBC's getImportedKeys, getExportedKeys and getCrossReference.
     if flat.contains("pg_catalog.generate_series(1, ") && flat.contains("con.contype = 'f'") && flat.contains("AS \"PKTABLE_CAT\"") {
         let mut w = "true".to_string();
@@ -859,6 +958,20 @@ pub fn normalize(q: &str) -> String {
             "\"FKTABLE_SCHEM\", \"FKTABLE_NAME\", \"FK_NAME\", \"KEY_SEQ\""
         };
         return format!("SELECT * FROM pg_catalog.oliviadb_foreign_keys WHERE {w} ORDER BY {order}");
+    }
+    // psqlodbc's SQLForeignKeys: its query expands `conkey` with `generate_series` and subscripts;
+    // the same rows are in `oliviadb_foreign_keys` (the driver's filters on the table named by
+    // `confrelid` / `conrelid` carry over).
+    if flat.contains("generate_series(array_lower(conkey, 1)") && flat.contains("contype OPERATOR(pg_catalog.=) 'f'") {
+        let mut w = "true".to_string();
+        let side = if flat.contains("confrelid = c.oid") { "PK" } else { "FK" };
+        if let Some(p) = lit("and relname OPERATOR(pg_catalog.=)") {
+            w += &format!(" AND \"{side}TABLE_NAME\" = {p}");
+        }
+        if let Some(p) = lit("and n.nspname OPERATOR(pg_catalog.=)") {
+            w += &format!(" AND \"{side}TABLE_SCHEM\" = {p}");
+        }
+        return format!("SELECT * FROM pg_catalog.oliviadb_foreign_keys WHERE {w} ORDER BY \"FKTABLE_SCHEM\", \"FKTABLE_NAME\", \"FK_NAME\", \"KEY_SEQ\"");
     }
     // pgJDBC's getIndexInfo: the primary keys, from `oliviadb_index_info`, with the driver's
     // parameters (schema, table) and its `unique` flag.
@@ -887,6 +1000,33 @@ pub fn normalize(q: &str) -> String {
         }
         return format!(
             "SELECT table_catalog AS \"TABLE_CAT\", table_schema AS \"TABLE_SCHEM\", table_name AS \"TABLE_NAME\", column_name AS \"COLUMN_NAME\", ordinal_position AS \"KEY_SEQ\", constraint_name AS \"PK_NAME\" FROM information_schema.key_column_usage WHERE {w} ORDER BY table_name, constraint_name, ordinal_position"
+        );
+    }
+    // psqlodbc's SQLPrimaryKeys and SQLSpecialColumns(SQL_BEST_ROWID): the columns of the primary
+    // key through the index relation's attributes and `indkey` subscripts, which the projection
+    // does not have. The same rows come from `key_column_usage` (PostgreSQL 16, 35.26).
+    if flat.starts_with("select ta.attname, ia.attnum, ic.relname, n.nspname, tc.relname from") && flat.contains("i.indisprimary") {
+        let mut w = "constraint_name LIKE '%\\_pkey'".to_string();
+        if let Some(p) = lit("n.nspname OPERATOR(pg_catalog.=)") {
+            w += &format!(" AND table_schema = {p}");
+        }
+        if let Some(p) = lit("tc.relname OPERATOR(pg_catalog.=)") {
+            w += &format!(" AND table_name = {p}");
+        }
+        return format!(
+            "SELECT column_name, ordinal_position, constraint_name, table_schema, table_name FROM information_schema.key_column_usage WHERE {w} ORDER BY ordinal_position"
+        );
+    }
+    if flat.starts_with("select NULL as \"SCOPE\",a.attname AS \"COLUMN_NAME\"") && flat.contains("indkey[0:") {
+        let mut w = "true".to_string();
+        if let Some(p) = flat.find("c.relname=").map(|a| flat[a + "c.relname=".len()..].chars().take_while(|c| *c != ' ').collect::<String>()) {
+            w += &format!(" AND c.relname = {p}");
+        }
+        if let Some(p) = flat.find("n.nspname = ").map(|a| flat[a + "n.nspname = ".len()..].chars().take_while(|c| *c != ' ').collect::<String>()) {
+            w += &format!(" AND n.nspname = {p}");
+        }
+        return format!(
+            "SELECT NULL AS \"SCOPE\", a.attname AS \"COLUMN_NAME\", t.typname AS \"DATA_TYPE\", t.typname AS \"TYPE_NAME\", t.typlen AS \"COLUMN_SIZE\", a.attlen AS \"BUFFER_LENGTH\", CASE WHEN t.typname = 'numeric' THEN CASE WHEN a.atttypmod > -1 THEN 6 ELSE a.atttypmod::int4 END ELSE 0 END AS \"DECIMAL_DIGITS\", 1 AS \"PSEUDO_COLUMN\" FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid JOIN pg_catalog.pg_type t ON a.atttypid = t.oid WHERE {w} AND a.attnum > 0 AND a.attname IN (SELECT k.column_name FROM information_schema.key_column_usage k WHERE k.table_schema = n.nspname AND k.table_name = c.relname AND k.constraint_name LIKE '%\\_pkey')"
         );
     }
     // pgJDBC's type cache (`getTypeInfo` at connect): `typinput = 'array_in'::regproc` says a
@@ -1016,5 +1156,40 @@ mod tests {
         // PostgreSQL 16 format_type(1042, 18): character(14) (bpchar, documentation 8.3).
         assert_eq!(format_type(1042, 18), "character(14)");
         assert_eq!(format_type(1700, ((9 << 16) | 2) + 4), "numeric(9,2)");
+    }
+}
+
+#[cfg(test)]
+mod odbc_tests {
+    use super::normalize;
+
+    /// The statements psqlodbc 17 sends for SQLPrimaryKeys and SQLSpecialColumns(SQL_BEST_ROWID)
+    /// (taken from its own communication log, CommLog=1, against a schema-described store) read the
+    /// primary key through the index relation's attributes; they are answered from `key_column_usage`.
+    #[test]
+    fn psqlodbc_key_queries_read_the_key_constraint() {
+        let pk = "select ta.attname, ia.attnum, ic.relname, n.nspname, tc.relname from pg_catalog.pg_attribute ta, pg_catalog.pg_attribute ia, pg_catalog.pg_class tc, pg_catalog.pg_index i, pg_catalog.pg_namespace n, pg_catalog.pg_class ic where tc.relname operator(pg_catalog.=) 'order' AND n.nspname operator(pg_catalog.=) 'customer' AND tc.oid operator(pg_catalog.=) i.indrelid AND i.indisprimary operator(pg_catalog.=) 't' AND ta.attnum operator(pg_catalog.=) i.indkey[ia.attnum-1] order by ia.attnum";
+        let n = normalize(pk);
+        assert!(n.contains("information_schema.key_column_usage") && n.contains("table_name = 'order'") && n.contains("table_schema = 'customer'"), "{n}");
+        let sp = "select NULL as \"SCOPE\",a.attname AS \"COLUMN_NAME\",t.typname AS \"DATA_TYPE\" FROM pg_class c LEFT JOIN pg_index i ON i.indrelid = c.oid AND a.attnum = ANY (i.indkey[0:(i.indnkeyatts - 1)]) WHERE i.indisprimary and a.attnum > 0 and c.relname='customer' and n.nspname = 'customer'";
+        let n = normalize(sp);
+        assert!(n.contains("c.relname = 'customer'") && n.contains("n.nspname = 'customer'") && !n.contains("indkey"), "{n}");
+    }
+
+    /// psqlodbc's SQLForeignKeys statement (communication log, `CommLog=1`) names `conkey`
+    /// subscripts and `generate_series`; it is answered from the foreign key view with the driver's
+    /// table filter on the side the statement names.
+    #[test]
+    fn psqlodbc_foreign_keys_query_reads_the_key_view() {
+        let q = |side: &str| {
+            format!(
+                "select 'oliviadb'::name as \"PKTABLE_CAT\" from ((select cn.oid, conrelid, conkey, confrelid, confkey, generate_series(array_lower(conkey, 1), array_upper(conkey, 1)) as i, confupdtype from pg_catalog.pg_constraint cn, pg_catalog.pg_class c, pg_catalog.pg_namespace n where contype operator(pg_catalog.=) 'f' and {side} = c.oid and relname operator(pg_catalog.=) 'order' and n.oid operator(pg_catalog.=) c.relnamespace and n.nspname operator(pg_catalog.=) 'customer') ref"
+            )
+        };
+        let n = normalize(&q("confrelid"));
+        assert!(n.contains("oliviadb_foreign_keys") && n.contains("\"PKTABLE_NAME\" = 'order'") && n.contains("\"PKTABLE_SCHEM\" = 'customer'"), "{n}");
+        let n = normalize(&q("conrelid"));
+        assert!(n.contains("\"FKTABLE_NAME\" = 'order'") && !n.contains("PKTABLE_NAME"), "{n}");
+        assert_eq!(crate::value::SqlType::Int2Vector.oid(), 22);
     }
 }

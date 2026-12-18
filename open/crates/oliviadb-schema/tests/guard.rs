@@ -174,3 +174,34 @@ fn applying_a_proposal_without_its_grant_names_propose() {
     assert!(!d.allowed);
     assert!(d.reason.contains("does not grant propose update Customer/C9"), "{}", d.reason);
 }
+
+/// Issue 265: the refusal for a caller no profile names says whose it is and what to declare.
+#[test]
+fn a_caller_without_a_profile_is_told_what_to_declare() {
+    use oliviadb_schema::guard::Guard;
+    use oliviadb_schema::ir::{PrincipalKind, Profile};
+    let sc = load(&bank()).unwrap();
+    let g = Guard::new(&sc, Profile::new("(no profile)", PrincipalKind::Service, "ghost"));
+    let d = g.check("Customer/Customer=C1", &Access::Get);
+    assert!(!d.allowed, "{d:?}");
+    assert!(d.reason.contains("principal \"ghost\" has no access profile") && d.reason.contains("profile NAME for service"), "{}", d.reason);
+    assert!(!d.reason.contains("(no profile)"), "{}", d.reason);
+}
+
+/// Issue 275: a `get X/{id}/**` grant does not undo the `limit` of a `list` grant that covers
+/// the same listing: the list grant is the one that governs a listing, the subtree get serves
+/// a listing only where no list or range grant covers it.
+#[test]
+fn a_subtree_get_does_not_override_a_list_limit() {
+    let src = bank().replace("  list   Customer/{id}/Account\n", "  get    Customer/{id}/**\n  list   Customer/{id}/Account limit 7\n");
+    let ps = profiles(&src);
+    let g = ps.for_principal("teller-ui").unwrap();
+    let acc = "Customer/Customer=C1/Account";
+    assert!(g.check(acc, &Access::List { limit: Some(7) }).allowed);
+    let over = g.check(acc, &Access::List { limit: Some(1000) });
+    assert!(!over.allowed && over.reason.contains("at most 7"), "{over:?}");
+    // Not a listing request: a tree read of the customer includes the accounts through the subtree get.
+    assert!(g.check(acc, &Access::List { limit: None }).allowed);
+    // Under a path no list grant covers, the subtree get still serves a listing.
+    assert!(g.check("Customer/Customer=C1/Note", &Access::List { limit: Some(1000) }).allowed);
+}

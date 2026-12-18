@@ -22,7 +22,7 @@ OUT=$(mktemp -d); trap 'rm -rf "$OUT"' EXIT
 id=$(docker create "$IMAGE" /none)
 docker cp "$id:/oliviadb" "$OUT/oliviadb"
 docker rm "$id" >/dev/null
-for f in bin/oliviadb bin/oliviadb-lsp bin/oliviadb-sql-server lib/liboliviadb_dli.so lib/liboliviadb_dli_jni.so include/oliviadb_dli.h LICENSE LICENSE.md NOTICE; do
+for f in bin/oliviadb bin/oliviadb-lsp bin/oliviadb-sql-server lib/liboliviadb_dli.so lib/liboliviadb_dli_jni.so lib/liboliviadb_embedded_ffi.so lib/liboliviadb_embedded_jni.so lib/liboliviadb_embedded_node.so include/oliviadb_dli.h include/oliviadb_embedded.h LICENSE LICENSE.md NOTICE; do
   [ -s "$OUT/oliviadb/$f" ] || fail "$f missing"
 done
 ok "every file present"
@@ -43,5 +43,9 @@ for s in CBLTDLI AIBTDLI PLITDLI oliviadb_abi_version; do
 done
 printf '%s\n' "$syms" | sed '1,/^==$/d' | grep -q " T Java_com_oliviadb_dli_jni_Native_abiVersion\$" \
   || fail "liboliviadb_dli_jni.so does not export the native methods of com.oliviadb.dli.jni.Native"
+esym=$(docker run --rm -v "$OUT/oliviadb:/oliviadb:ro" -e DEBIAN_FRONTEND=noninteractive "$RUNTIME" sh -c 'apt-get -qq update >/dev/null && apt-get -qq install -y binutils >/dev/null 2>&1 && for l in ffi jni node; do echo "== $l"; nm -D --defined-only /oliviadb/lib/liboliviadb_embedded_$l.so; done')
+printf '%s\n' "$esym" | grep -q " T oliviadb_embedded_request\$" || fail "liboliviadb_embedded_ffi.so does not export oliviadb_embedded_request"
+printf '%s\n' "$esym" | grep -q " T Java_com_oliviadb_embedded_Native_request\$" || fail "liboliviadb_embedded_jni.so does not export the native methods of com.oliviadb.embedded.Native"
+printf '%s\n' "$esym" | grep -q " T napi_register_module_v1\$" || fail "liboliviadb_embedded_node.so does not export napi_register_module_v1"
 ok "the C ABI's entry points and the JNI native methods exported"
 echo "native-test: all checks passed"

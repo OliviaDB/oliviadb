@@ -241,3 +241,153 @@ fn concurrent_appends_all_succeed() {
     drop(m);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// OliviaDB/oliviadb#411 (found with the Spring AI session store): a `get` made while a write
+/// of another thread is in flight showed the version of that write with the value before it, so
+/// two compare-and-set writers that read at the same time both won. Every read shows a value
+/// together with its own version: here the value counts the versions, and the writers (each a
+/// read, then a compare-and-set on what it read) and the readers must never see them differ.
+#[test]
+fn a_read_shows_a_value_with_its_own_version_while_writes_are_in_flight() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-torn-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    {
+        let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-3"))).unwrap();
+        let st = &m.state;
+        let space = ns(&["torn"]);
+        st.put("acme", "a", &space, "k", json!({"n": 1}), &Put::default()).unwrap();
+        let torn = std::sync::atomic::AtomicU64::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for _ in 0..150 {
+                        let i = st.get("acme", "a", &space, "k").unwrap().unwrap();
+                        let put = Put { expected_version: Some(i.version), ..Put::default() };
+                        let n = i.value["n"].as_u64().unwrap() + 1;
+                        let _ = st.put("acme", "a", &space, "k", json!({ "n": n }), &put);
+                    }
+                });
+            }
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for _ in 0..600 {
+                        let i = st.get("acme", "a", &space, "k").unwrap().unwrap();
+                        if i.value["n"].as_u64().unwrap() != i.version {
+                            torn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(torn.load(std::sync::atomic::Ordering::Relaxed), 0, "a read showed a value with the version of another");
+        let i = st.get("acme", "a", &space, "k").unwrap().unwrap();
+        assert_eq!(i.value["n"].as_u64().unwrap(), i.version);
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Refs OliviaDB/oliviadb#428: the newest item of a namespace (`list` with `limit` 1, reversed) read
+/// every item of the namespace; the counted work is now about the page, at 200 and at 4000 items,
+/// and the page is the same items as before (also after a cursor key, with expired items between).
+#[test]
+fn reverse_listing_reads_about_one_page() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-rev-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-rev"))).unwrap();
+    let st = &m.state;
+    let n = ns(&["rev"]);
+    let mut done = 0;
+    let mut reads = vec![];
+    for size in [200usize, 4000] {
+        for i in done..size {
+            let tenant = i % 3 == 0;
+            st.put("acme", "a", &n, &format!("k{i:05}"), json!({"i": i}), &Put { tenant_visible: tenant, ..Put::default() }).unwrap();
+        }
+        done = size;
+        let before = st.records_read();
+        let last = st.list("acme", "a", &n, None, 1, true).unwrap();
+        reads.push(st.records_read() - before);
+        assert_eq!(last.len(), 1);
+        assert_eq!(last[0].key, format!("k{:05}", size - 1));
+    }
+    assert!(reads.iter().all(|&r| r <= 4), "records read for a reverse page of one at 200 and 4000 items: {reads:?}");
+    // Expired items at the end are stepped over; a page after a cursor key is the keys before it.
+    st.put("acme", "a", &n, "k99999", json!({}), &Put { ttl_ms: Some(1), ..Put::default() }).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let keys = |v: &[oliviadb_memory::state::Item]| v.iter().map(|i| i.key.clone()).collect::<Vec<_>>();
+    assert_eq!(keys(&st.list("acme", "a", &n, None, 3, true).unwrap()), ["k03999", "k03998", "k03997"]);
+    assert_eq!(keys(&st.list("acme", "a", &n, Some("k03998"), 2, true).unwrap()), ["k03997", "k03996"]);
+    assert!(st.list("acme", "a", &n, Some("k00000"), 2, true).unwrap().is_empty());
+    drop(m);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Refs OliviaDB/oliviadb#427: a namespace whose only item has expired is not listed (the same view
+/// as get, list and search); one with a live item among expired ones still is, also cut by `max_depth`.
+#[test]
+fn namespace_of_expired_items_is_not_listed() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-nsttl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-nsttl"))).unwrap();
+    let st = &m.state;
+    let ttl = |ms| Put { ttl_ms: Some(ms), ..Put::default() };
+    st.put("acme", "a", &ns(&["p", "gone"]), "k", json!({}), &ttl(1)).unwrap();
+    st.put("acme", "a", &ns(&["p", "mixed"]), "a", json!({}), &ttl(1)).unwrap();
+    st.put("acme", "a", &ns(&["p", "mixed"]), "b", json!({}), &Put::default()).unwrap();
+    st.put("acme", "a", &ns(&["p", "deep", "x"]), "a", json!({}), &ttl(1)).unwrap();
+    st.put("acme", "a", &ns(&["p", "live", "x"]), "a", json!({}), &Put::default()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let all = st.namespaces("acme", "a", &ns(&["p"]), &[], None, 100, 0).unwrap();
+    assert_eq!(all, vec![ns(&["p", "live", "x"]), ns(&["p", "mixed"])]);
+    let cut = st.namespaces("acme", "a", &ns(&["p"]), &[], Some(2), 100, 0).unwrap();
+    assert_eq!(cut, vec![ns(&["p", "live"]), ns(&["p", "mixed"])]);
+    drop(m);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Refs OliviaDB/oliviadb#429: `lexical` ranks a text query by BM25 alone. The expected order
+/// follows from the definition of BM25 (Robertson and Zaragoza, "The Probabilistic Relevance
+/// Framework: BM25 and Beyond", 2009): a document with both query terms scores above one with a
+/// term, and one with no query term scores 0. The score is not a reciprocal-rank-fusion value
+/// (those stay below 2/60).
+#[test]
+fn lexical_search_ranks_by_bm25_only() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-lexical-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    {
+        let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-lex"))).unwrap();
+        let st = &m.state;
+        for (k, text) in [("d1", "peanut allergy severe"), ("d2", "invoices in EUR on the first"), ("d3", "peanut butter sandwiches")] {
+            st.put("acme", "a", &ns(&["lex"]), k, json!({"text": text}), &Put::default()).unwrap();
+        }
+        let q = |lexical, only_matches, min_score| Search {
+            prefix: ns(&["lex"]),
+            query: Some("peanut allergy".into()),
+            limit: 10,
+            lexical,
+            only_matches,
+            min_score,
+            ..Search::default()
+        };
+        let hits = st.search("acme", "a", &q(true, false, None)).unwrap();
+        let order: Vec<_> = hits.iter().map(|i| i.key.as_str()).collect();
+        assert_eq!(order, ["d1", "d3", "d2"], "both terms, one term, none");
+        let scores: Vec<f32> = hits.iter().map(|i| i.score.unwrap()).collect();
+        assert!(scores[0] > scores[1] && scores[1] > 0.0 && scores[2] == 0.0, "{scores:?}");
+        assert!(scores[0] > 2.0 / 60.0, "a BM25 score, not a fusion value: {scores:?}");
+        // only_matches leaves out the document that shares no word; min_score cuts by BM25 score.
+        let hits = st.search("acme", "a", &q(true, true, None)).unwrap();
+        assert_eq!(hits.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["d1", "d3"]);
+        let hits = st.search("acme", "a", &q(true, false, Some((scores[0] + scores[1]) / 2.0))).unwrap();
+        assert_eq!(hits.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["d1"]);
+        // A query with no word of the corpus: nothing matches, nothing is returned with only_matches.
+        let none = Search { query: Some("zebra".into()), ..q(true, true, None) };
+        assert!(st.search("acme", "a", &none).unwrap().is_empty());
+        // Refused: with semantic or a vector, and without a text query.
+        let e = st.search("acme", "a", &Search { semantic: true, ..q(true, false, None) }).unwrap_err().to_string();
+        assert!(e.contains("lexical"), "{e}");
+        let e = st.search("acme", "a", &Search { query: None, ..q(true, false, None) }).unwrap_err().to_string();
+        assert!(e.contains("lexical"), "{e}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}

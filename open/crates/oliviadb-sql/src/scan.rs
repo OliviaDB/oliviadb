@@ -82,7 +82,9 @@ impl Budget {
         self.read.set(self.read.get() + 1);
         if !keyed && let Some(l) = self.scan_limit {
             if self.scanned.get() >= l {
-                return Err(format!("54000:the scan without a key read more than {l} rows (the profile's limit): add a condition on the key columns"));
+                return Err(format!(
+                    "54000:the scan without a key read more than {l} rows (the scan_rows limit: the user's in the SQL server's configuration, the server's memory_query.scan_rows for memory_query): add a condition on the key columns"
+                ));
             }
             self.scanned.set(self.scanned.get() + 1);
         }

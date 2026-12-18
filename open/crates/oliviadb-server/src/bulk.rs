@@ -32,30 +32,37 @@ pub(crate) fn handle(app: &App, caller: &Caller, method: &str, path: &str, q: &B
             if !profiles.contains(&Profile::Read) {
                 return Err(forbidden("bulk export also needs the read scope"));
             }
-            check_params(q, &["kind", "path", "as_of", "after", "limit"])?;
+            check_params(q, &["kind", "path", "as_of", "after", "limit", "tree"])?;
             let path = param(q, "path")?;
             let kind = param(q, "kind")?;
-            // A listing, not a pattern: a wildcard segment used to read as a type that has no
-            // such name and export nothing, reported as complete (#294).
-            if kind == "aggregate" && path.split('/').any(|seg| seg.contains('*')) {
-                return Err(invalid(
-                    "path: a wildcard (*) is not a listing; name one listing, such as Customer or Customer/C1/Account (one export per parent), or read whole aggregates with `oliviadb export --tree`",
-                ));
+            // A `*` in the place of a key, or `tree=true`, walks several listings (issue 294); a `*`
+            // in a type position names nothing and is refused rather than exported as empty.
+            let tree = match q.get("tree").map(String::as_str) {
+                None | Some("false") => false,
+                Some("true") => true,
+                Some(_) => return Err(invalid("tree: true or false")),
+            };
+            if tree && kind != "aggregate" {
+                return Err(invalid("tree: only for kind=aggregate"));
+            }
+            if kind == "dli" && path.contains('*') {
+                return Err(invalid("path: a wildcard (*) is only for kind=aggregate"));
             }
             let limit = q.get("limit").map_or(Some(64), |s| s.parse::<usize>().ok()).filter(|n| (1..=MAX_ROWS).contains(n));
             let limit = limit.ok_or_else(|| invalid(format!("limit: 1 to {MAX_ROWS}")))?;
             if q.contains_key("after") && !q.contains_key("as_of") {
                 return Err(invalid("after requires as_of from the first page"));
             }
-            if q.contains_key("as_of") && q["as_of"].parse::<u64>().is_err() {
-                return Err(invalid("as_of: an unsigned version"));
+            if let Some(a) = q.get("as_of") {
+                crate::native::parse_as_of(a)?;
             }
             let mut query = q.clone();
             query.remove("path");
             query.remove("kind");
+            query.remove("tree");
             query.insert("limit".into(), limit.to_string());
             let page = match kind {
-                "aggregate" => native()?.bulk_read(app, caller, path, &query)?,
+                "aggregate" => native()?.bulk_read(app, caller, path, &query, tree)?,
                 "dli" => dli()?.bulk_read(caller, &crate::dli::token_key(app, caller)?, path, &query)?,
                 _ => return Err(invalid("kind must be aggregate or dli")),
             };
@@ -73,7 +80,7 @@ pub(crate) fn handle(app: &App, caller: &Caller, method: &str, path: &str, q: &B
         }
         ("GET", LOAD) => {
             if !profiles.contains(&Profile::Memory) {
-                return Err(forbidden("bulk load also needs the memory scope"));
+                return Err(forbidden("bulk load also needs the write scope"));
             }
             check_params(q, &["kind", "job", "source"])?;
             let kind = param(q, "kind")?;
@@ -86,7 +93,7 @@ pub(crate) fn handle(app: &App, caller: &Caller, method: &str, path: &str, q: &B
         }
         ("POST", LOAD) => {
             if !profiles.contains(&Profile::Memory) {
-                return Err(forbidden("bulk load also needs the memory scope"));
+                return Err(forbidden("bulk load also needs the write scope"));
             }
             check_params(q, &[])?;
             if body.len() > MAX_BYTES {

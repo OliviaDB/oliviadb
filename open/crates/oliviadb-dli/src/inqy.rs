@@ -203,3 +203,27 @@ impl Inquiry {
         }
     }
 }
+
+#[cfg(test)]
+mod environ_tests {
+    use super::*;
+    use crate::pcb::Runtime;
+
+    /// The user ID field of ENVIRON (bytes 56..64 of the output, its indicator byte at 96, as
+    /// `environ` lays them out): Note 1 (IMS 15.5 Application Programming APIs, "INQY call", ENVIRON, p.52): a
+    /// BMP that is not message driven reads a user ID derived from its PSB name, marked in the
+    /// indicator byte; every other program, and a batch program, the user ID of the environment.
+    #[test]
+    fn only_an_online_bmp_takes_its_user_id_from_the_psb() {
+        let env = Environment { user_id: "REALUSER".into(), ..Default::default() };
+        let user = |online: bool, bmp: bool| {
+            let f = EnvFacts { online, bmp, program: "PROG", psb: "PSBNAME", group: None };
+            let o = environ(Runtime::ASCII_BE, &env, &f, false);
+            (String::from_utf8_lossy(&o[56..64]).trim_end().to_string(), o[96])
+        };
+        assert_eq!(user(true, true), ("PSBNAME".to_string(), b'P'));
+        assert_eq!(user(true, false), ("REALUSER".to_string(), b' '));
+        assert_eq!(user(false, true), ("REALUSER".to_string(), b' '));
+        assert_eq!(user(false, false), ("REALUSER".to_string(), b' '));
+    }
+}

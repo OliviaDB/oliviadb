@@ -142,3 +142,14 @@ impl std::fmt::Display for Status {
         write!(f, "{}", self.as_str())
     }
 }
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+
+    #[test]
+    fn a_status_prints_its_two_characters() {
+        assert_eq!(Status::GE.to_string(), "GE");
+        assert_eq!(format!("[{}]", Status::OK), "[  ]");
+    }
+}

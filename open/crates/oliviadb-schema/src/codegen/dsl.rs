@@ -200,6 +200,10 @@ pub struct DslOptions {
     pub validation: bool,
     /// Java: emit Spring Data AggregateRepository interfaces and AggregateMapping beans (`--spring`).
     pub spring: bool,
+    /// API generation: `1` (default, the 0.5 typed facade) or `2` (the 0.6 facade, design `sdk-0.6`).
+    pub api: u8,
+    /// API 2: generate the whole schema with all grants (`AdminDb`) instead of one profile.
+    pub admin: bool,
 }
 
 /// The layout id of a node type (`spec/schema.md` 4.1, "Layouts of the schema language").
@@ -343,7 +347,7 @@ pub fn dsl_model(sc: &Schema, opts: &DslOptions) -> Result<Dsl, String> {
                 let hits = all.iter().map(|(tp, _)| b.by[tp]).collect();
                 searches.push(DSearch { aggregate: a.name.clone(), root, hits });
             }
-            for ix in sc.indexes.iter().filter(|i| i.vector.is_none()) {
+            for ix in sc.indexes.iter().filter(|i| i.ordered()) {
                 let agg = ix.on.split('/').next().unwrap_or("");
                 let Some(&root) = b.by.get(agg) else { continue };
                 indexes.push(DIndex { name: ix.name.clone(), unique: ix.unique, parts: index_parts(sc, ix)?, root, on_root: !ix.on.contains('/') });
@@ -488,12 +492,33 @@ impl Dsl {
 
 /// Generate typed code: (relative path, content) per file.
 pub fn generate(sc: &Schema, lang: Lang, opts: &DslOptions) -> Result<Vec<(String, String)>, String> {
+    if lang == Lang::OpenApi {
+        return super::openapi::render(sc, opts);
+    }
+    match opts.api {
+        0 | 1 => {
+            if opts.admin {
+                return Err("--admin is for --api 2 (API 1 without --profile already generates the whole schema)".into());
+            }
+        }
+        2 => {
+            return match lang {
+                Lang::Rust => super::dsl_rust_v2::render(sc, opts),
+                Lang::Ts => super::dsl_ts_v2::render(sc, opts),
+                Lang::Python => super::dsl_python_v2::render(sc, opts),
+                Lang::Java => super::dsl_java_v2::render(sc, opts),
+                Lang::OpenApi => unreachable!("handled above"),
+            };
+        }
+        n => return Err(format!("--api {n}: 1 or 2")),
+    }
     let m = dsl_model(sc, opts)?;
     match lang {
         Lang::Rust => Ok(super::dsl_rust::render(&m, &opts.sdk)),
         Lang::Ts => Ok(super::dsl_ts::render(&m)),
         Lang::Python => Ok(super::dsl_python::render(&m)),
         Lang::Java => Ok(super::dsl_java::render(&m, opts.package.as_deref())),
+        Lang::OpenApi => unreachable!("handled above"),
     }
 }
 
@@ -589,11 +614,12 @@ mod tests {
         // Each case: its value, its required field, and only its own property names.
         assert!(schema.contains("\"kind\": { const: \"small\" }") && schema.contains("\"kind\": { const: \"large\" }"), "{schema}");
         assert!(schema.contains("required: [\"kind\", \"size\"]") && schema.contains("required: [\"kind\", \"floors\"]"), "{schema}");
-        assert!(schema.contains("propertyNames: { enum: [\"id\", \"kind\", \"totalDue\", \"frac\", \"whole\", \"size\"] }"), "{schema}");
+        assert!(schema.contains("propertyNames: { enum: [\"id\", \"kind\", \"total_due\", \"frac\", \"whole\", \"size\"] }"), "{schema}");
         // The case fields are properties of the object too, so `additionalProperties: false` passes them.
         assert!(schema.contains("minimum: 0, maximum: 255") && schema.contains("allOf: [{ oneOf:"), "{schema}");
-        // The wire name beside the camel case property.
-        assert!(schema.contains("\"totalDue\": { \"x-oliviadb-field\": \"total_due\""), "{schema}");
+        // Properties carry the wire names, not the interface's camel case (OliviaDB/oliviadb#270).
+        assert!(schema.contains("\"total_due\": { \"x-oliviadb-field\": \"total_due\"") && !schema.contains("totalDue"), "{schema}");
+        assert!(ts.contains("export function newANewJson") || ts.contains("export function newAJson"), "{ts}");
         // decimal(5,2): 3 integer digits; decimal(4,4): no integer digit but zeros; decimal(3): none after the point.
         assert!(schema.contains("^[+-]?(0*\\\\d{1,3}(\\\\.\\\\d{0,2})?|\\\\.\\\\d{1,2})$"), "{schema}");
         assert!(schema.contains("^[+-]?(0+(\\\\.\\\\d{0,4})?|\\\\.\\\\d{1,4})$"), "{schema}");

@@ -58,6 +58,9 @@ fn the_log_keeps_zero_filled_space_ahead_and_a_reopen_reads_only_the_commits() {
     assert_eq!(log_len(&d.0), STEP);
     {
         let mut db = open(&d.0, STEP);
+        // The zeros of the preallocated space are not a cut record (Recovery::bytes_cut).
+        assert_eq!(db.recovery().bytes_cut, 0);
+        assert_eq!(db.recovery().commits, 2);
         assert_eq!(db.get(b"a", u64::MAX).unwrap(), Some(b"1".to_vec()));
         assert_eq!(db.get(b"b", u64::MAX).unwrap(), Some(b"2".to_vec()));
         db.commit(&[put("c", "3")]).unwrap();

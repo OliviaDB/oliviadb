@@ -8,20 +8,22 @@ reaches a server. It also completes statements, types and names, explains each k
 IMS equivalent: `aggregate` is a DBD, `child` a SEGM, `profile` a PSB), jumps to declarations and
 formats the file.
 
-There are two plugins, both Apache-2.0:
+The editor support is the language server `oliviadb-lsp`, which the editor starts as a separate
+process and speaks the Language Server Protocol 3.17 to. It ships in every release archive of
+OliviaDB. Any editor with an LSP client can use it (VS Code with a generic LSP client extension,
+IntelliJ-based IDEs with the LSP4IJ plugin, Neovim, Helix, Emacs, Zed).
 
-* **VS Code**: the extension of the repository `oliviadb-vscode`;
-* **IntelliJ IDEA** 2024.1 and later (and the other IntelliJ-based IDEs): the plugin of
-  `oliviadb-intellij`. It also has an explorer of a server's records (tool window *OliviaDB*).
-
-Both get their checks from the same program, the language server `oliviadb-lsp`, which the
-editor starts as a separate process. Without it the plugins only highlight the syntax.
+!!! note "Dedicated plugins are not published yet"
+    A VS Code extension and an IntelliJ plugin for OliviaDB are planned. Their repositories
+    are not public and no `.vsix` or plugin `.zip` is attached to a release, so there is nothing
+    to install from GitHub. Until they are published, use `oliviadb-lsp` with a generic LSP
+    client, as below.
 
 <figure class="olv-diagram" markdown>
 
 --8<-- "docs/assets/diagrams/editors.svg"
 
-<figcaption>VS Code and IntelliJ start oliviadb-lsp as a separate process and speak the Language Server Protocol over its standard input and output; it checks the text with the same code as oliviadb schema check</figcaption>
+<figcaption>An editor starts oliviadb-lsp as a separate process and speaks the Language Server Protocol over its standard input and output; it checks the text with the same code as oliviadb schema check</figcaption>
 </figure>
 
 ## 1. Get the language server
@@ -35,50 +37,54 @@ checkout of the core repository:
 cargo build --release -p oliviadb-lsp      # target/release/oliviadb-lsp
 ```
 
-## 2. Install the plugin
+## 2. Connect an editor
 
-The plugins are not on the VS Code Marketplace or the JetBrains Marketplace yet. Each
-repository's release workflow attaches the package to its GitHub release (a `.vsix` for VS Code,
-a `.zip` for IntelliJ); until a release is published there, build the package from source.
+Start `oliviadb-lsp` (no arguments, standard input and output) for files ending in `.olv`,
+language id `olv`.
+
+=== "Neovim"
+
+    ```lua
+    vim.filetype.add({ extension = { olv = "olv" } })
+    vim.api.nvim_create_autocmd("FileType", {
+      pattern = "olv",
+      callback = function()
+        vim.lsp.start({ name = "oliviadb-lsp", cmd = { "oliviadb-lsp" },
+                        root_dir = vim.fn.getcwd() })
+      end,
+    })
+    ```
+
+=== "Helix"
+
+    In `languages.toml`:
+
+    ```toml
+    [language-server.oliviadb-lsp]
+    command = "oliviadb-lsp"
+
+    [[language]]
+    name = "olv"
+    scope = "source.olv"
+    file-types = ["olv"]
+    language-servers = ["oliviadb-lsp"]
+    ```
 
 === "VS Code"
 
-    Needs Node.js 22. Build the `.vsix` and install it:
-
-    ```sh
-    git clone https://github.com/OliviaDB/oliviadb-vscode && cd oliviadb-vscode
-    npm ci && npx tsc -p . && npx vsce package --no-update-package-json -o oliviadb.vsix
-    code --install-extension oliviadb.vsix
-    ```
-
-    (In the editor instead: *Extensions* view, `...` menu, *Install from VSIX...*.)
-
-    Then tell it where the language server is, unless `oliviadb-lsp` is on `PATH`: the
-    setting `oliviadb.lsp.path` (*Settings*, search "oliviadb"), or the environment variable
-    `OLIVIADB_LSP` of the editor's process. `oliviadb.lsp.args` adds arguments. After a new
-    build of the server, run the command *OliviaDB: Restart the schema language server*.
+    Install an extension that runs a language server you name (a generic LSP client) and
+    configure it with the command `oliviadb-lsp` and the file pattern `**/*.olv`. The exact
+    settings are those of the extension you chose.
 
 === "IntelliJ IDEA"
 
-    Needs JDK 21 to build. Build the plugin's `.zip`:
+    Install **LSP4IJ** (Red Hat's language server client) from the JetBrains Marketplace, then
+    add a user-defined language server: command `oliviadb-lsp`, file name pattern `*.olv`,
+    language id `olv`.
 
-    ```sh
-    git clone https://github.com/OliviaDB/oliviadb-intellij && cd oliviadb-intellij
-    ./gradlew buildPlugin      # build/distributions/oliviadb-intellij-<version>.zip
-    ```
-
-    In the IDE:
-
-    1. *Settings → Plugins → Marketplace*: install **LSP4IJ** (Red Hat's language server
-       client; the OliviaDB plugin depends on it and does not bundle it).
-    2. *Settings → Plugins → ⚙ → Install Plugin from Disk...*: choose the `.zip`, restart the
-       IDE.
-    3. The IDE finds the language server on `PATH`, or through the environment variable
-       `OLIVIADB_LSP` of the IDE's process (or `lspPath` in the project's
-       `.idea/oliviadb.xml`).
-
-    The *OliviaDB* tool window takes the server's node URLs, a CA file and the API key (kept
-    in the IDE's password safe) for the explorer.
+The VS Code and IntelliJ settings above are described from those tools' documentation, not run
+by the OliviaDB tests; the server itself is tested as an editor drives it (see the end of this
+page).
 
 ## 3. Check it works
 
@@ -117,14 +123,12 @@ prints for the file (both examples are checked in CI, `tools/docs-snippets.py`, 
 shelf.bad.olv:6:12: unknown type "int23" (string(n), bytes(n), int8..int64, uint8..uint64, decimal(p,s), date, timestamp, bool, float64, text, enum {...}, ref)
 ```
 
-If nothing is underlined, the language server did not start: VS Code says so once in a
-notification, IntelliJ in *LSP Consoles* (*View → Tool Windows*). Check the path above.
+If nothing is underlined, the language server did not start; the editor's LSP log says why. Check that `oliviadb-lsp` is on `PATH` or give the editor its full path.
 
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-develop skill, set up OliviaDB schema editing for this repository:
-    install oliviadb-lsp from the release archive, add a .vscode/settings.json with
-    oliviadb.lsp.path, and add a CI step that runs `oliviadb schema check` and
+    install oliviadb-lsp from the release archive, connect my editor to it, and add a CI step that runs `oliviadb schema check` and
     `oliviadb profile check` on every .olv file, so what the editor flags also fails the build.
     ```
 
@@ -148,14 +152,15 @@ UTF-8, malformed JSON, a lone surrogate in a text) is answered with -32700 and t
 on; a request before `initialize` gets -32002; a request without `textDocument.uri` or a
 position gets -32602. A `Content-Length` above 64 MiB ends the server with a message on
 standard error and exit code 1, since the stream cannot be read on from it. `oliviadb-lsp
---help` prints its usage. The top level offers the declaring keywords only (`aggregate`,
-`index`, `profile`), not the names of the schema.
+--help` prints its usage. The top level offers the declaring keywords only (`schema`, `aggregate`,
+`index`, `profile`), not the names of the schema; `schema` is offered even when the file already
+has its `schema` line.
 
 Positions are converted between the protocol's UTF-16 code units and the schema's
 characters with each line's text. Names stay known from the last text that parsed while a
 text is being edited.
 
 Tests: `open/crates/oliviadb-lsp/tests/protocol.rs` (the binary spoken to as an editor does);
-each plugin's repository tests its own side (`./check.sh` there).
+
 Open: comments kept by the formatter; references and rename; completion of grant paths
-segment by segment; the plugins on their Marketplaces.
+segment by segment; the VS Code and IntelliJ plugins.

@@ -142,7 +142,12 @@ against it unchanged.
 </div>
 
 <div class="olv-band" markdown>
-**Try it now:** `docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.5`,
-then follow [Get started](get-started.md). What changed lately is in the
+**Try it now:**
+
+```sh
+docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+```
+
+Then follow [Get started](get-started.md). What changed lately is in the
 [release notes](release-notes.md).
 </div>

@@ -5337,7 +5337,7 @@ impl Program {
             let seg = comps.last().unwrap().ty;
             if store.dbd.segments[seg].lrules[1] == b'P' {
                 for l in &store.lp_links[seg] {
-                    let pre = lcx_prefix(l.ns, k);
+                    let pre = lcx_prefix(l.ns, k).map_err(Error::Invalid)?;
                     let mut it = self.txns[l.ns_ix].iter(sys.db_at(l.ns_ix));
                     it.seek(&pre)?;
                     while it.valid() && it.key().starts_with(&pre) {
@@ -5352,7 +5352,7 @@ impl Program {
                 if let Some(l) = &store.lc_links[seg]
                     && matches!(l.pair, Some(Pair::Virtual { .. }))
                     && let Some(lp) = d.get(..l.lpck_len).and_then(|ck| sys.lp_key(&l.lp_dbd, &l.lp_seg, ck))
-                    && let Some(v) = self.txns[l.ns_ix].get(sys.db_at(l.ns_ix), &lcx_key(l.ns, &lp, k))?
+                    && let Some(v) = self.txns[l.ns_ix].get(sys.db_at(l.ns_ix), &lcx_key(l.ns, &lp, k).map_err(Error::Invalid)?)?
                     && v != LCX_LOGICALLY_DELETED
                 {
                     return Ok(Status::DX);
@@ -5406,7 +5406,7 @@ impl Program {
                 let Some(lst) = sys.opened(&l.lp_dbd) else { continue };
                 let parent = k[..comps[comps.len() - 2].end].to_vec();
                 if matches!(l.pair, Some(Pair::Virtual { .. })) && rule == b'L' {
-                    let e = lcx_key(l.ns, &lp, k);
+                    let e = lcx_key(l.ns, &lp, k).map_err(Error::Invalid)?;
                     if let Some(v) = self.txns[l.ns_ix].get(sys.db_at(l.ns_ix), &e)?
                         && v != LCX_LOGICALLY_DELETED
                         && let Some(g) = st.ghost_key(k)
@@ -5493,7 +5493,7 @@ impl Program {
         for l in &st.lp_links[seg] {
             let Some(cst) = sys.opened(&l.lc_dbd) else { continue };
             let dx = l.ns_ix;
-            let pre = crate::store::lcx_prefix(l.ns, lp);
+            let pre = crate::store::lcx_prefix(l.ns, lp).map_err(Error::Invalid)?;
             let mut it = self.txns[dx].iter(sys.db_at(dx));
             it.seek(&pre)?;
             let mut found = vec![];
@@ -5607,7 +5607,7 @@ impl Program {
                 };
                 let old = live.clone().or_else(|| ghost.as_ref().map(|x| x.1.clone())).unwrap_or_default();
                 if let Some(lp) = old.get(..link.lpck_len).and_then(|ck| sys.lp_key(&link.lp_dbd, &link.lp_seg, ck)) {
-                    let e = crate::store::lcx_key(link.ns, &lp, &target);
+                    let e = crate::store::lcx_key(link.ns, &lp, &target).map_err(Error::Invalid)?;
                     match ghost {
                         // Deleted from its physical path before: now from both, gone
                         // (Database Administration, SC19-3652-04, "Delete rules summary",

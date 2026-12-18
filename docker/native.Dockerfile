@@ -6,23 +6,27 @@
 #
 #   /oliviadb/bin/oliviadb, oliviadb-lsp, oliviadb-sql-server
 #   /oliviadb/lib/liboliviadb_dli.so (the C ABI), liboliviadb_dli_jni.so (its JNI binding)
-#   /oliviadb/include/oliviadb_dli.h
+#   /oliviadb/lib/liboliviadb_embedded_ffi.so (the embedded aggregates, C ABI), liboliviadb_embedded_jni.so (Java),
+#   liboliviadb_embedded_node.so (the N-API addon of the JavaScript SDK; copy it as embedded.node)
+#   /oliviadb/include/oliviadb_dli.h, oliviadb_embedded.h
 #   /oliviadb/LICENSE, LICENSE.md, NOTICE
 #
 #   docker build -f docker/native.Dockerfile -t oliviadb-native:dev .
 #   id=$(docker create oliviadb-native:dev /none) && docker cp "$id:/oliviadb" native && docker rm "$id"
 
 # rust:1.100-trixie, pinned by digest (Dependabot keeps tag and digest current).
-FROM rust:1.100-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5 AS build
+FROM rust:1.100-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS build
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p oliviadb-ops -p oliviadb-lsp -p oliviadb-sql -p oliviadb-dli-lib -p oliviadb-dli-jni \
+    -p oliviadb-embedded-ffi -p oliviadb-embedded-jni -p oliviadb-embedded-node \
  && mkdir -p /out/oliviadb/bin /out/oliviadb/lib /out/oliviadb/include \
  && cp target/release/oliviadb target/release/oliviadb-lsp target/release/oliviadb-sql-server /out/oliviadb/bin/ \
- && cp target/release/liboliviadb_dli.so target/release/liboliviadb_dli_jni.so /out/oliviadb/lib/ \
- && cp open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h /out/oliviadb/include/ \
+ && cp target/release/liboliviadb_dli.so target/release/liboliviadb_dli_jni.so \
+    target/release/liboliviadb_embedded_ffi.so target/release/liboliviadb_embedded_jni.so target/release/liboliviadb_embedded_node.so /out/oliviadb/lib/ \
+ && cp open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h open/crates/oliviadb-embedded-ffi/include/oliviadb_embedded.h /out/oliviadb/include/ \
  && cp LICENSE LICENSE.md NOTICE /out/oliviadb/
 
 FROM scratch

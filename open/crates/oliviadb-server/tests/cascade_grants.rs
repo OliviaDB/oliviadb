@@ -44,6 +44,7 @@ fn key(k: &str, principal: &str, attrs: &[(&str, &str)], profiles: Vec<Profile>)
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<HashMap<_, _>>(),
+        act_for: vec![],
     }
 }
 

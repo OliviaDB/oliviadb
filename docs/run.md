@@ -3,7 +3,7 @@
 
 The server is `oliviadb-server`: one process serving the network API (HTTPS), and when
 configured the native protocol, MCP and the web console. The command-line tool `oliviadb`
-checks schemas and runs maintenance. Pick one of three ways to get them.
+checks schemas and runs maintenance. Pick one of the ways to get them (Homebrew installs the release binaries).
 
 <figure class="olv-diagram" markdown>
 
@@ -20,7 +20,7 @@ checks schemas and runs maintenance. Pick one of three ways to get them.
     ```sh
     docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
       -e OLIVIADB_NATIVE=1 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
-      -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.5
+      -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
     docker exec oliviadb cat /data/api-key > api-key        # the generated API key
     docker cp oliviadb:/data/tls/server.pem server.pem       # its certificate, to trust it
     ```
@@ -33,17 +33,17 @@ checks schemas and runs maintenance. Pick one of three ways to get them.
 === "Release binaries"
 
     Each [release](https://github.com/OliviaDB/oliviadb/releases) has one archive per
-    platform ([platforms](platforms.md)): `oliviadb-v0.5.5-<target>.tar.gz` for
+    platform ([platforms](platforms.md)): `oliviadb-v0.6.0-<target>.tar.gz` for
     `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`,
     `aarch64-unknown-linux-musl`, `aarch64-apple-darwin` and `x86_64-apple-darwin`, with
-    `SHA256SUMS` and an SPDX SBOM (`oliviadb-v0.5.5.spdx.json`: for each archive the crates its binaries
+    `SHA256SUMS` and an SPDX SBOM (`oliviadb-v0.6.0.spdx.json`: for each archive the crates its binaries
     are built from, with their registry checksums, and the SHA-256 of each binary; test crates and the
     fuzzing workspace are not in it).
 
     ```sh
-    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.5.5/oliviadb-v0.5.5-x86_64-unknown-linux-gnu.tar.gz
-    tar -xzf oliviadb-v0.5.5-x86_64-unknown-linux-gnu.tar.gz
-    export PATH="$PWD/oliviadb-v0.5.5-x86_64-unknown-linux-gnu:$PATH"
+    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.0/oliviadb-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf oliviadb-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
+    export PATH="$PWD/oliviadb-v0.6.0-x86_64-unknown-linux-gnu:$PATH"
     ```
 
     To check what you downloaded: the archive against `SHA256SUMS`, and `SHA256SUMS` against its
@@ -52,16 +52,33 @@ checks schemas and runs maintenance. Pick one of three ways to get them.
     archives also carry GitHub build provenance (`gh attestation verify`):
 
     ```sh
-    B=https://github.com/OliviaDB/oliviadb/releases/download/v0.5.5
+    B=https://github.com/OliviaDB/oliviadb/releases/download/v0.6.0
     curl -fsSLO $B/SHA256SUMS && curl -fsSLO $B/SHA256SUMS.sigstore.json
     sha256sum --ignore-missing -c SHA256SUMS            # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
     cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-      --certificate-identity https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.5.5 \
+      --certificate-identity https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.6.0 \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
-    gh attestation verify oliviadb-v0.5.5-x86_64-unknown-linux-gnu.tar.gz --repo OliviaDB/oliviadb
+    gh attestation verify oliviadb-v0.6.0-x86_64-unknown-linux-gnu.tar.gz --repo OliviaDB/oliviadb
     ```
 
     Then write a configuration and start the server, as below.
+
+=== "Homebrew"
+
+    On macOS and Linux (`arm64` and `x86_64`), Homebrew installs the release archive of the
+    latest version from the tap at
+    [github.com/OliviaDB/homebrew-tap](https://github.com/OliviaDB/homebrew-tap): the binaries
+    `oliviadb`, `oliviadb-server`, `oliviadb-sql-server`, `oliviadb-mcp` and `oliviadb-lsp`, and
+    the DL/I library and header.
+
+    ```sh
+    brew tap oliviadb/tap
+    brew install oliviadb
+    oliviadb --version
+    ```
+
+    `brew upgrade oliviadb` installs a new release. Then write a configuration and start the
+    server, as below.
 
 === "From source"
 
@@ -95,23 +112,32 @@ cat > config.json <<EOF
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
-               "tenant": "acme", "principal": "app", "profiles": ["read", "memory"]}]}
+               "tenant": "acme", "principal": "app", "scopes": ["read", "write"]}]}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
 # Ready when /readyz answers.
-until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 ```
 
 * `listen`: HTTPS (plain HTTP is served on a loopback address only, when `tls` is absent).
 * `native_listen`: the native protocol (default port 7655), TLS with the same certificate.
 * `dir`: where the server keeps everything: this is the database (step 3).
-* `api_keys`: who may connect. `profiles` are the key's scopes: `read` for reads, `memory`
-  for writes, `admin` for operator reports and erasure.
+* `api_keys`: who may connect. `profiles` are the key's scopes: `read` for reads, `write`
+  for writes, `admin` for operator reports and erasure. `act_for` (with an `id`) lets a
+  service key send requests on behalf of end users ([network API](network-api.md#on-behalf-of-an-end-user)).
 
 Every member of the file: [network API, configuration](network-api.md#authentication) and
 the comment at the top of `open/crates/oliviadb-server/src/config.rs`. Stop the server with
 `kill $(cat oliviadb.pid)`; it keeps its data in `dir` across restarts.
+
+### Embedding the server
+
+In Rust, use `oliviadb_server::config::Config::from_value(base, value)` when
+the application and server share one JSON file. Consume only the application's
+own fields first. Pass the remaining object and the original file's parent
+directory: relative paths and unknown settings are handled as in `Config::load`.
+There is no need to write a second configuration file.
 
 ## With your coding agent
 

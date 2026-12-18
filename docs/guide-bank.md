@@ -242,15 +242,15 @@ cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"}, "schema": "bank.olv",
  "api_keys": [
-  {"sha256": "$(h core)",      "tenant": "bank", "principal": "bank-core", "profiles": ["read", "memory"]},
-  {"sha256": "$(h teller)",    "tenant": "bank", "principal": "teller",    "profiles": ["read", "memory"], "attrs": {"branch": "B1"}},
-  {"sha256": "$(h support)",   "tenant": "bank", "principal": "support",   "profiles": ["read"],           "attrs": {"branch": "B1"}},
-  {"sha256": "$(h assistant)", "tenant": "bank", "principal": "assistant", "profiles": ["read", "memory"], "attrs": {"branch": "B1"}},
-  {"sha256": "$(h admin)",     "tenant": "bank", "principal": "ops",       "profiles": ["read", "admin"]}]}
+  {"sha256": "$(h core)",      "tenant": "bank", "principal": "bank-core", "scopes": ["read", "write"]},
+  {"sha256": "$(h teller)",    "tenant": "bank", "principal": "teller",    "scopes": ["read", "write"], "attrs": {"branch": "B1"}},
+  {"sha256": "$(h support)",   "tenant": "bank", "principal": "support",   "scopes": ["read"],           "attrs": {"branch": "B1"}},
+  {"sha256": "$(h assistant)", "tenant": "bank", "principal": "assistant", "scopes": ["read", "write"], "attrs": {"branch": "B1"}},
+  {"sha256": "$(h admin)",     "tenant": "bank", "principal": "ops",       "scopes": ["read", "admin"]}]}
 EOF2
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
-until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 ```
 
 | Key of `config.json` | Means |
@@ -259,7 +259,7 @@ until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2;
 | `dir` | the server's data directory: all the data is here |
 | `tls` | certificate and key files; use your own in production |
 | `schema` | the schema the server serves |
-| `api_keys[]` | `sha256` of the key; `tenant` (a separate keyspace); `principal` (selects the profile of the schema); `profiles` (the key's scopes: `read`, `memory` for writes and agent memory, `admin` for operators); `attrs` (values rules read as `$user.NAME`) |
+| `api_keys[]` | `sha256` of the key; `tenant` (a separate keyspace); `principal` (selects the profile of the schema); `profiles` (the key's scopes: `read`, `write` for writes and agent memory, `admin` for operators); `attrs` (values rules read as `$user.NAME`) |
 
 **Check:** `/readyz` printed `{"status":"ok"}`; the script stops otherwise.
 
@@ -629,7 +629,7 @@ no index and is granted the same way.
 What this step does: it lets the assistant remember what customers said, across conversations.
 Why: the assistant's context is short; memory is a separate store of episodes and **facts**
 (entity, attribute, value, with the time they hold), searched by question. It lives in the same
-server and directory, under the key's tenant and principal; `memory` in the key's `profiles`
+server and directory, under the key's tenant and principal; `write` in the key's `profiles`
 turns it on, leave it out to turn it off. Memory is not the bank's ledger: it holds what the
 agent learned, and the bank's data stays in aggregates.
 
@@ -702,7 +702,7 @@ mcp tools/call aggregate_read "{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"t
 The tools of the data are `aggregate_read`, `aggregate_lookup`, `aggregate_search`,
 `aggregate_vector_search` and `aggregate_txn` (writes, with the profile's grants), and beside
 them the memory tools `memory_remember`, `memory_recall` and others, grouped by the key's
-`profiles` (`read`, `memory`, `admin`). For one agent that must not see the data tools, set
+`profiles` (`read`, `write`, `admin`). For one agent that must not see the data tools, set
 `"mcp_data": false` on its key; `"mcp_data": false` in the server configuration removes them for
 everyone. A browser request whose `Origin` does not name the server is refused. Everything:
 [MCP server](mcp.md).
@@ -856,7 +856,7 @@ schema are the deployment; what changes is who holds them:
   in the configuration; rotate without a restart ([operations](operations.md#rotate-keys-and-certificates)).
 * **Schema**: in version control, deployed with `oliviadb schema plan NEW --against OLD`, which
   refuses a change that would orphan stored data, then `oliviadb schema apply`.
-* **Image**: `ghcr.io/oliviadb/oliviadb:0.4`; with your own configuration the server is run
+* **Image**: `ghcr.io/oliviadb/oliviadb:0.6`; with your own configuration the server is run
   with `--entrypoint /usr/bin/tini -- oliviadb-server --config /etc/oliviadb/server.json`, the
   paths in it absolute into the volume (`"dir": "/data/state"`), the data volume at `/data`. See
   [the container image](docker.md#your-own-configuration) and [hardened](docker.md#run-it-hardened).
@@ -868,7 +868,7 @@ schema are the deployment; what changes is who holds them:
 ```sh
 docker run -d --name bank -p 8443:8443 -p 7655:7655 -v bank-data:/data \
   -v "$PWD/conf:/etc/oliviadb:ro" --entrypoint /usr/bin/tini \
-  ghcr.io/oliviadb/oliviadb:0.4 -- oliviadb-server --config /etc/oliviadb/server.json
+  ghcr.io/oliviadb/oliviadb:0.6 -- oliviadb-server --config /etc/oliviadb/server.json
 ```
 
 That command needs Docker and the image, which this repository's checks do not run; what they
@@ -890,7 +890,7 @@ gets 403 there).
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-operate skill, write the production deployment for the bank: a compose file
-    for the image ghcr.io/oliviadb/oliviadb:0.4 with our own configuration, the schema mounted
+    for the image ghcr.io/oliviadb/oliviadb:0.6 with our own configuration, the schema mounted
     read-only, a named volume for the data directory, our certificate, one key per service with
     only the SHA-256 in the configuration, the demo bank off, and a health check on /readyz. Start
     it, show /readyz, and run `oliviadb check` on the data directory.

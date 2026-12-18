@@ -76,6 +76,10 @@ pub struct ClaimRec {
     /// withheld from recall until expanded on purpose, as a risky episode is.
     #[serde(default)]
     pub risk: f32,
+    /// Commit timestamp of the retraction (a repeated retract answers it; unset on records
+    /// retracted before it was kept).
+    #[serde(default)]
+    pub retracted_ts: Option<u64>,
 }
 
 /// One interaction of a principal in a thread.
@@ -105,6 +109,9 @@ pub struct EpisodeRec {
     /// used for row predicates.
     #[serde(default)]
     pub mentions: Vec<String>,
+    /// Commit timestamp of the retraction (see [`ClaimRec::retracted_ts`]).
+    #[serde(default)]
+    pub retracted_ts: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,6 +125,10 @@ pub struct EntityRec {
     pub legal_hold: Option<String>,
     /// Operational attributes the tenant's row predicates test (branch, jurisdiction…).
     pub attrs: Vec<(String, String)>,
+    /// What tells this entity from another of the same name (identity attribute values, the
+    /// qualifier a text gave), folded; recorded by write-time matching (`Config::match_threshold`).
+    #[serde(default)]
+    pub ident: Vec<(String, String)>,
 }
 
 /// How many current values an attribute holds for an entity (and scope). `One`: a new value
@@ -222,6 +233,10 @@ pub struct RecallOpts {
     /// Only records that name an entity of the query or share a word with it: an unrelated
     /// query then gives an empty pack instead of the best of what is stored.
     pub only_matches: bool,
+    /// Only the episodes of the recall's `thread` may enter the pack (`thread` alone only
+    /// favours that thread's recent episodes). Facts and digests carry no thread and are left
+    /// out. Needs `thread`: without one the call is refused.
+    pub thread_only: bool,
 }
 
 /// A fact of a context pack item, as structured data (what the item's text says).

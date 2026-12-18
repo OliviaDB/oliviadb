@@ -17,7 +17,7 @@ aggregate Account {
   2 next_seq: int64
   3 status: enum { open = "O", closed = "C" }
   4 owner: string(20)
-  5 peer: ref Account
+  5 peer: ref Account optional
   child Entry [seq: int64] unique {
     1 amount: decimal(9,2)
     2 tag: string(8)

@@ -94,6 +94,7 @@ fn key(k: &str, principal: &str, profiles: Vec<Profile>) -> ApiKey {
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: HashMap::new(),
+        act_for: vec![],
     }
 }
 
@@ -154,6 +155,8 @@ async fn start_app(name: &str, proposals: bool) -> (Addr, Log, std::path::PathBu
     let ap = AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap();
     let mut app = App::new(Core::new(mem), auth, Arc::new(MemoryOnly)).with_audit(Box::new(log.clone())).with_profiles(ap).with_native_data().unwrap();
     app.proposals = proposals;
+    // A test named "...-redacted" runs with `audit_proposal_text: "redacted"`.
+    app.audit_proposal_redacted = name.ends_with("-redacted");
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a = l.local_addr().unwrap();
     let app = Arc::new(app);
@@ -317,6 +320,24 @@ async fn a_proposal_is_stored_and_changes_nothing_until_approved() {
     );
     assert_eq!(es[0]["protocol"], json!("native"), "every audit line has a protocol (OliviaDB/oliviadb#290)");
     assert!(!log.lines().iter().any(|l| l.to_string().contains("\"US\"")), "values are not audited");
+    cleanup(d);
+}
+
+/// OliviaDB/oliviadb#290: with `audit_proposal_text: "redacted"` the reason is not in the audit
+/// log; its length and SHA-256 are (the digest of "customer moved" below is computed outside:
+/// `printf %s 'customer moved' | shasum -a 256`).
+#[tokio::test(flavor = "multi_thread")]
+async fn redacted_audit_keeps_the_proposal_text_out_of_the_log() {
+    let (a, log, d) = start("redact-redacted").await;
+    load(a).await;
+    let (st, p) = submit(a, "k-adv", "customer moved", json!([region("C1", "US")])).await;
+    assert_eq!(st, 201, "{p}");
+    let es = log.events("proposal.submit");
+    assert_eq!(es.len(), 1, "{es:?}");
+    assert!(es[0].get("reason").is_none(), "{:?}", es[0]);
+    assert_eq!(es[0]["reason_bytes"], json!(14));
+    assert_eq!(es[0]["reason_sha256"], json!("63c4d68fd8a71223234fb12cba3927ca16ae20a6b7fa0229cb2a9b49ddc158bc"));
+    assert!(!log.lines().iter().any(|l| l.to_string().contains("customer moved")));
     cleanup(d);
 }
 

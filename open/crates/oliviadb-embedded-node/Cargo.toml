@@ -1,0 +1,19 @@
+[package]
+name = "oliviadb-embedded-node"
+description = "OliviaDB: the N-API addon of the embedded aggregates C ABI for the JavaScript SDK (liboliviadb_embedded_node, loaded as a .node file)"
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "oliviadb_embedded_node"
+crate-type = ["cdylib"]
+# No test or doc-test executable: it would not link without Node, which provides the napi_* functions.
+test = false
+doctest = false
+
+[dependencies]
+oliviadb-embedded-ffi = { path = "../oliviadb-embedded-ffi" }

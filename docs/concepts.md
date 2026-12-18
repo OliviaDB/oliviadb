@@ -83,8 +83,8 @@ Line by line:
   closed = "C" }` is one of a fixed set of values, `open` stored as `"O"`.
 * `child Txn [posted: timestamp desc, seq: int32]` is a type under an account whose key has two
   parts: the time it was posted and a sequence number. `desc` sorts that part newest first, so
-  the first transactions an account lists are the latest. Without `unique`, two transactions
-  may have the same key (duplicates are allowed).
+  the first transactions an account lists are the latest. A keyed child is `unique` unless it
+  says `duplicate`, so two transactions of one account cannot have the same key.
 * `2 merchant: ref Merchant on delete restrict` is a reference to a record of the `Merchant`
   aggregate; `on delete restrict` refuses to delete a merchant that a transaction still
   names. `3 memo: text` is text of any length.

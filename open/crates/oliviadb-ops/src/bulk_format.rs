@@ -25,6 +25,8 @@ const MAX_LINE: u64 = 1024 * 1024;
 pub enum Format {
     Ndjson,
     Csv,
+    /// Export only: one column per field, one file per record type (for tools that read tables).
+    CsvTable,
     Parquet,
     ImsUnload,
 }
@@ -34,9 +36,10 @@ impl Format {
         match name {
             "ndjson" => Ok(Self::Ndjson),
             "csv" => Ok(Self::Csv),
+            "csv-table" => Ok(Self::CsvTable),
             "parquet" => Ok(Self::Parquet),
             "ims-unload" => Ok(Self::ImsUnload),
-            _ => Err("format must be ndjson, csv, parquet or ims-unload".into()),
+            _ => Err("format must be ndjson, csv, csv-table, parquet or ims-unload".into()),
         }
     }
 
@@ -44,6 +47,7 @@ impl Format {
         match self {
             Self::Ndjson => "ndjson",
             Self::Csv => "csv",
+            Self::CsvTable => "csv-table",
             Self::Parquet => "parquet",
             Self::ImsUnload => "ims-unload",
         }
@@ -52,7 +56,7 @@ impl Format {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Ndjson => "ndjson",
-            Self::Csv => "csv",
+            Self::Csv | Self::CsvTable => "csv",
             Self::Parquet => "parquet",
             Self::ImsUnload => "unl",
         }
@@ -127,6 +131,7 @@ pub fn read(format: Format, file: File) -> Result<Box<dyn Iterator<Item = Result
             })))
         }
         Format::ImsUnload => Err("ims-unload format requires a DBD (use read_ims_file)".into()),
+        Format::CsvTable => Err("csv-table is an export format (types and nulls do not survive a table of text); load a csv, ndjson or parquet export".into()),
     }
 }
 
@@ -172,6 +177,7 @@ pub fn write_with(format: Format, file: &mut File, records: &[Record], ims: Opti
             }
             writer.close().map_err(err)?;
         }
+        Format::CsvTable => return Err("csv-table files are written per record type (write_table)".into()),
         Format::ImsUnload => {
             let (dbd, rt) = ims.ok_or("ims-unload format requires a DBD")?;
             let mut writer = UnloadWriter::new(dbd, rt, file)?;
@@ -182,6 +188,37 @@ pub fn write_with(format: Format, file: &mut File, records: &[Record], ims: Opti
         }
     }
     Ok(())
+}
+
+/// The record type a path names: the type segment of its last level (`Customer/C1/Account/A1`
+/// is `Account`).
+pub fn record_type(path: &str) -> &str {
+    let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
+    segs.len().checked_sub(2).map_or("", |i| segs[i])
+}
+
+/// One table of a tabular CSV export: the header `path` and one column per field name found
+/// in these records (sorted), a row per record. Text is as it is, numbers and booleans as
+/// written in JSON, an absent field or null is an empty cell, an array or object is its JSON.
+/// Returns the columns (after `path`).
+pub fn write_table(file: &mut File, records: &[Record]) -> Result<Vec<String>, String> {
+    let mut columns: Vec<String> = records.iter().flat_map(|r| r.fields.keys().cloned()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    if columns.iter().any(|c| c == "path") {
+        return Err("a field named path cannot be a column next to the path column; use --format csv or ndjson".into());
+    }
+    columns.sort();
+    let mut writer = csv::Writer::from_writer(file);
+    writer.write_record(std::iter::once("path").chain(columns.iter().map(String::as_str))).map_err(err)?;
+    for record in records {
+        let cells = columns.iter().map(|c| match record.fields.get(c) {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(s)) => s.clone(),
+            Some(v) => v.to_string(),
+        });
+        writer.write_record(std::iter::once(record.path.clone()).chain(cells)).map_err(err)?;
+    }
+    writer.flush().map_err(err)?;
+    Ok(columns)
 }
 
 /// Stream records from one `ims-unload` (`HDBUNL01`/`HDBUNL02`) file, threading twin
@@ -230,6 +267,29 @@ mod tests {
                 assert_eq!(read_path(format, &path).unwrap().collect::<Result<Vec<_>, _>>().unwrap(), records);
             }
         }
+    }
+
+    #[test]
+    fn tabular_csv_has_a_column_per_field() {
+        let rows: Vec<Record> = serde_json::from_value(json!([
+            {"path":"Customer/C1/Account/A1", "fields":{"balance":"12.50", "open":true, "n":3, "note":"a, \"b\"", "tags":[1,2]}},
+            {"path":"Customer/C1/Account/A2", "fields":{"balance":"0.00", "gone":null}}
+        ]))
+        .unwrap();
+        assert_eq!(record_type(&rows[0].path), "Account");
+        assert_eq!(record_type("Customer/C1"), "Customer");
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("t.csv");
+        let cols = write_table(&mut File::create(&path).unwrap(), &rows).unwrap();
+        assert_eq!(cols, ["balance", "gone", "n", "note", "open", "tags"]);
+        let mut r = csv::Reader::from_path(&path).unwrap();
+        assert_eq!(r.headers().unwrap().iter().collect::<Vec<_>>(), ["path", "balance", "gone", "n", "note", "open", "tags"]);
+        let got: Vec<Vec<String>> = r.records().map(|x| x.unwrap().iter().map(String::from).collect()).collect();
+        assert_eq!(got[0], ["Customer/C1/Account/A1", "12.50", "", "3", "a, \"b\"", "true", "[1,2]"]);
+        assert_eq!(got[1], ["Customer/C1/Account/A2", "0.00", "", "", "", "", ""]);
+        let clash: Vec<Record> = serde_json::from_value(json!([{"path":"T/1", "fields":{"path":"x"}}])).unwrap();
+        assert!(write_table(&mut File::create(&path).unwrap(), &clash).is_err());
+        assert!(read_path(Format::CsvTable, &path).is_err());
     }
 
     #[test]

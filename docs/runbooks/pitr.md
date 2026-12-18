@@ -69,7 +69,7 @@ that a "bad batch" overwrites.
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data", "audit_log": "audit.log",
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")",
-               "tenant": "acme", "principal": "ops", "profiles": ["read", "memory", "admin"]}]}
+               "tenant": "acme", "principal": "ops", "scopes": ["read", "write", "admin"]}]}
 EOF
 cat > start.sh <<'EOS'
 oliviadb-server --config "${1:-config.json}" >> server.log 2>&1 &
@@ -280,6 +280,226 @@ requests.
     stop the live server, move data to data.bad and /srv/recovered to data, start, wait for /readyz,
     and take a new baseline with pitr begin. Keep data.bad. Report each check's result.
     ```
+
+## Without stopping the server: the baseline
+
+With a server that cannot stop, take the baseline over the admin API instead of steps 1 and 2 above
+(an admin key; `OUT` is a new directory on separate storage, outside the server directory):
+
+```text
+curl -fsS -X POST -H "Authorization: Bearer $(cat ops-key)" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8080/v1/admin/pitr/begin -d '{"out": "/backup/baseline"}'
+```
+
+The answer holds the baseline `version` and, per tree, its `wal_sequence` and `version`. In each
+tree, one after the other, the server flushes the memtable, switches WAL retention on, hard-links
+the table files (they never change) and copies the manifest and the live logs; writes to that tree
+wait for those few small copies, not for the data. Compaction after the call cannot remove what the
+baseline holds. The trees are taken at their own versions; the baseline's `version` is the newest of
+them, and it is the earliest moment a restore can name. A second call fails: retention is already
+on (`pitr end` turns it off). The local file system must support hard links for the speed; without
+them the tables are copied.
+
+### A running DL/I server
+
+A DL/I system run by `oliviadb serve --store DIR [--map DBD=DIR]...` takes its baseline from the
+running process: `oliviadb pitr begin --server HOST:PORT --out /absolute/new/directory` (the
+directory is on the server's host, new, and outside every store). The server holds its call lock
+for the copy, so no call or sync point runs meanwhile and all stores are taken at one moment; each
+store's memtable is flushed, WAL retention is switched on and the tables are hard-linked. A mapped
+database that has not been used yet has its store opened for this. The command prints the baseline
+version and the number of stores. It refuses while writes are frozen. The `--server` switch is not
+combined with `--server-dir`, `--store` or `--map`. `pitr ship --store DIR [--map ...]` then copies
+the log of those stores as for the server trees; the cut it needs is a version each store holds
+(the `version` of `oliviadb status --server HOST:PORT` after the last sync point).
+
+## Without stopping the server: ship the log continuously
+
+`pitr archive` needs stopped stores. For a server that runs all day, `oliviadb pitr ship` copies
+the retained write-ahead logs while the server keeps writing. It does not open or lock the stores:
+it reads each log file up to its last complete record (a record being written is left for the next
+ship), so a torn tail is never archived.
+
+```text
+# 1. seal a cut on the running server (admin key); the answer names the version
+curl -fsS -X POST -H "Authorization: Bearer $(cat ops-key)" http://127.0.0.1:8080/v1/admin/pitr/seal
+# 2. ship the logs through that version to a directory on separate storage
+oliviadb pitr ship --server-dir data --backup baseline --out ship-archive --at VERSION
+```
+
+```text
+shipped #2 through version 117785722457489407: 5120 WAL bytes in 3 ms
+```
+
+Run the two steps from a timer, as often as your recovery point objective asks. The first ship
+creates the archive directory; each later ship adds the new bytes only, as write-once files
+(`wal-SEQ.OFFSET.part`) and one manifest `SHIP-NNNNNNNN.json`. Nothing already shipped is rewritten,
+so the directory can be synchronised to storage that does not allow overwriting (or sent by `--s3`, below). A ship with nothing
+new says so and writes nothing.
+
+### Try the online baseline and the log shipping
+
+The whole path on a scratch server: a baseline from the running server, a seal, a ship, and a
+restore to the sealed version that a second server then serves. The step ids are the facts the
+example writes; the one after the seal is not in the recovered data. It runs in CI (group
+`guide-pitr-online`).
+
+<!-- test: guide-pitr-online/01-online.sh -->
+```sh
+(umask 077; openssl rand -hex 24 > ops-key)
+cat > config.json <<EOS
+{"listen": "127.0.0.1:8080", "dir": "data",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")",
+               "tenant": "acme", "principal": "ops", "scopes": ["read", "write", "admin"]}]}
+EOS
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+for i in $(seq 150); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+U=http://127.0.0.1:8080; A="Authorization: Bearer $(cat ops-key)"; J='content-type: application/json'
+rem() { curl -fsS "$U/v1/memory/remember" -H "$A" -H "$J" -d "{\"step_id\": \"$1\", \"thread\": \"t1\",
+  \"text\": \"Ann Lee moved to $2.\", \"entities\": [\"Ann Lee\"],
+  \"facts\": [{\"entity\": \"Ann Lee\", \"attr\": \"city\", \"value\": \"$2\"}]}" > /dev/null; }
+rem s1 Lyon
+# The baseline, taken while the server runs: a new directory outside the server directory.
+curl -fsS -X POST "$U/v1/admin/pitr/begin" -H "$A" -H "$J" -d "{\"out\": \"$PWD/baseline\"}" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"] and len(d["trees"]) == 3, d'
+rem s2 Paris
+# A seal names the version to recover to, and a ship copies the logs through it.
+version=$(curl -fsS -X POST "$U/v1/admin/pitr/seal" -H "$A" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+oliviadb pitr ship --server-dir data --backup baseline --out ship-archive --at "$version" | grep -q '^shipped #1 through version'
+test -f ship-archive/SHIP-00000001.json
+rem s3 Rome
+# Restore to the sealed version, with the keys of the running server, and serve the result.
+oliviadb pitr restore --backup baseline --log ship-archive --at "$version" --out recovered --keys-from data
+sed -e 's/8080/8081/' -e 's#"dir": "data"#"dir": "recovered"#' config.json > config-recovered.json
+oliviadb-server --config config-recovered.json >> server-recovered.log 2>&1 &
+echo $! > recovered.pid
+for i in $(seq 150); do curl -fsS http://127.0.0.1:8081/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+curl -fsS "http://127.0.0.1:8081/v1/memory/facts/list" -H "$A" -H "$J" -d '{"entity_prefix": "Ann"}' > facts.json
+kill "$(cat recovered.pid)"
+grep -q Paris facts.json
+! grep -q Rome facts.json
+```
+
+### Ship to an object store
+
+Add `--s3 s3://BUCKET[/PREFIX]` to `pitr ship` to copy the archive to an S3-compatible store
+(Amazon S3, MinIO, ...) after the directory is shipped; the directory stays as the staging copy
+and the source of truth for the next ship.
+
+```text
+export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...      # AWS_SESSION_TOKEN too, if you have one
+oliviadb pitr ship --server-dir data --backup baseline --out ship-archive --at VERSION \
+  --s3 s3://my-archive/prod --s3-endpoint https://minio.example:9000 --s3-region eu-west-1
+```
+
+The same rules as the directory hold in the store: objects are only added (`BASE.json`, the
+pieces under `TREE/wal-SEQ.OFFSET.part`, the manifests `SHIP-NNNNNNNN.json`); an object that
+exists must have the same bytes or the ship fails (`PutObject` is sent with `If-None-Match: *`, so a
+store that supports conditional writes refuses the replacement too); the pieces of a ship are put
+first and its manifest last, so a manifest in the store always has every piece it names, and an upload
+that died half way is finished by the next one. The store's manifests must be exactly the first
+ones of the local chain: a manifest the local archive does not have, or a gap, stops the upload
+(two archives have diverged). Each call also looks again at the pieces of the newest stored ship.
+With `--s3-endpoint` the bucket is addressed in the path (`https://host/bucket/key`, the form MinIO
+uses); without it the endpoint is Amazon S3 of the region with the bucket in the host name. Use
+`https://`; for a private authority, set `OLIVIADB_S3_CA` to its PEM file. An object is sent in one
+`PutObject`, so one piece is at most 5 GiB; ship often enough that it stays far below.
+
+To restore from the store, fetch it into a new directory and restore from that:
+
+```text
+oliviadb pitr fetch --backup baseline --out fetched --s3 s3://my-archive/prod --s3-endpoint ...
+oliviadb pitr restore --backup baseline --log fetched --at VERSION --out recovered --keys-from data
+```
+
+`fetch` checks every piece against its manifest and the whole chain against the baseline, and removes
+what it wrote if anything is wrong. The baseline itself is not uploaded (it is a full copy): keep it
+on separate storage yourself; only its `BASE.json` goes to the store, so that an archive cannot be
+fetched against another baseline.
+
+!!! note "What has been run"
+    The client is tested against a local stand-in for the store and its signatures against those
+    of botocore. It has not yet been run against Amazon S3 or MinIO; try a restore drill from your
+    own store before you depend on it.
+
+### Let the server do it on a timer
+
+Instead of your own timer, the server can seal, ship and upload by itself. In its configuration file:
+
+```json
+"pitr_archive": {
+  "baseline": "/backup/baseline",
+  "out": "/backup/ship-archive",
+  "interval_secs": 60,
+  "s3": {"url": "s3://my-archive/prod", "endpoint": "https://minio.example:9000", "region": "eu-west-1"}
+}
+```
+
+`baseline` is the directory `POST /v1/admin/pitr/begin` made; `out` is new, or the archive of that
+baseline (outside the data directory); `interval_secs` is 10 to 86400 (default 60); `s3` is optional,
+with credentials in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` of the server's environment. The
+server refuses to start when the baseline holds no `BASE.json` or the credentials are missing. Each
+cycle does what `pitr ship --s3` does, on the three server trees; a cycle that fails is logged,
+counted and tried again at the next interval, and the archive is as it was. A manual `pitr ship`
+and the schedule never run at once on the same archive (the second waits). DL/I `--store` trees are
+not part of the schedule: ship them with `pitr ship --store`.
+
+**Archive lag.** The recovery point you can state is the start of the last good cycle. `/metrics`
+carries it:
+
+| Series | Meaning |
+|---|---|
+| `oliviadb_pitr_archive_lag_seconds` | seconds since the last cycle that sealed, shipped and uploaded (since the server started, before the first one); alert when it exceeds twice `interval_secs` |
+| `oliviadb_pitr_archive_last_success_timestamp_seconds` | when that cycle ended (0: none yet) |
+| `oliviadb_pitr_archive_version` | the cut it archived |
+| `oliviadb_pitr_archive_runs_total{result="ok"\|"failed"}` | cycles by result; the reason of a failure is in the server's log |
+| `oliviadb_pitr_archive_shipped_bytes_total`, `oliviadb_pitr_archive_uploaded_bytes_total` | bytes copied to the archive directory and to the object store |
+
+The series are absent when `pitr_archive` is not configured.
+
+What is checked, on every ship and again on every restore:
+
+* **No gap.** Manifests are numbered without a hole; each names the digest of the one before it
+  (the first, of the baseline), so a removed, replaced or reordered manifest breaks the chain. The
+  pieces of a tree follow each other byte for byte and log file by log file; a retained log
+  that is missing from the server is a gap, and the ship stops.
+* **Integrity.** Every piece has its length and SHA-256 in its manifest; a changed byte fails the
+  restore before anything is replayed.
+* **One consistent point.** The version you give must be present in every tree (the seal puts it
+  there); a tree that has not reached it makes the ship fail instead of archiving a cut that is
+  complete in one tree and not in another. The newest ship's version is the newest version you can
+  restore to.
+* **Crashes.** A ship that dies after copying and before its manifest appears leaves files no
+  manifest names; the next ship replaces them.
+
+Restore reads the directory the same way (`oliviadb pitr restore --backup baseline --log ship-archive
+--at VERSION --out restored --keys-from data`). A directory sealed by `pitr archive` restores as
+before; the two kinds are not mixed in one directory.
+
+!!! warning "A region is not a node"
+    Shipping to a disk of the same machine protects against a bad batch, not against losing the
+    machine. Copy the archive directory to storage in another failure domain and keep its
+    copies immutable.
+
+## Restore drills
+
+Run each drill on a schedule against a scratch directory, and write down the version and the
+result. The archive and the baseline are the same for all three; only the target differs. Every
+drill needs `--keys-from` the live (or a current key backup) directory, so that a subject erased
+since the cut stays erased: the restore never copies the keys the baseline held, and a key
+destroyed after the cut is not brought back.
+
+| Drill | Target | Check |
+|---|---|---|
+| The state just before a bad batch | `--at` the last version before the batch (the `seal` answer you took before it, or `--timestamp-ms` from the audit log) | a read of the record the batch overwrote gives its old value; a subject erased since is unreadable |
+| The whole database | `--at` the newest shipped version | every tree opens (`oliviadb check`), and `pitr verify --restored` against a stopped copy at the same cut matches |
+| One tree | restore the whole directory to a scratch place, then copy the one tree directory (for example `memory/state`) into the stopped server directory in place of the damaged one | the tree opens alone and `oliviadb check` passes; the other trees stay as they are |
+
+An independent journal (the audit log, or the application's own record of what it wrote) is the
+reference for the check: compare what the restored copy reads with it, never with the restore's own
+output. These drills are run in the repository's tests on a live server directory (the baseline
+over the API, two shipped cuts, one erasure between them).
 
 ## What can go wrong
 

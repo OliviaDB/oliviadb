@@ -42,6 +42,7 @@ fn key(k: &str, profiles: Vec<Profile>) -> ApiKey {
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: "svc-admin".into(), teams: vec![], profiles },
         attrs: Default::default(),
+        act_for: vec![],
     }
 }
 

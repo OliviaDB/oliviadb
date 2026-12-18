@@ -72,6 +72,26 @@ pub struct Step {
     pub to: String,
     pub from: String,
     pub only_default: bool,
+    /// What the step does with each node of the type.
+    pub kind: Kind,
+    /// The fields as (target, source): the first pair is `to`, `from` for a [`Kind::Copy`].
+    pub pairs: Vec<(String, String)>,
+}
+
+/// The shape of a step (`docs/migrations.md`, "Split a record or merge a child").
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    /// `for T set NEW = OLD`: a field of the node into another field of the same node.
+    Copy,
+    /// `for T into Child[key] set line = address_line, ...`: a child record `Child[key]` under each node,
+    /// made from the node's fields (a split of the record, or a move of fields to a child type).
+    Split { child: String, key: String },
+    /// `for T from Child[key] set address_line = line, ...`: the node's fields from the child record
+    /// `Child[key]` under it (a merge, or a move of fields up to the parent).
+    Merge { child: String, key: String },
+    /// `for T fill FIELD = "value"`: the value into every node whose field holds none (reads null), under a
+    /// `check` that it is still null. Makes the data complete before an optional field turns required.
+    Fill { value: Value },
 }
 
 /// Reads a step: one `for ... set ...` statement; blank lines and `#` or `//` comments are ignored.
@@ -81,6 +101,12 @@ pub fn parse_step(name: &str, text: &str) -> Result<Step, String> {
         return Err(format!("{name}: one statement expected (for TYPE set NEW = OLD [where NEW = default]), found {}", lines.len()));
     };
     let w: Vec<&str> = line.split_whitespace().collect();
+    if w.len() > 4 && w[0] == "for" && (w[2] == "into" || w[2] == "from") {
+        return parse_relocation(name, line, &w);
+    }
+    if w.len() > 4 && w[0] == "for" && w[2] == "fill" {
+        return parse_fill(name, line, &w);
+    }
     let bad = || format!("{name}: expected `for TYPE set NEW = OLD [where NEW = default]`, found {line:?}");
     if w.len() < 6 || w[0] != "for" || w[2] != "set" || w[4] != "=" {
         return Err(bad());
@@ -94,7 +120,129 @@ pub fn parse_step(name: &str, text: &str) -> Result<Step, String> {
         ["where", f, "=", "default"] if *f == w[3] => true,
         _ => return Err(format!("{name}: the only condition is `where {} = default` (the new field holds no value yet)", w[3])),
     };
-    Ok(Step { name: name.to_string(), hash: sha256::hex(&sha256::digest(line.as_bytes())), types, to: w[3].to_string(), from: w[5].to_string(), only_default })
+    Ok(Step {
+        name: name.to_string(),
+        hash: sha256::hex(&sha256::digest(line.as_bytes())),
+        types,
+        to: w[3].to_string(),
+        from: w[5].to_string(),
+        only_default,
+        kind: Kind::Copy,
+        pairs: vec![(w[3].to_string(), w[5].to_string())],
+    })
+}
+
+/// `for T fill FIELD = "value"`: the value is a quoted text (sent as a JSON string, the text form the schema's
+/// `backfill` uses) or a bare JSON number or `true`/`false`.
+fn parse_fill(name: &str, line: &str, w: &[&str]) -> Result<Step, String> {
+    let bad = || format!("{name}: expected `for TYPE fill FIELD = \"value\"`, found {line:?}");
+    let types: Vec<String> = w[1].split('/').map(String::from).collect();
+    if types.iter().any(|t| t.is_empty() || t == "*" || t.contains(['{', '['])) {
+        return Err(format!("{name}: the type path is Aggregate[/Child...] (for Customer), found {:?}", w[1]));
+    }
+    let field = w[3];
+    if w[4] != "=" || field.is_empty() || !field.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return Err(bad());
+    }
+    let rest = line.split_once('=').map(|x| x.1.trim()).ok_or_else(bad)?;
+    let value = match rest.strip_prefix('"') {
+        Some(t) => Value::String(t.strip_suffix('"').filter(|t| !t.contains('"')).ok_or_else(bad)?.to_string()),
+        None => match serde_json::from_str::<Value>(rest) {
+            Ok(v @ (Value::Number(_) | Value::Bool(_))) => v,
+            _ => return Err(bad()),
+        },
+    };
+    Ok(Step {
+        name: name.to_string(),
+        hash: sha256::hex(&sha256::digest(line.as_bytes())),
+        types,
+        to: field.to_string(),
+        from: field.to_string(),
+        only_default: false,
+        kind: Kind::Fill { value },
+        pairs: vec![(field.to_string(), field.to_string())],
+    })
+}
+
+/// `for T into Child[key] set a = b, c = d` and `for T from Child[key] set a = b, c = d`.
+fn parse_relocation(name: &str, line: &str, w: &[&str]) -> Result<Step, String> {
+    let bad = || format!("{name}: expected `for TYPE into|from CHILD[KEY] set TARGET = SOURCE[, TARGET = SOURCE...]`, found {line:?}");
+    let types: Vec<String> = w[1].split('/').map(String::from).collect();
+    if types.iter().any(|t| t.is_empty() || t == "*" || t.contains('{') || t.contains('[')) {
+        return Err(format!("{name}: the type path is Aggregate[/Child...] (for Person), found {:?}", w[1]));
+    }
+    let (child, key) = w[3]
+        .strip_suffix(']')
+        .and_then(|c| c.split_once('['))
+        .filter(|(c, k)| !c.is_empty() && !k.is_empty() && !k.contains(['/', '[', ',', ' ']))
+        .ok_or_else(|| {
+            format!("{name}: the child is written Child[key] with the key of the one record under each node (for Person into Address[main]), found {:?}", w[3])
+        })?;
+    if w[4] != "set" {
+        return Err(bad());
+    }
+    let rest = w[5..].join(" ");
+    let mut pairs = vec![];
+    for p in rest.split(',') {
+        let (a, b) = p.split_once('=').ok_or_else(bad)?;
+        let (a, b) = (a.trim(), b.trim());
+        let ident = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_alphanumeric() || c == '_');
+        if !ident(a) || !ident(b) {
+            return Err(bad());
+        }
+        if pairs.iter().any(|(t, _): &(String, String)| t == a) {
+            return Err(format!("{name}: the field {a} is set twice"));
+        }
+        pairs.push((a.to_string(), b.to_string()));
+    }
+    let kind = if w[2] == "into" { Kind::Split { child: child.into(), key: key.into() } } else { Kind::Merge { child: child.into(), key: key.into() } };
+    Ok(Step {
+        name: name.to_string(),
+        hash: sha256::hex(&sha256::digest(line.as_bytes())),
+        types,
+        to: pairs[0].0.clone(),
+        from: pairs[0].1.clone(),
+        only_default: false,
+        kind,
+        pairs,
+    })
+}
+
+impl Step {
+    /// The step that puts the old shape back from the new one (`oliviadb migrate --rollback`): a copy with its
+    /// fields swapped, a split as the merge of the same child and the other way round. It names the step it undoes
+    /// with the suffix `.rollback`. A fill has no inverse: it only gives a value to a field that had none, and
+    /// the value it wrote cannot be told from one a writer chose.
+    pub fn inverse(&self) -> Result<Step, String> {
+        let pairs: Vec<(String, String)> = self.pairs.iter().map(|(t, f)| (f.clone(), t.clone())).collect();
+        let (kind, text) = match &self.kind {
+            Kind::Copy => (Kind::Copy, format!("for {} set {} = {}", self.types.join("/"), pairs[0].0, pairs[0].1)),
+            Kind::Split { child, key } => (Kind::Merge { child: child.clone(), key: key.clone() }, String::new()),
+            Kind::Merge { child, key } => (Kind::Split { child: child.clone(), key: key.clone() }, String::new()),
+            Kind::Fill { .. } => {
+                return Err(format!(
+                    "{}: a fill step is not rolled back (it only gives a value to a field that held none; the value cannot be told from one a writer chose)",
+                    self.name
+                ));
+            }
+        };
+        let name = format!("{}.rollback", self.name);
+        let hash = sha256::hex(&sha256::digest(format!("rollback of {} {text}", self.hash).as_bytes()));
+        Ok(Step { name, hash, types: self.types.clone(), to: pairs[0].0.clone(), from: pairs[0].1.clone(), only_default: false, kind, pairs })
+    }
+
+    fn describe(&self) -> String {
+        match &self.kind {
+            Kind::Copy => format!("copy {} into {}", self.from, self.to),
+            Kind::Fill { value } => format!("fill {} with {value} where it holds none", self.to),
+            Kind::Split { child, key } => {
+                format!("split into {child}[{key}] ({})", self.pairs.iter().map(|(t, f)| format!("{t} = {f}")).collect::<Vec<_>>().join(", "))
+            }
+            Kind::Merge { child, key } => {
+                format!("merge from {child}[{key}] ({})", self.pairs.iter().map(|(t, f)| format!("{t} = {f}")).collect::<Vec<_>>().join(", "))
+            }
+        }
+    }
 }
 
 /// The steps of a directory: files `*.step`, in the order of their names.
@@ -218,11 +366,14 @@ pub struct Runner<'a> {
     /// Called after each checkpoint (a test's kill point).
     pub after_checkpoint: Option<&'a mut dyn FnMut(u64) -> Result<(), String>>,
     checkpoints: u64,
+    /// A worker of a page of parents: it writes no checkpoint (the page's runner does, once the
+    /// whole page is done).
+    worker: bool,
 }
 
 impl<'a> Runner<'a> {
     pub fn new(api: &'a mut dyn Api, opts: Options, progress: &'a mut dyn FnMut(&str)) -> Runner<'a> {
-        Runner { api, opts, progress, after_checkpoint: None, checkpoints: 0 }
+        Runner { api, opts, progress, after_checkpoint: None, checkpoints: 0, worker: false }
     }
 
     fn call(&mut self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
@@ -241,6 +392,37 @@ impl<'a> Runner<'a> {
         self.call("POST", "/v1/state/put", Some(&json!({"namespace": [NAMESPACE], "key": name, "value": value})))
             .map(|_| ())
             .map_err(|e| format!("recording the history of {name}: {e}"))
+    }
+
+    /// Undoes a finished data step by running its [`Step::inverse`] (guarded and resumable as any step; it deletes
+    /// nothing) and records the original as `rolled_back`. A step that never finished is refused: finish it, or
+    /// leave it (its position is kept), then roll it back. A rolled back step is reported as such, not run twice.
+    pub fn rollback(&mut self, s: &Step) -> Result<Report, String> {
+        let Some((rec, _)) = self.state_get(&s.name)? else {
+            return Err(format!("{}: the step was never run, there is nothing to roll back", s.name));
+        };
+        if rec["hash"].as_str() != Some(&s.hash) {
+            return Err(format!("{}: the step was changed after it was recorded (hash {}); a change is a new step", s.name, rec["hash"]));
+        }
+        let inv = s.inverse()?;
+        if rec["status"] == "rolled_back" {
+            let mut rep = Report { step: inv.name, status: "already rolled back".into(), ..Report::default() };
+            (self.progress)(&format!("{}: already rolled back", s.name));
+            rep.resumed_from = None;
+            return Ok(rep);
+        }
+        if rec["status"] != "done" {
+            return Err(format!("{}: the step has not finished (status {}); run it to the end before rolling it back", s.name, rec["status"]));
+        }
+        let mut rep = self.run_step(&inv)?;
+        if !self.opts.dry_run {
+            let mut done = rec.clone();
+            done["status"] = json!("rolled_back");
+            done["rolled_back_by"] = json!(inv.name);
+            self.state_put(&s.name, &done)?;
+            rep.status = "rolled back".into();
+        }
+        Ok(rep)
     }
 
     /// Runs the steps in order. A step recorded as finished is not run again; one recorded as
@@ -268,6 +450,9 @@ impl<'a> Runner<'a> {
             if v["hash"].as_str() != Some(&s.hash) {
                 return Err(format!("{}: the step was changed after it was recorded (hash {}); a change is a new step", s.name, v["hash"]));
             }
+            if v["status"] == "rolled_back" {
+                return Err(format!("{}: the step was rolled back; applying it again is a new step", s.name));
+            }
             if v["status"] == "done" {
                 rep.status = "already applied".into();
                 (self.progress)(&format!("{}: already applied", s.name));
@@ -278,8 +463,8 @@ impl<'a> Runner<'a> {
         }
         rep.resumed_from = cursor.clone();
         (self.progress)(&match &cursor {
-            Some(c) => format!("{}: {} copy {} into {}; resuming after {c}", s.name, s.types.join("/"), s.from, s.to),
-            None => format!("{}: {} copy {} into {}", s.name, s.types.join("/"), s.from, s.to),
+            Some(c) => format!("{}: {} {}; resuming after {c}", s.name, s.types.join("/"), s.describe()),
+            None => format!("{}: {} {}", s.name, s.types.join("/"), s.describe()),
         });
         let resume: Option<Vec<String>> = match &cursor {
             Some(c) => {
@@ -317,7 +502,7 @@ impl<'a> Runner<'a> {
     }
 
     fn checkpoint(&mut self, w: &mut Walk) -> Result<(), String> {
-        if self.opts.dry_run {
+        if self.opts.dry_run || self.worker {
             return Ok(());
         }
         let Some(last) = w.last.clone() else { return Ok(()) };
@@ -365,11 +550,16 @@ impl<'a> Runner<'a> {
             let nodes = page["nodes"].as_array().cloned().unwrap_or_default();
             if leaf && self.opts.concurrency > 1 && !self.opts.dry_run && nodes.len() > 1 {
                 self.copy_page(w, &nodes)?;
+            } else if !leaf && self.opts.concurrency > 1 && !self.opts.dry_run && !self.worker && nodes.len() > 1 {
+                // The parents of a page are walked at the same time, each by a thread on its own connection:
+                // one listing of children per parent was the sequential cost (issue 295).
+                self.walk_page(w, level, &nodes)?;
+                self.checkpoint(w)?;
             } else {
                 for node in nodes {
                     let path = node["path"].as_str().ok_or("a node without a path")?.to_string();
                     if leaf {
-                        copy(self.api, &self.opts, w.step, &mut *w.rep, &mut w.version, &node, &path)?;
+                        node_step(self.api, &self.opts, w.step, &mut *w.rep, &mut w.version, &node, &path)?;
                         w.last = Some(path);
                     } else {
                         self.walk(w, level + 1, &path, None)?;
@@ -384,6 +574,83 @@ impl<'a> Runner<'a> {
                 None => return Ok(()),
             }
         }
+    }
+
+    /// The parents of one page of a non-leaf level, each walked down to its leaves by one of
+    /// `concurrency` threads. The page ends when every parent is done; the position recorded is then
+    /// the last leaf the last parent that has one copied, so that a restart finishes at most that
+    /// parent again (the copy of a node that holds the value is a no-op), and a failure of any
+    /// parent fails the page and records nothing of it.
+    fn walk_page(&mut self, w: &mut Walk, level: usize, nodes: &[Value]) -> Result<(), String> {
+        let n = self.opts.concurrency.min(nodes.len());
+        let mut handles: Vec<Box<dyn Api + Send>> =
+            (0..n).map(|_| self.api.fork().ok_or("this API cannot be shared between threads")).collect::<Result<_, _>>()?;
+        let (opts, step) = (&self.opts, w.step);
+        type Done = (usize, Report, Option<String>, Option<String>, Result<(), String>);
+        let parts: Vec<Vec<Done>> = std::thread::scope(|sc| {
+            let hs: Vec<_> = handles
+                .iter_mut()
+                .enumerate()
+                .map(|(t, api)| {
+                    sc.spawn(move || {
+                        let mut done: Vec<Done> = vec![];
+                        for (i, node) in nodes.iter().enumerate().skip(t).step_by(n) {
+                            let Some(path) = node["path"].as_str() else {
+                                done.push((i, Report::default(), None, None, Err("a node without a path".to_string())));
+                                break;
+                            };
+                            let mut rep = Report::default();
+                            let mut quiet = |_: &str| {};
+                            let mut runner = Runner::new(&mut **api, Options { concurrency: 1, ..opts.clone() }, &mut quiet);
+                            runner.worker = true;
+                            let mut sub = Walk { step, rep: &mut rep, last: None, base: (0, 0, 0), version: None };
+                            let r = runner.walk(&mut sub, level + 1, path, None);
+                            let (last, version) = (sub.last.clone(), sub.version.clone());
+                            let failed = r.is_err();
+                            done.push((i, rep, last, version, r));
+                            if failed {
+                                break;
+                            }
+                        }
+                        done
+                    })
+                })
+                .collect();
+            hs.into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| vec![(usize::MAX, Report::default(), None, None, Err("a walk thread panicked".to_string()))]))
+                .collect()
+        });
+        let mut first_err: Option<(usize, String)> = None;
+        let mut last_leaf: Option<(usize, String)> = None;
+        for (i, rep, last, version, res) in parts.into_iter().flatten() {
+            w.rep.examined += rep.examined;
+            w.rep.copied += rep.copied;
+            w.rep.skipped += rep.skipped;
+            w.rep.conflicts += rep.conflicts;
+            if let Some(v) = version {
+                let newer = w.version.as_ref().is_none_or(|o| o.parse::<u64>().unwrap_or(0) < v.parse::<u64>().unwrap_or(0));
+                if newer {
+                    w.version = Some(v);
+                }
+            }
+            if let Some(l) = last
+                && last_leaf.as_ref().is_none_or(|(j, _)| i > *j)
+            {
+                last_leaf = Some((i, l));
+            }
+            if let Err(e) = res
+                && first_err.as_ref().is_none_or(|(j, _)| i < *j)
+            {
+                first_err = Some((i, e));
+            }
+        }
+        if let Some((_, e)) = first_err {
+            return Err(e);
+        }
+        if let Some((_, l)) = last_leaf {
+            w.last = Some(l);
+        }
+        Ok(())
     }
 
     /// The nodes of one page, copied by `concurrency` threads at the same time. The page ends
@@ -407,7 +674,7 @@ impl<'a> Runner<'a> {
                                 res = Err("a node without a path".to_string());
                                 break;
                             };
-                            if let Err(e) = copy(&mut **api, opts, step, &mut rep, &mut version, node, path) {
+                            if let Err(e) = node_step(&mut **api, opts, step, &mut rep, &mut version, node, path) {
                                 res = Err(e);
                                 break;
                             }
@@ -443,6 +710,159 @@ impl<'a> Runner<'a> {
     }
 }
 
+/// One node of the step's type, by the step's kind.
+fn node_step(api: &mut dyn Api, opts: &Options, step: &Step, rep: &mut Report, version: &mut Option<String>, node: &Value, path: &str) -> Result<(), String> {
+    match &step.kind {
+        Kind::Copy => copy(api, opts, step, rep, version, node, path),
+        Kind::Fill { value } => fill(api, opts, step, rep, version, node, path, value),
+        Kind::Split { child, key } => split(api, opts, step, rep, version, node, path, &format!("{path}/{child}/{key}")),
+        Kind::Merge { child, key } => merge(api, opts, step, rep, version, node, path, &format!("{path}/{child}/{key}")),
+    }
+}
+
+fn record_version(version: &mut Option<String>, r: &Value) {
+    *version = r["version"].as_str().map(String::from).or_else(|| r["version"].as_u64().map(|v| v.to_string()));
+}
+
+/// The fields `pairs.1` of `node`, named as `pairs.0` (a split) or the other way round (a merge).
+fn field_of<'a>(node: &'a Value, f: &str, path: &str) -> Result<&'a Value, String> {
+    node["fields"].get(f).ok_or_else(|| format!("{path}: the profile shows no field {f} (is the name right, and the field granted?)"))
+}
+
+/// A split: the child record under the node, made from the node's fields in one transaction that
+/// `check`s the sources (a writer that changed one meanwhile makes the check fail, 412, and the node is read
+/// again). A child that exists already is left alone (a step that ran before, or a writer), so the step can
+/// be run again after a kill: it creates what is missing and overwrites nothing.
+#[allow(clippy::too_many_arguments)]
+fn split(
+    api: &mut dyn Api,
+    opts: &Options,
+    step: &Step,
+    rep: &mut Report,
+    version: &mut Option<String>,
+    node: &Value,
+    path: &str,
+    child: &str,
+) -> Result<(), String> {
+    let mut node = node.clone();
+    for attempt in 0..=opts.contention {
+        if attempt == 0 {
+            rep.examined += 1;
+        }
+        match call_with(api, opts, "GET", &format!("/v1/aggregates/{child}"), None) {
+            Ok(_) => {
+                rep.skipped += 1;
+                return Ok(());
+            }
+            Err(e) if e.status == 404 => {}
+            Err(e) => return Err(format!("{child}: {e}")),
+        }
+        if opts.dry_run {
+            rep.copied += 1;
+            return Ok(());
+        }
+        let mut check = serde_json::Map::new();
+        let mut fields = serde_json::Map::new();
+        for (to, from) in &step.pairs {
+            let v = field_of(&node, from, path)?.clone();
+            check.insert(from.clone(), v.clone());
+            fields.insert(to.clone(), v);
+        }
+        let ops = json!({"ops": [{"op": "check", "path": path, "where": check}, {"op": "insert", "path": child, "fields": fields}]});
+        match call_with(api, opts, "POST", "/v1/txn", Some(&ops)) {
+            Ok(r) => {
+                record_version(version, &r);
+                rep.copied += 1;
+                return Ok(());
+            }
+            // A source changed since the node was read: read it again and split that.
+            Err(e) if e.status == 412 => {
+                rep.conflicts += 1;
+                node = match call_with(api, opts, "GET", &format!("/v1/aggregates/{path}"), None) {
+                    Ok(n) => n,
+                    Err(e) if e.status == 404 => return Ok(()),
+                    Err(e) => return Err(format!("{path}: {e}")),
+                };
+            }
+            // Made by someone else between the read and the write: it exists, which is the goal.
+            Err(e) if e.status == 409 => {
+                rep.skipped += 1;
+                return Ok(());
+            }
+            Err(e) if e.status == 404 => return Ok(()),
+            Err(e) => return Err(format!("{path}: {e}")),
+        }
+    }
+    Err(format!("{path}: its fields changed {} times while the child was made; stop the writers or run later", opts.contention + 1))
+}
+
+/// A merge: the node's fields from the child record under it, in one transaction that `check`s the child's
+/// fields. A node without the child has nothing to merge (skipped); a node whose fields hold the child's
+/// values already is left alone.
+#[allow(clippy::too_many_arguments)]
+fn merge(
+    api: &mut dyn Api,
+    opts: &Options,
+    step: &Step,
+    rep: &mut Report,
+    version: &mut Option<String>,
+    node: &Value,
+    path: &str,
+    child: &str,
+) -> Result<(), String> {
+    let mut node = node.clone();
+    for attempt in 0..=opts.contention {
+        if attempt == 0 {
+            rep.examined += 1;
+        }
+        let c = match call_with(api, opts, "GET", &format!("/v1/aggregates/{child}"), None) {
+            Ok(c) => c,
+            Err(e) if e.status == 404 => {
+                rep.skipped += 1;
+                return Ok(());
+            }
+            Err(e) => return Err(format!("{child}: {e}")),
+        };
+        let mut check = serde_json::Map::new();
+        let mut fields = serde_json::Map::new();
+        for (to, from) in &step.pairs {
+            let v = field_of(&c, from, child)?;
+            let held = field_of(&node, to, path)?;
+            if !equal_values(v, held) {
+                check.insert(from.clone(), v.clone());
+                fields.insert(to.clone(), v.clone());
+            }
+        }
+        if fields.is_empty() {
+            rep.skipped += 1;
+            return Ok(());
+        }
+        if opts.dry_run {
+            rep.copied += 1;
+            return Ok(());
+        }
+        let ops = json!({"ops": [{"op": "check", "path": child, "where": check}, {"op": "update", "path": path, "fields": fields}]});
+        match call_with(api, opts, "POST", "/v1/txn", Some(&ops)) {
+            Ok(r) => {
+                record_version(version, &r);
+                rep.copied += 1;
+                return Ok(());
+            }
+            Err(e) if e.status == 412 => {
+                rep.conflicts += 1;
+                node = match call_with(api, opts, "GET", &format!("/v1/aggregates/{path}"), None) {
+                    Ok(n) => n,
+                    Err(e) if e.status == 404 => return Ok(()),
+                    Err(e) => return Err(format!("{path}: {e}")),
+                };
+            }
+            Err(e) if e.status == 404 => return Ok(()),
+            Err(e) => return Err(format!("{path}: {e}")),
+        }
+    }
+    Err(format!("{child}: its fields changed {} times while they were merged; stop the writers or run later", opts.contention + 1))
+}
+
 /// One node: the copy guarded by a `check` of the old value; a node whose old value changed
 /// meanwhile is read again and copied again (412), one that was deleted is skipped.
 fn copy(api: &mut dyn Api, opts: &Options, step: &Step, rep: &mut Report, version: &mut Option<String>, node: &Value, path: &str) -> Result<(), String> {
@@ -473,6 +893,12 @@ fn copy(api: &mut dyn Api, opts: &Options, step: &Step, rep: &mut Report, versio
             // The old value changed since it was read: read the node again and copy that.
             Err(e) if e.status == 412 && e.body["field"].as_str() == Some(from) => {
                 rep.conflicts += 1;
+                // A read does not see a write the server has not yet made durable (a group
+                // commit sync, a few milliseconds), while the `check` of the next try sees the
+                // newest value. Read again at once and the same stale value fails the check
+                // again, as many times as there are tries, with a writer that is busy. Wait a
+                // sync's time, doubling, before each new read.
+                std::thread::sleep(std::time::Duration::from_millis((1u64 << attempt.min(5)).min(32)));
                 node = match call_with(api, opts, "GET", &format!("/v1/aggregates/{path}"), None) {
                     Ok(n) => n,
                     Err(e) if e.status == 404 => return Ok(()),
@@ -484,6 +910,60 @@ fn copy(api: &mut dyn Api, opts: &Options, step: &Step, rep: &mut Report, versio
         }
     }
     Err(format!("{path}: {from} changed {} times while it was copied; stop the writers or copy later", opts.contention + 1))
+}
+
+/// A fill: the value into the node's field when the field holds none. The transaction `check`s that it still holds
+/// none, so a writer that gave it a value meanwhile fails the check (412); the node is read again and, holding a
+/// value now, is left alone.
+#[allow(clippy::too_many_arguments)]
+fn fill(
+    api: &mut dyn Api,
+    opts: &Options,
+    step: &Step,
+    rep: &mut Report,
+    version: &mut Option<String>,
+    node: &Value,
+    path: &str,
+    value: &Value,
+) -> Result<(), String> {
+    let to = &step.to;
+    let mut node = node.clone();
+    for attempt in 0..=opts.contention {
+        let cur = node["fields"].get(to).ok_or_else(|| {
+            format!("{path}: the profile shows no field {to} (is the name right, and the field granted? `update ... fields({to})` is needed to write it)")
+        })?;
+        if attempt == 0 {
+            rep.examined += 1;
+        }
+        if !cur.is_null() {
+            rep.skipped += 1;
+            return Ok(());
+        }
+        if opts.dry_run {
+            rep.copied += 1;
+            return Ok(());
+        }
+        let ops = json!({"ops": [{"op": "check", "path": path, "where": {to: Value::Null}}, {"op": "update", "path": path, "fields": {to: value}}]});
+        match call_with(api, opts, "POST", "/v1/txn", Some(&ops)) {
+            Ok(r) => {
+                record_version(version, &r);
+                rep.copied += 1;
+                return Ok(());
+            }
+            Err(e) if e.status == 412 => {
+                rep.conflicts += 1;
+                std::thread::sleep(std::time::Duration::from_millis((1u64 << attempt.min(5)).min(32)));
+                node = match call_with(api, opts, "GET", &format!("/v1/aggregates/{path}"), None) {
+                    Ok(n) => n,
+                    Err(e) if e.status == 404 => return Ok(()),
+                    Err(e) => return Err(format!("{path}: {e}")),
+                };
+            }
+            Err(e) if e.status == 404 => return Ok(()),
+            Err(e) => return Err(format!("{path}: {e}")),
+        }
+    }
+    Err(format!("{path}: {to} changed {} times while it was filled; stop the writers or fill later", opts.contention + 1))
 }
 
 struct Walk<'s> {

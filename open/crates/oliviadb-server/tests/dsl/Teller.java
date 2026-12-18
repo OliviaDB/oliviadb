@@ -58,35 +58,31 @@ public class Teller {
         var a = p.nodes().get(0);
         eq(List.of(a.number(), a.currency(), a.balance().toPlainString(), a.status()), List.of("A1", "EUR", "100.00", AccountStatus.OPEN), "A1");
 
-        // range Customer/{id}/Account/{n}/Txn by posted limit 100: newest first, equal keys in the
-        // order inserted; pages of two.
+        // range Customer/{id}/Account/{n}/Txn by posted limit 100: newest first, equal keys newest first (spec/path-keys.md)
+        // too; pages of two.
         var p1 = db.list(Customer.key("C1").account("A1").txns()).limit(2).send();
-        eq(amounts(p1), List.of("-12.00", "-4.50"), "page 1");
+        eq(amounts(p1), List.of("-12.00", "-3.00"), "page 1");
         eq(List.of(p1.nodes().get(0).posted().toString(), p1.nodes().get(0).seq()), List.of("2026-12-01T09:30:00Z", 1), "key");
         var p2 = db.list(Customer.key("C1").account("A1").txns()).limit(2).afterNext(p1.next()).send();
-        eq(amounts(p2), List.of("-3.00"), "page 2");
+        eq(amounts(p2), List.of("-4.50"), "page 2");
         eq(p2.next(), null, "last page");
         var all = db.list(Customer.key("C1").account("A1").txns()).send();
-        eq(amounts(all), List.of("-12.00", "-4.50", "-3.00"), "all");
-        eq(List.of(all.nodes().get(1).merchant().text(), all.nodes().get(1).note()), List.of("M1", "flat white"), "txn fields");
+        eq(amounts(all), List.of("-12.00", "-3.00", "-4.50"), "all");
+        eq(List.of(all.nodes().get(1).merchant().text(), all.nodes().get(1).note()), List.of("M1", "espresso"), "txn fields");
         // The two twins with key (T1, 1) are distinct nodes, each named by its ordinal.
         if (all.nodes().get(1).ordinal() == null || all.nodes().get(1).ordinal().equals(all.nodes().get(2).ordinal())) {
             throw new AssertionError("twins' ordinals");
         }
         // prefix: the first key part.
-        eq(amounts(db.list(Customer.key("C1").account("A1").txns()).prefix(T1).send()), List.of("-4.50", "-3.00"), "prefix");
+        eq(amounts(db.list(Customer.key("C1").account("A1").txns()).prefix(T1).send()), List.of("-3.00", "-4.50"), "prefix");
         // count (native-protocol.md 4.6): the nodes the profile shows. A count past the first page reads
-        // at that page's version (as_of), which this profile (consistency strong) does not allow: 403.
+        // at that page's version (as_of), which this profile (consistency strong) does not allow (403 on
+        // the wire); the client repeats such a page without as_of, so the count is the real one.
         var txns = Customer.key("C1").account("A1").txns();
         eq(db.list(txns).count(), 3L, "count");
-        try {
-            db.list(txns).limit(2).count();
-            throw new AssertionError("a count over pages under consistency strong");
-        } catch (OliviaDbException e) {
-            eq(e.status(), 403, "count pages");
-        }
+        eq(db.list(txns).limit(2).count(), 3L, "count pages");
         // where: the nodes of a page that hold the value.
-        eq(amounts(db.list(txns, w -> w.merchant(new com.oliviadb.client.dsl.Ref<>("M1"))).send()), List.of("-4.50", "-3.00"), "where");
+        eq(amounts(db.list(txns, w -> w.merchant(new com.oliviadb.client.dsl.Ref<>("M1"))).send()), List.of("-3.00", "-4.50"), "where");
         eq(db.list(txns, w -> w.merchant(new com.oliviadb.client.dsl.Ref<>("M2"))).count(), 1L, "where count");
         // A page of `limit` examined: the first examines the newest only (M2), has no match and goes on.
         var first = db.list(txns, w -> w.merchant(new com.oliviadb.client.dsl.Ref<>("M1"))).limit(1).send();

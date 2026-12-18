@@ -243,9 +243,9 @@ cat > config.json <<JSON
   },
   "api_keys": [
     {"id": "app-svc", "sha256": "$(hash app)", "tenant": "acme", "principal": "app",
-     "profiles": ["read", "memory"]},
+     "scopes": ["read", "write"]},
     {"id": "review-svc", "sha256": "$(hash reviewer)", "tenant": "acme", "principal": "review-ui",
-     "profiles": ["read", "memory"]}
+     "scopes": ["read", "write"]}
   ]
 }
 JSON
@@ -346,7 +346,7 @@ How OliviaDB reads an exchanged JWT (`open/crates/oliviadb-server/src/auth.rs`):
 * **Principal vs acting user**: when `act.sub` is present, `act.sub` becomes the `principal`
   (selecting `profile support_agent for agent "support-agent"`), and `sub` is recorded as the
   acting `user`. Without `act`, the principal falls back to `client_id`, `azp`, or `sub`.
-* **Scopes to profiles**: `oliviadb.read` -> `read`, `oliviadb.memory` -> `memory` (required for
+* **Scopes to profiles**: `oliviadb.read` -> `read`, `oliviadb.write` -> `write` (required for
   memory writes and proposal submission), `oliviadb.admin` -> `admin`, `oliviadb.memory_audit` ->
   `memory_audit`. Both space-delimited `scope` strings and `scp` arrays are accepted.
 * **Claims in the token this step uses** (the `mint_jwt` helper of step 2 builds exactly this):
@@ -358,7 +358,7 @@ How OliviaDB reads an exchanged JWT (`open/crates/oliviadb-server/src/auth.rs`):
   | `sub` | `user-claire` | The acting user, written to the audit log. |
   | `act.sub` | `support-agent` | The agent; selects `profile support_agent`. |
   | `oliviadb_tenant` | `acme` | The tenant (`jwt.tenant_claim`). |
-  | `scope` | `oliviadb.read oliviadb.memory` | Profiles the token may use. |
+  | `scope` | `oliviadb.read oliviadb.write` | Profiles the token may use. |
   | `branch` | `NORTH` | User attribute; becomes `$user.branch` through `jwt.attr_claims`. |
   | `exp` | one hour ahead | Expiry; a minute of clock leeway is allowed. |
 
@@ -369,7 +369,7 @@ How OliviaDB reads an exchanged JWT (`open/crates/oliviadb-server/src/auth.rs`):
 <!-- test: guide-agent-access/02-oauth-mcp.sh -->
 ```sh
 . ./access.env
-JWT=$(mint_jwt user-claire support-agent NORTH "oliviadb.read oliviadb.memory")
+JWT=$(mint_jwt user-claire support-agent NORTH "oliviadb.read oliviadb.write")
 
 # 1. Protected resource metadata (RFC 9728) is advertised automatically when jwt is configured.
 curl -fsS "$OLIVIADB_URL/.well-known/oauth-protected-resource/mcp" \
@@ -422,7 +422,7 @@ input and output.
         "--tenant", "acme",
         "--principal", "local-dev",
         "--teams", "support",
-        "--profiles", "read,memory"
+        "--scopes", "read,write"
       ]
     }
   }
@@ -431,7 +431,7 @@ input and output.
 
 Exact flags (verified in `open/crates/oliviadb-mcp/src/bin/oliviadb-mcp.rs`): `--dir`,
 `--tenant`, `--principal`, optional `--teams` (comma-separated), `--profiles` (default `read`;
-comma-separated from `read`, `memory`, `admin`, `memory_audit`), and `--models` / `--no-rerank`
+comma-separated from `read`, `write`, `admin`, `memory_audit`), and `--models` / `--no-rerank`
 (requires a build with the `models` feature).
 
 Know the boundary between the two servers:
@@ -470,12 +470,12 @@ for `user-claire`:
    only the visible, masked projection (`***7766` exposes only the last four digits).
 4. **Existence oracle (`rows`)**: reading a customer in another branch (`Customer/C2`) returns
    the exact same `404` status as a nonexistent key (`Customer/NOPE`).
-5. **Direct write refusal**: calling `aggregate_txn` with only `propose` grants fails with `403`.
+5. **Direct write refusal**: with only `propose` grants the agent is not offered `aggregate_txn`, and calling it is refused.
 
 <!-- test: guide-agent-access/03-leak-tests.sh -->
 ```sh
 . ./access.env
-JWT=$(mint_jwt user-claire support-agent NORTH "oliviadb.read oliviadb.memory")
+JWT=$(mint_jwt user-claire support-agent NORTH "oliviadb.read oliviadb.write")
 
 # 1. Raw masked tax_id and excluded memo never appear in a tree read.
 body=$(curl -fsS -H "Authorization: Bearer $JWT" "$OLIVIADB_URL/v1/aggregates/Customer/C1?tree=true")
@@ -501,9 +501,13 @@ c2=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $JWT" "$O
 nope=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $JWT" "$OLIVIADB_URL/v1/aggregates/Customer/NOPE")
 test "$c2" = "404" -a "$nope" = "404"
 
-# 5. Direct write via aggregate_txn is refused (propose is not write).
-mcp "$JWT" tools/call aggregate_txn '{"ops":[{"op":"update","path":"Customer/C1","fields":{"region":"UK"}}]}' \
-  | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; assert r.get("isError") is True and r["structuredContent"]["status"] == 403, r'
+# 5. Direct write via aggregate_txn: a profile with only propose grants is not offered the tool
+# (propose is not write), and a call to it is refused.
+mcp "$JWT" tools/list '"cursor":null' \
+  | python3 -c 'import json,sys; names = [t["name"] for t in json.load(sys.stdin)["result"]["tools"]]; assert "aggregate_txn" not in names, names'
+if mcp "$JWT" tools/call aggregate_txn '{"ops":[{"op":"update","path":"Customer/C1","fields":{"region":"UK"}}]}' >/dev/null 2>&1; then
+  echo "aggregate_txn was accepted" >&2; exit 1
+fi
 ```
 
 !!! agent "Ask your agent"
@@ -524,7 +528,7 @@ when a record changes before approval.
 <!-- test: guide-agent-access/04-proposals.sh -->
 ```sh
 . ./access.env
-JWT=$(mint_jwt user-claire support-agent NORTH "oliviadb.read oliviadb.memory")
+JWT=$(mint_jwt user-claire support-agent NORTH "oliviadb.read oliviadb.write")
 
 # 1. Agent proposes changing Customer/C1 region from EU to UK.
 PID=$(mcp "$JWT" tools/call proposal_submit '{
@@ -589,7 +593,7 @@ audit log keeps it.
     ```text
     Using the oliviadb-develop skill, change our agent integration so it never writes directly:
     it calls proposal_submit with a reason and ops, stores the returned id, and polls
-    proposal_get. Add a test that the agent gets 403 on aggregate_txn and on approving its own
+    proposal_get. Add a test that the agent is not offered aggregate_txn and on approving its own
     proposal, that a reviewer-service key approves it, and that approving after the record
     changed answers 409 proposal-stale.
     ```

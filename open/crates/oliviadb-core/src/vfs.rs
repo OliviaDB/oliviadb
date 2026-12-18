@@ -53,6 +53,11 @@ pub trait Vfs: Send + Sync {
     /// File names (not paths) in `dir`.
     fn list(&self, dir: &str) -> Result<Vec<String>>;
     fn mkdir_all(&self, dir: &str) -> Result<()>;
+    /// Make `to` a file with the bytes of the immutable file `from` (a table): a hard link
+    /// where the file system has them, else a copy. Never for a file that is appended to.
+    fn link_or_copy(&self, from: &str, to: &str) -> Result<()> {
+        copy_file(self, from, to)
+    }
     /// Make creations, renames and removals in `dir` durable.
     fn sync_dir(&self, dir: &str) -> Result<()>;
     /// Take the exclusive hold on the store in `dir` (which exists): one open tree per
@@ -64,6 +69,22 @@ pub trait Vfs: Send + Sync {
         let _ = dir;
         Ok(StoreLock::none())
     }
+}
+
+/// Copy a file through the file system interface and make the copy durable.
+pub fn copy_file(vfs: &(impl Vfs + ?Sized), from: &str, to: &str) -> Result<()> {
+    let src = vfs.open(from)?;
+    let len = src.len()?;
+    let mut dst = vfs.create(to)?;
+    let mut buf = vec![0u8; 1 << 20];
+    let mut off = 0;
+    while off < len {
+        let n = ((len - off) as usize).min(buf.len());
+        src.read_at(off, &mut buf[..n])?;
+        dst.append(&buf[..n])?;
+        off += n as u64;
+    }
+    dst.sync()
 }
 
 /// The name of a store's lock file, in the store's directory ([`Vfs::lock_store`]).
@@ -288,6 +309,12 @@ fn try_lock_store(file: &std::fs::File) -> std::result::Result<(), std::fs::TryL
 }
 
 impl Vfs for OsVfs {
+    fn link_or_copy(&self, from: &str, to: &str) -> Result<()> {
+        match std::fs::hard_link(os_path(from).as_ref(), os_path(to).as_ref()) {
+            Ok(()) => Ok(()),
+            Err(_) => copy_file(self, from, to),
+        }
+    }
     fn create(&self, path: &str) -> Result<Box<dyn VFile>> {
         let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(os_path(path).as_ref())?;
         Ok(Box::new(OsFile { f, len: 0, cap: 0, step: 0 }))

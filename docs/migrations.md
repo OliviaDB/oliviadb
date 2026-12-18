@@ -61,15 +61,15 @@ names it: stop that writer or copy later.
 
 ```sh
 export OLIVIADB_KEY=...                   # an API key whose profile may read, list and update (or --key-file FILE)
-oliviadb migrate --server https://localhost:8443 --ca oliviadb-ca.pem --dir migrations --dry-run
-oliviadb migrate --server https://localhost:8443 --ca oliviadb-ca.pem --dir migrations --concurrency 4
+oliviadb migrate --server https://localhost:8443 --ca-file oliviadb-ca.pem --dir migrations --dry-run
+oliviadb migrate --server https://localhost:8443 --ca-file oliviadb-ca.pem --dir migrations --concurrency 4
 ```
 
 `--dry-run` reads everything and prints how many nodes **would** be copied and how many already hold
 the value; it writes nothing, not even the record, so the real run starts at the beginning.
 Progress goes to standard error, one line per page; the result, one line per step, to standard
 output (`--json` for a machine). `--page N` sets the nodes read per page (1 to 1000, default 100; without `--page`, a profile whose `list ... limit N` grants fewer nodes per call is read with N),
-`--ca FILE` trusts a certificate (default: the system's roots; over `https://` the server's certificate must be one of them, a different one is refused), `--concurrency N` copies N nodes of a page at the same time (1 to 64, default 1). Exit code 0: every step is applied
+`--ca-file FILE` (`--ca` is the same; the variable `OLIVIADB_CA_FILE` is the default) trusts a certificate (default: the system's roots; over `https://` the server's certificate must be one of them, a different one is refused), `--concurrency N` copies N nodes of a page at the same time (1 to 64, default 1). Exit code 0: every step is applied
 (or was); 3: a step failed (its record keeps the position, run the command again).
 
 A page is the unit of work. With `--concurrency N` the runner copies the nodes of one page with N
@@ -120,11 +120,11 @@ cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "tls": {"cert": "server.pem", "key": "server.key"},
  "schema": "shop.olv",
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
-               "principal": "svc", "profiles": ["read", "memory"]}]}
+               "principal": "svc", "scopes": ["read", "write"]}]}
 EOF2
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
-until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 for i in 1 2 3; do
   curl -fsS --cacert server.pem -X POST "https://localhost:8443/v1/aggregates/Account/A00$i" \
     -H "Authorization: Token $(cat api-key)" -H 'content-type: application/json' \
@@ -135,7 +135,7 @@ done
 <!-- test: guide-migrate/02-dry-run.sh -->
 ```sh
 export OLIVIADB_KEY=$(cat api-key)
-oliviadb migrate --server https://127.0.0.1:8443 --ca server.pem --dir migrations --dry-run | tee dry.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations --dry-run | tee dry.txt
 grep -q 'V001_balance_v2' dry.txt
 # Nothing was written: the new field still holds its default.
 curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Account/A001" \
@@ -146,7 +146,7 @@ grep -q '"balance_v2":"0.0000"' a1.json
 <!-- test: guide-migrate/03-migrate.sh -->
 ```sh
 export OLIVIADB_KEY=$(cat api-key)
-oliviadb migrate --server https://127.0.0.1:8443 --ca server.pem --dir migrations | tee run1.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations | tee run1.txt
 for i in 1 2 3; do
   curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Account/A00$i" \
     -H "Authorization: Token $OLIVIADB_KEY" > a$i.json
@@ -154,7 +154,7 @@ for i in 1 2 3; do
   grep -q "\"balance_v2\":\"$i.5000\"" a$i.json
 done
 # The same command again: the step is recorded as done, nothing is run twice.
-oliviadb migrate --server https://127.0.0.1:8443 --ca server.pem --dir migrations | tee run2.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations | tee run2.txt
 grep -qi 'done\|already' run2.txt
 ```
 
@@ -178,11 +178,313 @@ steps:
     equals its balance.
     ```
 
+## Split a record or merge a child
+
+A record often outgrows its shape: the person's address fields belong in a child record of their
+own (`Person/{id}/Address/main`), or the other way round. The step statement has two more forms, for
+the two directions:
+
+```text
+for Person into Address[main] set line = address_line, city = city
+for Person from Address[main] set address_line = line, city = city
+```
+
+* `into Child[key]` (a **split**, or the first half of a **move** of fields down to a child type):
+  for each `Person`, make the record `Person/{id}/Child/key` whose fields are the listed ones, each
+  `TARGET = SOURCE` naming a field of the child and a field of the person. The record is made in one
+  transaction with a `check` that the person's source fields are still what was read: a writer that
+  changed one meanwhile fails the check (412), the person is read again and the child is made from
+  the new value. A person that **has the child already** is left as it is (counted as skipped), so
+  the step overwrites nothing and can be run again after a kill.
+* `from Child[key]` (a **merge**, or the second half of a move up to the parent): for each `Person`
+  that has the child record, set the person's fields from the child's, with a `check` on the child's
+  fields. A person without the child is skipped; the child is taken as the truth where the two differ.
+* The child is written `Child[key]`: the key of the one record each person has. A person's several
+  child records (a list of addresses) are not split by one statement: write one step per key, or a
+  [step in your language](#a-step-in-your-language).
+* The profile of the key must show the fields on both sides (`get`) and allow the writes: `insert
+  Person/{id}/Address` for a split, `update Person/{id} fields(...)` for a merge. The parent and the
+  child are one aggregate record, so the transaction is one record's, and no `txn scope cross` is needed.
+* `--dry-run` reports, per step, how many records would be made or changed (`copied`), how many
+  already hold the result (`skipped`) and how many it examined, and writes nothing. A step is recorded
+  and resumed as the others are (the position is the last person done).
+
+**Moving** a field is a split followed by a schema step that removes the old field, as the
+type change above is a copy followed by a schema step: the data step never deletes a value. The
+order of the files is the order of the release:
+
+```text
+migrations/
+  V001_address_type.olv      # adds `child Address [slot: string(8)] unique { 1 line  2 city }`
+  V002_split_address.step    # for Person into Address[main] set line = address_line, city = city
+  V003_drop_old_fields.olv   # removes address_line and city from Person (a plan you review: `--allow-breaking`)
+```
+
+Run the dual-write period of the next section between V002 and V003: the code writes the child, and
+until the old fields are removed the old readers still find them.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, move the address fields of Person into a child type Address
+    keyed "main": write the schema step, the `into` data step and the step that drops the old
+    fields, run `oliviadb migrate --dry-run` and tell me how many people each step touches.
+    ```
+
+### Try it: Person and Address
+
+<!-- test: guide-split/people.olv -->
+```text
+schema people version 1
+aggregate Person {
+  key id: string(6)
+  1 name: string(20)
+  2 address_line: string(30)
+  3 city: string(20)
+  child Address [slot: string(8)] unique {
+    1 line: string(30)
+    2 city: string(20)
+  }
+}
+profile app for service "svc" {
+  get Person/{id}
+  get Person/{id}/Address/{slot}
+  list Person limit 1000
+  insert Person
+  insert Person/{id}/Address
+  update Person/{id} fields(address_line, city)
+  update Person/{id}/Address/{slot} fields(line, city)
+}
+```
+
+<!-- test: guide-split/migrations/V001_split_address.step -->
+```text
+for Person into Address[main] set line = address_line, city = city
+```
+
+<!-- test: guide-split/01-run.sh -->
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
+  -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
+  -keyout server.key -out server.pem 2>/dev/null
+(umask 077; openssl rand -hex 24 > api-key)
+cat > config.json <<EOF2
+{"listen": "127.0.0.1:8443", "dir": "data", "tls": {"cert": "server.pem", "key": "server.key"},
+ "schema": "people.olv",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
+               "principal": "svc", "scopes": ["read", "write"]}]}
+EOF2
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+for i in 1 2 3; do
+  curl -fsS --cacert server.pem -X POST "https://localhost:8443/v1/aggregates/Person/P00$i" \
+    -H "Authorization: Token $(cat api-key)" -H 'content-type: application/json' \
+    -d "{\"fields\": {\"name\": \"n$i\", \"address_line\": \"$i Main St\", \"city\": \"City$i\"}}" > /dev/null
+done
+```
+
+<!-- test: guide-split/02-migrate.sh -->
+```sh
+export OLIVIADB_KEY=$(cat api-key)
+oliviadb migrate --server https://127.0.0.1:8443 --ca server.pem --dir migrations --dry-run | tee dry.txt
+grep -q '3 copied' dry.txt
+# The dry run wrote nothing: no person has an address record yet.
+! curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Person/P001/Address/main" \
+  -H "Authorization: Token $OLIVIADB_KEY" > /dev/null 2>&1
+oliviadb migrate --server https://127.0.0.1:8443 --ca server.pem --dir migrations | tee run1.txt
+for i in 1 2 3; do
+  curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Person/P00$i/Address/main" \
+    -H "Authorization: Token $OLIVIADB_KEY" > a$i.json
+  grep -q "\"line\":\"$i Main St\"" a$i.json
+  grep -q "\"city\":\"City$i\"" a$i.json
+done
+# The same command again: the step is recorded as done.
+oliviadb migrate --server https://127.0.0.1:8443 --ca server.pem --dir migrations | tee run2.txt
+grep -qi 'already' run2.txt
+```
+
+## Make a field required: fill it first
+
+An optional field becomes required in two steps of the schema: a `required` field with a `backfill "value"`
+clause is accepted, and every reader then shows the backfill where a node holds no value. The stored
+nodes stay without a value until they are written again, so the data is never complete. A **fill step**
+writes the value into the nodes that hold none, so that the data is complete when the change takes effect:
+
+```text
+for Customer fill credit = 0
+```
+
+* `for TYPE fill FIELD = VALUE` names a type (`Customer`, or `Customer/Order` for a child), an optional field
+  and its value: a quoted text (`"basic"`, the text form a `backfill` clause uses, also for numbers and dates
+  of a text field) or a bare number or `true`/`false`. Nodes whose field holds a value are not touched: **zero
+  and the empty text are values**.
+* Each node is written in one transaction that `check`s that the field is still null: a writer that gave it
+  a value meanwhile fails the check (412), the node is read again and left alone. A fill never
+  overwrites a value. The step is recorded, resumed and run with `--dry-run` as the others are (a dry
+  run counts the nodes to fill and writes nothing). The profile of the key must show the field and allow
+  `update ... fields(FIELD)`.
+* `oliviadb migrate --materialize` makes a schema step wait for it: a `.olv` step that turns an optional
+  field required with a backfill is refused (exit code 2, nothing recorded) unless a fill step for that type and field
+  that finished is **earlier in the directory**. The order of a release is the order of the files:
+
+```text
+migrations/
+  V001_credit.olv           # credit: int32 optional
+  V002_fill_credit.step     # for Customer fill credit = 0
+  V003_credit_required.olv  # credit: int32 backfill "0"   (required)
+```
+
+Run V001 offline, V002 with the server up, then V003 offline. A node inserted without a value between V002
+and the stop of the server is still covered by the `backfill` clause, which the schema keeps: the fill makes
+the stored data complete, the clause is the safety net for what raced it. Without `--materialize` nothing
+changes: the backfill alone is accepted.
+
+### Try it: fill a field
+
+<!-- test: guide-fill/customers.olv -->
+```text
+schema customers version 1
+aggregate Customer {
+  key id: string(6)
+  1 name: string(20)
+  2 credit: int32 optional
+}
+profile app for service "svc" {
+  get Customer/{id}
+  list Customer limit 1000
+  insert Customer
+  update Customer/{id} fields(credit)
+}
+```
+
+<!-- test: guide-fill/migrations/V001_fill_credit.step -->
+```text
+for Customer fill credit = 0
+```
+
+<!-- test: guide-fill/01-run.sh -->
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
+  -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
+  -keyout server.key -out server.pem 2>/dev/null
+(umask 077; openssl rand -hex 24 > api-key)
+cat > config.json <<EOF2
+{"listen": "127.0.0.1:8443", "dir": "data", "tls": {"cert": "server.pem", "key": "server.key"},
+ "schema": "customers.olv",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
+               "principal": "svc", "scopes": ["read", "write"]}]}
+EOF2
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+post() {
+  curl -fsS --cacert server.pem -X POST "https://localhost:8443/v1/aggregates/Customer/$1" \
+    -H "Authorization: Token $(cat api-key)" -H 'content-type: application/json' \
+    -d "{\"fields\": $2}" > /dev/null
+}
+post C1 '{"name": "a"}'
+post C2 '{"name": "b"}'
+post C3 '{"name": "c", "credit": 7}'
+post C4 '{"name": "d", "credit": 0}'
+```
+
+<!-- test: guide-fill/02-fill.sh -->
+```sh
+export OLIVIADB_KEY=$(cat api-key)
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations --dry-run | tee dry.txt
+grep -q '2 copied' dry.txt
+# The dry run wrote nothing: C1 still holds no credit.
+! curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Customer/C1" \
+  -H "Authorization: Token $OLIVIADB_KEY" | grep -q '"credit":0'
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations | tee run1.txt
+grep -q '2 copied' run1.txt
+credit() {
+  curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Customer/$1" \
+    -H "Authorization: Token $OLIVIADB_KEY" | grep -o '"credit":[0-9]*'
+}
+# The nodes without a credit got 0; the node that had 7 keeps it, and the 0 that was a value stays.
+[ "$(credit C1)" = '"credit":0' ]
+[ "$(credit C2)" = '"credit":0' ]
+[ "$(credit C3)" = '"credit":7' ]
+[ "$(credit C4)" = '"credit":0' ]
+# The same command again: the step is recorded as done.
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations | tee run2.txt
+grep -qi 'already' run2.txt
+```
+
+## Roll a step back
+
+```sh
+oliviadb migrate --server https://localhost:8443 --ca-file oliviadb-ca.pem --dir migrations --rollback V002_split_address
+```
+
+`--rollback STEP` (repeatable; several steps are undone last file first) runs the **inverse** of a finished data step
+against the server and records the step as `rolled_back`:
+
+| Step | Its inverse |
+| --- | --- |
+| `for T set new = old` | `for T set old = new` (the new field is the truth now) |
+| `for T into C[k] set child = parent` | `for T from C[k] set parent = child` |
+| `for T from C[k] set parent = child` | `for T into C[k] set child = parent` (a child that exists is left as it is) |
+| `for T fill F = V` | none: refused (the value cannot be told from one a writer chose) |
+
+The inverse is a step like the others: guarded per node, resumable (recorded as `NAME.rollback`), `--dry-run`
+counts and writes nothing. **Nothing is deleted**: a rollback puts the values written since the step back into
+the old fields, so code of the older version reads them, and the new fields or child records stay until a schema
+step you review removes them. A step that never finished is refused (finish it first); a rolled back step is
+not run again, and a second `--rollback` reports `already rolled back`. A schema step is not rolled back
+(schema steps only add): deploy the earlier code, and drop what is unused with a new step.
+
+### Try it: roll the split back
+
+This continues the [split example](#try-it-person-and-address): after the split, the new code writes
+the address to the child record; the rollback puts that value back into the person's own fields, where the
+older code reads it.
+
+<!-- test: guide-split/03-rollback.sh -->
+```sh
+export OLIVIADB_KEY=$(cat api-key)
+# The new code changed an address in the child record only.
+curl -fsS --cacert server.pem -X PATCH "https://localhost:8443/v1/aggregates/Person/P002/Address/main" \
+  -H "Authorization: Token $OLIVIADB_KEY" -H 'content-type: application/json' \
+  -d '{"fields": {"line": "9 New Rd"}}' > /dev/null
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations --rollback V001_split_address | tee rb1.txt
+curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Person/P002" \
+  -H "Authorization: Token $OLIVIADB_KEY" > p2.json
+grep -q '"address_line":"9 New Rd"' p2.json
+# Nothing was deleted: the child record is still there.
+curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Person/P002/Address/main" \
+  -H "Authorization: Token $OLIVIADB_KEY" > /dev/null
+# A second rollback reports that the step is rolled back.
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations --rollback V001_split_address | tee rb2.txt
+grep -qi 'already rolled back' rb2.txt
+```
+
+## Online, and what readers see
+
+Data steps run **online**; schema steps are offline and additive. The consistency story:
+
+1. Each node moves in **one transaction** that checks the values it was read from: a reader sees a node
+   before or after the step, never half of it, and a writer that wins the race is never overwritten.
+2. The **database as a whole** is not in one state while a step runs: some nodes have the new shape and
+   some the old. Code that runs during the window must read both (the dual-write period above): the old field
+   stays until the drop step, so older code keeps working and a rollback has something to return to.
+3. A step is recorded after every page, so a stop or a crash goes on where it was; every node's change is
+   idempotent, so the page in flight is repeated safely.
+
+There is no separate version number on a record type. A stored node carries field numbers, so nodes written
+before and after a change coexist and are read by the deployed schema (a missing field reads null or its
+backfill); the schema's own version orders the schema steps. A per-type version with read-time conversion
+functions was considered and not built: it would be a second mechanism for what the field numbers and the
+data steps already do.
+
 ## Switches and limits
 
 * Everything is a flag of `oliviadb migrate`; there is no server setting. The runner talks HTTP or
   HTTPS (`--ca` for a private authority), not the native protocol. The key comes from `--key-file`
-  or the variable `OLIVIADB_KEY`, and needs the `memory` profile for the record (agent state) besides the
+  or the variable `OLIVIADB_KEY`, and needs the `write` scope for the record (agent state) besides the
   `read` profile.
 * The record is the agent-state document `migrations/<step name>`; read it with
   `POST /v1/state/get` (`{"namespace": ["migrations"], "key": "V001_balance_v2"}`). To run a step <!-- gitleaks:allow -->
@@ -193,7 +495,9 @@ steps:
   server, apply the schema, start the server (with the same schema file), `oliviadb migrate`**. The deployed
   schema is recorded in the store, so a restart does not bring an older one back: a server started with a
   schema file older than the version the offline step deployed (or one that breaks it) refuses to start and
-  names both versions. A copy that is more than `new = old`
+  names both versions. `--store DIR` is the server's data directory (the `dir` of its configuration; the step
+  works on its `memory/state` tree, where the server reads the record) or that tree itself. A server that
+  has served a schema version does not start on an older file of the same schema either, breaking or not. A copy that is more than `new = old`
 (a computed value, a lookup in another table) is written in your language with the typed client,
 as below.
 
@@ -218,7 +522,7 @@ says what to do, at the first step that belongs to the other kind of run:
 # 1. server stopped: plan and apply the schema steps up to the first data step
 oliviadb migrate --dir migrations --store /var/lib/oliviadb/data
 # 2. server started: run the data steps up to the next schema step
-oliviadb migrate --dir migrations --store /var/lib/oliviadb/data --server https://localhost:8443 --ca oliviadb-ca.pem
+oliviadb migrate --dir migrations --store /var/lib/oliviadb/data --server https://localhost:8443 --ca-file oliviadb-ca.pem
 # ... repeat 1 and 2 until the exit code is 0
 ```
 

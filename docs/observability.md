@@ -57,6 +57,8 @@ the native change stream's request span ends at cancel or completion. Wire frami
 connection setup and authentication messages on non-HTTP transports are not database
 requests.
 
+A request's span is named by its route template and its method (`POST /v1/memory/recall`, `GET /v1/aggregates/{path}`; the same templates as the metrics, never a key or a statement) and an MCP call by its method and tool (`mcp tools/call memory_remember`). All the storage reads of a request are **one** child span, `storage.read`, with `oliviadb.storage.reads`, `oliviadb.storage.read_bytes` and the time spent in them, not one span each (one slow memory query used to export 8,553 spans); each other phase exports at most 32 spans per request, and `oliviadb.spans_omitted` on the request's span says how many were left out.
+
 Where work runs in the request, child spans mark storage reads, writes, commits, group
 commit waits, lock waits, vector and BM25 maintenance, embedder and reranker calls, and
 replication waits. Maintenance and replication applying changes without an active request
@@ -107,7 +109,7 @@ request paths or caller identities.
 
 ## Diagnose one request
 
-Use `profile=explain` to get only a plan and statistics, or `profile=stats` to get the
+Use `explain=plan` to get only a plan and statistics, or `explain=stats` to get the
 normal reply under `result` alongside `stats`. The caller needs the `admin` scope and
 its normal read or write rights. A diagnostic request never bypasses row visibility or
 masks; a refused read is still refused. The `explain` mode runs the read under its usual
@@ -116,10 +118,10 @@ limits and omits the rows. It takes work, unlike a SQL `EXPLAIN` without `ANALYZ
 * **Native and MCP:** for GET on an aggregate path or DL/I read path, set the native
   `REQUEST` query map's `profile` value, or pass `"profile": "explain"` in the
   `aggregate_read` or `dli_read` MCP tool's arguments. The native diagnostic reply is a
-  `JSON` frame instead of `ROWS`. `profile=stats` also works for native lookup, search,
+  `JSON` frame instead of `ROWS`. `explain=stats` also works for native lookup, search,
   or writes (including `aggregate_txn` in MCP).
 * **HTTP:** the same argument is a query parameter, for example
-  `GET /v1/aggregates/Customer?limit=10&profile=explain`.
+  `GET /v1/aggregates/Customer?limit=10&explain=plan`.
 * **DL/I program calls:** a diagnostic native client can use the `DLI_EXPLAIN` frame
   (`0x40`), with the [ordinary DLI_CALL body](spec/dli-programs.md) on an already
   scheduled program. Use a database PCB and `GU`, `GN` or `GNP` with `seq=0`. The

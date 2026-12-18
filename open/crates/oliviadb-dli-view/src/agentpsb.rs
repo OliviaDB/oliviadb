@@ -312,7 +312,7 @@ impl AgentPsb {
         };
         for (dbd, pred) in &self.rows {
             p.rows.push(match pred {
-                None => Rows { on: dbd.clone(), cond: None },
+                None => Rows { on: dbd.clone(), cond: None, via: None },
                 Some(pr) => {
                     let (seg, field) = pr.attr.split_once('.').unwrap_or(("", &pr.attr));
                     let op = match pr.op {
@@ -320,7 +320,7 @@ impl AgentPsb {
                         Op::Ne => RowOp::Ne,
                         Op::In => RowOp::In,
                     };
-                    Rows { on: seg_path(dbd, seg), cond: Some(RowCond { field: field.to_string(), op, values: pr.values.clone() }) }
+                    Rows { on: seg_path(dbd, seg), cond: Some(RowCond { field: field.to_string(), op, values: pr.values.clone() }), via: None }
                 }
             });
         }

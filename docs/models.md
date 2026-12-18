@@ -262,7 +262,7 @@ cat > config.json <<EOF
    "reranker": {"provider": "cohere", "url": "http://127.0.0.1:4000/v1/rerank",
                 "model": "cohere-rerank", "api_key_env": "LITELLM_KEY"}},
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
-               "tenant": "acme", "principal": "agent-a", "profiles": ["read", "memory"]}]}
+               "tenant": "acme", "principal": "agent-a", "scopes": ["read", "write"]}]}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
@@ -311,7 +311,7 @@ cat > config-ollama.json <<EOF
    "embedder": {"provider": "openai", "url": "http://localhost:11434/v1/embeddings",
                 "model": "nomic-embed-text", "dims": 768}},
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
-               "tenant": "acme", "principal": "agent-a", "profiles": ["read", "memory"]}]}
+               "tenant": "acme", "principal": "agent-a", "scopes": ["read", "write"]}]}
 EOF
 oliviadb-server --config config-ollama.json >> server.log 2>&1 &
 pid=$!
@@ -365,7 +365,7 @@ The exact limits are in the specification (server limits, section 11).
 
 A remember, recall or agent-state request that needs the model while the service is down or
 slow is answered **503** with `"retryable": true` after the retries, never later than
-`budget_ms`, and nothing of it is written: the agent sends it again later. A service that
+`budget_ms` (the batches of one call share it, not one budget each), and nothing of it is written: the agent sends it again later. A service that
 **refuses** the request in a way retrying cannot change (a wrong key or model name, any 4xx
 other than 408 and 429, vectors of another number of dimensions than `dims`) is answered
 **502** `model-refused` with `"retryable": false` and a text that names the cause: a client

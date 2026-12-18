@@ -24,3 +24,7 @@ The Rust crates OliviaDB is built from are all under permissive licences (MIT, A
 BSD, ISC, Zlib, Unicode and similar); the list with their licences is THIRD_PARTY.md, "Rust
 crates". Their own copyright and licence notices are those of their authors, as published
 with each crate; binary distributions carry THIRD_PARTY.md.
+
+docker/seccomp-default.json is the default seccomp profile of Docker (moby/profiles,
+profiles/seccomp/default.json), Copyright The Moby Authors, licensed under the Apache License,
+Version 2.0, unchanged.

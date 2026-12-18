@@ -74,7 +74,7 @@ const KEYWORDS: &[&str] = &[
     "node",
 ];
 
-fn id(s: &str) -> String {
+pub(super) fn id(s: &str) -> String {
     let n = snake(s);
     if KEYWORDS.contains(&n.as_str()) { format!("{n}_") } else { n }
 }
@@ -430,7 +430,9 @@ impl W<'_> {
             for f in n.fields.iter().filter(|f| !f.masked && !disc.contains(&f.name)) {
                 let t = self.ty(&n, f);
                 self.line(&format!("    pub fn {0}(self, v: {t}) -> Self {{ {wn}(self.0.with({1}, Cmp::Eq, &v)) }}", id(&f.name), q(&f.name)));
-                self.line(&format!("    pub fn {0}_cmp(self, c: Cmp, v: {t}) -> Self {{ {wn}(self.0.with({1}, c, &v)) }}", id(&f.name), q(&f.name)));
+                // `snake`, not `id`: the suffix follows the bare name (`ref_cmp`), where `id` would
+                // have made `ref__cmp` of the keyword's `ref_` (a `non_snake_case` warning).
+                self.line(&format!("    pub fn {0}_cmp(self, c: Cmp, v: {t}) -> Self {{ {wn}(self.0.with({1}, c, &v)) }}", snake(&f.name), q(&f.name)));
             }
             self.line("}");
             if n.get {
@@ -504,6 +506,44 @@ impl W<'_> {
                 self.line(&format!("    /// Search the `{name}` aggregate (`db.search({name}::SEARCH, text)`)."));
                 self.line(&format!("    pub const SEARCH: {name}Search = {name}Search;"));
             }
+            self.line("}");
+        }
+        if n.parent.is_none() && !n.twin && !n.key.is_empty() {
+            // The key as a typed value (OliviaDB/oliviadb#344): what `Ref::key()` gives, and a path `get`
+            // takes. Parts are not encoded here; the path does that.
+            let kn = format!("{name}Key");
+            self.line(&format!("/// The key of a `{}` node, typed: `db.get({kn}::new(..))`, and what `ref.key()` of a `Ref<{name}>` gives.", n.tpath));
+            self.line("#[derive(Debug, Clone, PartialEq)]");
+            self.line(&format!("pub struct {kn} {{"));
+            for (k, t) in &n.key {
+                self.line(&format!("    pub {}: {},", id(k), self.decl_ty(&n, k, t)));
+            }
+            self.line("}");
+            self.line(&format!("impl {kn} {{"));
+            self.line(&format!("    pub fn new({}) -> Self {{", params_owned(self, &n)));
+            self.line(&format!("        {kn} {{ {} }}", n.key.iter().map(|(k, _)| format!("{0}: {0}.into()", id(k))).collect::<Vec<_>>().join(", ")));
+            self.line("    }");
+            self.line("}");
+            self.line(&format!(
+                "impl From<{kn}> for {name}Path {{ fn from(k: {kn}) -> Self {{ {name}::key({}) }} }}",
+                n.key.iter().map(|(k, t)| key_arg(k, t)).collect::<Vec<_>>().join(", ")
+            ));
+            self.line(&format!("impl NodePath for {kn} {{ type Model = {name}; fn path(&self) -> Path {{ {name}Path::from(self.clone()).0 }} }}"));
+            if n.get {
+                self.line(&format!("impl CanGet for {kn} {{}}"));
+            }
+            self.line(&format!("impl Keyed for {name} {{"));
+            self.line(&format!("    type Key = {kn};"));
+            self.line(&format!("    fn key_from_parts(parts: &[String]) -> Result<{kn}> {{"));
+            self.line(&format!(
+                "        if parts.len() != {} {{ return Err(Error::Decode(format!(\"a reference to {}: {{}} key parts, not {}\", parts.len()))); }}",
+                n.key.len(),
+                n.tpath,
+                n.key.len()
+            ));
+            let fs: Vec<String> = n.key.iter().enumerate().map(|(i, (k, _))| format!("{}: key_part_of(parts, {i}, {})?", id(k), q(&n.tpath))).collect();
+            self.line(&format!("        Ok({kn} {{ {} }})", fs.join(", ")));
+            self.line("    }");
             self.line("}");
         }
         // Patterns: a path with `*` for the key of any level, which only a watch takes (the
@@ -789,7 +829,7 @@ pub fn render(m: &Dsl, sdk: &Sdk) -> Vec<(String, String)> {
             let _ = writeln!(
                 w.out,
                 "    pub fn {}_range({}) -> Many<{}> {{ Many::new({}, vec![{}]) }}",
-                id(&ix.name),
+                snake(&ix.name),
                 ps[..k].join(", "),
                 root.name,
                 q(&ix.name),
@@ -832,4 +872,24 @@ pub fn render(m: &Dsl, sdk: &Sdk) -> Vec<(String, String)> {
         sdk.dependency()
     );
     vec![("Cargo.toml".into(), toml), ("src/lib.rs".into(), lib)]
+}
+
+/// `new`'s parameters of a key: strings by `impl Into<String>`, the rest as declared.
+fn params_owned(g: &W, n: &DNode) -> String {
+    n.key
+        .iter()
+        .map(|(k, t)| match t {
+            Type::String { .. } | Type::Text => format!("{}: impl Into<String>", id(k)),
+            t => format!("{}: {}", id(k), g.decl_ty(n, k, t)),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The argument of `Name::key(..)` for a part held in `self` (a `From<NameKey>` takes `k`).
+fn key_arg(k: &str, t: &Type) -> String {
+    match t {
+        Type::String { .. } | Type::Text => format!("&k.{}", id(k)),
+        _ => format!("k.{}", id(k)),
+    }
 }

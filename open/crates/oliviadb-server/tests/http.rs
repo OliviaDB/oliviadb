@@ -29,6 +29,7 @@ fn key(k: &str, principal: &str, profiles: Vec<Profile>) -> ApiKey {
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: HashMap::new(),
+        act_for: vec![],
     }
 }
 
@@ -299,6 +300,11 @@ async fn tokens() {
     let ok = jwt(&f.signer, base.clone());
     let rem = json!({"step_id": "j1", "thread": "t", "text": "Bob lives in Oslo.", "entities": ["Bob"], "facts": [{"entity": "Bob", "attr": "city", "value": "Oslo"}]});
     let (st, _, r) = call(a, "POST", "/v1/memory/remember", Some(&format!("Bearer {ok}")), Some(&rem)).await;
+    assert_eq!(st, 200, "{r}");
+    // Issue 257: `oliviadb.write` is the name of the scope `oliviadb.memory` (the deprecated alias).
+    let mut renamed = base.clone();
+    renamed["scope"] = json!("oliviadb.read oliviadb.write");
+    let (st, _, r) = call(a, "POST", "/v1/memory/remember", Some(&format!("Bearer {}", jwt(&f.signer, renamed))), Some(&rem)).await;
     assert_eq!(st, 200, "{r}");
     // The exchanged token acts as the agent: its memory is the agent's (the API key of
     // agent-a sees it).
@@ -631,6 +637,58 @@ async fn reorg_status_and_start_use_the_operator_profile() {
     assert_eq!(report["state"], "complete", "{report}");
     assert_eq!(report["trees"].as_array().unwrap().len(), 3);
     assert_eq!(call(a, "GET", "/v1/admin/reorg?id=1000", admin, None).await.0, 404);
+}
+
+/// Issue 293: an operator seals a recovery cut on the running server. Every tree reports the WAL
+/// segment that holds the cut; the cut is at or after every version issued so far, and a write made
+/// afterwards is at a later version (read back as the change stream's position order).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recovery_cut_is_sealed_on_the_running_server() {
+    let f = fixture("http-pitr-seal");
+    let a = start(&f).await;
+    let path = "/v1/admin/pitr/seal";
+    let admin = Some("Token key-admin");
+    assert_eq!(call(a, "POST", path, Some("Token key-a"), None).await.0, 403);
+    assert_eq!(call(a, "GET", path, admin, None).await.0, 405);
+    assert_eq!(call(a, "POST", path, admin, Some(&json!({"x": 1}))).await.0, 400);
+    let (st, _, first) = call(a, "POST", path, admin, None).await;
+    assert_eq!(st, 200, "{first}");
+    let v1: u64 = first["version"].as_str().unwrap().parse().unwrap();
+    let names: Vec<_> = first["trees"].as_array().unwrap().iter().map(|t| t["tree"].as_str().unwrap()).collect();
+    assert_eq!(names, ["memory/durable", "memory/session", "memory/state"]);
+    assert!(first["trees"].as_array().unwrap().iter().all(|t| t["wal_sequence"].as_str().is_some()), "{first}");
+    // A second cut is at or after the first, never before it.
+    let (_, _, second) = call(a, "POST", path, admin, None).await;
+    let v2: u64 = second["version"].as_str().unwrap().parse().unwrap();
+    assert!(v2 >= v1, "{first} {second}");
+}
+
+/// W0: a client reads what the server can do before it sends an option the server would refuse or
+/// ignore; the names are the ones spec/native-protocol.md 4.12 lists.
+#[tokio::test(flavor = "multi_thread")]
+async fn capabilities_are_listed_before_an_option_is_used() {
+    let f = fixture("http-capabilities");
+    let a = start(&f).await;
+    assert_eq!(call(a, "GET", "/v1/capabilities", None, None).await.0, 401);
+    let (st, _, body) = call(a, "GET", "/v1/capabilities", Some("Token key-a"), None).await;
+    assert_eq!(st, 200, "{body}");
+    let names: Vec<&str> = body["features"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
+    for want in [
+        "txn.conditions",
+        "txn.returning",
+        "txn.aggregate-version",
+        "errors.provenance",
+        "versions.string",
+        "watch.start-ack",
+        "watch.caught-up",
+        "list.from",
+        "list.desc",
+        "asof.time",
+    ] {
+        assert!(names.contains(&want), "{want} in {names:?}");
+    }
+    assert_eq!(names, oliviadb_server::FEATURES);
+    assert!(body["limits"].is_object(), "{body}");
 }
 
 /// Hostile use of watches and event streams (spec server-limits.md): a principal that creates

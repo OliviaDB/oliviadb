@@ -46,7 +46,7 @@ The Enterprise binary `oliviadb-agent-mcp` serves one agent over stdio:
 
 ```text
 oliviadb-agent-mcp --replica DIR --library DIR --agent-psb FILE --dir DIR --tenant T \
-  --principal P [--user branch=NORTH,...] [--profiles read,memory]
+  --principal P [--user branch=NORTH,...] [--scopes read,write]
 ```
 
 | Flag | Means |
@@ -100,7 +100,7 @@ bytes as `x:` hexadecimal. Keys appear in paths as decoded text when that text e
 back to the same bytes, else in `x:` form.
 
 Binary: `oliviadb-agent-mcp --replica DIR --library DIR --agent-psb FILE --dir DIR --tenant T
---principal P [--user branch=NORTH,...] [--profiles read,memory]` (stdio).
+--principal P [--user branch=NORTH,...] [--scopes read,write]` (stdio).
 
 ### Agent PSBs
 

@@ -2,7 +2,7 @@
 // Run by tests/sql_native.rs with `java -cp postgresql.jar PgjdbcMeta.java URL USER PASSWORD`:
 // the DatabaseMetaData calls a BI tool makes on connect, printed one row per line, columns
 // joined with `|` (JDBC API: java.sql.DatabaseMetaData getSchemas, getTables, getColumns,
-// getPrimaryKeys, getIndexInfo, getImportedKeys, getTypeInfo, getBestRowIdentifier).
+// getPrimaryKeys, getIndexInfo, getImportedKeys, getTypeInfo, getBestRowIdentifier, getFunctions, getProcedures, getTablePrivileges, getColumnPrivileges).
 import java.sql.*;
 
 public class PgjdbcMeta {
@@ -29,6 +29,12 @@ public class PgjdbcMeta {
             // for editing (java.sql.DatabaseMetaData getTypeInfo, getBestRowIdentifier).
             dump("type info", md.getTypeInfo());
             dump("best row identifier", md.getBestRowIdentifier(null, "customer", "account", DatabaseMetaData.bestRowTransaction, true));
+            // The calls of OliviaDB/oliviadb#278: functions, procedures and privileges (getFunctions,
+            // getProcedures, getTablePrivileges, getColumnPrivileges).
+            dump("functions", md.getFunctions(null, null, "%"));
+            dump("procedures", md.getProcedures(null, null, "%"));
+            dump("table privileges", md.getTablePrivileges(null, "customer", "%"));
+            dump("column privileges", md.getColumnPrivileges(null, "customer", "account", "%"));
         }
     }
 }

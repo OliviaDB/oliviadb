@@ -64,7 +64,7 @@ Documentation of OliviaDB always shows the IMS equivalent next to the new term.
 | `ref ... on delete` | logical child, insert/replace/delete rules P, L, V | |
 | `placement hash` | HDAM/PHDAM randomizing module | |
 | `partition by range` | HALDB partitions | |
-| `index ... [async]` | LCHILD/XDFLD (secondary index) | in the same unit of work, or asynchronous with a freshness mark |
+| `index ... [async]` | LCHILD/XDFLD (secondary index) | in the same unit of work, or asynchronous with a freshness mark (a `unique` index is always in the same unit of work) |
 | `profile` | PSB | bound to an identity (service, agent), not to a load module name |
 | path grants (`get`, `list`, `range`, `update`, `insert`, `delete`) | PCB + SENSEG + PROCOPT (G, I, R, D, A, K) | granted per access path, not per segment type |
 | `fields(...)`, `except` | SENFLD | |
@@ -96,7 +96,10 @@ Field       { number:int, name, type:Type, optional?:bool, backfill?:string, pii
 Variant     { discriminator:field-number, cases:[{values:[...], fields:[Field]}] }
 Ref         { name, target:path, on_delete:"restrict"|"cascade"|"keep",
               ims?:{rules:"P"|"L"|"V" x3, pair?} }
-Index       { name, on:path, parts:[KeyPart], unique:bool, mode:"sync"|"async",
+IndexPart   { field, desc?:bool, func?:"lower"|"upper"|"trim"|"prefix"|"date"|"year"|"month"|"day",
+              arg?:int }                                ; arg: the length of prefix (1 to 255)
+Index       { name, on:path, parts:[IndexPart], unique:bool, mode:"sync"|"async",
+              where?:{field, op:"eq"|"ne"|"in"|"present", values?:[string]},
               vector?:{embedder?:string, pii?:[field]}, ims?:{lchild, xdfld, procseq_dbd} }
 Profile     { name, principal:{kind:"service"|"agent"|"program", id}, identities?,
               mode:"enforce"|"observe", consistency:{level:"strong"|"follower",
@@ -136,8 +139,35 @@ absent field is none of them. Every reader shows an absent field as `null` (JSON
   and data written under such a schema has no absent values.
 * A key part, the discriminator of a `variant on` and a field of a variant case are required;
   `optional` on them is refused by the schema check. A field of any type may otherwise be
-  optional, `text` and `ref` included. An index part must be required for now (an index entry
-  has a key, and the order of absent keys is not specified here; section 9).
+  optional, `text` and `ref` included. An ordered index (not a vector index) may have an
+  optional part: a node that has no value for it has no entry in the index, so a lookup or range
+  finds only nodes that have one, and a `unique` index lets any number of nodes be without one
+  (as PostgreSQL's unique index does for NULLs). A vector index part must be required.
+* **Partial index.** An ordered index may carry a condition, `where FIELD = v`, `FIELD != v`,
+  `FIELD in (v, ...)` or `FIELD is present` (`present`: the field has a value). `FIELD` is a
+  field or key part of the indexed type, and each value is a string, a number, `true` or
+  `false` written in the field's text form. A node has an entry only when the condition is true
+  of it: an absent `FIELD` makes it unknown, so the node has no entry (also for `!=`). The entry
+  is written, and deleted, when a write moves the node into or out of the condition, in the
+  transaction of a `sync` index. A `unique` index is unique among the nodes that have an entry
+  only. A lookup by the index's name and a range over it find the nodes that have an entry; a
+  query that is answered without naming the index (SQL, a `where` of a listing) does not use a
+  partial index. A vector index has no condition.
+* **Unique and `async`.** A `unique` index is maintained in the writing transaction whatever its `mode` says, so that a duplicate is refused (409) when the write commits; `async` on it has no effect and the schema check warns. The canonical IR keeps `mode` as written.
+* **Expression index.** A part of an ordered index may be a function of one field or key part of
+  the indexed type: `lower(f)`, `upper(f)`, `trim(f)` (a `string(n)` field, result `string(n)`),
+  `prefix(f, n)` (a string field; the first `n` characters, 1 to 255, result `string(n)`),
+  `date(f)` (a `timestamp`; the UTC day, result `date`), `year(f)`, `month(f)`, `day(f)` (a `date`
+  or `timestamp`; the UTC calendar part, result `int32`). Unicode simple case mapping is used for
+  `lower` and `upper`, and `trim` removes Unicode white space at both ends. The entry holds the
+  function's value in the result type, ordered as a field of that type is (collation of the
+  argument for the string functions). A function of an absent field is absent, so the node has no
+  entry. A `unique` index is unique over the function's value. A lookup by the index's name takes
+  the value in the result type's text form, and applies the string functions to it, so
+  `lookup by_email key=ADA@X.org` finds the node whose `lower(email)` is `ada@x.org`. A function
+  is not a part of a vector index, the functions do not nest, and an index on a function is not
+  used by an SQL or `where` query that is answered without naming it. Changing a part's function
+  redefines the index (rebuilt online).
 * A write gives an optional field a value, `null` or nothing. `null` and nothing both leave it
   absent in an insert. In an update (`PATCH`, the typed clients' patches) a field that is not
   named keeps its value, and `null` clears it: this is the only way to tell "do not touch"
@@ -343,6 +373,9 @@ profiles (an analogue of protobuf's `buf breaking`):
   deploy: a write of the node stores them in the new layout with the value, and a data step
   (`oliviadb migrate`) completes the nodes nobody writes. The plan reports the change, not
   breaking.
+* **Allowed, rebuilt:** a new, changed or removed `where` condition of an index (the index is
+  rebuilt online; a `unique` index whose condition widens is refused when the new entries would
+  hold duplicates, as any index that becomes unique).
 * **Allowed:** a required field becomes `optional` (a new layout; every version written before
   has a value, and readers that cannot show `null` have not been told of one until a node is
   written without it: the plan warns that code generated before the change must be regenerated
@@ -495,6 +528,29 @@ an outdated vector. No profile gets a score based on a more privileged projectio
 See [native protocol §4.1](native-protocol.md#41-vector-search) and
 [server limits](server-limits.md#12-aggregate-vector-search).
 
+
+### 4.9a Full-text indexes
+
+```
+index NAME text on TYPE(field [pii], ...) [language en|none]
+```
+
+A text index tokenises the string and `text` fields it names and answers ranked word search
+(`POST /v1/text-search/{index}`, `native-protocol.md` 4.1a). It is asynchronous in effect: the
+structure is brought to the latest committed version before a query is answered, and is derived
+data, rebuilt from the stored rows. The IR is `{"text": {"language": ..., "pii": [...]}}` in the
+index object, with `mode` `async`. Rules:
+
+* At most 8 fields, each a `string(n)` or `text` field of the type (optional is allowed: a node
+  without a value contributes no words); a field marked `pii` needs `pii` after it in the part
+  list. A part has no `desc`, no function and the index has no `unique`, `where` or `ims`.
+* `language en` (the default) lower-cases words of letters and digits, drops English stop words
+  and cuts one common suffix (`ing`, `ed`, `es`, `s`); `language none` only lower-cases. Any other
+  language is refused by the schema check.
+* A text index is not an ordered index or a lookup grant target; changing an index between
+  ordered, vector and text needs a new name.
+* A text index on a `subject` aggregate is not served (sealed data); the server refuses to start
+  with one.
 ### 4.10 Storage groups
 
 By default a database record is stored clustered: a root and all its dependents are one
@@ -526,6 +582,35 @@ it with another is refused with an error that says to regroup, and regrouping is
 change of a type already deployed is not a compatible schema change (4.5). A unit of work that
 writes several groups is one commit of one tree, atomic as any other. Replication, backup and the
 log carry the physical keys.
+
+### 4.11 Server-assigned keys and times
+
+Two declarations let the server, not the client, write a value.
+
+* **`auto per_parent`** after the type of the last key part of a node type whose key has format 2
+  (typed parts) and whose part is `int64` or `uint64`: the value is assigned by the server. In the
+  canonical JSON the key part has `"auto": true`.
+* **`auto commit_time`** after the type of a field that is a required `timestamp` (no `optional`, no
+  `backfill`): the server writes the field when the node is inserted. In the canonical JSON the field
+  has `"auto_time": true`.
+
+Assignment. An `insert` of a transaction (`POST /v1/txn`, and the same request over the native protocol) whose path ends with the key part `+`
+asks for the next counter value of the type's last key part; the answer's `path` names the node with
+the value taken. `+` on a type whose last part is not `auto per_parent` is refused (422, naming the
+type). The counter is one per parent node, and for a root with a composite key one per value of the
+key parts before the last. The first value is 1 and each value is the previous plus 1. The counter is
+read and written in the transaction that inserts the node: a transaction that is refused or rolled
+back takes no value (no gap), and two transactions that take a value under one parent conflict, so one
+is retried (an optimistic transaction) and every committed insert has a distinct value.
+A value is not given again after its node is deleted. A key written by hand is allowed; an assigned
+value that names an existing node is skipped. Every node of one transaction that has an `auto
+commit_time` field is written with the same value, taken from the server's clock when the
+transaction's last attempt runs, to the microsecond. A request that gives the field is refused (422,
+naming the field). An update does not change it.
+
+Schema evolution (4.5): adding or removing either declaration changes no stored value and is not a
+breaking change by itself; a field that becomes `auto commit_time` must already be a required
+timestamp.
 
 ## 5. Import
 
@@ -610,10 +695,18 @@ pair or one cluster of the distributed engine holds for a tenant; where its reco
 stored does not bound a transaction. The profile's `txn scope` says which records one
 transaction of its caller may write (`Guard::txn`):
 
-* **`txn scope aggregate`** (the default): one aggregate record, the root and everything
+* **`txn scope aggregate`** (the default for a profile whose direct writes reach one aggregate, or that writes nothing; see below for the others): one aggregate record, the root and everything
   under it. A transaction that writes a second record (by an operation, a cascade or a
   reference rule) is refused with **403** (problem type `forbidden`), the detail naming both
   records; nothing is written.
+* **No `txn scope` line, a `service` profile whose direct writes (`update`, `insert`, `delete`
+  without `propose`) name more than one aggregate: `cross`**, as if the profile said
+  `txn scope cross` (no `max`, no `on`). The profile that says `txn scope aggregate` keeps one
+  aggregate record; agent and program profiles are not inferred. The inference is made when the
+  schema text is read: a canonical form always carries the scope it has, so a stored schema is
+  not changed by it. Formatting the schema writes the scope that applies. A server whose
+  `cross_txn` is `false` keeps an inferred scope at `aggregate` and starts (an explicit `cross`
+  still keeps it from starting).
 * **`txn scope cross`**: any records the profile may write. Each operation is still checked
   by its own grants (path, `fields`, `except`, `rows`; deny wins), so a cross-record
   transaction writes nothing a single write of the profile could not. That holds for what
@@ -713,6 +806,78 @@ submit a **proposal**: a change set of inserts, updates and deletes (no `put`, n
   protocol route `0x08`; MCP tools `proposal_*`, the approval tools offered only to
   approvers, never to an agent.
 
+### 6.4 Idempotency keys
+
+A profile that declares `idempotency keep <duration>` (a duration such as `7d`; canonical JSON member
+`idempotency`) lets its transactions carry an idempotency key: `"idempotency_key"`, a string of 1 to 255
+characters without control characters, in the body of `POST /v1/txn` (and of the same request over the
+native protocol). The key may instead be sent as the HTTP header `Idempotency-Key`, or in the native
+protocol as the request parameter `idempotency-key`; a header or parameter that names another key than
+the body is refused (422). A request with a key under a profile that does not declare it is refused (422).
+
+* **Scope.** A key is scoped by tenant, principal and profile: the same text from another caller is
+  another key.
+* **First request.** The server runs the transaction and, in the same transaction, stores under the
+  key a hash of the request and its `results`, until the duration has passed. The answer has
+  `"replayed": false`.
+* **Repeat.** A request with the same key and the same hash (the same operations and values, in the
+  same order) within the duration answers `{"results": <the stored results>, "version": <the version
+  the first request committed at>, "replayed": true}` and writes nothing. The results are those of the
+  first request (the values it produced), not the state now. The server writes the commit version into
+  the key's record right after the commit; a replay that finds the record without it (the server
+  stopped between the two) answers the version the repeat read.
+  The profile's grants are checked again.
+* **Different request.** The same key with another request, within the duration: 409
+  `idempotency-conflict`, nothing written.
+* **Failure.** A request that is refused or fails stores nothing: the key is free for the retry. A
+  request whose outcome the client does not know (a 504) is resent with the same key: if the first
+  committed, the answer is the replay; if not, the transaction runs.
+* **Concurrent requests.** Two requests with one key at the same time are two transactions that
+  write the same key's record: they conflict, one is retried by the server, and the one that commits
+  second finds the record and replays. There is no `in-progress` state.
+* **After the duration** the key is free: the next request with it runs as a first request. A stored
+  result that has expired is overwritten when its key is used again; the server does not sweep
+  expired results (open).
+
+### 6.5 Rows that follow a reference
+
+`rows <type path> via <field>` (canonical JSON `{"on": <type path>, "via": <field>}`) names a `ref`
+field of the type. A node of the type is visible to the caller when the node the field names is
+visible to it: the node exists, the profile's `rows` rules for its type admit it (a `via` rule of
+that type is followed in turn, to a depth of 8; a loop is not visible), and the rules for its
+ancestors admit them. A node whose field is absent or empty is not visible. The rule hides nodes as
+a condition on the node's own fields does (a read is 404, a listing and a query leave it out), and a
+write whose result the rule does not admit is refused (403), so a node cannot be inserted or changed
+into a state the caller cannot see. The profile must have a `rows` rule for the referenced type
+(else the declaration is refused). `profile check` warns when a grant is on an aggregate that has a
+`ref` field to an aggregate with a `rows` rule of the profile and the grant's aggregate has no `rows`
+rule. A listing index cannot hold the result of a `via` rule: reads under it read the nodes.
+
+### 6.6 Erasure through a reference
+
+A `ref` field of a child type may end with `placement`. It declares that the child places the referenced
+record in its own hierarchy: the schema then has the reverse index
+`index <Aggregate>_<Child>_<field> on <Aggregate>/<Child>(<field>)` (the type path with `/` written as `_`,
+then the field name), as if it had been declared by hand, and its canonical form (`fmt`) writes that index and
+not the word `placement`. `placement` is refused on a field that is not a `ref`, on a field of an aggregate
+itself (a root has no hierarchy to place into), and when an index of the generated name is also declared. It
+changes no stored data and no layout.
+
+A `ref` field may say `on erase keep|cascade` after `on delete` (either order). It applies when the
+data subject of the target's aggregate is erased (the aggregate declares `subject`): with `cascade`
+the nodes that refer to a node of the erased tree through this field are erased with it, and, by
+the same rule, the nodes that refer to those; with `keep` (the default) the referring node stays and
+its reference names a node that is gone. Erasure is not stopped by `on delete restrict`: that rule
+applies to ordinary deletes only. The target aggregate of an `on erase cascade` reference must declare
+`subject` or be itself reached by an `on erase cascade` reference, else the schema is refused. The
+canonical form writes `on_erase` only for `cascade`, so that the form of a schema without the clause
+does not change. Changing the rule is not a breaking change (stored nodes do not carry it).
+
+`on erase seal` (sealing the referring node's personal fields with the subject's key instead of erasing
+the node) is not part of the language: a schema that writes it is refused with an error that says
+so, because no key per referring record exists to seal with. The erase answer counts the
+referring nodes in `nodes_deleted`.
+
 ## 7. The language
 
 The full example is `spec/schema/examples/bank.olv`. Text is UTF-8; `//` starts a comment
@@ -741,13 +906,17 @@ type       = "string(" int [ "," collation ] ")" | "bytes(" int ")" | int8..int6
            | "bool" | "float64" | "text"
            | "enum" "{" name "=" string [ string ] { "," ... } "}"
            | "ref" refpath [ "on" "delete" ("restrict"|"cascade"|"keep") ]
+                         [ "on" "erase" ("keep"|"cascade") ] [ "placement" ]
 variant    = "variant" "on" name "{" { case { "," case } "{" { field } "}" } "}"
 case       = name /* an enum member */ | string /* a stored value */
 child      = "child" name [ "[" keypart { "," keypart } "]" ]
              [ "unique" | "duplicate" | "ordered" ] [ "format" ("1"|"2") ]
              "{" { nodestmt } "}"
 ref        = "ref" name "->" refpath [ "on" "delete" word ] [ "ims" json ]
-index      = "index" name "on" typepath "(" name [ "desc" ] { "," ... } ")"
+index      = "index" name "on" typepath "(" ipart [ "desc" ] { "," ... } ")"
+ipart      = name | ("lower"|"upper"|"trim"|"date"|"year"|"month"|"day") "(" name ")" | "prefix" "(" name "," int ")"
+             [ "where" name ( "=" | "!=" ) literal | "where" name "in" "(" literal { "," literal } ")"
+                       | "where" name "is" "present" ]
              [ "unique" ] [ "async" ] [ "ims" json ]
 profile    = "profile" name "for" ("service"|"agent"|"program") string "{" { pstmt } "}"
 pstmt      = "identity" name name string | "mode" ("enforce"|"observe")
@@ -777,9 +946,9 @@ whatever the value's length, so that the length is not shown. A value of n chara
 is shown whole by both `partial` forms. In the JSON form a mask is `{on, field, how:"redact"
 |"token"|"partial", keep?:int, fixed?:bool}`, `fixed` only with `partial`.
 
-Defaults: a root `key` is unique; a keyed child without `unique` has duplicates; an
+Defaults: a root `key` is unique; a keyed child that says neither `unique` nor `duplicate` is `unique` (before 0.6.0 it had duplicates); an
 unkeyed type is `ordered`; key format 2 unless `format 1` (raw bytes, the DL/I format:
-one part of type `bytes(n)`); consistency `strong`; `txn scope aggregate` (`cross` without
+one part of type `bytes(n)`); consistency `strong`; `txn scope aggregate` (`cross` for a service profile with no line that writes several aggregates; `cross` without
 `max`: the server's default bound); `mode enforce`. A grant path alternates keys and types after the aggregate (the root's key
 first): `Customer/{id}/Account` lists a customer's accounts, `Customer/{id}/Account/{n}`
 names one. The `ims` members carry an imported definition's own attributes as JSON.
@@ -819,13 +988,17 @@ text:
 * In the DL/I call path: `get`/`list` taken from some segments of a PCB only, field
   sensitivity narrower than the SENFLDs, profiles that would remove a PCB, and rows or
   masks for programs are refused at start.
-* Optional fields: an index part must be required (the placement of absent keys is not
-  specified; PostgreSQL's rule, `NULLS LAST` ascending, is the intended one); `optional` on a field
+* Optional fields: an index entry for an absent value (the intended rule is PostgreSQL's
+  `NULLS LAST` ascending; today a node without a value has no entry); `optional` on a field
   of a variant case.
 * Cedar or another policy language as an alternative input for complex `rows` predicates.
+* Partial indexes: a query is not answered from a partial index unless it names the index
+  (implication of the condition by a `where` is not decided); the NULLVAL and EXTRTN
+  suppression of an imported IMS secondary index stays in its `ims` member and is not turned
+  into a `where`.
 * Native aggregates (`docs/network-api.md`): `ref` statements without a field,
   `placement`/`partition`/`residency`/`tier` acted on (one node keeps key order), the
-  uniqueness of an `async unique` index (not checked), a persistent text index for
+  a persistent text index for
   `search`, `range ... by` bounds other than a key prefix, history kept per aggregate (the
   tree keeps the longest window for all).
 * Generated clients: Java and Python; typed multi-write transactions (`/v1/txn`) and

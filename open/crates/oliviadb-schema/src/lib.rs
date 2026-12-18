@@ -19,6 +19,8 @@ pub mod check;
 pub mod codec;
 pub mod codegen;
 pub mod core;
+pub mod ddl;
+pub mod expr;
 pub mod fmt;
 pub mod guard;
 pub mod ir;

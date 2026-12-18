@@ -114,6 +114,11 @@ pub trait Src {
     fn get(&mut self, k: &[u8]) -> Result<Option<Vec<u8>>, Problem>;
     /// Every entry of `[start, end)`.
     fn scan(&mut self, start: &[u8], end: Option<&[u8]>) -> Result<Kvs, Problem>;
+    /// The last key of `[lo, hi)`, found backwards from `hi` where the source can (a read of the
+    /// tree), else by a scan of the range.
+    fn last_key_in(&mut self, lo: &[u8], hi: &[u8]) -> Result<Option<Vec<u8>>, Problem> {
+        Ok(self.scan(lo, Some(hi))?.pop().map(|(k, _)| k))
+    }
 }
 
 pub(crate) struct Snap<'a> {
@@ -124,6 +129,9 @@ pub(crate) struct Snap<'a> {
 impl Src for Snap<'_> {
     fn get(&mut self, k: &[u8]) -> Result<Option<Vec<u8>>, Problem> {
         self.txn.get(self.db, k).map_err(internal)
+    }
+    fn last_key_in(&mut self, lo: &[u8], hi: &[u8]) -> Result<Option<Vec<u8>>, Problem> {
+        self.txn.last_key_in(self.db, lo, hi).map_err(internal)
     }
     fn scan(&mut self, start: &[u8], end: Option<&[u8]>) -> Result<Kvs, Problem> {
         let mut it = self.txn.iter(self.db);
@@ -172,6 +180,13 @@ impl Src for ReadView<'_> {
         match self {
             Self::Tree(tree) => tree.scan(start, end),
             Self::External(src) => src.scan(start, end),
+        }
+    }
+
+    fn last_key_in(&mut self, lo: &[u8], hi: &[u8]) -> Result<Option<Vec<u8>>, Problem> {
+        match self {
+            Self::Tree(tree) => tree.last_key_in(lo, hi),
+            Self::External(src) => src.last_key_in(lo, hi),
         }
     }
 }
@@ -602,6 +617,7 @@ pub(crate) fn children(
     end: Option<&[u8]>,
     level: usize,
     after: Option<&[u8]>,
+    from: Option<&[u8]>,
     limit: usize,
     leaf: bool,
 ) -> Result<Kvs, Problem> {
@@ -617,6 +633,11 @@ pub(crate) fn children(
             None => return Ok(vec![]),
         },
         None => base.to_vec(),
+    };
+    // `from` (inclusive): nothing sorting before it.
+    let start = match from {
+        Some(f) if f > start.as_slice() => f.to_vec(),
+        _ => start,
     };
     let mut it = src.cursor(&start, upper)?;
     let mut out: Kvs = vec![];
@@ -642,6 +663,44 @@ pub(crate) fn children(
         } else {
             it.advance()?;
         }
+    }
+    Ok(out)
+}
+
+/// [`children`] backwards: the children of one level in reverse key order, from the end of the
+/// level (or of `end`) or from the child whose key is `before` (exclusive), at most `limit`. Each
+/// step finds the last key below the bound and cuts it to the child's level, so the work is the
+/// children returned (and their deleted neighbours), not the level.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn children_rev(
+    src: &mut ReadView<'_>,
+    agg: &Agg,
+    ns_len: usize,
+    base: &[u8],
+    end: Option<&[u8]>,
+    level: usize,
+    before: Option<&[u8]>,
+    from: Option<&[u8]>,
+    limit: usize,
+) -> Result<Kvs, Problem> {
+    let lo = match from {
+        Some(f) if f > base => f.to_vec(),
+        _ => base.to_vec(),
+    };
+    let bounds = [pathkey::prefix_successor(base), end.map(<[u8]>::to_vec), before.map(<[u8]>::to_vec)];
+    let Some(mut hi) = bounds.into_iter().flatten().min() else { return Ok(vec![]) };
+    let mut out: Kvs = vec![];
+    let mut comps: Vec<pathkey::Comp> = vec![];
+    while out.len() < limit {
+        let Some(k) = src.last_key_in(&lo, &hi)? else { break };
+        comps.clear();
+        pathkey::split(&agg.core, &k[ns_len..], &mut comps).map_err(internal)?;
+        let Some(c) = comps.get(level.wrapping_sub(1)) else { return Err(internal("a listed key is above its level")) };
+        let child = k[..ns_len + c.end].to_vec();
+        if let Some(v) = src.get(&child)? {
+            out.push((child.clone(), v));
+        }
+        hi = child;
     }
     Ok(out)
 }
@@ -729,6 +788,7 @@ pub(crate) fn listing_entries(
     base: &[u8],
     end: Option<&[u8]>,
     after: Option<&[u8]>,
+    from: Option<&[u8]>,
     limit: usize,
 ) -> Result<Kvs, Problem> {
     let eb = [lp, &base[ns..]].concat();
@@ -743,6 +803,10 @@ pub(crate) fn listing_entries(
             None => return Ok(vec![]),
         },
         None => eb.clone(),
+    };
+    let start = match from.map(|f| [lp, &f[ns..]].concat()) {
+        Some(f) if f > start => f,
+        _ => start,
     };
     let mut it = src.cursor(&start, upper.clone())?;
     let mut out: Kvs = vec![];

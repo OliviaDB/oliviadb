@@ -62,7 +62,7 @@ pub struct Item {
 impl Item {
     pub fn to_json(&self) -> Value {
         let mut v = json!({
-            "namespace": self.namespace, "key": self.key, "value": self.value, "version": self.version,
+            "namespace": self.namespace, "key": self.key, "value": self.value, "version": self.version, "revision": self.version,
             "created_ms": self.created_ms, "updated_ms": self.updated_ms, "visibility": self.visibility,
         });
         if let Some(e) = self.expires_ms {

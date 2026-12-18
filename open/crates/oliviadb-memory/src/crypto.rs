@@ -25,7 +25,7 @@ use sha2::Sha256;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 #[derive(Debug)]
 pub enum CryptoError {
@@ -110,8 +110,12 @@ pub struct KeyStore {
     dir: PathBuf,
     master: [u8; 32],
     cache: RwLock<HashMap<String, Option<[u8; 32]>>>,
-    /// Serialises the slow path (file read, creation, destruction) of a KEK.
-    slow: Mutex<()>,
+    /// Serialises the slow path (file read, creation) of one KEK: the lock of each KEK being
+    /// looked up, so that creating the keys of different subjects does not queue (issue 309).
+    slow: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Makes the directory entries of the key files durable, one sync for every key created
+    /// while the previous sync ran.
+    dir_sync: GroupSync,
     mirror: Option<std::sync::Arc<dyn KeyMirror>>,
 }
 
@@ -125,7 +129,14 @@ impl KeyStore {
     /// has mode 0700 (Unix), whatever the umask.
     pub fn at(dir: &Path, master: [u8; 32]) -> Result<KeyStore, CryptoError> {
         private_dir(dir)?;
-        Ok(KeyStore { dir: dir.to_path_buf(), master, cache: RwLock::new(HashMap::new()), slow: Mutex::new(()), mirror: None })
+        Ok(KeyStore {
+            dir: dir.to_path_buf(),
+            master,
+            cache: RwLock::new(HashMap::new()),
+            slow: Mutex::new(HashMap::new()),
+            dir_sync: GroupSync::default(),
+            mirror: None,
+        })
     }
 
     /// Report every change of the directory to `m`.
@@ -174,14 +185,23 @@ impl KeyStore {
 
     /// The KEK `id`, created if `create` and absent. `Shredded` once destroyed.
     pub fn kek(&self, id: &str, create: bool) -> Result<[u8; 32], CryptoError> {
-        // One lookup or creation at a time: two threads creating the same KEK would share
-        // its temporary file (one rename would fail, or the two would differ).
         // The hot path (every seal and open of a state item) is a shared lock; only a KEK not
-        // yet cached takes the slow path, one at a time.
+        // yet cached takes the slow path, one thread per KEK: two threads creating the same
+        // KEK would share its temporary file (one rename would fail, or the two would differ).
         if let Some(c) = self.cache.read_ok().get(id) {
             return c.ok_or_else(|| CryptoError::Shredded(id.into()));
         }
-        let _slow = self.slow.lock_ok();
+        let lock = self.slow.lock_ok().entry(id.to_string()).or_default().clone();
+        let r = {
+            let _one = lock.lock_ok();
+            self.kek_slow(id, create)
+        };
+        // A thread that arrives after this finds the KEK in the cache (or a fresh entry).
+        self.slow.lock_ok().remove(id);
+        r
+    }
+
+    fn kek_slow(&self, id: &str, create: bool) -> Result<[u8; 32], CryptoError> {
         if let Some(c) = self.cache.read_ok().get(id) {
             return c.ok_or_else(|| CryptoError::Shredded(id.into()));
         }
@@ -205,7 +225,9 @@ impl KeyStore {
                 let wrapped = seal_raw(&self.master, &k, id.as_bytes());
                 f.write_all(&wrapped).and_then(|_| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()))?;
                 std::fs::rename(&tmp, &path).map_err(|e| CryptoError::Io(e.to_string()))?;
-                sync_dir(&self.dir)?;
+                // The file is durable; its directory entry is made durable together with those
+                // of the keys created at the same time, before the key is used.
+                self.dir_sync.commit(|| sync_dir(&self.dir).map_err(|e| e.to_string())).map_err(CryptoError::Io)?;
                 if let Some(m) = &self.mirror {
                     m.changed(&file_name(id), Some(&wrapped));
                 }
@@ -279,6 +301,55 @@ impl KeyStore {
         }
         let dek = dek.ok_or_else(|| CryptoError::Integrity("sealed record has no key wrap".into()))?;
         open_raw(&dek, &s.body, ad)
+    }
+}
+
+/// Group commit of an operation that makes everything done before it durable (a directory
+/// sync): a caller that arrives while a sync runs waits for the next one, which covers it, and
+/// all the callers waiting then share that one sync. A sync that fails fails its caller only.
+#[derive(Default)]
+pub struct GroupSync {
+    state: Mutex<GroupState>,
+    done: Condvar,
+}
+
+#[derive(Default)]
+struct GroupState {
+    /// Tickets handed out, and tickets covered by a finished sync.
+    issued: u64,
+    synced: u64,
+    running: bool,
+}
+
+impl GroupSync {
+    /// Return once a `sync` that started after this call has succeeded. Exactly one caller at
+    /// a time runs `sync`; the others wait for it, or for the next one.
+    pub fn commit(&self, sync: impl Fn() -> Result<(), String>) -> Result<(), String> {
+        let mut g = self.state.lock_ok();
+        g.issued += 1;
+        let ticket = g.issued;
+        loop {
+            if g.synced >= ticket {
+                return Ok(());
+            }
+            if !g.running {
+                // Lead: this sync covers every ticket issued so far (their files are written).
+                g.running = true;
+                let covers = g.issued;
+                drop(g);
+                let r = sync();
+                g = self.state.lock_ok();
+                g.running = false;
+                if r.is_ok() {
+                    g.synced = covers;
+                }
+                self.done.notify_all();
+                // A failed sync is the leader's error; the callers it covered sync again.
+                r?;
+                continue;
+            }
+            g = self.done.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
     }
 }
 
@@ -370,6 +441,74 @@ pub fn unb64url(s: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue 309: callers that arrive while a sync runs share the next one, not one sync each.
+    #[test]
+    fn callers_waiting_on_a_sync_share_the_next_one() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let g = Arc::new(GroupSync::default());
+        let syncs = Arc::new(AtomicUsize::new(0));
+        let lead = {
+            let (g, syncs) = (g.clone(), syncs.clone());
+            std::thread::spawn(move || {
+                g.commit(|| {
+                    syncs.fetch_add(1, Ordering::SeqCst);
+                    // Hold the sync until the five others have asked for one.
+                    while g.state.lock_ok().issued < 6 {
+                        std::thread::yield_now();
+                    }
+                    Ok(())
+                })
+            })
+        };
+        while syncs.load(Ordering::SeqCst) == 0 {
+            std::thread::yield_now();
+        }
+        let waiting: Vec<_> = (0..5)
+            .map(|_| {
+                let (g, syncs) = (g.clone(), syncs.clone());
+                std::thread::spawn(move || {
+                    g.commit(|| {
+                        syncs.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    })
+                })
+            })
+            .collect();
+        lead.join().unwrap().unwrap();
+        for w in waiting {
+            w.join().unwrap().unwrap();
+        }
+        assert_eq!(syncs.load(Ordering::SeqCst), 2, "six callers, the running sync and one shared by the five");
+    }
+
+    #[test]
+    fn a_failed_sync_fails_its_caller_and_the_others_sync_again() {
+        let g = GroupSync::default();
+        assert_eq!(g.commit(|| Err("disk".into())), Err("disk".into()));
+        assert_eq!(g.commit(|| Ok(())), Ok(()));
+    }
+
+    #[test]
+    fn keys_created_at_once_are_distinct_and_stable() {
+        let dir = std::env::temp_dir().join(format!("oliviadb-keys-par-{}", u64::from_le_bytes(random())));
+        let ks = Arc::new(KeyStore::at(&dir, random()).unwrap());
+        let hs: Vec<_> = (0..16)
+            .map(|t| {
+                let ks = ks.clone();
+                std::thread::spawn(move || (0..8).map(|i| ks.kek(&format!("s:{}", (t + i) % 8), true).unwrap()).collect::<Vec<_>>())
+            })
+            .collect();
+        let all: Vec<Vec<[u8; 32]>> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+        for id in 0..8 {
+            let k = ks.kek(&format!("s:{id}"), false).unwrap();
+            for (t, keys) in all.iter().enumerate() {
+                assert_eq!(keys[(id + 8 - t % 8) % 8], k, "every thread saw the one key of s:{id}");
+            }
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 8);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn shares_and_shredding() {

@@ -25,13 +25,18 @@ step "elle workload"
 python3 tools/elle/workload_test.py
 step "citation lint"
 python3 tools/dli-citations.py --stale
+python3 tools/dli-matrix.py --check
 step "spec pin"
 sh tools/check-spec-pin.sh
 step "macOS signing script"
 sh tools/macos/test-sign-notarize.sh
 step "API parity (engine, C ABI, bindings)"
 python3 tools/api_parity_test.py
+python3 tools/artifacthub_test.py
+python3 tools/docs_snippets_test.py
 python3 tools/api_parity.py
+step "docs name the current release image"
+python3 tools/check_version_refs.py
 step "image entrypoint"
 python3 tools/docker-entrypoint-test.py
 step "release smoke scripts"

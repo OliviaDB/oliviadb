@@ -209,8 +209,6 @@ impl SecIndex {
     pub fn split_value(v: &[u8]) -> (&[u8], &[u8]) {
         // Keys never contain the separator position ambiguity: the target key is a
         // prefix of the source key, so split where the source key starts again.
-        let n = (v.len() - 1) / 2;
-        let _ = n;
         match (1..v.len()).rev().find(|&i| v[i - 1] == 0xFF && v[i..].starts_with(&v[..i - 1])) {
             Some(i) => (&v[..i - 1], &v[i..]),
             None => (v, &[]),
@@ -231,5 +229,51 @@ mod tests {
         assert_eq!(SecIndex::split_value(&v), (t.as_slice(), s.as_slice()));
         let v = SecIndex::stored_value(&t, &t);
         assert_eq!(SecIndex::split_value(&v), (t.as_slice(), t.as_slice()));
+    }
+
+    // Mutation survivors of docs/dli-coverage.md (OliviaDB/oliviadb#207): the index namespace is
+    // the first two bytes of every stored key, an exit given as a function decides by its own
+    // result, and an exit reference prints its name.
+    fn index_in(ns: u16) -> SecIndex {
+        SecIndex {
+            name: "X".into(),
+            xdfld: "XF".into(),
+            ns,
+            target_seg: 0,
+            source_seg: 0,
+            srch: vec![],
+            subseq: vec![],
+            nullval: None,
+            srch_len: 0,
+            key_len: 0,
+            bytewise: true,
+            db_ix: 0,
+            target_name: "T".into(),
+            exit: None,
+        }
+    }
+
+    #[test]
+    fn the_prefix_of_stored_keys_is_the_namespace_big_endian() {
+        let ix = index_in(0x0203);
+        assert_eq!(ix.prefix(), [2, 3]);
+        assert_eq!(ix.stored_key(b"EK", b"SK"), b"\x02\x03EKSK".to_vec());
+    }
+
+    #[test]
+    fn a_function_exit_answers_with_the_functions_result() {
+        let call = IndexExitCall { exit: "E", segment: "S", xdfld: "X", entry: b"e", source: b"s" };
+        let keep = FnIndexExit(Box::new(|c| Ok(c.entry == b"e")));
+        assert_eq!(keep.keep(&call), Ok(true));
+        let drop = FnIndexExit(Box::new(|c| Ok(c.entry != b"e")));
+        assert_eq!(drop.keep(&call), Ok(false));
+        let fail = FnIndexExit(Box::new(|_| Err("no".into())));
+        assert_eq!(fail.keep(&call), Err("no".to_string()));
+    }
+
+    #[test]
+    fn an_exit_reference_prints_its_name() {
+        let r = ExitRef("MYEXIT".into(), Arc::new(FnIndexExit(Box::new(|_| Ok(true)))));
+        assert_eq!(format!("{r:?}"), "ExitRef(MYEXIT)");
     }
 }

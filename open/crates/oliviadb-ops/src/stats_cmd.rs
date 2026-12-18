@@ -65,3 +65,61 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     write!(out, "{t}").map_err(|e| e.to_string())?;
     Ok(0)
 }
+
+/// `oliviadb indexes advise --native-socket FILE [--min-examined N] [--json]`: the index advice of
+/// an `oliviadb-server` (`ADMIN_STATS`, path `index-advice`): the indexes its reads would have
+/// used, the ones it never read, and the ones another index covers.
+pub fn advise(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
+    let (mut socket, mut min, mut json, mut sub) = (None, None, false, false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "advise" if !sub => sub = true,
+            "--native-socket" if socket.is_none() => socket = Some(it.next().ok_or("--native-socket needs a path")?),
+            "--min-examined" if min.is_none() => {
+                let v = it.next().ok_or("--min-examined needs a number")?;
+                v.parse::<u64>().map_err(|_| "--min-examined needs a number")?;
+                min = Some(v.as_str());
+            }
+            "--json" => json = true,
+            _ => return Err(format!("unexpected argument {a}")),
+        }
+    }
+    if !sub {
+        return Err("usage: oliviadb indexes advise --native-socket FILE [--min-examined N] [--json]".into());
+    }
+    let mut client = Client::connect(Path::new(socket.ok_or("--native-socket is required")?))?;
+    let q: Vec<(&str, &str)> = min.map(|m| ("min_examined", m)).into_iter().collect();
+    let v = client.call(ADMIN_STATS, "index-advice", &q, &[])?;
+    if json {
+        writeln!(out, "{v}").map_err(|e| e.to_string())?;
+        return Ok(0);
+    }
+    let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+    let mut t = format!(
+        "observed for {} ms, {} query shape(s) kept, {} dropped\n\nMissing or unused by reads (most wasted work first)\n",
+        n(&v, "observed_ms"),
+        n(&v, "shapes_tracked"),
+        n(&v, "shapes_dropped")
+    );
+    for r in list("missing") {
+        t.push_str(&format!(
+            "  {}  [{} calls, {} examined, {} returned, via {}]\n",
+            r["suggestion"].as_str().unwrap_or(""),
+            n(&r, "calls"),
+            n(&r, "examined"),
+            n(&r, "returned"),
+            r["via"].as_str().unwrap_or("")
+        ));
+    }
+    t.push_str("\nUnused indexes (no lookup read them, every write maintains them)\n");
+    for r in list("unused") {
+        t.push_str(&format!("  {}\n", r["index"].as_str().unwrap_or("")));
+    }
+    t.push_str("\nRedundant indexes (another index begins with the same fields)\n");
+    for r in list("redundant") {
+        t.push_str(&format!("  {} (covered by {})\n", r["index"].as_str().unwrap_or(""), r["covered_by"].as_str().unwrap_or("")));
+    }
+    write!(out, "{t}").map_err(|e| e.to_string())?;
+    Ok(0)
+}

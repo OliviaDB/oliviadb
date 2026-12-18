@@ -55,9 +55,9 @@ cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data",
  "api_keys": [
   {"id": "ops-1", "sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")", "tenant": "acme",
-   "principal": "ops", "profiles": ["read", "memory", "admin"], "expires": "2027-12-31T00:00:00Z"},
+   "principal": "ops", "scopes": ["read", "write", "admin"], "expires": "2027-12-31T00:00:00Z"},
   {"id": "app-1", "sha256": "$(oliviadb-server --hash-key "$(cat app-key)")", "tenant": "acme",
-   "principal": "app", "profiles": ["read", "memory"]}]}
+   "principal": "app", "scopes": ["read", "write"]}]}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid

@@ -1,13 +1,54 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Get started
 
-This path takes you from nothing to an application that reads and writes its data in
-OliviaDB through the native client (the binary protocol, typed code generated from the
-schema): run the server, connect, create a database, write its schema, connect an
-application in Rust, Java, TypeScript or Python. curl shows the same steps over HTTP. An AI
-agent takes the [MCP server](mcp.md) instead ([OliviaDB for AI agents](ai-agents.md)). Each step is one page; every command and
-program on them runs in CI, in this order (`tools/docs-snippets.py`, groups `start` and
-`app-*`; the optional step 6, `guide-memory`).
+There are two ways in. **The short one**: [your first write](first-write.md) takes a server, a
+schema of one record type and two `curl` calls, with four ideas to hold (a server, a schema, a
+key, an access profile). **The full path** below takes you on from there to an application
+that reads and writes its data in OliviaDB through the native client (the binary protocol,
+typed code generated from the schema) in Rust, Java, TypeScript or Python, with tenants, an
+index and a schema change. An AI agent takes the [MCP server](mcp.md) instead ([OliviaDB for AI
+agents](ai-agents.md)); [what kind of database](#what-kind-of-database-oliviadb-is) this is comes after the path. Each step is one page; every command and program on them runs in CI,
+in this order (`tools/docs-snippets.py`, groups `guide-first`, `start` and `app-*`; the optional
+step 6, `guide-memory`).
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/first-write.svg"
+
+<figcaption>The shortest path to a first write; the full path below continues from it</figcaption>
+</figure>
+
+## The path
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/get-started-flow.svg"
+
+<figcaption>The Get started path; step 6 is optional</figcaption>
+</figure>
+
+Each step says what it does, how to do it by hand (every command, file and program), and
+what to ask your coding agent (to install the OliviaDB skills for it first, see the
+[optional step 0](#step-0-give-your-coding-agent-the-oliviadb-skills) at the end).
+
+1. [Run the server](run.md): the container image, the release binaries (or `brew install oliviadb`), or from source.
+2. [Connect](connect.md): the API key, a first call with the native client, health checks and
+   HTTP with curl, the console.
+3. [Databases and tenants](databases.md): what a database is in OliviaDB and how to create one.
+4. [Write a schema](schemas.md): aggregates, an index, a profile; deploy it; change it later.
+5. [Connect an application](applications.md): Rust, Java, TypeScript and Python, reading a
+   tree, writing, a transaction; typed clients.
+6. Optional: [give your agents memory](agent-memory.md#start-remember-recall-correct-ask-the-past-forget):
+   remember, recall, correct, ask the past, erase a person; curl, Python, TypeScript and MCP.
+
+One default to know before you measure anything over HTTP: a caller is limited to 10,000
+requests a second per API key (20,000 per client address), logged when the server starts; past
+it the answer is 429 with `retry-after-ms`. The native protocol has no per-caller rate. Set
+`http_limits` to 0 for a benchmark or an internal service ([limits](limits.md)).
+
+Then: the [guides](guide-bank.md) (a banking application end to end, migrating from a
+relational database or from the mainframe), the [platforms and languages](platforms.md)
+OliviaDB runs on, and the [protocols](protocols.md) it speaks.
 
 ## What kind of database OliviaDB is
 
@@ -21,52 +62,20 @@ range read, not a join per table ([how OliviaDB stores data](concepts.md)).
   together, all or none, over any records the profile lets one transaction write: one
   aggregate record by default (one customer and everything under it), several under `txn
   scope cross` (a transfer between two customers).
-* **Profiles.** Every client works under an access profile declared in the schema: which
+* **Access profiles.** Every client works under an access profile declared in the schema: which
   paths it may read or change, which fields it sees, which values are masked, which rows it
   may touch. The server enforces it on every call.
 * **One schema file.** Aggregates, indexes and profiles are written in the schema language
   (`.olv`, [specification](spec/schema.md)) and given to the server.
 
-If you know IMS: **the aggregate is the DBD, the profile is the PSB.**
-
-<figure class="olv-diagram" markdown>
-
---8<-- "docs/assets/diagrams/dbd-psb.svg"
-
-<figcaption>The DBD and the PSB beside their OliviaDB counterparts</figcaption>
-</figure>
-
-
-| | IMS | OliviaDB |
-|---|---|---|
-| The data's structure | DBD: segments, their parents, sequence fields, fields, access method, randomizer | **aggregate**: node types, their parents, keys, typed fields, `placement`, `partition`, `history` |
-| A program's view | PSB: PCBs, SENSEG, SENFLD, PROCOPT | **profile**: grants per path (`get`, `list`, `insert`, `update fields(...)`, `delete`, `lookup`, `search`, `watch`), `fields(...)` and `except` per grant, `mask`, `rows ... where`, `txn scope`, `consistency` |
-| Bound to | a load module (PSB name) | an identity: a service, an agent or a program (API key, token) |
-| Units of work | sync points (CHKP, program end) | one transaction per call or per `POST /v1/txn` |
-| Programs | COBOL, PL/I, assembler calling DL/I | applications over the network API or the native protocol; DL/I programs too (below) |
-
-Existing IMS programs keep calling DL/I: `liboliviadb_dli` takes `CBLTDLI` calls against
-OliviaDB databases ([migrate from the mainframe](guide-mainframe.md)).
-
-### What OliviaDB gives AI agents
-
-The same server is also a memory and a data source for AI agents, with nothing to install
-([AI agents](ai-agents.md) has the overview):
-
-* **Agent memory.** An agent remembers what was said (episodes) and the facts it took from it,
-  and recalls, for a question, the best of it within a token budget. Corrections keep their
-  history; it can answer as memory knew things on an earlier date; one person can be erased
-  completely, confirmed by a second administrator ([Agent memory](agent-memory.md)).
-* **MCP.** Agents connect with the Model Context Protocol at `POST /mcp` and get the memory
-  tools their key allows ([MCP server](mcp.md)); framework adapters plug it into LangGraph,
-  LlamaIndex, CrewAI, the AI SDK, Spring AI and others.
-* **Profiles for agents.** A profile `for agent` limits what an agent reads in your
-  aggregates, as for any service, and IMS data can be served to agents through agent PSBs
-  (Enterprise, [Agent data access](agent-data.md)).
+Words that look alike are listed in the [glossary](glossary.md); how a key, a principal and an
+access profile fit together is on [Identity and access](identity-access.md). If you come from
+IMS, [the mapping of DBD and PSB](ims-mapping.md) is on its own page. AI agents get memory and a
+data source from the same server ([OliviaDB for AI agents](ai-agents.md)).
 
 ## Step 0: give your coding agent the OliviaDB skills
 
-Most code is written through a coding agent today. OliviaDB ships three skills for them:
+This step is optional and you can do it at any point. Most code is written through a coding agent today, and OliviaDB ships three skills for them:
 **oliviadb-develop** (run the server, model aggregates, write schemas and profiles, use the
 clients and transactions, SQL, facades, limits, test), **oliviadb-migrate** (move a relational
 schema or an IMS/DL/I application) and **oliviadb-operate** (run it in production: the image,
@@ -87,36 +96,5 @@ For other agents (Codex, Cursor, Gemini CLI, ...), and for a project-level insta
     account and updates its balance in one transaction.
     ```
 
-Each page below says what to ask at that step, and shows the commands the agent will run,
+Each step above says what to ask at that point, and shows the commands the agent will run,
 so you can check its work.
-
-## The path
-
-<figure class="olv-diagram" markdown>
-
---8<-- "docs/assets/diagrams/get-started-flow.svg"
-
-<figcaption>The Get started path; step 6 is optional</figcaption>
-</figure>
-
-Each step says what it does, how to do it by hand (every command, file and program), and
-what to ask your coding agent.
-
-1. [Run the server](run.md): the container image, the release binaries, or from source.
-2. [Connect](connect.md): the API key, a first call with the native client, health checks and
-   HTTP with curl, the console.
-3. [Databases and tenants](databases.md): what a database is in OliviaDB and how to create one.
-4. [Write a schema](schemas.md): aggregates, an index, a profile; deploy it; change it later.
-5. [Connect an application](applications.md): Rust, Java, TypeScript and Python, reading a
-   tree, writing, a transaction; typed clients.
-6. Optional: [give your agents memory](agent-memory.md#start-remember-recall-correct-ask-the-past-forget):
-   remember, recall, correct, ask the past, erase a person; curl, Python, TypeScript and MCP.
-
-One default to know before you measure anything over HTTP: a caller is limited to 10,000
-requests a second per API key (20,000 per client address), logged when the server starts; past
-it the answer is 429 with `retry-after-ms`. The native protocol has no per-caller rate. Set
-`http_limits` to 0 for a benchmark or an internal service ([limits](limits.md)).
-
-Then: the [guides](guide-bank.md) (a banking application end to end, migrating from a
-relational database or from the mainframe), the [platforms and languages](platforms.md)
-OliviaDB runs on, and the [protocols](protocols.md) it speaks.

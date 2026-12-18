@@ -32,7 +32,7 @@ per call:
 | you ask | parameters | the call examines |
 |---|---|---|
 | an index range | `key` (leading parts), `from`, `to`, `prefix`, `after`, `limit` | at most 10 000 entries, skipping what your profile hides, until `limit` hits |
-| a filter | `where`, `limit`, `after` on a listing | at most `limit` nodes |
+| a filter | `where`, `limit`, `after`, `from` on a listing | at most `limit` nodes |
 | a count | `count=true`, `limit` | at most `limit` nodes or entries |
 
 * **A page is the bound.** With `where`, `limit` is the number of nodes **examined**; the answer
@@ -53,15 +53,85 @@ per call:
 (`eq`, `ne`, `gt`, `ge`, `lt`, `le`; all conditions must hold). Order comparisons work on numbers,
 decimals, strings, dates and timestamps; other types compare for equality only.
 
+Conditions combine with `and`, `or` and `not`, which nest: `{"or": [{"status": "open"}, {"status": "frozen"}]}`,
+`{"not": {"kind": "fee", "amount": {"lt": "1.00"}}}`. The members of one object all hold (an implicit
+`and`), so `{"pinned": true, "or": [...]}` is `pinned and (...)`. Truth is three-valued as in SQL: a
+comparison of a field that has no value with a value is unknown, and `not` of unknown is unknown, so
+`not (status = "open")` does not match a node without a status; ask for it with `{"status": null}`.
+A filter holds at most 8 levels of `and`, `or` and `not` and 64 conditions (422 over that). A field of
+the type that is itself called `and`, `or` or `not` is that field. The same object is the `where` of an
+index lookup (the hits whose node matches; `limit` counts hits) and of a `check` in a transaction. A
+field the profile masks is 403 in any branch.
+
+<!-- test: http/14-where-bool.sh -->
+```sh
+curl -fsS -G "$OLIVIADB_URL/v1/aggregates/Shelf/s1/Book" -H "Authorization: Token $OLIVIADB_KEY" \
+  --data-urlencode 'where={"or":[{"price":{"lt":"9.00"}},{"title":"None"}]}' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert [n["path"] for n in d["nodes"]] == ["Shelf/s1/Book/4", "Shelf/s1/Book/9780000000024"], d'
+curl -fsS -G "$OLIVIADB_URL/v1/aggregates/Shelf/s1/Book" -H "Authorization: Token $OLIVIADB_KEY" \
+  --data-urlencode 'where={"not":{"price":{"lt":"9.00"}}}' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert [n["path"] for n in d["nodes"]] == ["Shelf/s1/Book/9780000000017"], d'
+```
+
+`order=desc` lists in reverse key order, so the newest N of a counter-keyed listing is
+`?order=desc&limit=20` (no read of the counter, no key arithmetic); `next` continues behind the last node
+returned. `from=KEY` (inclusive) starts the listing at that key, or stops a descending one there.
+`group_by=FIELD[,FIELD]` with `count=true` or `aggregate` counts and totals per distinct value
+(`groups: [{"key": {"kind": "fee"}, "count": 3, "aggregate": {...}}]`): the totals of a month per kind
+are one request. Like every filtered read it is one page (`limit` nodes examined); the groups of a longer
+listing are merged by key over the pages.
+
+<!-- test: http/15-order-group.sh -->
+```sh
+curl -fsS -G "$OLIVIADB_URL/v1/aggregates/Shelf/s1/Book" -H "Authorization: Token $OLIVIADB_KEY" \
+  --data-urlencode 'order=desc' --data-urlencode 'limit=1' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert [n["path"] for n in d["nodes"]] == ["Shelf/s1/Book/9780000000024"] and d["next"] == "9780000000024", d'
+curl -fsS -G "$OLIVIADB_URL/v1/aggregates/Shelf/s1/Book" -H "Authorization: Token $OLIVIADB_KEY" \
+  --data-urlencode 'from=9780000000024' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert [n["path"] for n in d["nodes"]] == ["Shelf/s1/Book/9780000000024"], d'
+curl -fsS -G "$OLIVIADB_URL/v1/aggregates/Shelf/s1/Book" -H "Authorization: Token $OLIVIADB_KEY" \
+  --data-urlencode 'group_by=title' --data-urlencode 'count=true' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["groups"] == [{"key": {"title": "Bread"}, "count": 1}, {"key": {"title": "Counted"}, "count": 1}, {"key": {"title": "Soup"}, "count": 1}], d'
+```
+
 ## Try it
 
-With the server and variables of the [network API](network-api.md#your-first-request):
+With the server and variables of the [network API](network-api.md#your-first-request)
+(the docs-as-tests run this block after that page's requests have created `Shelf/first` and its book):
 
+<!-- test: http/15b-queries-try-it.sh -->
 ```sh
 curl -fsS -G "$OLIVIADB_URL/v1/aggregates/Shelf/first/Book" -H "Authorization: Token $OLIVIADB_KEY" \
   --data-urlencode 'where={"price":{"ge":"8.00"}}' --data-urlencode 'limit=50'
 curl -fsS -G "$OLIVIADB_URL/v1/lookup/book_by_isbn" -H "Authorization: Token $OLIVIADB_KEY" \
   --data-urlencode 'prefix=97800000000' --data-urlencode 'count=true'
+```
+
+## Ask by field, not by index
+
+A program that names an index (`/v1/lookup/book_by_isbn`) depends on it: rename the index or replace it by
+a wider one and the call fails, although the question "the book with this ISBN" is still valid. `find`
+asks by the fields of a node type and lets the server choose the index:
+
+`GET /v1/find/<type>?by=<field>[,<field>...]&key=<value>[,<value>...]`
+
+* The server picks a **synchronous** index of the type, without a condition (`where` clause), whose
+  leading parts are exactly the fields of `by` (any order; `key` lists the values in the order of `by`).
+  Among several it prefers one your profile grants a `lookup` on, then one with no more parts than
+  `by`, then a unique one, then the first name.
+* **Without such an index the request is refused**, 422 `no-index`, and the message names the index to
+  declare. It never turns into a scan, so every answer still has a cheap plan. The same field of an
+  asynchronous index is not used: its answer may be late, ask it by name with `lookup`.
+* The answer is the lookup's, and its `index` member says which index served it. `limit`, `after`,
+  `count` and `where` mean what they mean for a lookup. The grant is still the `lookup` of the index
+  (a profile that grants no lookup on any index of the type gets 403).
+* `lookup` by the index name stays for a caller that wants a range (`from`, `to`, `prefix`).
+
+<!-- test: http/15c-find.sh -->
+```sh
+curl -fsS -G "$OLIVIADB_URL/v1/find/Shelf/Book" -H "Authorization: Token $OLIVIADB_KEY" \
+  --data-urlencode 'by=isbn' --data-urlencode 'key=9780000000093' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["index"] == "book_by_isbn", d'
 ```
 
 Every typed client has them as calls, and the code generator's conditions leave out a field the
@@ -118,6 +188,10 @@ count with a `limit` that covers the listing, or use a profile that allows `as_o
 
 A generated `Index.name_range(parts)` takes the leading parts of a non-unique index but the last one
 (none for a one-part index) and bounds the rest with `from`/`to` or `prefix`.
+
+The method of a field or index whose name is a Rust keyword keeps one underscore: the comparison
+of a field `ref` is `ref_cmp`, and the `_range` method of an index `type` is `type_range` (the
+generated code does not warn under `non_snake_case`).
 
 !!! agent "Ask your agent"
     ```text

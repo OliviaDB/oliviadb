@@ -30,7 +30,7 @@ aggregate Customer {
   child Account [number: string(20)] unique {
     1 currency: string(3)
     2 balance:  decimal(18,2)
-    child Txn [posted: timestamp desc, seq: int32] {
+    child Txn [posted: timestamp desc, seq: int32] duplicate {
       1 amount:   decimal(18,2)
     }
   }
@@ -58,6 +58,7 @@ fn key(k: &str, principal: &str) -> ApiKey {
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: Default::default(),
+        act_for: vec![],
     }
 }
 

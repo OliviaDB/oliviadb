@@ -25,6 +25,7 @@ fn key(k: &str, principal: &str, profiles: Vec<Profile>) -> ApiKey {
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: HashMap::new(),
+        act_for: vec![],
     }
 }
 
@@ -331,6 +332,26 @@ async fn a_repeated_transport_header_is_refused() {
         let (st, b) = req(a, "POST", &headers, body).await;
         assert_eq!((st, &b["error"]["code"]), (400, &json!(-32020)), "{what}: {b}");
     }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Issue 265: a tools/call without `Mcp-Name` is refused with a message that names the value the
+/// header must hold (the tool name of the body), not only that the header is missing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_mcp_name_header_names_the_expected_value() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-mcp-name-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let core = Core::new(Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap()));
+    let auth = AuthConfig { jwt: None, api_keys: vec![key("key-a", "agent-a", vec![Profile::Read, Profile::Memory])] };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(App::new(core, auth, Arc::new(MemoryOnly))), l, None));
+    let call = msg(2, "tools/call", json!({"name": "memory_recall", "arguments": {"query": "x"}})).to_string();
+    let headers = [("authorization", "Token key-a"), ("mcp-protocol-version", V), ("mcp-method", "tools/call")];
+    let (st, b) = req(a, "POST", &headers, &call).await;
+    assert_eq!((st, &b["error"]["code"]), (400, &json!(-32020)), "{b}");
+    let m = b["error"]["message"].as_str().unwrap_or_default();
+    assert!(m.contains("Mcp-Name header missing") && m.contains("tool name") && m.contains("'memory_recall'"), "{m}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

@@ -22,10 +22,11 @@ pub const USAGE: &str = "  oliviadb schema  check FILE...
   oliviadb schema  fmt FILE [--write]
   oliviadb schema  json FILE
   oliviadb schema  export --lib DIR... [--name NAME] [--json]
-  oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json]
+  oliviadb schema  import-ddl FILE.sql... [--name NAME] [--numeric P,S]
+  oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json] [--fail-on-lost-access]
   oliviadb schema  apply FILE --store DIR [--lib DIR...]
-  oliviadb codegen FILE --lang rust|ts|python|java --out DIR [--profile NAME] [--sdk version:REQ|path:DIR|git:URL[#REV]] [--plural Type=word]... [--package NAME] [--validation] [--spring]
-  oliviadb schema  client FILE --lang rust|ts|python|java --profile NAME --out DIR [the options of codegen]
+  oliviadb codegen FILE --lang rust|ts|python|java|openapi --out DIR [--profile NAME] [--sdk version:REQ|path:DIR|git:URL[#REV]] [--plural Type=word]... [--package NAME] [--validation] [--spring] [--api 1|2] [--admin]
+  oliviadb schema  client FILE --lang rust|ts|python|java|openapi --profile NAME --out DIR [the options of codegen]
   oliviadb profile check FILE [--profile NAME]";
 
 #[derive(Default)]
@@ -42,9 +43,13 @@ struct A {
     package: Option<String>,
     validation: bool,
     spring: bool,
+    api: Option<String>,
+    admin: bool,
     plurals: Vec<String>,
     write: bool,
     json: bool,
+    fail_on_lost: bool,
+    numeric: Option<(u8, u8)>,
 }
 
 fn parse(args: &[String]) -> Result<A, String> {
@@ -65,12 +70,23 @@ fn parse(args: &[String]) -> Result<A, String> {
             "--package" => a.package = Some(val()?),
             "--validation" => a.validation = true,
             "--spring" => a.spring = true,
+            "--api" => a.api = Some(val()?),
+            "--admin" => a.admin = true,
             "--plural" => a.plurals.push(val()?),
             "--store" => a.store = Some(val()?.into()),
             "--name" => a.name = Some(val()?),
             "--profile" => a.profile = Some(val()?),
+            "--numeric" => {
+                let v = val()?;
+                let (p, sc) = v.split_once(',').ok_or("--numeric P,S: precision and scale, such as 18,2")?;
+                a.numeric = Some((
+                    p.trim().parse().map_err(|_| format!("--numeric {v}: precision is a number"))?,
+                    sc.trim().parse().map_err(|_| format!("--numeric {v}: scale is a number"))?,
+                ));
+            }
             "--write" => a.write = true,
             "--json" => a.json = true,
+            "--fail-on-lost-access" => a.fail_on_lost = true,
             x if x.starts_with("--") => return Err(format!("unknown argument {x}")),
             x => a.files.push(x.into()),
         }
@@ -113,7 +129,18 @@ pub fn import_libraries(name: &str, libs: &[PathBuf]) -> Result<Schema, String> 
     Ok(oliviadb_dli::ir::library(name, 1, &dbds, &psbs))
 }
 
+/// The tree an offline schema step works on. A server keeps its native aggregates, and the schema
+/// record its start compares with, in `<dir>/memory/state`; `--store` names the server's data
+/// directory (`dir` of its configuration, as the guides say) or that tree itself. For a directory
+/// that holds `memory/state` the step must open that tree: opening the directory itself would
+/// make a second, empty tree beside it that the server never reads (#291).
+pub fn native_tree(p: &Path) -> std::path::PathBuf {
+    let t = p.join("memory").join("state");
+    if t.is_dir() { t } else { p.to_path_buf() }
+}
+
 pub(crate) fn open_store(p: &Path) -> Result<System, String> {
+    let p = &native_tree(p);
     System::open(OsVfs::arc(), p.to_str().ok_or("path not UTF-8")?, oliviadb_core::Options::default()).map_err(|e| format!("{}: {e}", p.display()))
 }
 
@@ -140,6 +167,16 @@ fn w(out: &mut dyn Write, s: &str) -> Result<(), String> {
 pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let Some(sub) = args.first() else { return Err(format!("oliviadb {kind}: a subcommand is required\n{USAGE}")) };
     let a = parse(&args[1..])?;
+    // A flag the command would ignore is refused, so that `--json` never looks honoured when the
+    // output is text (issue 263).
+    if a.json && !matches!((kind, sub.as_str()), ("schema", "export" | "plan" | "apply")) {
+        return Err(format!(
+            "oliviadb {kind} {sub} does not take --json (its output is text); `schema export --json`, `schema plan --json` and `schema apply --json` write JSON"
+        ));
+    }
+    if a.fail_on_lost && !matches!((kind, sub.as_str()), ("schema", "plan" | "apply")) {
+        return Err(format!("oliviadb {kind} {sub} does not take --fail-on-lost-access; `schema plan` and `schema apply` do"));
+    }
     match (kind, sub.as_str()) {
         ("schema", "check") => {
             if a.files.is_empty() {
@@ -154,7 +191,7 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                             &format!("{}: ok, {} aggregates, {} indexes, {} profiles\n", f.display(), sc.aggregates.len(), sc.indexes.len(), sc.profiles.len()),
                         )?;
                         // What passes and works but has no effect or costs more than it looks.
-                        for m in oliviadb_schema::lint::warnings(&sc).into_iter().chain(oliviadb_schema::lint::source_warnings(&read(f)?)) {
+                        for m in oliviadb_schema::lint::warnings(&sc) {
                             w(out, &format!("{}: warning: {m}\n", f.display()))?;
                         }
                     }
@@ -184,6 +221,25 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
             Ok(sc) => w(out, &(oliviadb_schema::canon::canonical(&sc) + "\n")).map(|_| 0),
             Err(e) => w(out, &e).map(|_| 2),
         },
+        ("schema", "import-ddl") => {
+            // A draft from relational DDL: the .olv text on standard output (notes and refusals
+            // at its top as comments, and on standard error); exit 2 when anything was refused.
+            if a.files.is_empty() {
+                return Err("one or more .sql files are required".into());
+            }
+            let mut sql = String::new();
+            for f in &a.files {
+                sql.push_str(&read(f)?);
+                sql.push_str(";\n");
+            }
+            let opts = oliviadb_schema::ddl::Options { name: a.name.clone(), numeric: a.numeric };
+            let r = oliviadb_schema::ddl::import(&sql, &opts)?;
+            w(out, &r.olv)?;
+            for m in &r.refused {
+                eprintln!("oliviadb schema import-ddl: refused: {m}");
+            }
+            Ok(if r.refused.is_empty() { 0 } else { 2 })
+        }
         ("schema", "export") => {
             if a.libs.is_empty() {
                 return Err("--lib DIR is required".into());
@@ -213,27 +269,38 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                 }
             };
             let p = oliviadb_schema::plan::plan(&old, &new);
+            let obj = |c: &oliviadb_schema::plan::Change| {
+                oliviadb_core::json::Json::Obj(
+                    [("what", c.what.as_str()), ("change", c.change.as_str())]
+                        .into_iter()
+                        .map(|(k, v)| (k.to_string(), oliviadb_core::json::Json::Str(v.to_string())))
+                        .chain([
+                            ("breaking".to_string(), oliviadb_core::json::Json::Bool(c.breaking)),
+                            ("warning".to_string(), oliviadb_core::json::Json::Bool(c.warning)),
+                        ])
+                        .collect(),
+                )
+                .canonical()
+            };
             if a.json {
-                let ch: Vec<String> = p
-                    .changes
-                    .iter()
-                    .map(|c| {
-                        oliviadb_core::json::Json::Obj(
-                            [("what", c.what.as_str()), ("change", c.change.as_str())]
-                                .into_iter()
-                                .map(|(k, v)| (k.to_string(), oliviadb_core::json::Json::Str(v.to_string())))
-                                .chain([
-                                    ("breaking".to_string(), oliviadb_core::json::Json::Bool(c.breaking)),
-                                    ("warning".to_string(), oliviadb_core::json::Json::Bool(c.warning)),
-                                ])
-                                .collect(),
-                        )
-                        .canonical()
-                    })
-                    .collect();
-                w(out, &format!("{{\"breaking\":{},\"changes\":[{}]}}\n", p.breaking(), ch.join(",")))?;
+                let ch: Vec<String> = p.changes.iter().map(obj).collect();
+                let pc: Vec<String> = p.profile_changes.iter().map(obj).collect();
+                w(
+                    out,
+                    &format!(
+                        "{{\"breaking\":{},\"changes\":[{}],\"loses_access\":{},\"profile_changes\":[{}]}}\n",
+                        p.breaking(),
+                        ch.join(","),
+                        p.loses_access(),
+                        pc.join(",")
+                    ),
+                )?;
             } else {
                 w(out, &p.to_text())?;
+            }
+            if a.fail_on_lost && p.loses_access() {
+                w(out, "plan refused: access is lost (--fail-on-lost-access)\n")?;
+                return Ok(2);
             }
             if p.breaking() {
                 return Ok(2);
@@ -254,8 +321,8 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                 Ok(s) => s,
                 Err(e) => return w(out, &e).map(|_| 2),
             };
-            let lang = a.lang.as_deref().ok_or("--lang rust|java|ts|python is required")?;
-            let lang = oliviadb_schema::codegen::Lang::from_word(lang).ok_or_else(|| format!("--lang {lang}: rust, java, ts or python"))?;
+            let lang = a.lang.as_deref().ok_or("--lang rust|java|ts|python|openapi is required")?;
+            let lang = oliviadb_schema::codegen::Lang::from_word(lang).ok_or_else(|| format!("--lang {lang}: rust, java, ts, python or openapi"))?;
             let dir = a.out.clone().ok_or("--out DIR is required")?;
             if a.spring && lang != oliviadb_schema::codegen::Lang::Java {
                 return Err("--spring is for --lang java".into());
@@ -265,6 +332,12 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                 package: a.package.clone(),
                 validation: a.validation,
                 spring: a.spring,
+                api: match a.api.as_deref() {
+                    None | Some("1") => 1,
+                    Some("2") => 2,
+                    Some(x) => return Err(format!("--api {x}: 1 or 2")),
+                },
+                admin: a.admin,
                 ..Default::default()
             };
             if let Some(x) = &a.sdk {
@@ -306,12 +379,27 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
             }
             let r = oliviadb_schema::check::check(&sc, a.profile.as_deref());
             w(out, &oliviadb_schema::check::declaration_lines(&sc, a.profile.as_deref()))?;
-            for m in oliviadb_schema::lint::source_warnings(&read(one(&a)?)?) {
-                w(out, &format!("{}: warning: {m}\n", one(&a)?.display()))?;
-            }
             w(out, &oliviadb_schema::check::to_text(&r))?;
             Ok(if r.iter().any(|x| x.fails) { 2 } else { 0 })
         }
         _ => Err(format!("unknown command oliviadb {kind} {sub}\n{USAGE}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::native_tree;
+
+    /// A server's data directory resolves to its native tree; the tree itself and any other directory
+    /// are used as given (#291).
+    #[test]
+    fn a_server_data_directory_resolves_to_its_native_tree() {
+        let d = std::env::temp_dir().join(format!("oliviadb-native-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("memory").join("state")).unwrap();
+        assert_eq!(native_tree(&d), d.join("memory").join("state"));
+        assert_eq!(native_tree(&d.join("memory").join("state")), d.join("memory").join("state"));
+        assert_eq!(native_tree(&d.join("elsewhere")), d.join("elsewhere"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -377,7 +377,7 @@ impl LogSpace {
                     // The parent-to-child entries are in the logical child's store; `anchor`
                     // is the logical parent's key, possibly of another store.
                     let (txn, db) = rd.at(lst.db_ix);
-                    let pre = lcx_prefix(*ns, anchor);
+                    let pre = lcx_prefix(*ns, anchor).map_err(oliviadb_core::Error::Invalid)?;
                     let mut occ: Vec<VirtOcc> = vec![];
                     let mut it = txn.iter(db);
                     it.seek(&pre)?;

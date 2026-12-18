@@ -412,3 +412,79 @@ fn restart_time_with_a_full_log_tail() {
     assert!(back < 10_000, "restart took {back} ms");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// An online baseline of a running DL/I server (issue 293): taken while a client is connected
+/// and committing, restorable at the baseline and at a later cut shipped from the live store.
+/// Expected values come from what the test committed and from which sync point each key was
+/// committed at.
+#[test]
+fn a_running_dli_server_takes_its_pitr_baseline_and_restores() {
+    use oliviadb_ops::pitr::{self, Inventory};
+    let root = tmp("online-base");
+    let store = root.join("store");
+    let mut cfg = server::Config::new(store.clone());
+    cfg.libs = vec![lib(&root)];
+    cfg.runtime = Runtime::ASCII_BE;
+    let srv = server::start(&cfg).unwrap();
+    let addr = srv.addr.to_string();
+    let mut c = Client::connect(&addr).unwrap();
+    c.schedule("SRVPSB").unwrap();
+    for k in ["A1", "A2"] {
+        assert_eq!(isrt(&mut c, k).unwrap(), "  ");
+    }
+    c.sync().unwrap();
+    let base = root.join("base");
+    let mut out = vec![];
+    let code = oliviadb_ops::cli::run(
+        &["pitr".into(), "begin".into(), "--server".into(), addr.clone(), "--out".into(), base.to_string_lossy().into_owned()],
+        &mut out,
+    );
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
+    let base_v: u64 = c.admin("status", vec![]).unwrap().get("version").and_then(|v| v.as_str()).unwrap().parse().unwrap();
+    // Refused for an existing directory: nothing is overwritten.
+    let mut out2 = vec![];
+    assert_ne!(
+        oliviadb_ops::cli::run(
+            &["pitr".into(), "begin".into(), "--server".into(), addr.clone(), "--out".into(), base.to_string_lossy().into_owned()],
+            &mut out2
+        ),
+        0
+    );
+    for k in ["A3", "A4"] {
+        assert_eq!(isrt(&mut c, k).unwrap(), "  ");
+    }
+    c.sync().unwrap();
+    let cut: u64 = c.admin("status", vec![]).unwrap().get("version").and_then(|v| v.as_str()).unwrap().parse().unwrap();
+    assert!(cut > base_v);
+    let log = root.join("log");
+    let inv = Inventory { store: Some(store.clone()), ..Inventory::default() };
+    pitr::ship(&inv, &base, &log, cut).unwrap();
+    // The restored tree holds the segment (its data starts with the key padded to six).
+    let present = |dir: &Path, key: &str| -> bool {
+        let db = oliviadb_core::Db::open(
+            oliviadb_core::vfs::OsVfs::arc(),
+            dir.to_str().unwrap(),
+            oliviadb_core::Options::default(),
+            Arc::new(oliviadb_core::clock::SystemClock),
+        )
+        .unwrap();
+        let needle = root_data(key);
+        let mut it = db.iter(u64::MAX);
+        it.seek(b"").unwrap();
+        while it.valid() {
+            if it.value().windows(needle.len()).any(|w| w == needle.as_slice()) {
+                return true;
+            }
+            it.next().unwrap();
+        }
+        false
+    };
+    for (at, has) in [(base_v, ["A1", "A2"].as_slice()), (cut, ["A1", "A2", "A3", "A4"].as_slice())] {
+        let dir = root.join(format!("restored-{at}"));
+        pitr::restore(&base, &log, &dir, at, None).unwrap();
+        let tree = dir.join("dli/0");
+        for k in ["A1", "A2", "A3", "A4"] {
+            assert_eq!(present(&tree, k), has.contains(&k), "key {k} restored at {at}");
+        }
+    }
+}

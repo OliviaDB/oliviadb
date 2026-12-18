@@ -36,10 +36,6 @@ aggregate Customer {
     }
   }
 }
-aggregate Order {
-  key id: string(4)
-  ref buyer -> Customer
-}
 profile admin for service "svc-admin" {
   get Customer/{id}/**
   list Customer limit 100
@@ -50,7 +46,6 @@ profile admin for service "svc-admin" {
   update Customer/{id}/Account/{n}
   delete Customer/{id}
   watch Customer/**
-  get Order/{id}
 }
 profile teller for service "teller-ui" {
   rows Customer where branch = $user.branch
@@ -81,6 +76,7 @@ fn key(k: &str, principal: &str, attrs: &[(&str, &str)], write: bool) -> ApiKey 
             profiles: if write { vec![Profile::Read, Profile::Memory] } else { vec![Profile::Read] },
         },
         attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<HashMap<_, _>>(),
+        act_for: vec![],
     }
 }
 
@@ -101,7 +97,6 @@ async fn start(name: &str) -> std::net::SocketAddr {
         .with_profiles(AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap())
         .with_native_data()
         .unwrap();
-    assert!(app.native.as_ref().unwrap().summary().contains("Order not served"));
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a = l.local_addr().unwrap();
     tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
@@ -268,11 +263,6 @@ async fn reads_and_writes_under_profiles() {
     let (st, v) =
         call(a, "POST", "/v1/aggregates/Customer/C1/Account/A8", "k-kyc", Some(json!({"fields": {"currency": "EUR", "balance": "1", "status": "open"}}))).await;
     assert_eq!(st, 403, "a proposed write is not a grant: {v}");
-
-    // Not served natively: a relationship without a field.
-    let (st, v) = call(a, "GET", "/v1/aggregates/Order/O1", "k-admin", None).await;
-    assert_eq!(st, 501, "{v}");
-    assert!(v["detail"].as_str().unwrap().contains("ref statements"), "{v}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -606,7 +596,7 @@ fn a_server_refuses_a_schema_file_older_than_an_offline_step_deployed() {
     let v1 = "schema s version 1\naggregate Account {\n  key n: string(8)\n  1 balance: decimal(18,2)\n}\nprofile p for service \"svc\" {\n  get Account/{n}\n  insert Account\n}\n";
     let v2 = v1.replace("version 1", "version 2").replace("  1 balance: decimal(18,2)\n", "  1 balance: decimal(18,2)\n  2 balance_v2: decimal(18,4)\n");
     let app = |schema: &str| {
-        let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
+        let mem = Arc::new(Memory::open(Config::new(d.join("memory"), oliviadb_testkit::key("master-7"))).unwrap());
         App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
             .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
             .with_native_data()
@@ -617,13 +607,45 @@ fn a_server_refuses_a_schema_file_older_than_an_offline_step_deployed() {
     std::fs::create_dir_all(&mig).unwrap();
     std::fs::write(mig.join("V001_balance_v2.olv"), &v2).unwrap();
     let items = oliviadb_ops::migrate_cmd::read_items(&mig).unwrap();
-    let store = d.join("state");
-    let cfg = oliviadb_ops::migrate_cmd::Config { store: Some(&store), api: None, opts: oliviadb_backfill::Options::default(), allow_breaking: false };
+    let store = d.clone();
+    let cfg = oliviadb_ops::migrate_cmd::Config {
+        store: Some(&store),
+        api: None,
+        opts: oliviadb_backfill::Options::default(),
+        allow_breaking: false,
+        materialize: false,
+        filled: vec![],
+    };
     let (lines, _) = oliviadb_ops::migrate_cmd::run_items(&items, cfg, &mut |_| {}, None).unwrap();
     assert_eq!(lines[0].status, "applied");
     let e = app(v1).err().expect("the old schema file is refused at start");
     assert!(e.contains("version 1") && e.contains("version 2") && e.contains("older"), "{e}");
     drop(app(&v2).unwrap());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Issue 291: `--store` of the offline steps is the server's data directory (its `dir`), whose native
+/// tree is `memory/state`: the step must write the record where the server reads it, and a server that
+/// has itself served version 2 does not start on the version 1 file even when the difference is not
+/// breaking (a downgrade that only changes the version).
+#[test]
+fn a_server_does_not_go_back_to_an_older_version_of_the_schema_it_served() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-native-downgrade-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let v1 = "schema s version 1\naggregate Account {\n  key n: string(8)\n  1 balance: decimal(18,2)\n}\nprofile p for service \"svc\" {\n  get Account/{n}\n  insert Account\n}\n";
+    let v2 = v1.replace("version 1", "version 2");
+    let app = |schema: &str| {
+        let mem = Arc::new(Memory::open(Config::new(d.join("memory"), oliviadb_testkit::key("master-7"))).unwrap());
+        App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
+            .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
+            .with_native_data()
+    };
+    drop(app(&v2).unwrap());
+    let e = app(v1).err().expect("a server that served version 2 refuses the version 1 file");
+    assert!(e.contains("version 1") && e.contains("version 2") && e.contains("older"), "{e}");
+    // The same version again, and a later one, start.
+    drop(app(&v2).unwrap());
+    drop(app(&v2.replace("version 2", "version 3")).unwrap());
     let _ = std::fs::remove_dir_all(&d);
 }
 

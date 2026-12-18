@@ -20,8 +20,7 @@ checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
  "const-random",
- "getrandom 0.3.4",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "once_cell",
  "serde",
  "version_check",
@@ -464,7 +463,7 @@ version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d66bb491e9fc48cb3fed9d57df886880a751d540d645ebc86b6d9d35b8fa8457"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "tiny-keccak",
 ]
 
@@ -548,7 +547,7 @@ version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "hybrid-array",
  "rand_core 0.10.1",
 ]
@@ -1134,14 +1133,14 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
  "js-sys",
  "libc",
- "r-efi 6.0.0",
+ "r-efi 7.2.0",
  "rand_core 0.10.1",
  "wasm-bindgen",
 ]
@@ -1281,9 +1280,9 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "1.13.0"
+version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3"
+checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -1331,9 +1330,9 @@ dependencies = [
 
 [[package]]
 name = "hyper-util"
-version = "0.1.21"
+version = "0.1.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff"
+checksum = "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -1348,6 +1347,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "socket2",
+ "sync_wrapper",
  "tokio",
  "tower-service",
  "tracing",
@@ -1582,7 +1582,7 @@ version = "0.1.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "libc",
 ]
 
@@ -1599,9 +1599,9 @@ dependencies = [
 
 [[package]]
 name = "jsonschema"
-version = "0.64.1"
+version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6721332ada72b7f5856796590e1b2f99983663135c59dd8e151989f4d7ecdb3"
+checksum = "d9bcaf4377b58ea1100d926fb8eb86426bd6ec2e2dba8fe6fd2ffcbebdbf4049"
 dependencies = [
  "ahash",
  "bytecount",
@@ -1610,10 +1610,10 @@ dependencies = [
  "fancy-regex 0.20.2",
  "getrandom 0.3.4",
  "itoa",
+ "jsonschema-graph",
  "jsonschema-regex",
  "jsonschema-value",
  "num-bigint 0.4.8",
- "num-cmp",
  "num-integer",
  "num-traits",
  "percent-encoding",
@@ -1627,25 +1627,36 @@ dependencies = [
 ]
 
 [[package]]
-name = "jsonschema-regex"
-version = "0.64.1"
+name = "jsonschema-graph"
+version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d513bd86526493cd60c1ff718e3d648289fb4f95e47f897bbecb1cae42d4ff2"
+checksum = "1b933a381d46fa64864c0f9ed8655bb9d57def0cd41345002e03364fca17f731"
+dependencies = [
+ "ahash",
+ "jsonschema-value",
+ "referencing",
+ "serde_json",
+]
+
+[[package]]
+name = "jsonschema-regex"
+version = "0.65.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "723d58cb08051f479662f756ae2ed535afd0314bcc0381631f5a863c7d4268ed"
 dependencies = [
  "regex-syntax",
 ]
 
 [[package]]
 name = "jsonschema-value"
-version = "0.64.1"
+version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74afb691bf8e8dbd9b4aba7734be50012862ac330497c0d77df58509d48963db"
+checksum = "3bf0874ee12e88106e6ff7e09563af209e45a16deca387eac7cd54e30345cbe5"
 dependencies = [
  "ahash",
  "bytecount",
  "getrandom 0.3.4",
  "memchr",
- "num-cmp",
  "num-traits",
  "serde_json",
  "zmij",
@@ -1868,12 +1879,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "num-cmp"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63335b2e2c34fae2fb0aa2cecfd9f0832a1e24b3b32ecec612c3426d46dc8aaa"
-
-[[package]]
 name = "num-complex"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1947,7 +1952,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-backfill"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
  "rustls",
@@ -1958,7 +1963,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-bench"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -1976,14 +1981,14 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-core"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-observe",
 ]
 
 [[package]]
 name = "oliviadb-dli-ffi"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
  "oliviadb-engine-dli",
@@ -1995,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-jni"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "jni",
  "oliviadb-core",
@@ -2010,7 +2015,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-lib"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
  "oliviadb-dli-ffi",
@@ -2026,7 +2031,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-serve"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "libc",
  "oliviadb-core",
@@ -2037,7 +2042,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-view"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
  "oliviadb-engine-dli",
@@ -2048,7 +2053,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-embedded"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
  "oliviadb-mcp",
@@ -2060,8 +2065,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "oliviadb-embedded-ffi"
+version = "0.6.0"
+dependencies = [
+ "oliviadb-embedded",
+ "serde_json",
+]
+
+[[package]]
+name = "oliviadb-embedded-jni"
+version = "0.6.0"
+dependencies = [
+ "jni",
+ "oliviadb-embedded-ffi",
+]
+
+[[package]]
+name = "oliviadb-embedded-node"
+version = "0.6.0"
+dependencies = [
+ "oliviadb-embedded-ffi",
+]
+
+[[package]]
 name = "oliviadb-engine-dli"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
  "oliviadb-observe",
@@ -2071,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-fuzzing"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
  "oliviadb-engine-dli",
@@ -2085,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-lsp"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-schema",
  "serde_json",
@@ -2093,7 +2121,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-mcp"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "jsonschema",
  "oliviadb-core",
@@ -2107,10 +2135,10 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-memory"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "chacha20poly1305",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "hmac",
  "libc",
  "oliviadb-core",
@@ -2124,10 +2152,10 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-memory-model"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "chacha20poly1305",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "hmac",
  "oliviadb-core",
  "serde",
@@ -2137,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-models"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -2150,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-observe"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
@@ -2161,10 +2189,11 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-ops"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "csv",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
+ "hmac",
  "libc",
  "oliviadb-backfill",
  "oliviadb-core",
@@ -2175,6 +2204,9 @@ dependencies = [
  "oliviadb-schema",
  "oliviadb-shm",
  "parquet",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2",
@@ -2185,11 +2217,11 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-raft"
-version = "0.5.5"
+version = "0.6.0"
 
 [[package]]
 name = "oliviadb-raftlog"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
  "oliviadb-raft",
@@ -2197,14 +2229,15 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-schema"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
+ "serde_json",
 ]
 
 [[package]]
 name = "oliviadb-server"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -2241,7 +2274,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-shm"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "libc",
  "oliviadb-core",
@@ -2249,14 +2282,14 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-sim"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
 ]
 
 [[package]]
 name = "oliviadb-sql"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "hmac",
  "oliviadb-core",
@@ -2274,7 +2307,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-testkit"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "sha2",
 ]
@@ -2699,7 +2732,7 @@ checksum = "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
 dependencies = [
  "aws-lc-rs",
  "bytes",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "lru-slab",
  "rand 0.10.4",
  "rand_pcg",
@@ -2745,9 +2778,9 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
 name = "r-efi"
-version = "6.0.0"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rand"
@@ -2766,7 +2799,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
 dependencies = [
  "chacha20",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "rand_core 0.10.1",
 ]
 
@@ -2856,9 +2889,9 @@ dependencies = [
 
 [[package]]
 name = "rcgen"
-version = "0.14.11"
+version = "0.14.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83cc7c8e8367375810f3aaec74e67c1eeecbd2a32efabeaaa7fd210dc61f0ceb"
+checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
 dependencies = [
  "pem",
  "ring",
@@ -2914,9 +2947,9 @@ dependencies = [
 
 [[package]]
 name = "referencing"
-version = "0.64.1"
+version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eaa17476671ba3b2a03813bd53e8bc71bfa749a617abf5ab6f7fbdbbd6bbae63"
+checksum = "78ac21c72f1472ef75c8e9dda4102edc47b74103543e22244bacd186f1e117a2"
 dependencies = [
  "ahash",
  "fluent-uri",
@@ -3048,9 +3081,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.47"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ac0e747c10d93d873fd4c50b26ef47ad92d1bfb48f6922003bb514070f6e88c"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -3488,7 +3521,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -4512,7 +4545,7 @@ checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "indexmap",
  "libc",
  "memchr",

@@ -29,6 +29,14 @@ public class Bank {
     static Customer tasks(Db db) {
         // 1. A customer with all accounts, their transactions and the cards.
         Customer c = db.get(Customer.key("C1")).tree().send();
+        // node() checks that the path names the model's own key (OliviaDB/oliviadb#343).
+        eq(c.node().path().text(), "Customer/C1", "node path");
+        try {
+            Path.of("Customer/OTHER").requireKey("C1");
+            throw new IllegalStateException("a path with another key was accepted");
+        } catch (IllegalArgumentException expected) {
+            // refused
+        }
         eq(List.of(c.id(), c.name(), c.branch()), List.of("C1", "Ada Lovelace", "B1"), "customer");
         eq(c.kind(), new CustomerKind.Retail(LocalDate.of(1815, 12, 10)), "kind");
         eq(c.isTree(), true, "isTree");
@@ -48,8 +56,8 @@ public class Bank {
         } catch (IllegalStateException e) {
             eq(e.getMessage().contains("no path"), true, "detached node error identifies missing path");
         }
-        // Newest first (posted desc); the two twins of T1 in their insertion order.
-        eq(a1.txns().stream().map(t -> t.amount().toPlainString()).toList(), List.of("-12.00", "-4.50", "-3.00"), "amounts");
+        // Newest first (posted desc); the two twins of T1 newest first too (spec/path-keys.md, twins under a desc key).
+        eq(a1.txns().stream().map(t -> t.amount().toPlainString()).toList(), List.of("-12.00", "-3.00", "-4.50"), "amounts");
         eq(a1.txns().get(0).merchant().text(), "M2", "merchant");
         eq(c.cards().stream().map(k -> k.pan() + " " + k.account().text()).toList(), List.of("4111111111111111 A1"), "cards");
         // A node read leaves the child listings empty and says so.

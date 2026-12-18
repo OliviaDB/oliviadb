@@ -10,9 +10,15 @@
 
 pub mod dsl;
 pub mod dsl_java;
+pub mod dsl_java_v2;
 pub mod dsl_python;
+pub mod dsl_python_v2;
 pub mod dsl_rust;
+pub mod dsl_rust_v2;
 pub mod dsl_ts;
+pub mod dsl_ts_v2;
+pub mod openapi;
+pub mod v2;
 
 use crate::guard::{Access, Decision, Guard};
 use crate::ir::*;
@@ -26,6 +32,8 @@ pub enum Lang {
     Ts,
     Python,
     Java,
+    /// The OpenAPI document of a profile (not a client).
+    OpenApi,
 }
 
 impl Lang {
@@ -35,6 +43,7 @@ impl Lang {
             "ts" | "typescript" => Some(Lang::Ts),
             "python" | "py" => Some(Lang::Python),
             "java" => Some(Lang::Java),
+            "openapi" | "oas" => Some(Lang::OpenApi),
             _ => None,
         }
     }
@@ -137,9 +146,32 @@ pub struct KeyDef {
     pub ty: Scalar,
 }
 
+/// Where a read happens (v2 keeps one read shape per distinct grant, review 2 of the 0.6 design, 4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReadSource {
+    Get,
+    Tree,
+    List,
+    Watch,
+    /// Index hits and tree children of other grants.
+    Other,
+}
+
+/// What one read shows of a type: the fields it shows (names, in schema order), with the
+/// places that read it.
+#[derive(Debug, Clone)]
+pub struct RawShape {
+    pub sources: Vec<ReadSource>,
+    pub shown: Vec<String>,
+    /// Of those, the ones this profile shows masked (display only, not a value).
+    pub masked: Vec<String>,
+}
+
 /// A node type the profile reaches.
 #[derive(Debug, Clone)]
 pub struct NodeDef {
+    /// The distinct read shapes of the type, one per different set of fields shown (v2).
+    pub shapes: Vec<RawShape>,
     /// Type path (`Customer/Account`).
     pub tpath: String,
     /// Base of the generated names (`Account`; `Customer_Note` when two aggregates
@@ -272,6 +304,8 @@ struct Builder<'a> {
     by_tpath: BTreeMap<String, usize>,
     /// Shown field sets per node, one per place it is read.
     shown: BTreeMap<usize, Vec<BTreeSet<String>>>,
+    /// The same, with the place that reads (v2 shapes).
+    shown_by: BTreeMap<usize, Vec<(ReadSource, BTreeSet<String>)>>,
     unions: Vec<Union>,
 }
 
@@ -300,6 +334,7 @@ impl<'a> Builder<'a> {
             base: n.name.clone(),
             key,
             twin: n.twins != Twins::Unique,
+            shapes: vec![],
             read: None,
             new: None,
             patch: None,
@@ -343,9 +378,14 @@ impl<'a> Builder<'a> {
 
     /// The fields a decision shows of a node type.
     fn record(&mut self, node: usize, d: &Decision) {
+        self.record_as(node, d, ReadSource::Other)
+    }
+
+    fn record_as(&mut self, node: usize, d: &Decision, src: ReadSource) {
         let n = self.node_type(&self.nodes[node].tpath.clone());
         let set: BTreeSet<String> =
             n.all_fields().filter(|f| d.fields.as_ref().is_none_or(|x| x.contains(&f.name)) && !d.except.contains(&f.name)).map(|f| f.name.clone()).collect();
+        self.shown_by.entry(node).or_default().push((src, set.clone()));
         self.shown.entry(node).or_default().push(set);
     }
 
@@ -398,7 +438,7 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let cn = self.node(&cp);
-            self.record(cn, &d);
+            self.record_as(cn, &d, ReadSource::Tree);
             kids.push((c.name.clone(), cn));
             self.tree(&cp);
         }
@@ -453,6 +493,7 @@ pub fn model(sc: &Schema, profile: &str) -> Result<Api, String> {
         nodes: vec![],
         by_tpath: BTreeMap::new(),
         shown: BTreeMap::new(),
+        shown_by: BTreeMap::new(),
         unions: vec![],
     };
     let mut methods: Vec<Method> = vec![];
@@ -474,6 +515,11 @@ pub fn model(sc: &Schema, profile: &str) -> Result<Api, String> {
                     let ty = match on.key.iter().find(|k| k.name == ip.field) {
                         Some(k) => k.ty.clone(),
                         None => on.field(&ip.field).ok_or_else(|| format!("{doc}: {} has no {}", ix.on, ip.field))?.ty.clone(),
+                    };
+                    // An expression part is asked for in the function's result type (`year(f)` is an int).
+                    let ty = match &ip.func {
+                        Some(f) => f.result_type(&ty).map_err(|e| format!("{doc}: index {}: {e}", ix.name))?,
+                        None => ty,
                     };
                     let ty = b.scalar(&ix.on, &ip.field, &ty, false);
                     parts.push(KeyDef { name: ip.field.clone(), ty });
@@ -569,19 +615,19 @@ pub fn model(sc: &Schema, profile: &str) -> Result<Api, String> {
                     segs.push(Seg::Key { node, param: fresh(&base) });
                 }
                 let d = b.check(&tpath, false, &Access::Get);
-                b.record(node, &d);
+                b.record_as(node, &d, ReadSource::Tree);
                 b.tree(&tpath);
                 words.push("tree".into());
                 Kind::Get { node, tree: true, as_of }
             }
             Verb::Get if ends_key => {
                 let d = b.check(&tpath, false, &Access::Get);
-                b.record(node, &d);
+                b.record_as(node, &d, ReadSource::Get);
                 Kind::Get { node, tree: false, as_of }
             }
             Verb::List | Verb::Range if !ends_key && !rest => {
                 let d = b.check(&tpath, true, &Access::List { limit: g.limit });
-                b.record(node, &d);
+                b.record_as(node, &d, ReadSource::List);
                 Kind::List { node, limit: g.limit, as_of }
             }
             Verb::Insert if !rest => {
@@ -627,7 +673,7 @@ pub fn model(sc: &Schema, profile: &str) -> Result<Api, String> {
                     let d = b.guard.check(&Builder::data_path(a, &refs, false), &Access::Watch);
                     if d.allowed && !d.observed {
                         let n = b.node(&tp);
-                        b.record(n, &d);
+                        b.record_as(n, &d, ReadSource::Watch);
                         nodes.push(n);
                     }
                 }
@@ -656,6 +702,30 @@ pub fn model(sc: &Schema, profile: &str) -> Result<Api, String> {
         if bases.iter().filter(|x| **x == n.base).count() > 1 {
             n.base = n.tpath.replace('/', "_");
         }
+    }
+    // v2: one shape per distinct set of fields shown; equal shapes share.
+    for (node, reads) in std::mem::take(&mut b.shown_by) {
+        let tpath = b.nodes[node].tpath.clone();
+        let agg = tpath.split('/').next().unwrap().to_string();
+        let order: Vec<String> = b.node_type(&tpath).all_fields().map(|f| f.name.clone()).collect();
+        let masked: Vec<String> = b.node_type(&tpath).all_fields().filter(|f| b.masked(&agg, &tpath, f)).map(|f| f.name.clone()).collect();
+        let mut shapes: Vec<RawShape> = vec![];
+        for (src, set) in reads {
+            let shown: Vec<String> = order.iter().filter(|f| set.contains(*f)).cloned().collect();
+            match shapes.iter_mut().find(|x| x.shown == shown) {
+                Some(x) => {
+                    if !x.sources.contains(&src) {
+                        x.sources.push(src)
+                    }
+                }
+                None => {
+                    let m = masked.iter().filter(|f| shown.contains(*f)).cloned().collect();
+                    shapes.push(RawShape { sources: vec![src], shown, masked: m })
+                }
+            }
+        }
+        shapes.sort_by_key(|x| x.sources.iter().min().copied());
+        b.nodes[node].shapes = shapes;
     }
     // Read structs: the union of the fields shown; a field every read shows (outside a
     // variant) is required.

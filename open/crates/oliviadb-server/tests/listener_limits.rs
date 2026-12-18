@@ -37,6 +37,7 @@ fn app(name: &str, limits: HttpLimits) -> Arc<App> {
             sha256: sha256(b"key-a"),
             identity: Identity { tenant: "acme".into(), principal: "agent-a".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
             attrs: HashMap::new(),
+            act_for: vec![],
         }],
     };
     let mut app = App::new(Core::new(mem), auth, Arc::new(MemoryOnly));

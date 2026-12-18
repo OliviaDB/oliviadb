@@ -9,6 +9,8 @@
 use crate::Problem;
 use crate::auth::Caller;
 use crate::wire::{Rd, put_lp, put_varint};
+use oliviadb_core::sync::MutexExt;
+use oliviadb_dli::compact::{self, Call, Shadow};
 use oliviadb_dli::program::{MAX_CALL_GROUP, call_group_shape, call_group_sync_shape};
 use oliviadb_dli::psb::PcbKind;
 use oliviadb_dli::{Runtime, Status};
@@ -47,6 +49,17 @@ pub mod op {
     /// Independent retrievals through distinct database PCBs (spec/dli-programs.md 3.8).
     pub const DLI_CALL_READS: u8 = 0x45;
     pub const DLI_READS_RESULT: u8 = 0x46;
+    /// Compact call frames (spec/dli-programs.md 3.9; HELLO option `dli_compact`): DLI_CALL and
+    /// DLI_CALL_AHEAD with the mask and the areas as deltas, and their answers.
+    pub const DLI_CALL_C: u8 = 0x47;
+    pub const DLI_RESULT_C: u8 = 0x48;
+    pub const DLI_CALL_AHEAD_C: u8 = 0x49;
+    pub const DLI_RESULTS_C: u8 = 0x4A;
+
+    /// A compact call frame.
+    pub fn is_compact(op: u8) -> bool {
+        matches!(op, DLI_CALL_C | DLI_CALL_AHEAD_C)
+    }
 
     /// A frame a client sends to run DL/I programs.
     pub fn is_request(op: u8) -> bool {
@@ -66,6 +79,8 @@ pub mod op {
                 | DLI_CALL_GROUP
                 | DLI_CALL_GROUP_SYNC
                 | DLI_CALL_READS
+                | DLI_CALL_C
+                | DLI_CALL_AHEAD_C
         )
     }
 }
@@ -148,7 +163,11 @@ pub struct ConnPrograms {
     next: u32,
     progs: HashMap<u32, Arc<Prog>>,
     cancels: Vec<Arc<AtomicBool>>,
+    /// What both ends hold of each program's PCB for the compact frames (spec 3.9).
+    shadows: Shadows,
 }
+
+type Shadows = Arc<Mutex<HashMap<(u32, u16), Shadow>>>;
 
 /// A scheduled program and whether a call of it is in flight. The claim, not the mutex,
 /// marks the call in flight: a call tried on the connection's task that must wait for a lock
@@ -197,13 +216,14 @@ impl ConnPrograms {
 /// The connection ended: calls waiting for locks give up; the programs are backed out as
 /// they are dropped (now, or when their call in flight returns).
 pub fn end_connection(engine: Option<&Arc<Engine>>, progs: &Mutex<ConnPrograms>) {
-    let mut c = progs.lock().unwrap();
+    let mut c = progs.lock_ok();
     if let Some(e) = engine {
         for t in c.cancels.drain(..) {
             e.cancel(&t);
         }
     }
     c.progs.clear();
+    c.shadows.lock_ok().clear();
 }
 
 fn refusal(r: Refusal) -> Problem {
@@ -309,14 +329,14 @@ pub fn watch(caller: &Caller, session: &str, conn: u64, stream: u32, tx: tokio::
     if session.is_empty() {
         return false;
     }
-    watches().lock().unwrap().insert(session.to_string(), Watch { owner: owner_of(caller), conn, stream, tx, asked: HashMap::new() });
+    watches().lock_ok().insert(session.to_string(), Watch { owner: owner_of(caller), conn, stream, tx, asked: HashMap::new() });
     true
 }
 
 /// Connection `conn` ended: the control stream it held, if any, goes (read-aheads of the
 /// session are not run any more; one in flight is settled by the program's next request).
 pub fn unwatch(session: &str, conn: u64) {
-    let mut w = watches().lock().unwrap();
+    let mut w = watches().lock_ok();
     if w.get(session).is_some_and(|x| x.conn == conn) {
         w.remove(session);
     }
@@ -326,12 +346,12 @@ pub fn unwatch(session: &str, conn: u64) {
 /// when the session has a control stream of the same caller.
 fn revoker(caller: &Caller, session: &str, n: u32) -> Option<Revoker> {
     let owner = owner_of(caller);
-    if !watches().lock().unwrap().get(session).is_some_and(|w| w.owner == owner) {
+    if !watches().lock_ok().get(session).is_some_and(|w| w.owner == owner) {
         return None;
     }
     let session = session.to_string();
     Some(Arc::new(move |rv: Revocation| {
-        let mut all = watches().lock().unwrap();
+        let mut all = watches().lock_ok();
         let Some(w) = all.get_mut(&session) else { return };
         w.asked.insert((n, rv.batch), rv);
         let mut b = n.to_be_bytes().to_vec();
@@ -636,7 +656,7 @@ pub enum Now {
 /// call. A call that meets a record only another program's read-ahead holds asks for it to
 /// be taken back in that first attempt, as [`Engine::call`]'s attempts do, and waits for the
 /// answer on the pool.
-pub fn frame_now(app: &crate::App, caller: Option<&Caller>, session: &str, progs: &Mutex<ConnPrograms>, opcode: u8, body: &[u8], budget: usize) -> Now {
+fn frame_now_std(app: &crate::App, caller: Option<&Caller>, session: &str, progs: &Mutex<ConnPrograms>, opcode: u8, body: &[u8], budget: usize) -> Now {
     let ahead_frame = opcode == op::DLI_CALL_AHEAD;
     if opcode != op::DLI_CALL && !ahead_frame && opcode != op::DLI_CALL_GROUP {
         return Now::Pool;
@@ -808,7 +828,7 @@ pub fn frame_now(app: &crate::App, caller: Option<&Caller>, session: &str, progs
 ///
 /// `budget`: the bytes a DLI_RESULTS answer may carry (half the connection's `max_frame`).
 #[allow(clippy::too_many_arguments)]
-pub fn frame(
+fn frame_std(
     app: &crate::App,
     caller: &Caller,
     session: &str,
@@ -861,7 +881,7 @@ pub fn frame(
             let yes = |k: &str| opts.get(k).is_some_and(|v| matches!(v.as_str(), "1" | "Y" | "y" | "yes" | "true"));
             let s = engine.schedule(&psb, rt, Batch { bko: yes("bko"), disk_log: yes("disk_log") }).map_err(refusal)?;
             let mut b = vec![];
-            let mut c = progs.lock().unwrap();
+            let mut c = progs.lock_ok();
             c.next += 1;
             let n = c.next;
             b.extend_from_slice(&n.to_be_bytes());
@@ -882,7 +902,7 @@ pub fn frame(
             let given = r.u16().map_err(bad)?;
             r.end().map_err(bad)?;
             let rv = {
-                let mut all = watches().lock().unwrap();
+                let mut all = watches().lock_ok();
                 let w = all.get_mut(session).filter(|w| w.owner == owner_of(caller));
                 w.and_then(|w| w.asked.remove(&(n, batch)))
             };
@@ -1058,7 +1078,9 @@ pub fn frame(
             drop(s);
             if how <= 1 {
                 // The program ends (an abnormal end is its backout, as it is dropped).
-                progs.lock().unwrap().progs.remove(&n);
+                let mut c = progs.lock_ok();
+                c.progs.remove(&n);
+                c.shadows.lock_ok().retain(|(p, _), _| *p != n);
             }
             r.map_err(refusal)?;
             Ok((op::DLI_DONE, vec![0]))
@@ -1073,5 +1095,84 @@ pub fn frame(
             Ok((op::DLI_DONE, vec![(last >= seq) as u8]))
         }
         o => Err(Problem::new(400, "invalid-request", format!("opcode {o:#04x} is no DL/I request"))),
+    }
+}
+
+fn compact_bad(e: oliviadb_dli::compact::Bad) -> Problem {
+    Problem::new(400, "invalid-request", e.to_string())
+}
+
+/// A compact request as the standard one it stands for (spec 3.9): the call, and the body.
+fn expand_request(shadows: &Shadows, body: &[u8], limit: usize) -> Result<(Call, Vec<u8>), Problem> {
+    let (p, pcb) = compact::peek_call(body).map_err(compact_bad)?;
+    let shadow = shadows.lock_ok().get(&(p, pcb)).cloned();
+    let (call, rest) = compact::get_call(body, shadow.as_ref(), limit).map_err(compact_bad)?;
+    let mut std = vec![];
+    compact::put_std_call(&mut std, &call);
+    std.extend_from_slice(rest);
+    Ok((call, std))
+}
+
+/// The answer of a compact request: the standard answer as a compact one, and both ends'
+/// shadow of the call's PCB updated. Answers that are no result (a refusal, a diagnostic) go
+/// as they are and leave the shadow.
+fn compact_answer(shadows: &Shadows, call: &Call, out: Result<(u8, Vec<u8>), Problem>) -> Result<(u8, Vec<u8>), Problem> {
+    let (aop, b) = out?;
+    let base = (&call.mask[..], &call.areas[..]);
+    let (op, body, shadow) = match aop {
+        op::DLI_RESULT => {
+            let (c, s) = compact::compact_result(&b, base).map_err(compact_bad)?;
+            (op::DLI_RESULT_C, c, s)
+        }
+        op::DLI_RESULTS => {
+            let (c, s) = compact::compact_results(&b, base).map_err(compact_bad)?;
+            (op::DLI_RESULTS_C, c, s)
+        }
+        _ => return Ok((aop, b)),
+    };
+    shadows.lock_ok().insert((call.prog, call.pcb), shadow);
+    Ok((op, body))
+}
+
+fn standard_opcode(opcode: u8) -> u8 {
+    if opcode == op::DLI_CALL_C { op::DLI_CALL } else { op::DLI_CALL_AHEAD }
+}
+
+/// Answer one DL/I frame of connection `progs` (its client's `session`, spec section 3.4):
+/// the answer's opcode and body. A compact call frame (3.9) is expanded to the standard one,
+/// and its answer made compact.
+///
+/// `budget`: the bytes a DLI_RESULTS answer may carry (half the connection's `max_frame`).
+#[allow(clippy::too_many_arguments)]
+pub fn frame(
+    app: &crate::App,
+    caller: &Caller,
+    session: &str,
+    progs: &Mutex<ConnPrograms>,
+    opcode: u8,
+    body: &[u8],
+    budget: usize,
+) -> Result<(u8, Vec<u8>), Problem> {
+    if !op::is_compact(opcode) {
+        return frame_std(app, caller, session, progs, opcode, body, budget);
+    }
+    let shadows = progs.lock_ok().shadows.clone();
+    let (call, std) = expand_request(&shadows, body, budget.saturating_mul(2))?;
+    let out = frame_std(app, caller, session, progs, standard_opcode(opcode), &std, budget);
+    compact_answer(&shadows, &call, out)
+}
+
+/// [`frame_now_std`] for compact call frames too.
+pub fn frame_now(app: &crate::App, caller: Option<&Caller>, session: &str, progs: &Mutex<ConnPrograms>, opcode: u8, body: &[u8], budget: usize) -> Now {
+    if !op::is_compact(opcode) {
+        return frame_now_std(app, caller, session, progs, opcode, body, budget);
+    }
+    let shadows = progs.lock_ok().shadows.clone();
+    // A malformed frame is `frame`'s to refuse.
+    let Ok((call, std)) = expand_request(&shadows, body, budget.saturating_mul(2)) else { return Now::Pool };
+    match frame_now_std(app, caller, session, progs, standard_opcode(opcode), &std, budget) {
+        Now::Done(out) => Now::Done(compact_answer(&shadows, &call, out)),
+        Now::Pool => Now::Pool,
+        Now::Rest(f) => Now::Rest(Box::new(move || compact_answer(&shadows, &call, f()))),
     }
 }

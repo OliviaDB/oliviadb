@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `teller` profile of spec/schema/examples/bank.olv through its typed Rust code, against the
 //! data tests/dsl_server loads for the profile programs. Expected values worked out by hand: the
-//! profile's field grants, the order of keys (`posted desc`, twins in insertion order), its rows
+//! profile's field grants, the order of keys (`posted desc`, twins newest first), its rows
 //! (branch B1), its limits, inserts of unkeyed twins at a position.
 use bank_teller::*;
 
@@ -28,33 +28,46 @@ fn main() {
     let a = &p.nodes[0];
     assert_eq!((a.number.as_str(), a.currency.as_str(), a.balance.to_string(), a.status), ("A1", "EUR", "100.00".to_string(), AccountStatus::Open));
 
-    // range Customer/{id}/Account/{n}/Txn by posted limit 100: newest first, equal keys in the
-    // order inserted; pages of two.
+    // range Customer/{id}/Account/{n}/Txn by posted limit 100: newest first, equal keys newest first (spec/path-keys.md)
+    // too; pages of two.
     let txns = || Customer::key("C1").account("A1").txns();
     let amounts = |p: &Page<Txn>| p.nodes.iter().map(|t| t.amount.to_string()).collect::<Vec<_>>();
     let p1 = db.list(txns()).limit(2).send().unwrap();
-    assert_eq!(amounts(&p1), ["-12.00", "-4.50"]);
+    assert_eq!(amounts(&p1), ["-12.00", "-3.00"]);
     assert_eq!((p1.nodes[0].posted.to_string(), p1.nodes[0].seq), (T2.to_string(), 1));
     assert_eq!((p1.nodes[1].posted.to_string(), p1.nodes[1].seq), (T1.to_string(), 1));
     let p2 = db.list(txns()).limit(2).after(Cursor::next(p1.next.as_deref().unwrap())).send().unwrap();
-    assert_eq!((amounts(&p2), p2.next), (vec!["-3.00".to_string()], None));
+    assert_eq!((amounts(&p2), p2.next), (vec!["-4.50".to_string()], None));
     let all = db.list(txns()).send().unwrap();
-    assert_eq!(amounts(&all), ["-12.00", "-4.50", "-3.00"]);
-    assert_eq!((all.nodes[1].merchant.text.as_str(), all.nodes[1].note.as_str()), ("M1", "flat white"));
+    assert_eq!(amounts(&all), ["-12.00", "-3.00", "-4.50"]);
+    assert_eq!((all.nodes[1].merchant.text.as_str(), all.nodes[1].note.as_str()), ("M1", "espresso"));
     // The two twins with key (T1, 1) are distinct nodes, each named by its ordinal.
     let (o1, o2) = (all.nodes[1].ordinal.clone().unwrap(), all.nodes[2].ordinal.clone().unwrap());
     assert_ne!(o1, o2);
     // prefix: the first key part.
     let p = db.list(txns()).prefix(T1).send().unwrap();
-    assert_eq!(amounts(&p), ["-4.50", "-3.00"]);
+    assert_eq!(amounts(&p), ["-3.00", "-4.50"]);
     // count (native-protocol.md 4.6): the nodes the profile shows, summed over pages of `limit` examined.
     assert_eq!(db.list(txns()).count().unwrap(), 3);
     // Past the first page the count reads at the first page's version (as_of), which this
-    // profile (consistency strong) does not allow: 403, not a wrong number.
-    assert_eq!(db.list(txns()).limit(2).count().unwrap_err().status(), Some(403));
+    // profile (consistency strong) does not allow (403 on the wire); since 0.5.5 the client repeats
+    // such a page without as_of, so the count is the real one.
+    assert_eq!(db.list(txns()).limit(2).count().unwrap(), 3);
+    // The refusal itself stays tested: a raw read with as_of is 403 for this profile
+    // (spec/schema.md: `as_of` reads only when the profile says `as_of allowed`).
+    {
+        use std::io::{Read, Write};
+        let url = std::env::var("OLIVIADB_URL").unwrap();
+        let addr = url.trim_start_matches("http://").trim_end_matches('/').to_string();
+        let mut c = std::net::TcpStream::connect(&addr).unwrap();
+        write!(c, "GET /v1/aggregates/Customer/C1/Account/A1/Txn?count=true&limit=2&as_of=1 HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Token {key}\r\nConnection: close\r\n\r\n").unwrap();
+        let mut reply = String::new();
+        c.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 403"), "raw as_of: {}", reply.lines().next().unwrap_or(""));
+    }
     // where: the nodes of a page that hold the value; the other transaction is the M2 one.
     let m1 = db.list(txns()).where_(TxnWhere::default().merchant(Ref::new("M1"))).send().unwrap();
-    assert_eq!(amounts(&m1), ["-4.50", "-3.00"]);
+    assert_eq!(amounts(&m1), ["-3.00", "-4.50"]);
     assert_eq!(db.list(txns()).where_(TxnWhere::default().merchant(Ref::new("M2"))).count().unwrap(), 1);
     // A page of `limit` examined: the first page examines the newest one only (M2), so it has no
     // match and still continues.
@@ -64,7 +77,7 @@ fn main() {
     assert!(matches!(db.list(txns()).limit(101).send().unwrap_err(), oliviadb::Error::Config(_)), "refused before anything is sent");
 
     // update Customer/{id}/Account/{n} fields(status): the patch has no other field.
-    db.update(Customer::key("C1").account("A1"), AccountPatch::new().set_status(AccountStatus::Closed)).unwrap();
+    db.update(Customer::key("C1").account("A1"), AccountPatch::new().set_status(AccountStatus::Closed)).send().unwrap();
     assert_eq!(db.list(Customer::key("C1").accounts()).send().unwrap().nodes[0].status, AccountStatus::Closed);
 
     // insert Customer/{id}/Note: an unkeyed twin, at the end, then one before it.

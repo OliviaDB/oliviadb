@@ -59,10 +59,10 @@ cat > config.json <<EOF
 {"listen": "127.0.0.1:8443", "dir": "data", "audit_log": "audit.log",
  "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [
-  {"id": "ops-1", "sha256": "$(h ops)", "tenant": "acme", "principal": "ops", "profiles": ["read", "admin"]},
-  {"id": "dpo-1", "sha256": "$(h dpo)", "tenant": "acme", "principal": "dpo", "profiles": ["read", "admin"]},
-  {"id": "sec-1", "sha256": "$(h sec)", "tenant": "acme", "principal": "security", "profiles": ["read", "admin"]},
-  {"id": "app-1", "sha256": "$(h app)", "tenant": "acme", "principal": "app", "profiles": ["read", "memory"]}]}
+  {"id": "ops-1", "sha256": "$(h ops)", "tenant": "acme", "principal": "ops", "scopes": ["read", "admin"]},
+  {"id": "dpo-1", "sha256": "$(h dpo)", "tenant": "acme", "principal": "dpo", "scopes": ["read", "admin"]},
+  {"id": "sec-1", "sha256": "$(h sec)", "tenant": "acme", "principal": "security", "scopes": ["read", "admin"]},
+  {"id": "app-1", "sha256": "$(h app)", "tenant": "acme", "principal": "app", "scopes": ["read", "write"]}]}
 EOF
 cat > env.sh <<'EOS'
 # api KEYNAME METHOD PATH [JSON]: one call of the API with that key (ops, dpo, sec, app).
@@ -159,9 +159,9 @@ host's CPU and disk.
 2. **Find the hot keys.** Start with `OLIVIADB_HOT_PROFILE=1`, then `GET /v1/admin/hot?limit=10`
    (admin; default 10, maximum 100). Counts are approximate lower bounds from a bounded table,
    reset at restart, and key ids are opaque fingerprints.
-3. **Explain one request.** Add `profile=explain` (a plan and statistics, no rows) or
-   `profile=stats` (the reply and its statistics) to a read, for example `GET
-   /v1/aggregates/Customer?limit=10&profile=explain`, with a key that has the `admin` scope and
+3. **Explain one request.** Add `explain=plan` (a plan and statistics, no rows) or
+   `explain=stats` (the reply and its statistics) to a read, for example `GET
+   /v1/aggregates/Customer?limit=10&explain=plan`, with a key that has the `admin` scope and
    its normal read rights. For SQL, `EXPLAIN SELECT ...` and `EXPLAIN ANALYZE SELECT ...`
    ([observability](../observability.md#diagnose-one-request)).
 4. **Look at what grew.** `GET /v1/admin/stats/types` (and the `oliviadb_type_*` metrics) show
@@ -193,7 +193,7 @@ oliviadb slow_request protocol=http operation=GET status=200 duration_us=1041
     Using the oliviadb-operate skill, find why OliviaDB is slow for route R (or caller C). Restart staging
     (or, on production, ask me first) with OLIVIADB_SLOW_REQUEST_MS=50 and OLIVIADB_HOT_PROFILE=1, reproduce
     the slow request, and report: the slow_request lines, GET /v1/admin/hot, the plan from the same
-    request with profile=explain, and the in-flight and retry-factor metrics. Say which cause it is
+    request with explain=plan, and the in-flight and retry-factor metrics. Say which cause it is
     (scan without an index, hot key, cache misses, a lock wait) and propose one change. Do not change
     the schema or the configuration without my approval, and switch both settings off when done.
     ```

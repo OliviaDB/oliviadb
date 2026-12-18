@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 const APP: &str = r#"
 profile app for service "app" {
+  txn scope aggregate
   get    Customer/{id}/**
   list   Customer
   insert Customer
@@ -35,6 +36,12 @@ profile app for service "app" {
   insert Merchant
   update Merchant/{id}
   delete Merchant/{id}
+}
+profile small for service "small" {
+  get    Merchant/{id}
+  list   Merchant limit 2
+  insert Merchant
+  update Merchant/{id}
 }
 profile masked for service "masked" {
   get Customer/{id} fields(name, tax_id)
@@ -52,6 +59,7 @@ fn key(k: &str, principal: &str, attrs: &[(&str, &str)]) -> ApiKey {
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "bank".into(), principal: principal.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<HashMap<_, _>>(),
+        act_for: vec![],
     }
 }
 
@@ -73,8 +81,15 @@ fn server(tag: &str) -> Server {
     let mem = Arc::new(Memory::open(Config::new(&dir, oliviadb_testkit::key("master-9"))).unwrap());
     let text = format!("{}{APP}", include_str!("../../../../spec/schema/examples/bank.olv"));
     let schema = oliviadb_schema::load(&text).unwrap();
-    let auth =
-        AuthConfig { jwt: None, api_keys: vec![key("k-app", "app", &[]), key("k-teller", "teller-ui", &[("branch", "B1")]), key("k-masked", "masked", &[])] };
+    let auth = AuthConfig {
+        jwt: None,
+        api_keys: vec![
+            key("k-app", "app", &[]),
+            key("k-teller", "teller-ui", &[("branch", "B1")]),
+            key("k-masked", "masked", &[]),
+            key("k-small", "small", &[]),
+        ],
+    };
     let app =
         Arc::new(App::new(Core::new(mem), auth, Arc::new(MemoryOnly)).with_profiles(AccessProfiles::new(schema, false).unwrap()).with_native_data().unwrap());
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
@@ -432,4 +447,68 @@ fn redis_cli_over_tls() {
     // "field value" pair per line (an array would be one element per line, as above).
     let out = cli(&["-3"], "HGETALL Merchant/M6\n");
     assert_eq!(out.lines().collect::<Vec<_>>(), ["mcc 5499", "name Kiosk"], "{out}");
+}
+
+const M: &str = r#"{"name": "Shop", "mcc": "5812"}"#;
+
+/// Issue 418: a key that is not a path of a served aggregate is an error, not a missing node;
+/// a path that names a listing is an error in a command that takes a node. A well-formed path
+/// of an absent node stays nil. (docs/facades.md, "Differences from Redis".)
+#[test]
+fn a_key_that_is_not_a_node_path_is_an_error() {
+    let s = server("keys418");
+    let a = s.listen("127.0.0.1:0", None);
+    let mut c = connect(a);
+    assert_eq!(c.cmd(&["AUTH", "k-app"]), ok());
+    for k in ["foo", "Nope/x", "Merchants/M1"] {
+        for cmd in ["GET", "JSON.GET", "HGETALL", "HGET", "EXISTS"] {
+            let args: Vec<&str> = if cmd == "HGET" { vec![cmd, k, "name"] } else { vec![cmd, k] };
+            err_starts(&c.cmd(&args), "ERR");
+        }
+    }
+    for cmd in ["GET", "HGETALL"] {
+        err_starts(&c.cmd(&[cmd, "Merchant"]), "ERR");
+    }
+    assert_eq!(c.cmd(&["GET", "Merchant/absent"]), Reply::Nil);
+    assert_eq!(c.cmd(&["HGETALL", "Merchant/absent"]), Reply::Array(vec![]));
+}
+
+/// Issue 419: `COUNT` is a hint and `KEYS` pages, so both work under a `list ... limit`.
+#[test]
+fn keys_and_scan_stay_within_the_grants_list_limit() {
+    let s = server("limit419");
+    let a = s.listen("127.0.0.1:0", None);
+    let mut c = connect(a);
+    assert_eq!(c.cmd(&["AUTH", "k-small"]), ok());
+    for i in 0..5 {
+        assert_eq!(c.cmd(&["SET", &format!("Merchant/M{i}"), M, "NX"]), ok());
+    }
+    let keys = c.cmd(&["KEYS", "Merchant/*"]);
+    let Reply::Array(k) = keys else { panic!("{keys:?}") };
+    assert_eq!(k.len(), 5);
+    let scan = c.cmd(&["SCAN", "0", "MATCH", "Merchant/*", "COUNT", "1000"]);
+    let Reply::Array(parts) = scan else { panic!("{scan:?}") };
+    let Reply::Array(page) = &parts[1] else { panic!("{parts:?}") };
+    assert_eq!(page.len(), 2, "a page of the grant's limit, with a cursor for the rest");
+    assert_ne!(parts[0], bulk("0"));
+}
+
+/// Issue 420: CLIENT SETNAME is kept, CLIENT ID is unique per connection, and an unknown field
+/// of a hash is named, not reported as a missing permission.
+#[test]
+fn client_name_and_id_and_unknown_hash_fields() {
+    let s = server("client420");
+    let a = s.listen("127.0.0.1:0", None);
+    let (mut c, mut d) = (connect(a), connect(a));
+    assert_eq!(c.cmd(&["AUTH", "k-app"]), ok());
+    assert_eq!(d.cmd(&["AUTH", "k-app"]), ok());
+    assert_eq!(c.cmd(&["CLIENT", "GETNAME"]), Reply::Nil);
+    assert_eq!(c.cmd(&["CLIENT", "SETNAME", "worker-1"]), ok());
+    assert_eq!(c.cmd(&["CLIENT", "GETNAME"]), bulk("worker-1"));
+    assert_eq!(d.cmd(&["CLIENT", "GETNAME"]), Reply::Nil);
+    err_starts(&c.cmd(&["CLIENT", "SETNAME", "a b"]), "ERR Client names");
+    let (x, y) = (c.cmd(&["CLIENT", "ID"]), d.cmd(&["CLIENT", "ID"]));
+    assert_ne!(x, y);
+    let e = c.cmd(&["HSET", "Merchant/M3", "bogus", "1"]);
+    err_starts(&e, "ERR Merchant has no field bogus");
 }

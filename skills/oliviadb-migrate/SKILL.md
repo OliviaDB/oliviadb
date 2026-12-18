@@ -13,7 +13,7 @@ Principles: migrate in steps that can each be checked; prove each step by compar
 OliviaDB's answers with the source system's (never with OliviaDB's own earlier output);
 anything the target does not support must fail loudly, not be emulated quietly.
 
-Versions: release 0.5.5 (archives, the `:0.5` image, clients 0.5.5) has everything below,
+Versions: release 0.6.0 (archives, the `:0.6` image, clients 0.6.0) has everything below,
 transactions across records included. Release 0.1.x has no transactions across records: its
 `oliviadb schema check` refuses `txn scope cross` in a profile for a service or an agent
 (imported PSBs keep it); with 0.1.x keep each transaction to one aggregate record.
@@ -35,7 +35,7 @@ For every table, ask **whose row is this?**, following the foreign keys:
 | `ORDER BY` of a child listing | the child's key order: `[placed: timestamp desc, no: int32]` |
 | A surrogate sequence id | keep it as the key (an int or string key part) |
 | `NUMERIC(p,s)` / `VARCHAR(n)` / `TEXT` / `TIMESTAMP` / `DATE` / `BOOLEAN` / `BIGINT` | `decimal(p,s)` / `string(n)` / `text` / `timestamp` / `date` / `bool` / `int64` |
-| Nullable columns | an `optional` field (`3 phone: string(20) optional`): the loader sends `null` or leaves it out, SQL shows NULL and `IS NULL` works. A `NOT NULL` column stays required. Keys, index parts and variant-case fields cannot be optional: use a variant (`variant on kind { ... }`) when fields exist only in some cases |
+| Nullable columns | an `optional` field (`3 phone: string(20) optional`): the loader sends `null` or leaves it out, SQL shows NULL and `IS NULL` works. A `NOT NULL` column stays required. Keys and variant-case fields cannot be optional (an index part can: a record without a value is not in the index): use a variant (`variant on kind { ... }`) when fields exist only in some cases |
 
 Draw aggregate boundaries by **what is read together** and by **contention**, not by
 atomicity: a transaction is all or none over any records the profile may write

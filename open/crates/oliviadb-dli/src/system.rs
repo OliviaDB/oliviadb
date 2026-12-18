@@ -71,6 +71,9 @@ const _: fn() = || {
     shared::<System>();
 };
 
+/// What [`System::pitr_trees`] returns: directories, database name to ordinal, trees.
+pub type PitrTrees<'a> = (Vec<String>, std::collections::BTreeMap<String, usize>, Vec<&'a mut Db>);
+
 pub struct System {
     /// The default store (the directory the system was opened on).
     pub db: Db,
@@ -233,6 +236,25 @@ impl System {
         }
         self.mapping.insert(dbd.to_string(), path.to_string());
         Ok(())
+    }
+
+    /// The trees of a point-in-time baseline taken while the system runs: every mapped store is
+    /// opened (a database not used yet has its store opened now), then the system's own tree
+    /// (ordinal 0) and the mapped stores in order. Returns the directories, the database name to
+    /// ordinal map (as `oliviadb pitr` records it) and the trees.
+    pub fn pitr_trees(&mut self) -> Result<PitrTrees<'_>> {
+        let mut names: Vec<String> = self.mapping.keys().cloned().collect();
+        names.sort();
+        let mut maps = std::collections::BTreeMap::new();
+        for n in names {
+            let ix = self.db_index(&n)?;
+            maps.insert(n, ix);
+        }
+        let mut dirs = vec![self.dir.clone()];
+        dirs.extend(self.extra.iter().map(|(p, _)| p.clone()));
+        let mut trees: Vec<&mut Db> = vec![&mut self.db];
+        trees.extend(self.extra.iter_mut().map(|(_, d)| d));
+        Ok((dirs, maps, trees))
     }
 
     /// The store index holding database `dbd` (opening its mapped store if needed).

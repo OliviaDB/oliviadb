@@ -32,11 +32,24 @@ pub struct ExportOptions {
     /// Retries on 429/502/503/504 or transient connection errors, and initial back-off.
     pub retries: u32,
     pub backoff: Duration,
+    /// With `tree`: how many subtrees of a page are read at the same time (1 to 64), each by a
+    /// thread of its own on its own connection. The lines are written in the order of the listing
+    /// whatever the order the reads finish in. 1: one after another.
+    pub concurrency: usize,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        Self { aggregate: String::new(), tree: false, as_of: None, page: 100, page_explicit: false, retries: 6, backoff: Duration::from_millis(200) }
+        Self {
+            aggregate: String::new(),
+            tree: false,
+            as_of: None,
+            page: 100,
+            page_explicit: false,
+            retries: 6,
+            backoff: Duration::from_millis(200),
+            concurrency: 1,
+        }
     }
 }
 
@@ -165,10 +178,21 @@ pub fn export(api: &mut dyn Api, opts: &ExportOptions, out: &mut dyn Write) -> R
             pinned = version_str(&page["version"]);
         }
         let nodes = page["nodes"].as_array().ok_or_else(|| format!("exporting {agg}: listing answer has no nodes array"))?;
-        for node in nodes {
+        // The subtrees of a page, read by `concurrency` threads at the same time when asked (issue 295: one
+        // request per aggregate, one after the other, made 285 aggregates a second of a 20 000 customer export).
+        let mut trees: Vec<Option<Value>> = vec![None; nodes.len()];
+        if opts.tree && opts.concurrency > 1 && nodes.len() > 1 {
+            trees = fetch_trees_parallel(api, opts, size, nodes, pinned.as_deref())?;
+        }
+        for (i, node) in nodes.iter().enumerate() {
             let item = if opts.tree {
-                let path = node["path"].as_str().ok_or("exported node has no path")?;
-                fetch_complete_tree(api, opts, &mut size, path, pinned.as_deref())?
+                match trees[i].take() {
+                    Some(t) => t,
+                    None => {
+                        let path = node["path"].as_str().ok_or("exported node has no path")?;
+                        fetch_complete_tree(api, opts, &mut size, path, pinned.as_deref())?
+                    }
+                }
             } else {
                 node.clone()
             };
@@ -188,6 +212,59 @@ pub fn export(api: &mut dyn Api, opts: &ExportOptions, out: &mut dyn Write) -> R
     }
     out.flush().map_err(|e| e.to_string())?;
     Ok(ExportReport { aggregate: agg.to_string(), records, as_of: pinned, tree: opts.tree })
+}
+
+/// The complete subtrees of `nodes`, in the order of `nodes`, read by `opts.concurrency` threads each on
+/// its own handle of the API; the first failure (in the order of the nodes) is the answer.
+fn fetch_trees_parallel(api: &mut dyn Api, opts: &ExportOptions, size: usize, nodes: &[Value], as_of: Option<&str>) -> Result<Vec<Option<Value>>, String> {
+    if opts.concurrency > 64 {
+        return Err("--concurrency takes a number from 1 to 64".into());
+    }
+    let n = opts.concurrency.min(nodes.len());
+    let mut handles: Vec<Box<dyn Api + Send>> =
+        (0..n).map(|_| api.fork().ok_or("this API cannot be shared between threads: --concurrency above 1 is not available")).collect::<Result<_, _>>()?;
+    type Part = Vec<(usize, Result<Value, String>)>;
+    let parts: Vec<Part> = std::thread::scope(|sc| {
+        let hs: Vec<_> = handles
+            .iter_mut()
+            .enumerate()
+            .map(|(t, h)| {
+                sc.spawn(move || {
+                    let mut size = size;
+                    let mut out: Part = vec![];
+                    for (i, node) in nodes.iter().enumerate().skip(t).step_by(n) {
+                        let r = match node["path"].as_str() {
+                            Some(path) => fetch_complete_tree(&mut **h, opts, &mut size, path, as_of),
+                            None => Err("exported node has no path".to_string()),
+                        };
+                        let failed = r.is_err();
+                        out.push((i, r));
+                        if failed {
+                            break;
+                        }
+                    }
+                    out
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap_or_else(|_| vec![(usize::MAX, Err("an export thread panicked".to_string()))])).collect()
+    });
+    let mut trees: Vec<Option<Value>> = vec![None; nodes.len()];
+    let mut first_err: Option<(usize, String)> = None;
+    for (i, r) in parts.into_iter().flatten() {
+        match r {
+            Ok(v) => trees[i] = Some(v),
+            Err(e) => {
+                if first_err.as_ref().is_none_or(|(j, _)| i < *j) {
+                    first_err = Some((i, e));
+                }
+            }
+        }
+    }
+    match first_err {
+        Some((_, e)) => Err(e),
+        None => Ok(trees),
+    }
 }
 
 /// Read `path?tree=true` at `as_of` and, if the server cut any child listing at its 1,000-node

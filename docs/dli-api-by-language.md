@@ -261,8 +261,10 @@ Not wrapped:
 | `open_mapped_stores` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `open_with_clock` | opens with an injected Clock; for tests of the Rust crate |
 | `partitions` | extension hooks of the enterprise library (trait objects); the C ABI reports and sets them through oliviadb_extensions, oliviadb_define_partitions and oliviadb_set_haldb_control |
+| `pitr_trees` | engine accessor or building block that hands out Rust types (PitrTrees over &mut Db); used by the online baseline of oliviadb pitr begin --server, not a library entry point for C hosts |
 | `psb` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `record_snap` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
+| `replace_text` | operator path behind `oliviadb load --replace` (whole-store swap from a text extract in one commit); C hosts write through programs, not whole-store swaps |
 | `replica_lag` | replication reads of the enterprise tools (Rust types: Lag, AppliedChange); not exposed to C hosts |
 | `require_extension` | extension hooks of the enterprise library (trait objects); the C ABI reports and sets them through oliviadb_extensions, oliviadb_define_partitions and oliviadb_set_haldb_control |
 | `schedule_psb` | takes an already parsed Psb (Arc); the C ABI schedules by PSB name (oliviadb_schedule) |

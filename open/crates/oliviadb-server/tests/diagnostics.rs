@@ -164,6 +164,41 @@ mod signals {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// OliviaDB/oliviadb#296: the marker of an orderly stop names the version and the time; a
+    /// start warns when another version stopped last, and when files changed after the stop
+    /// (what a 0.4.0 run on the directory would do: it cannot refuse and does not touch the mark).
+    #[test]
+    fn the_start_warns_when_the_directory_changed_after_the_last_orderly_stop() {
+        let d = dir("laststop");
+        let run = |name: &str| -> String {
+            let log = d.join(format!("{name}.log"));
+            let (mut child, port) = start(&d, || Stdio::from(std::fs::File::create(&log).unwrap()), "");
+            remember(port, name);
+            signal(&child, libc::SIGTERM);
+            let _ = child.wait();
+            std::fs::read_to_string(&log).unwrap()
+        };
+        run("first");
+        let marker = d.join("data/clean-shutdown");
+        let text = std::fs::read_to_string(&marker).unwrap();
+        assert!(text.contains(&format!("\"version\":\"{}\"", env!("CARGO_PKG_VERSION"))) && text.contains("stopped_unix_ms"), "{text}");
+        let second = run("second");
+        assert!(!second.contains("the last orderly stop") && !second.contains("changed after"), "plain restart: {second}");
+        // Another version stopped last.
+        std::fs::write(&marker, "{\"version\":\"0.0.1\",\"stopped_unix_ms\":9999999999999}\n").unwrap();
+        let third = run("third");
+        assert!(third.contains("the last orderly stop was by version 0.0.1"), "{third}");
+        // A file written after the stop, as an older server would.
+        let late = std::time::SystemTime::now() + Duration::from_secs(60);
+        let f = std::fs::File::options().write(true).open(d.join("data/memory/FORMAT")).unwrap();
+        f.set_modified(late).unwrap();
+        drop(f);
+        std::fs::write(&marker, format!("{{\"version\":\"{}\",\"stopped_unix_ms\":1000}}\n", env!("CARGO_PKG_VERSION"))).unwrap();
+        let fourth = run("fourth");
+        assert!(fourth.contains("files of the data directory changed after the last orderly stop"), "{fourth}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// A server started from a shell that then goes away: SIGHUP (the terminal closes),
     /// SIGPIPE, and a log pipe whose reader has closed must not end it or stop it serving.
     #[test]

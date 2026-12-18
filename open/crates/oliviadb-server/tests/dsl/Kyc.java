@@ -57,7 +57,7 @@ public class Kyc {
         eq(c1.kind(), new CustomerKind.Retail("[masked]"), "masked birth date");
         Account a1 = c1.accounts().get(0);
         eq(a1.status(), AccountStatus.CLOSED, "teller closed it");
-        eq(a1.txns().stream().map(x -> x.amount().toPlainString() + " " + x.merchant().text()).toList(), List.of("-12.00 M2", "-4.50 M1", "-3.00 M1"), "txns");
+        eq(a1.txns().stream().map(x -> x.amount().toPlainString() + " " + x.merchant().text()).toList(), List.of("-12.00 M2", "-3.00 M1", "-4.50 M1"), "txns");
         eq(c1.notes().stream().map(x -> x.text()).toList(), List.of("first", "called back"), "teller put the second note before the first");
         // Continue a cut listing at the tree's snapshot, although there is no explicit list grant.
         var owner = Customer.key("C1");

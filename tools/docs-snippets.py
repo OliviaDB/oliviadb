@@ -21,10 +21,20 @@ FILE in GROUP's directory; each group is then run:
 * rust, java, js, python: the SDK examples, run against the same server when
   OLIVIADB_SDK_RUST / _JAVA / _JS / _PYTHON name a checkout of that SDK; otherwise SKIPPED,
   said loudly (they run against the registries' packages in the release smoke test).
+* adapters: the framework adapters' examples (docs/framework-adapters.md and its pages), each file
+  FRAMEWORK/NN-name.py in its own process in name order (its output compared with
+  FRAMEWORK/NN-name.py.out when the page shows one), by the Python of
+  OLIVIADB_ADAPTER_VENVS/FRAMEWORK (one virtual environment per framework with the PyPI package
+  `oliviadb-FRAMEWORK` installed; `langchain-oliviadb` for the `langchain` one); else SKIPPED, said
+  loudly. No model or other service is needed.
+* adapters-js: the Node.js adapters' examples, each file NN-name.ts in its own process in name
+  order (its output compared with NN-name.ts.out), with the JS SDK checkout of OLIVIADB_SDK_JS
+  (the client and @olivia-db/langgraph built and linked as packages, @langchain/langgraph from npm);
+  else SKIPPED, said loudly.
 * start, guide-*: the Get started path and the guides, as a reader runs them: every `*.sh` in
   name order with `sh -eu` in the group's directory, with `$OLIVIADB_TARGET/release` first on
   PATH (`oliviadb`, `oliviadb-server`). The scripts start their own server (on 127.0.0.1:8443
-  and 7655) and write its process id to `oliviadb.pid`; the runner stops it after the group (for
+  and 7655, or two free ports when either is taken: the pages' numbers are rewritten) and write its process id to `oliviadb.pid`; the runner stops it after the group (for
   `start`, after the app-* groups). In `start`, a script that runs `python3` (the native client's
   first call) needs OLIVIADB_SDK_PYTHON, else that script is SKIPPED, said loudly, and the
   others run. A guide whose scripts run Python needs OLIVIADB_SDK_PYTHON
@@ -87,8 +97,9 @@ MARK = re.compile(r"^<!-- test: ([\w.-]+)/([\w./-]+) -->\s*$")
 
 def blocks():
     out = {}
-    # The pages of docs/, the runbooks (docs/runbooks/) and the mainframe runbook's stages (docs/mainframe/).
-    for md in sorted([*(ROOT / "docs").glob("*.md"), *(ROOT / "docs" / "runbooks").glob("*.md"), *(ROOT / "docs" / "mainframe").glob("*.md")]):
+    # The pages of docs/, the runbooks (docs/runbooks/), the mainframe runbook's stages (docs/mainframe/)
+    # and the framework adapters' pages (docs/framework-adapters/).
+    for md in sorted([*(ROOT / "docs").glob("*.md"), *(ROOT / "docs" / "runbooks").glob("*.md"), *(ROOT / "docs" / "mainframe").glob("*.md"), *(ROOT / "docs" / "framework-adapters").glob("*.md")]):
         lines = md.read_text().splitlines()
         i = 0
         while i < len(lines):
@@ -115,6 +126,41 @@ def free_port():
     p = s.getsockname()[1]
     s.close()
     return p
+
+
+DOC_PORTS = (8443, 7655)
+# The ports the scripted groups' servers listen on: the pages' 8443 and 7655, or free ones when
+# either is taken (another server, a second run at the same time); see retarget().
+PORTS = DOC_PORTS
+
+
+def port_free(p):
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", p))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def pick_ports():
+    """The pages' ports when both are free, else two free ones (OliviaDB/oliviadb#290)."""
+    if all(port_free(p) for p in DOC_PORTS):
+        return DOC_PORTS
+    return (free_port(), free_port())
+
+
+def retarget(text, ports):
+    """The pages hard-code 8443 and 7655 for the reader; a run on busy ports writes its own."""
+    if ports == DOC_PORTS:
+        return text
+    return text.replace(str(DOC_PORTS[0]), str(ports[0])).replace(str(DOC_PORTS[1]), str(ports[1]))
+
+
+def scripted_group(g):
+    return g == "start" or g.startswith(("guide-", "app-", "typed-"))
 
 
 def run(cmd, **kw):
@@ -239,7 +285,7 @@ class ScriptServer:
         if not trust.exists():
             subprocess.run(["keytool", "-importcert", "-noprompt", "-alias", "docs", "-file", str(self.d / "server.pem"),
                             "-keystore", str(trust), "-storepass", "changeit"], check=True, capture_output=True)
-        return client_env("https://localhost:8443", (self.d / "api-key").read_text().strip(), self.d / "server.pem", 7655, trust)
+        return client_env(f"https://localhost:{PORTS[0]}", (self.d / "api-key").read_text().strip(), self.d / "server.pem", PORTS[1], trust)
 
     def stop(self):
         pid = self.d / "oliviadb.pid"
@@ -425,6 +471,70 @@ def group_dli_http(files, d, target, work, dli_dir):
         server.stop()
 
 
+def group_adapters(files, d, server):
+    """The framework adapters' examples (docs/framework-adapters.md and its pages): files named
+    FRAMEWORK/NN-name.py, run in name order, each in its own process (a later file resumes what an
+    earlier one saved), by the Python of OLIVIADB_ADAPTER_VENVS/FRAMEWORK (one virtual environment
+    per framework, each with `pip install oliviadb-FRAMEWORK`: the adapters' framework
+    requirements conflict, so they cannot share one)."""
+    venvs = os.environ.get("OLIVIADB_ADAPTER_VENVS")
+    if not venvs:
+        print(
+            "docs-snippets: *** adapters SKIPPED: OLIVIADB_ADAPTER_VENVS is not set (a directory with one virtual "
+            "environment per framework: langgraph, langchain, crewai, llamaindex, google-adk, openai-agents, agent-framework, "
+            "each with its oliviadb-FRAMEWORK package installed) ***"
+        )
+        return False
+    env = server.env()
+    for f in sorted(files):
+        if f.endswith(".out"):
+            continue
+        fw = f.split("/")[0]
+        py = pathlib.Path(venvs) / fw / "bin" / "python"
+        if not py.exists():
+            sys.exit(f"docs-snippets: adapters/{f} needs the virtual environment {py.parent.parent}")
+        r = subprocess.run([str(py), "-I", f], cwd=d, env={**env, "PYTHONPATH": ""}, capture_output=True, text=True)
+        if r.returncode:
+            sys.exit(f"docs-snippets: adapters/{f} failed ({r.returncode}):\n{r.stdout}\n{r.stderr}")
+        want = files.get(f + ".out")
+        if want is not None and not same_output(r.stdout, want):
+            sys.exit(f"docs-snippets: adapters/{f} printed\n{r.stdout}\nthe page says\n{want}")
+        print(f"docs-snippets: adapters/{f} passed")
+    return True
+
+
+LANGGRAPH_JS = "1.8.1"  # @langchain/langgraph the Node.js adapter pages' examples run against
+
+
+def group_adapters_js(files, d, server):
+    """The Node.js adapters' examples (docs/framework-adapters/langgraph.md): NN-name.ts run by Node
+    in name order, each in its own process, against the JS SDK checkout's built packages."""
+    js = os.environ.get("OLIVIADB_SDK_JS")
+    if not js:
+        print("docs-snippets: *** adapters-js SKIPPED: OLIVIADB_SDK_JS is not set (the Node.js adapters' examples) ***")
+        return False
+    sdk = pathlib.Path(js).resolve()
+    run(["npm", "run", "-s", "build", "--workspace", "oliviadb-client", "--workspace", "adapters/langgraph"], cwd=sdk)
+    (d / "package.json").write_text('{"type": "module", "private": true}\n')
+    run(["npm", "install", "--no-audit", "--no-fund", f"@langchain/langgraph@{LANGGRAPH_JS}"], cwd=d)
+    nm = d / "node_modules/@olivia-db"  # after the install, which prunes what it did not install
+    nm.mkdir(parents=True, exist_ok=True)
+    (nm / "client").symlink_to(sdk / "oliviadb-client")
+    (nm / "langgraph").symlink_to(sdk / "adapters/langgraph")
+    env = server.env()
+    for f in sorted(files):
+        if f.endswith(".out"):
+            continue
+        r = subprocess.run(["node", f], cwd=d, env=env, capture_output=True, text=True)
+        if r.returncode:
+            sys.exit(f"docs-snippets: adapters-js/{f} failed ({r.returncode}):\n{r.stdout}\n{r.stderr}")
+        want = files.get(f + ".out")
+        if want is not None and not same_output(r.stdout, want):
+            sys.exit(f"docs-snippets: adapters-js/{f} printed\n{r.stdout}\nthe page says\n{want}")
+        print(f"docs-snippets: adapters-js/{f} passed")
+    return True
+
+
 def group_sdk(lang, files, d, server):
     sdk = os.environ.get(f"OLIVIADB_SDK_{lang.upper()}")
     if not sdk:
@@ -444,15 +554,23 @@ def group_sdk(lang, files, d, server):
         )
         run(["cargo", "build", "-q"], cwd=d)  # fetching crates: not with the test CA only
         run(["cargo", "run", "-q"], cwd=d, env=env)
+        if "v2.rs" in files:  # the 0.6 facade's pieces (docs/migration-0.6.md): no server needed
+            (d / "src/bin").mkdir(exist_ok=True)
+            shutil.copy(d / "v2.rs", d / "src/bin/v2.rs")
+            run(["cargo", "run", "-q", "--bin", "v2"], cwd=d, env=env)
     elif lang == "python":
         env["PYTHONPATH"] = str(sdk / "oliviadb-client/src")
         run([sys.executable, "main.py"], cwd=d, env=env)
+        if "v2.py" in files:
+            run([sys.executable, "v2.py"], cwd=d, env=env)
     elif lang == "js":
         run(["npm", "run", "-s", "build", "--workspace", "oliviadb-client"], cwd=sdk)
         nm = d / "node_modules/@olivia-db"
         nm.mkdir(parents=True, exist_ok=True)
         (nm / "client").symlink_to(sdk / "oliviadb-client")
         run(["node", "main.mjs"], cwd=d, env=env)
+        if "v2.mjs" in files:
+            run(["node", "v2.mjs"], cwd=d, env=env)
     elif lang == "java":
         pom = sdk / "oliviadb-client/pom.xml"
         run(["mvn", "-B", "-q", "-f", str(pom), "-DskipTests", "package"])
@@ -462,6 +580,9 @@ def group_sdk(lang, files, d, server):
         cp = f"{jar}{os.pathsep}{cp_file.read_text().strip()}"
         run(["javac", "--release", "17", "-d", "classes", "-cp", cp, "Main.java"], cwd=d)
         java_run(files, d, env, cp)
+        if "V2.java" in files:
+            run(["javac", "--release", "17", "-d", "classes", "-cp", cp, "V2.java"], cwd=d)
+            run(["java", "-cp", f"classes{os.pathsep}{cp}", "V2"], cwd=d, env=env)
     print(f"docs-snippets: {lang} passed")
     return True
 
@@ -651,13 +772,17 @@ def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     target = pathlib.Path(os.environ.get("OLIVIADB_TARGET", ROOT / "target")).resolve()
     groups = blocks()
+    global PORTS
+    PORTS = pick_ports()
+    if PORTS != DOC_PORTS:
+        print(f"docs-snippets: ports {DOC_PORTS[0]}/{DOC_PORTS[1]} are in use; the guides run on {PORTS[0]}/{PORTS[1]}")
     work = pathlib.Path(tempfile.mkdtemp(prefix="docs-snippets-"))
     dirs = {}
     for g, files in groups.items():
         for name, text in files.items():
             p = work / g / name
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text)
+            p.write_text(retarget(text, PORTS) if scripted_group(g) else text)
         dirs[g] = work / g
     # The C example of the DL/I page uses the DBD and PSB its start path shows (guide-dli).
     for name, text in groups.get("guide-dli", {}).items():
@@ -669,9 +794,9 @@ def main():
     server = None
     skipped = []
     try:
-        if only in (None, "http", "rust", "java", "js", "python"):
+        if only in (None, "http", "rust", "java", "js", "python", "adapters", "adapters-js"):
             server = Server(target, groups["http"]["shelf.olv"], work, resp=True)
-        for g in ["http", "dli", "dli-http", "rust", "java", "js", "python", "dli-rust", "dli-java", "dli-python"]:
+        for g in ["http", "dli", "dli-http", "rust", "java", "js", "python", "adapters", "adapters-js", "dli-rust", "dli-java", "dli-python"]:
             if only and g != only and not (only == "dli-http" and g == "dli"):
                 continue
             if g not in groups:
@@ -682,6 +807,12 @@ def main():
                 group_dli(groups[g], dirs[g], target)
             elif g == "dli-http":
                 group_dli_http(groups[g], dirs[g], target, work, dirs["dli"])
+            elif g == "adapters":
+                if not group_adapters(groups[g], dirs[g], server):
+                    skipped.append(g)
+            elif g == "adapters-js":
+                if not group_adapters_js(groups[g], dirs[g], server):
+                    skipped.append(g)
             elif g.startswith("dli-"):
                 if not group_dli_binding(g[4:], groups[g], dirs[g], target, dirs["dli"], groups["dli"]):
                     skipped.append(g)

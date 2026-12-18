@@ -11,10 +11,10 @@ import os
 import time
 from decimal import Decimal
 
-from bank import Account, AccountStatus, Customer, CustomerKindRetail, Db, Index, Path
+from bank import Account, AccountStatus, Customer, CustomerKindRetail, Db, Index, MerchantKey, Path
 from bank import Txn as TxnModel
 from oliviadb import OliviaDbClient
-from oliviadb.dsl import Cmp, Ref, Txn
+from oliviadb.dsl import Cmp, Ref, RequestRefusedError, Txn
 from oliviadb.native import NativeClient
 
 
@@ -24,11 +24,19 @@ def tasks(db: Db) -> Customer:
     assert (c.id, c.name, c.branch) == ("C1", "Ada Lovelace", "B1"), c
     assert c.kind == CustomerKindRetail(birth_date=datetime.date(1815, 12, 10)), c.kind
     assert c.is_tree
+    # node() checks that the path names the model's own key (OliviaDB/oliviadb#343).
+    assert c.node().path.text == "Customer/C1"
+    try:
+        dataclasses.replace(c, path="Customer/OTHER").node()
+    except RequestRefusedError as e:
+        assert "Customer/OTHER" in str(e), e
+    else:
+        raise AssertionError("a model with the path of another customer was accepted")
     assert [a.number for a in c.accounts] == ["A1", "A2"]
     a1: Account = c.accounts[0]
     assert (a1.currency, a1.status) == ("EUR", AccountStatus.OPEN)
-    # Newest first (posted desc); the two twins of T1 in their insertion order.
-    assert [str(t.amount) for t in a1.txns] == ["-12.00", "-4.50", "-3.00"], a1.txns
+    # Newest first (posted desc); the two twins of T1 newest first too (spec/path-keys.md, twins under a desc key).
+    assert [str(t.amount) for t in a1.txns] == ["-12.00", "-3.00", "-4.50"], a1.txns
     assert a1.txns[0].merchant.text == "M2"
     assert [(k.pan, k.account.text) for k in c.cards] == [("4111111111111111", "A1")]
     # A node read leaves the child listings empty and says so.
@@ -46,6 +54,10 @@ def tasks(db: Db) -> Customer:
     txns = Customer.key("C1").account("A1").txns()
     assert db.count(txns) == 3
     assert db.count(txns, where=TxnModel.Where(merchant=Ref("M1"))) == 2
+    # A reference gives the typed key of its target, which `get` takes (OliviaDB/oliviadb#344).
+    t1 = db.list(txns, where=TxnModel.Where(merchant=Ref("M1")))
+    mk: MerchantKey = t1.nodes[0].merchant.key()
+    assert db.get(mk).id == "M1" and mk.path.text == "Merchant/M1" and t1.nodes[0].merchant.key_parts == ("M1",)
     assert [str(t.amount) for t in db.list(txns, where=TxnModel.Where(merchant=Ref("M2"))).nodes] == ["-12.00"]
     # An enum member and a comparison as where values.
     accounts = Customer.key("C1").accounts()

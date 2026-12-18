@@ -101,7 +101,7 @@ fn app_pattern(d: &Path, lock_timeout: Option<Duration>, pattern_bytes: Option<u
     };
     let dli = Dli::open(&cfg).unwrap();
     let mem = Arc::new(Memory::open(Config::new(d.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
-    let key = |k: &[u8], p: &str| ApiKey { id: None, expires_ms: None, sha256: sha256(k), identity: identity(p), attrs: HashMap::new() };
+    let key = |k: &[u8], p: &str| ApiKey { id: None, expires_ms: None, sha256: sha256(k), identity: identity(p), attrs: HashMap::new(), act_for: vec![] };
     let keys = vec![key(b"k-batch", "batch"), key(b"k-viewer", "viewer")];
     let mut a = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: keys }, Arc::new(MemoryOnly));
     a.dli = Some(Arc::new(dli));
@@ -560,7 +560,7 @@ fn retrieval_diagnostics_are_admin_only_and_do_not_return_data() {
     for (token, principal) in [(b"fixture-batch-admin".as_slice(), "batch"), (b"fixture-view-admin".as_slice(), "viewer")] {
         let mut identity = identity(principal);
         identity.profiles.push(Profile::Admin);
-        auth.api_keys.push(ApiKey { id: None, expires_ms: None, sha256: sha256(token), identity, attrs: HashMap::new() });
+        auth.api_keys.push(ApiKey { id: None, expires_ms: None, sha256: sha256(token), identity, attrs: HashMap::new(), act_for: vec![] });
     }
     let at = serve(app.clone(), None);
     let mut reader = Client::tcp(at, "k-batch", "PROFILE-READER");
@@ -1420,6 +1420,39 @@ fn batch_update_server_cost() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// OliviaDB/oliviadb#288: a pattern run that its own byte cap (`pattern_bytes`) cut short is
+/// not answered; the ordinary read-ahead of the call is, so the program does not pay a second
+/// request for the rest. The expected count is the ordinary read-ahead's: after a GN, the GNs
+/// the program makes next (000005, 000007, 000009 and GB; the keys are those loaded below).
+#[test]
+fn a_pattern_cut_by_its_byte_cap_gives_way_to_the_ordinary_read_ahead() {
+    use oliviadb_dli::pattern::{Call, Pattern, Step};
+    let d = tmp("pattern-cut");
+    let app = app_pattern(&d, None, Some(1));
+    let a = serve(app, None);
+    let (mut c, ready) =
+        Client::start_with(Box::new(std::net::TcpStream::connect(a).unwrap()), "k-batch", "S-PATC", &[("dli_read_ahead", "8"), ("dli_pattern", "1")]);
+    assert_eq!(ready.get("dli_pattern").map(String::as_str), Some("1"));
+    let keys = ["000001", "000003", "000005", "000007", "000009"];
+    load(&mut c, &keys.iter().map(|k| (*k, "1")).collect::<Vec<_>>());
+    let (p, masks) = c.schedule("ACCTPSB");
+    // The revoking connection read-ahead needs (the pattern test above does the same).
+    let mut w = Client::tcp(a, "k-batch", "S-PATC");
+    w.watch();
+    let gn: &[u8] = b"ACCT     ";
+    let step = |repeat| Step { call: Call { func: *b"GN  ", io_len: 16, ssas: vec![gn.to_vec()] }, repeat, times: 0 };
+    let pt = Pattern { steps: vec![step(false), step(true)], cycle: false };
+    let gu = q("000001");
+    let first = c.call(p, 1, b"GU  ", 0, &masks[1], &[&[0u8; 16], &gu]);
+    assert_eq!(first.rc, 0);
+    let (o, body) = c.call_pattern(p, 1, b"GN  ", &masks[1], &[&[0u8; 16], gn], 8, &pt.encode());
+    assert_eq!(o, dop::DLI_RESULTS, "{}", String::from_utf8_lossy(&body));
+    let mut r = wire::Rd::new(&body);
+    r.lp().unwrap();
+    assert_eq!(r.varint().unwrap(), 4, "the whole run, not the one result the pattern's cap allows");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// A call pattern (spec 3.6, Patterns): offered in READY when asked for and not switched off
 /// (`programs.pattern_bytes` 0), run after a call, and a malformed one refused. The results
 /// are those of the same calls made one by one.
@@ -1473,4 +1506,138 @@ fn call_pattern_frames() {
     assert_ne!(o, dop::DLI_RESULTS, "a malformed pattern is refused");
     let _ = std::fs::remove_dir_all(&d);
     let _ = std::fs::remove_dir_all(&off);
+}
+
+/// A field as the compact frames carry it against nothing (spec/dli-programs.md 3.9): its
+/// length, one run from offset 0 holding all of it.
+fn delta_full(b: &[u8]) -> Vec<u8> {
+    let mut o = vec![];
+    wire::put_varint(&mut o, b.len() as u64);
+    if b.is_empty() {
+        wire::put_varint(&mut o, 0);
+    } else {
+        wire::put_varint(&mut o, 1);
+        wire::put_varint(&mut o, 0);
+        wire::put_lp(&mut o, b);
+    }
+    o
+}
+
+/// A field that equals what the other end holds: its length and no run.
+fn delta_same(b: &[u8]) -> Vec<u8> {
+    let mut o = vec![];
+    wire::put_varint(&mut o, b.len() as u64);
+    wire::put_varint(&mut o, 0);
+    o
+}
+
+/// DLI_CALL_C's body written from spec 3.9: program, PCB, function, sequence number, then the
+/// mask and the areas, each as the delta bytes given.
+fn compact_body(prog: u64, pcb: u64, func: &[u8; 4], mask: &[u8], areas: &[Vec<u8>]) -> Vec<u8> {
+    let mut b = vec![];
+    wire::put_varint(&mut b, prog);
+    wire::put_varint(&mut b, pcb);
+    b.extend_from_slice(func);
+    wire::put_varint(&mut b, 0);
+    b.extend_from_slice(mask);
+    wire::put_varint(&mut b, areas.len() as u64);
+    for a in areas {
+        b.extend_from_slice(a);
+    }
+    b
+}
+
+/// Compact call frames (issue #202, spec/dli-programs.md 3.9): offered only when HELLO asks;
+/// a call that repeats the program's last call on the PCB is the bytes of its header and one
+/// length and zero runs per field, and its answer says what changed; the answers carry what the
+/// standard ones do. Sizes are counted from the frame layout the spec gives.
+#[test]
+fn compact_call_frames_carry_the_difference_from_the_last_call() {
+    let d = tmp("compact");
+    let app = app(&d, None);
+    let a = serve(app.clone(), None);
+    let (_, ready) = Client::start_with(Box::new(std::net::TcpStream::connect(a).unwrap()), "k-batch", "S-CMP0", &[]);
+    assert!(!ready.contains_key("dli_compact"), "not offered unless asked for");
+    let (mut c, ready) = Client::start_with(Box::new(std::net::TcpStream::connect(a).unwrap()), "k-batch", "S-CMP", &[("dli_compact", "1")]);
+    assert_eq!(ready.get("dli_compact").map(String::as_str), Some("1"));
+    load(&mut c, &[("000001", "10"), ("000002", "20")]);
+    let (p, masks) = c.schedule("ACCTPSB");
+    let io0 = [0u8; 16];
+    let ssa = q("000001");
+    // The standard call, for what the compact ones must answer the same.
+    let std_req = call_body(p, b"GU  ", &masks[1], &[&io0, &ssa]);
+    let (o, std_ans) = c.ask(dop::DLI_CALL, &std_req);
+    assert_eq!(o, dop::DLI_RESULT);
+    // First compact call: nothing is held yet, so every field goes whole.
+    let req1 = compact_body(p.into(), 1, b"GU  ", &delta_full(&masks[1]), &[delta_full(&io0), delta_full(&ssa)]);
+    let (o, ans1) = c.ask(dop::DLI_CALL_C, &req1);
+    assert_eq!(o, dop::DLI_RESULT_C, "{}", String::from_utf8_lossy(&ans1));
+    let areas = vec![io0.to_vec(), ssa.clone()];
+    let (expanded, shadow) = oliviadb_dli::compact::expand_result(&ans1, (&masks[1], &areas), 1 << 20).unwrap();
+    assert_eq!(expanded, std_ans, "the compact answer says what the standard one does");
+    // The program's buffers now hold what the call returned: the same call again is a call whose
+    // fields all equal what both ends hold.
+    let req2 = compact_body(p.into(), 1, b"GU  ", &delta_same(&shadow.mask), &[delta_same(&shadow.areas[0]), delta_same(&shadow.areas[1])]);
+    let (o, ans2) = c.ask(dop::DLI_CALL_C, &req2);
+    assert_eq!(o, dop::DLI_RESULT_C, "{}", String::from_utf8_lossy(&ans2));
+    // Request: prog 1, pcb 1, function 4, sequence number 1, then a length and a run count (1 byte
+    // each below 128) for the mask and each area, and the area count.
+    let len = |n: usize| if n < 128 { 1 } else { 2 };
+    let want_req = 1 + 1 + 4 + 1 + (len(shadow.mask.len()) + 1) + 1 + 2 * 2;
+    assert_eq!(req2.len(), want_req);
+    // Answer: return code, abend text and bytes used (1 byte each), the mask as a delta, the area
+    // count, one area (index and delta: 1 byte, length and run count), the update count and the
+    // error text (1 byte each).
+    let want_ans = 3 + (len(shadow.mask.len()) + 1) + 1 + 1 + 2 + 2;
+    assert_eq!(ans2.len(), want_ans);
+    let std2 = c.ask(dop::DLI_CALL, &call_body(p, b"GU  ", &shadow.mask, &[&shadow.areas[0], &shadow.areas[1]])).1;
+    println!(
+        "compact GU: request {} against {} bytes, answer {} against {}",
+        req2.len(),
+        call_body(p, b"GU  ", &shadow.mask, &[&shadow.areas[0], &shadow.areas[1]]).len(),
+        ans2.len(),
+        std2.len()
+    );
+    assert!(req2.len() * 4 < std_req.len() + 20 && ans2.len() * 2 < std2.len(), "{} {} {} {}", req2.len(), std_req.len(), ans2.len(), std2.len());
+    // A call with another key is the bytes that changed: one SSA byte.
+    let mut ssa2 = ssa.clone();
+    let at = ssa2.len() - 2;
+    ssa2[at] = b'2';
+    let (_, st) = oliviadb_dli::compact::expand_result(&ans2, (&shadow.mask, &shadow.areas), 1 << 20).unwrap();
+    let mut b3 = vec![];
+    oliviadb_dli::compact::put_call(
+        &mut b3,
+        &oliviadb_dli::compact::Call { prog: p, pcb: 1, func: *b"GU  ", seq: 0, mask: st.mask.clone(), areas: vec![st.areas[0].clone(), ssa2.clone()] },
+        Some(&st),
+    );
+    let (o, ans3) = c.ask(dop::DLI_CALL_C, &b3);
+    assert_eq!(o, dop::DLI_RESULT_C);
+    let (full3, _) = oliviadb_dli::compact::expand_result(&ans3, (&st.mask, &[st.areas[0].clone(), ssa2.clone()]), 1 << 20).unwrap();
+    let std3 = c.ask(dop::DLI_CALL, &call_body(p, b"GU  ", &st.mask, &[&st.areas[0], &ssa2])).1;
+    assert_eq!(full3, std3);
+    assert!(b3.len() < want_req + 8, "{} bytes for one changed key", b3.len());
+    // The ahead frame answers as DLI_RESULTS does, compact.
+    let mut b4 = vec![];
+    let ssa_all = b"ACCT     ".to_vec();
+    oliviadb_dli::compact::put_call(
+        &mut b4,
+        &oliviadb_dli::compact::Call { prog: p, pcb: 1, func: *b"GN  ", seq: 0, mask: st.mask.clone(), areas: vec![st.areas[0].clone(), ssa_all.clone()] },
+        None,
+    );
+    b4.extend_from_slice(&0xFFFFu16.to_be_bytes());
+    b4.extend_from_slice(&0u16.to_be_bytes());
+    let (o, ans4) = c.ask(dop::DLI_CALL_AHEAD_C, &b4);
+    assert_eq!(o, dop::DLI_RESULTS_C, "{}", String::from_utf8_lossy(&ans4));
+    let (full4, _) = oliviadb_dli::compact::expand_results(&ans4, (&st.mask, &[st.areas[0].clone(), ssa_all.clone()]), 1 << 20).unwrap();
+    let mut r = wire::Rd::new(&full4);
+    let first = Client::result(r.lp().unwrap());
+    assert_eq!(r.varint().unwrap(), 0);
+    assert!(first.rc == 0 || first.rc == rc(b"GB"), "{first:?}");
+    // A malformed compact frame is refused, not run.
+    assert_eq!(c.refused(dop::DLI_CALL_C, &[1, 1, b'G']), 400);
+    assert_eq!(c.end(p, 0, 0), 0);
+    // Without HELLO's option the frames are refused (the connection ends).
+    let mut c0 = Client::start_with(Box::new(std::net::TcpStream::connect(a).unwrap()), "k-batch", "S-CMP1", &[]).0;
+    let (o, _) = c0.ask(dop::DLI_CALL_C, &req1);
+    assert_eq!(o, op::ERROR);
 }

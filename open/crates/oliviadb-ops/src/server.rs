@@ -270,6 +270,23 @@ pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
             }
             Err(e) => refused(format!("the stores could not be reopened, the freeze stays: {e}"), true, true),
         },
+        // A baseline of point-in-time recovery of the running system (`oliviadb pitr begin
+        // --server ADDR --out DIR`, issue 293): the directory is on the server's host.
+        "pitr_begin" => {
+            let out = req.get("out").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let r = sh.engine.with_system(|sys| {
+                if sys.frozen().is_some() {
+                    return Err("writes are frozen; clear the freeze first".to_string());
+                }
+                let (dirs, maps, trees) = sys.pitr_trees().map_err(|e| e.to_string())?;
+                let count = trees.len();
+                crate::pitr::begin_online_dli(&dirs, maps, trees, std::path::Path::new(&out)).map(|v| (v, count))
+            });
+            match r {
+                Ok((v, n)) => ok(vec![("version", s(v.to_string())), ("trees", Json::Int(n as i64))]),
+                Err(e) => refused(e, false, false),
+            }
+        }
         "outcome" => {
             let id = req.get("session").and_then(|v| v.as_str()).unwrap_or(&ses.id).to_string();
             match sh.engine.outcome(&id) {

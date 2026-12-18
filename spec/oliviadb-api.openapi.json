@@ -92,6 +92,18 @@
         "additionalProperties": true,
         "description": "RFC 9457 problem details",
         "properties": {
+          "alias_of": {
+            "description": "422 alias: the earlier operation that names the same key once $name is replaced",
+            "type": "integer"
+          },
+          "condition": {
+            "description": "412 condition-failed: the place of the condition in its list",
+            "type": "integer"
+          },
+          "condition_name": {
+            "description": "412 condition-failed: the name the request gave the condition",
+            "type": "string"
+          },
           "detail": {
             "type": "string"
           },
@@ -122,13 +134,33 @@
             "description": "412 on a check: the comparison that failed (eq, ne, gt, ge, lt, le)",
             "type": "string"
           },
+          "op_index": {
+            "description": "a refusal of one operation of a transaction (or of a single write, index 0): its place in the request",
+            "type": "integer"
+          },
           "path": {
             "description": "412 on a check: the node",
+            "type": "string"
+          },
+          "phase": {
+            "description": "412 condition-failed: the list the condition is in",
+            "enum": [
+              "where",
+              "after"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "description": "why, in one stable word: 404 node-missing, parent-missing; 409 exists, unique-index, referenced; 412 precondition-failed changed; 422 alias (with alias_of)",
             "type": "string"
           },
           "retryable": {
             "description": "the request was not done: the same request may succeed later (Retry-After)",
             "type": "boolean"
+          },
+          "scope": {
+            "description": "412 precondition-failed: aggregate when the version guard covered the node's subtree",
+            "type": "string"
           },
           "status": {
             "type": "integer"
@@ -159,8 +191,10 @@
         "discriminator": {
           "mapping": {
             "check": "#/components/schemas/TxnOpCheck",
+            "copy": "#/components/schemas/TxnOpRelocate",
             "delete": "#/components/schemas/TxnOpDelete",
             "insert": "#/components/schemas/TxnOpWrite",
+            "move": "#/components/schemas/TxnOpRelocate",
             "put": "#/components/schemas/TxnOpWrite",
             "read": "#/components/schemas/TxnOpRead",
             "unchanged": "#/components/schemas/TxnOpUnchanged",
@@ -183,6 +217,9 @@
           },
           {
             "$ref": "#/components/schemas/TxnOpRead"
+          },
+          {
+            "$ref": "#/components/schemas/TxnOpRelocate"
           }
         ]
       },
@@ -200,7 +237,7 @@
             "type": "string"
           },
           "where": {
-            "description": "field: value, or field: {eq|ne|gt|ge|lt|le: value}",
+            "description": "field: value, field: {eq|ne|gt|ge|lt|le: value, ...}, and: [objects], or: [objects], not: object",
             "type": "object"
           }
         },
@@ -217,6 +254,10 @@
             "description": "a missing node is not an error",
             "type": "boolean"
           },
+          "if_version": {
+            "description": "a version: a decimal string (the server answers one; a request may also send it as a number)",
+            "type": "string"
+          },
           "op": {
             "enum": [
               "delete"
@@ -226,6 +267,17 @@
           "path": {
             "description": "Agg/key/Type/key...; a key part may be $name, a value bound by `as` in an earlier operation",
             "type": "string"
+          },
+          "scope": {
+            "description": "with if_version: aggregate guards the node and everything below it",
+            "enum": [
+              "node",
+              "aggregate"
+            ],
+            "type": "string"
+          },
+          "where": {
+            "description": "conditions on the node before it goes (as for update)"
           }
         },
         "required": [
@@ -254,6 +306,35 @@
         ],
         "type": "object"
       },
+      "TxnOpRelocate": {
+        "description": "move or copy the node the path names, with everything below it, to the path `to` (a node of the same type; `to` ending with a twin type, with position, places the node among its siblings). One transaction: a reader sees the subtree at the old place or at the new one",
+        "properties": {
+          "op": {
+            "enum": [
+              "move",
+              "copy"
+            ],
+            "type": "string"
+          },
+          "path": {
+            "description": "Agg/key/Type/key...; a key part may be $name, a value bound by `as` in an earlier operation",
+            "type": "string"
+          },
+          "position": {
+            "description": "when `to` names a twin by its type: first, last (the default), {before: key~ordinal} or {after: key~ordinal}"
+          },
+          "to": {
+            "description": "the new path of the node: Agg/key/Type/key..., or ending with a twin type to place it by `position`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "path",
+          "to"
+        ],
+        "type": "object"
+      },
       "TxnOpUnchanged": {
         "description": "precondition: 412 when the node changed since the version",
         "properties": {
@@ -265,6 +346,14 @@
           },
           "path": {
             "description": "Agg/key/Type/key...; a key part may be $name, a value bound by `as` in an earlier operation",
+            "type": "string"
+          },
+          "scope": {
+            "description": "aggregate: the node and everything below it, a node added or removed since included",
+            "enum": [
+              "node",
+              "aggregate"
+            ],
             "type": "string"
           },
           "since": {
@@ -286,6 +375,9 @@
             "description": "update: numbers added to the current values of integer, decimal and float64 fields, in the transaction",
             "type": "object"
           },
+          "after": {
+            "description": "update, put: conditions on the node as the operation leaves it (same form as where)"
+          },
           "as": {
             "description": "with add: a name for the new value of a field, usable as `$name` in the path of a later operation",
             "oneOf": [
@@ -301,6 +393,10 @@
             "description": "the fields to write (update: to change; null clears an optional field)",
             "type": "object"
           },
+          "if_version": {
+            "description": "a version: a decimal string (the server answers one; a request may also send it as a number)",
+            "type": "string"
+          },
           "op": {
             "enum": [
               "insert",
@@ -315,6 +411,20 @@
           },
           "position": {
             "description": "insert: where the node goes among its siblings, when the type orders them by position"
+          },
+          "returning": {
+            "description": "update, put: true, or an array of field names: their values after the operation, in values"
+          },
+          "scope": {
+            "description": "with if_version: aggregate guards the node and everything below it",
+            "enum": [
+              "node",
+              "aggregate"
+            ],
+            "type": "string"
+          },
+          "where": {
+            "description": "update, put: conditions on the node before the operation: a condition object as for check (a comparison's value may be {field}, {neg}, {plus}, {minus} or {coalesce}), or an array of condition objects or of {name, cond}; 412 condition-failed names the one that does not hold"
           }
         },
         "required": [
@@ -329,12 +439,18 @@
             "description": "delete: how many nodes went (0 when it was missing)",
             "type": "integer"
           },
+          "nodes": {
+            "description": "move, copy: how many nodes the subtree has (each written under its new key)",
+            "type": "integer"
+          },
           "op": {
             "enum": [
               "insert",
               "update",
               "put",
               "delete",
+              "move",
+              "copy",
               "unchanged",
               "check",
               "read"
@@ -342,6 +458,10 @@
             "type": "string"
           },
           "path": {
+            "type": "string"
+          },
+          "to": {
+            "description": "move, copy: the new path of the node",
             "type": "string"
           },
           "value": {
@@ -352,7 +472,7 @@
             ]
           },
           "values": {
-            "description": "update with add: the new values of the fields added to (those the caller may read), by field name",
+            "description": "update with add or returning: the new values of the fields added to and of the fields asked for (those the caller may read), by field name",
             "type": "object"
           }
         },
@@ -380,6 +500,23 @@
         },
         "required": [
           "query"
+        ],
+        "type": "object"
+      },
+      "memory_add_alias_request": {
+        "properties": {
+          "alias": {
+            "description": "the other name to add",
+            "type": "string"
+          },
+          "entity": {
+            "description": "the entity, by any name it already has (created when new)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "alias"
         ],
         "type": "object"
       },
@@ -762,6 +899,11 @@
       "memory_read_request": {
         "properties": {
           "after": {
+            "description": "deprecated alias of after_count",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "after_count": {
             "description": "episodes after it (default 5)",
             "minimum": 0,
             "type": "integer"
@@ -778,6 +920,11 @@
             ]
           },
           "before": {
+            "description": "deprecated alias of before_count",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "before_count": {
             "description": "episodes before it (default 5)",
             "minimum": 0,
             "type": "integer"
@@ -902,8 +1049,12 @@
             "type": "string"
           },
           "thread": {
-            "description": "favours the recent episodes of this thread; it does not filter the others out",
+            "description": "favours the recent episodes of this thread; it does not filter the others out (thread_only does)",
             "type": "string"
+          },
+          "thread_only": {
+            "description": "true: only the episodes of `thread` can enter the pack (facts and digests, which carry no thread, are left out); needs `thread`. Use it to keep one conversation's or one end user's episodes apart from the others of the same key",
+            "type": "boolean"
           },
           "valid_at": {
             "description": "ms since epoch: what held then",
@@ -1178,6 +1329,31 @@
         ],
         "type": "object"
       },
+      "state_get_many_request": {
+        "properties": {
+          "keys": {
+            "description": "the documents' keys within the namespace (1 to 100)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "namespace": {
+            "description": "the namespace path: a list of names, like directories",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "namespace",
+          "keys"
+        ],
+        "type": "object"
+      },
       "state_get_request": {
         "properties": {
           "key": {
@@ -1270,8 +1446,19 @@
       },
       "state_put_request": {
         "properties": {
+          "expected_revision": {
+            "description": "compare-and-set: the revision you read from state_get (0: only if the key is absent); the write fails if it changed",
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
           "expected_version": {
-            "description": "compare-and-set: the version you read from state_get (0: only if the key is absent); the write fails if it changed",
+            "description": "deprecated alias of expected_revision",
             "oneOf": [
               {
                 "type": "integer"
@@ -1350,6 +1537,10 @@
             "description": "documents to keep: field: value, or {$eq,$ne,$gt,$gte,$lt,$lte,$in,$nin,$exists,$contains,$icontains,$has: value}; $and, $or, $not over sub-filters",
             "type": "object"
           },
+          "lexical": {
+            "description": "true: rank by word matching (BM25) only, with no embedder: a score is the BM25 score and 0 for a document that shares no word with the query (only_matches leaves those out); a text query is needed, and not semantic or vector",
+            "type": "boolean"
+          },
           "limit": {
             "description": "results per page (default 10, at most 1000)",
             "maximum": 1000,
@@ -1357,7 +1548,7 @@
             "type": "integer"
           },
           "min_score": {
-            "description": "leave out documents scoring below this. The scale is named by the answer's score_scale: rank-fusion (a text query: the sum of 1/(60+rank) over word search and vectors, about 0.01 to 0.05) or cosine (semantic or vector: -1 to 1)",
+            "description": "leave out documents scoring below this. The scale is named by the answer's score_scale: rank-fusion (a text query: the sum of 1/(60+rank) over word search and vectors, about 0.01 to 0.05), bm25 (lexical: the BM25 score) or cosine (semantic or vector: -1 to 1)",
             "type": "number"
           },
           "namespace_prefix": {
@@ -1580,8 +1771,8 @@
           "clientCredentials": {
             "scopes": {
               "oliviadb.admin": "export, erase, consolidate",
-              "oliviadb.memory": "write memory",
-              "oliviadb.read": "read memory and data"
+              "oliviadb.read": "read memory and data",
+              "oliviadb.write": "write aggregates and memory (the name oliviadb.memory is a deprecated alias)"
             },
             "tokenUrl": "https://issuer.invalid/token"
           }
@@ -1824,6 +2015,205 @@
         "summary": "Native aggregates: erase a data subject (the aggregate's subject = the root key): the record is deleted and its key destroyed, so its data in the store and in backups made after the erasure can no longer be decrypted (a backup of the keys taken earlier still holds the key until it is destroyed). Needs the confirmation of another principal with the admin profile (202, then repeat with request_state)"
       }
     },
+    "/v1/admin/aggregates:erase": {
+      "post": {
+        "operationId": "aggregate_erase_alias",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "aggregate": {
+                    "type": "string"
+                  },
+                  "request_state": {
+                    "description": "the request_state of the first call, after another principal with the admin profile confirmed it",
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "aggregate",
+                  "subject"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "aggregate": {
+                      "type": "string"
+                    },
+                    "key_destroyed": {
+                      "type": "boolean"
+                    },
+                    "nodes_deleted": {
+                      "type": "integer"
+                    },
+                    "subject": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "erased"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "input_required": {
+                      "type": "object"
+                    },
+                    "request_state": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "confirmation required: another principal with the admin profile confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "oliviadb.admin"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Same as POST /v1/admin/aggregates/erase"
+      }
+    },
     "/v1/admin/bulk/export": {
       "get": {
         "operationId": "admin_bulk_export",
@@ -1860,6 +2250,14 @@
             "name": "after",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "kind=aggregate: also every descendant of each record of the listing, in key order (a node, then its children by type); the path may have * in the place of a key (Customer/*/Account); next is then the path of the last record",
+            "in": "query",
+            "name": "tree",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -1903,7 +2301,9 @@
                       },
                       "type": "array"
                     },
-                    "version": {}
+                    "version": {
+                      "type": "string"
+                    }
                   },
                   "required": [
                     "records",
@@ -2413,6 +2813,129 @@
         "summary": "Confirm a request (the step-up outside the channel that made it): by a principal with the admin profile other than the one that asked; the request is then repeated with its request_state"
       }
     },
+    "/v1/admin/index-advice": {
+      "get": {
+        "operationId": "admin_index_advice",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "min_examined",
+            "schema": {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "min_examined": {
+                      "type": "integer"
+                    },
+                    "missing": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "observed_ms": {
+                      "type": "integer"
+                    },
+                    "observed_since_ms": {
+                      "type": "integer"
+                    },
+                    "redundant": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "shapes_dropped": {
+                      "type": "integer"
+                    },
+                    "shapes_tracked": {
+                      "type": "integer"
+                    },
+                    "unused": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "observed_since_ms",
+                    "observed_ms",
+                    "shapes_tracked",
+                    "shapes_dropped",
+                    "min_examined",
+                    "missing",
+                    "unused",
+                    "redundant"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The advice"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "invalid parameters"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "this server serves no native aggregates"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "oliviadb.admin"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Indexes the workload is missing, unused indexes and redundant ones, from the reads since the server started"
+      }
+    },
     "/v1/admin/layouts": {
       "get": {
         "operationId": "layouts_list",
@@ -2864,6 +3387,155 @@
           }
         ],
         "summary": "One registered layout by id, with the source texts it was registered with (read only)"
+      }
+    },
+    "/v1/admin/memory/aliases": {
+      "post": {
+        "description": "Make `alias` another name of the entity `entity` (a nickname, a spelling, a former name): facts written or read under either name are the entity's. Write-time matching already joins names it can recognise (a nickname, an initial, a title, Family, Given); this joins the ones it cannot. The entity is created when it is new. An alias that already names another entity is refused (two entities cannot be merged by a name).",
+        "operationId": "memory_add_alias",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/memory_add_alias_request"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "the tool's result"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "oliviadb.admin"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Add another name for an entity"
       }
     },
     "/v1/admin/memory/index/purge": {
@@ -3727,6 +4399,173 @@
         "summary": "Export a data subject"
       }
     },
+    "/v1/admin/subjects:erase": {
+      "post": {
+        "description": "Erase everything about a person by destroying their key. Needs a confirmation completed outside this channel. With purge, the recall index is purged afterwards (memory_index_purge).",
+        "operationId": "memory_erase_subject_alias",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/memory_erase_subject_request"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "erased (report)"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "input_required": {
+                      "type": "object"
+                    },
+                    "request_state": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "confirmation required: another principal with the admin profile confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "oliviadb.admin"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Same as POST /v1/admin/subjects/erase"
+      }
+    },
     "/v1/aggregates/{path}": {
       "delete": {
         "operationId": "aggregate_delete",
@@ -3737,6 +4576,27 @@
             "name": "path",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "strong entity tags (the ETag of a read of the node, quoted) or *: the write is done only when the node exists and is still that representation, else 412 precondition-failed (nothing is written)",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "*: the write is done only when the node does not exist, else 412 (an idempotent create)",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "enum": [
+                "*"
+              ],
               "type": "string"
             }
           }
@@ -3887,7 +4747,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -3945,6 +4805,15 @@
             }
           },
           {
+            "description": "listing: from these first key parts (inclusive; the lower end of a descending listing)",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "listing: through these first key parts (the listing ends before the first node whose first key parts sort after them)",
             "in": "query",
             "name": "to",
@@ -3972,9 +4841,63 @@
             }
           },
           {
-            "description": "listing: a JSON object of conditions on fields the profile shows, field: value or field: {eq|ne|gt|ge|lt|le: value}, all must hold; `limit` is then the number of nodes examined and `next` continues after the last one",
+            "description": "with tree=true: at most this many levels below the node (0 to 1000); a node at the limit shows no `children`, whether it has some or not",
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "true on a node: answer {ancestors, path, version}, the node's ancestors root first (the node itself not included), each as a read shows it; one the profile may not read is given by path, type and key only",
+            "in": "query",
+            "name": "ancestors",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "true on a node: answer {count, by_type, complete, path, version}, the nodes below it the profile may see, in all and by node type name; at most 1000000 are examined, complete is false when the subtree has more",
+            "in": "query",
+            "name": "descendants",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "node or listing: the name of a `ref` field that starts at its target aggregate; each node gets `included: {field: the referenced node as the caller's own read of it, or {error: problem}}`; not with tree, ancestors, descendants, count or aggregate",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "listing and index lookup: a JSON object of conditions on fields the profile shows: field: value, field: {eq|ne|gt|ge|lt|le: value, ...}, and: [objects], or: [objects], not: object; the members of an object all hold, at most 8 levels and 64 conditions; `limit` is then the number of nodes examined (lookup: hits) and `next` continues after the last one",
             "in": "query",
             "name": "where",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "listing: asc (key order, the default) or desc (reverse key order)",
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "listing: FIELD[,FIELD] (at most four fields the profile shows) with count or aggregate: the counts and aggregates per distinct value of the fields, as groups [{key, count, aggregate}] in the answer, in the order of the values",
+            "in": "query",
+            "name": "group_by",
             "required": false,
             "schema": {
               "type": "string"
@@ -3997,6 +4920,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "v2 (or Accept: application/vnd.oliviadb.v2+json): the collection is `items` (with `next` where the route pages) on every route: listing `nodes`, batchGet `results` and lookup/find `results` (each `root` as `node`), memory `facts` all become `items`. v1, the default, is the old shape and the response carries `Deprecation: true`",
+            "in": "query",
+            "name": "shape",
+            "required": false,
+            "schema": {
+              "enum": [
+                "v1",
+                "v2"
+              ]
+            }
           }
         ],
         "responses": {
@@ -4007,6 +4942,80 @@
                   "oneOf": [
                     {
                       "$ref": "#/components/schemas/NativeNode"
+                    },
+                    {
+                      "description": "ancestors=true on a node",
+                      "properties": {
+                        "ancestors": {
+                          "items": {
+                            "properties": {
+                              "fields": {
+                                "type": "object"
+                              },
+                              "key": {
+                                "type": "object"
+                              },
+                              "layout": {},
+                              "path": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "type",
+                              "key"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ancestors",
+                        "path",
+                        "version"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "descendants=true on a node",
+                      "properties": {
+                        "by_type": {
+                          "additionalProperties": {
+                            "type": "integer"
+                          },
+                          "type": "object"
+                        },
+                        "complete": {
+                          "type": "boolean"
+                        },
+                        "count": {
+                          "type": "integer"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "count",
+                        "by_type",
+                        "complete",
+                        "path",
+                        "version"
+                      ],
+                      "type": "object"
                     },
                     {
                       "properties": {
@@ -4093,7 +5102,15 @@
                 }
               }
             },
-            "description": "a node, or a listing"
+            "description": "a node, or a listing",
+            "headers": {
+              "ETag": {
+                "description": "validator of the node as this caller reads it, without its read version: it changes when the node (or what the caller sees of it) changes, not when other nodes are written. Sent on a node read without parameters. Quote it back as If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -4237,6 +5254,27 @@
             "name": "path",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "strong entity tags (the ETag of a read of the node, quoted) or *: the write is done only when the node exists and is still that representation, else 412 precondition-failed (nothing is written)",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "*: the write is done only when the node does not exist, else 412 (an idempotent create)",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "enum": [
+                "*"
+              ],
               "type": "string"
             }
           }
@@ -4397,7 +5435,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -4415,6 +5453,27 @@
             "name": "path",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "strong entity tags (the ETag of a read of the node, quoted) or *: the write is done only when the node exists and is still that representation, else 412 precondition-failed (nothing is written)",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "*: the write is done only when the node does not exist, else 412 (an idempotent create)",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "enum": [
+                "*"
+              ],
               "type": "string"
             }
           }
@@ -4575,7 +5634,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -4593,6 +5652,27 @@
             "name": "path",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "strong entity tags (the ETag of a read of the node, quoted) or *: the write is done only when the node exists and is still that representation, else 412 precondition-failed (nothing is written)",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "*: the write is done only when the node does not exist, else 412 (an idempotent create)",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "enum": [
+                "*"
+              ],
               "type": "string"
             }
           }
@@ -4782,7 +5862,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -4792,9 +5872,23 @@
         "summary": "Native aggregates: write the whole node the path names: an update when it exists, an insert when not (its parent must exist), each under its own grant (the put of POST /v1/txn)"
       }
     },
-    "/v1/aggregates:batchGet": {
+    "/v1/aggregates:batch-get": {
       "post": {
-        "operationId": "aggregate_batch_get",
+        "operationId": "aggregate_batch_get_alias",
+        "parameters": [
+          {
+            "description": "v2 (or Accept: application/vnd.oliviadb.v2+json): the collection is `items` (with `next` where the route pages) on every route: listing `nodes`, batchGet `results` and lookup/find `results` (each `root` as `node`), memory `facts` all become `items`. v1, the default, is the old shape and the response carries `Deprecation: true`",
+            "in": "query",
+            "name": "shape",
+            "required": false,
+            "schema": {
+              "enum": [
+                "v1",
+                "v2"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -4803,6 +5897,249 @@
                 "properties": {
                   "as_of": {
                     "type": "string"
+                  },
+                  "depth": {
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "each": {
+                    "maximum": 1000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "paths": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "tree": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "paths"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "results": {
+                      "items": {
+                        "properties": {
+                          "error": {
+                            "description": "otherwise: the problem document of that read",
+                            "type": "object"
+                          },
+                          "node": {
+                            "description": "with status 200: the node as GET /v1/aggregates/{path} answers it",
+                            "type": "object"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "description": "200, or the status the single read of that path would answer (403, 404, 429, ...)",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "status"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "results",
+                    "version"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "one answer per path, in the order asked, all read in one snapshot (`version`)"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "501": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "the aggregate is not served natively (the detail says why)"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "oliviadb.read"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Same as POST /v1/aggregates:batchGet"
+      }
+    },
+    "/v1/aggregates:batchGet": {
+      "post": {
+        "operationId": "aggregate_batch_get",
+        "parameters": [
+          {
+            "description": "v2 (or Accept: application/vnd.oliviadb.v2+json): the collection is `items` (with `next` where the route pages) on every route: listing `nodes`, batchGet `results` and lookup/find `results` (each `root` as `node`), memory `facts` all become `items`. v1, the default, is the old shape and the response carries `Deprecation: true`",
+            "in": "query",
+            "name": "shape",
+            "required": false,
+            "schema": {
+              "enum": [
+                "v1",
+                "v2"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "as_of": {
+                    "type": "string"
+                  },
+                  "depth": {
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "type": "integer"
                   },
                   "each": {
                     "maximum": 1000,
@@ -5011,6 +6348,60 @@
         "summary": "Native aggregates: read up to 100 nodes (10 with tree) in one snapshot, each as GET /v1/aggregates/{path} shows it to the caller (rights, rows and masks per path); a refused or missing path fails alone, with its status and problem"
       }
     },
+    "/v1/capabilities": {
+      "get": {
+        "operationId": "capabilities",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "features": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "limits": {
+                      "properties": {
+                        "txn_default_records": {
+                          "type": "integer"
+                        },
+                        "txn_max_bytes": {
+                          "type": "integer"
+                        },
+                        "txn_max_records": {
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "features",
+                    "limits"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "the capabilities"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "oliviadb.read"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "What this server can do: the names of its features (txn.conditions, txn.returning, txn.aggregate-version, errors.provenance, versions.string, watch.start-ack, list.from, list.desc, asof.time, limits) and its transaction limits. A client reads it before it sends an option an older server would refuse or ignore"
+      }
+    },
     "/v1/changes": {
       "get": {
         "operationId": "changes",
@@ -5115,7 +6506,8 @@
                                 "type": "string"
                               },
                               "version": {
-                                "type": "integer"
+                                "description": "a version: a decimal string",
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -5639,6 +7031,249 @@
         "summary": "DL/I databases, read only: a segment (DBD/SEG/key/...; tree=true: it and every segment under it in hierarchic sequence) or a listing of a segment type under its parent (limit, after). Fields by the DBD's FIELD statements typed by TYPE= (C text, P decimal, H and F binary integers, X and others bytes; a value that is not of its type as x: and hexadecimal), as the caller's view PSB is sensitive to them (SENSEG, SENFLD, ROWS, MASK). The server holds the databases' stores exclusively while it runs"
       }
     },
+    "/v1/find/{type}": {
+      "get": {
+        "operationId": "aggregate_find",
+        "parameters": [
+          {
+            "description": "the node type, as its path in the schema (Customer, or Customer/Order)",
+            "in": "path",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the field(s) asked by, separated by commas",
+            "in": "query",
+            "name": "by",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "their values in the order of by, separated by commas, each percent-encoded",
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "count",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "v2 (or Accept: application/vnd.oliviadb.v2+json): the collection is `items` (with `next` where the route pages) on every route: listing `nodes`, batchGet `results` and lookup/find `results` (each `root` as `node`), memory `facts` all become `items`. v1, the default, is the old shape and the response carries `Deprecation: true`",
+            "in": "query",
+            "name": "shape",
+            "required": false,
+            "schema": {
+              "enum": [
+                "v1",
+                "v2"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "applied_through": {
+                      "description": "asynchronous index: the version applied through, a decimal string",
+                      "type": "string"
+                    },
+                    "async": {
+                      "type": "boolean"
+                    },
+                    "index": {
+                      "type": "string"
+                    },
+                    "pending": {
+                      "description": "asynchronous index: newer changes not applied yet",
+                      "type": "boolean"
+                    },
+                    "results": {
+                      "items": {
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "record": {
+                            "type": "string"
+                          },
+                          "root": {
+                            "$ref": "#/components/schemas/NativeNode"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "index",
+                    "results"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "the records the index leads to"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "oliviadb.read"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Native aggregates: ask a node type by the value of its fields and let the server choose the index (a synchronous index of the type whose leading parts are those fields; 422 no-index when there is none, never a scan). The answer is the lookup's, `index` names the index used"
+      }
+    },
     "/v1/layouts/{id}": {
       "get": {
         "operationId": "layout_get",
@@ -5898,6 +7533,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "v2 (or Accept: application/vnd.oliviadb.v2+json): the collection is `items` (with `next` where the route pages) on every route: listing `nodes`, batchGet `results` and lookup/find `results` (each `root` as `node`), memory `facts` all become `items`. v1, the default, is the old shape and the response carries `Deprecation: true`",
+            "in": "query",
+            "name": "shape",
+            "required": false,
+            "schema": {
+              "enum": [
+                "v1",
+                "v2"
+              ]
+            }
           }
         ],
         "responses": {
@@ -5907,15 +7554,8 @@
                 "schema": {
                   "properties": {
                     "applied_through": {
-                      "description": "asynchronous index: the version applied through",
-                      "oneOf": [
-                        {
-                          "type": "integer"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
+                      "description": "asynchronous index: the version applied through, a decimal string",
+                      "type": "string"
                     },
                     "async": {
                       "type": "boolean"
@@ -6221,7 +7861,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -6683,7 +8323,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -7149,7 +8789,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -7163,6 +8803,20 @@
       "post": {
         "description": "Page through the facts you wrote yourself (never other principals' records), oldest first, to review or clean your memory. Filter by entity name prefix, attribute, status (active by default; superseded, disputed, retracted or any) and the time the fact holds from. Pass the answer's next as cursor for the following page.",
         "operationId": "memory_list_facts",
+        "parameters": [
+          {
+            "description": "v2 (or Accept: application/vnd.oliviadb.v2+json): the collection is `items` (with `next` where the route pages) on every route: listing `nodes`, batchGet `results` and lookup/find `results` (each `root` as `node`), memory `facts` all become `items`. v1, the default, is the old shape and the response carries `Deprecation: true`",
+            "in": "query",
+            "name": "shape",
+            "required": false,
+            "schema": {
+              "enum": [
+                "v1",
+                "v2"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7462,7 +9116,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -7611,7 +9265,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -8049,6 +9703,10 @@
                       "description": "the items in rank order: ref, kind (claim, digest, episode), tokens, score, text and, for a claim or digest, its facts",
                       "type": "array"
                     },
+                    "overhead_tokens": {
+                      "description": "tokens no item carries: the pinned prefix, the Memory header and the unchecked-text notice",
+                      "type": "integer"
+                    },
                     "pack": {
                       "description": "handle to pass to memory_expand and memory_feedback",
                       "type": "string"
@@ -8058,6 +9716,7 @@
                       "type": "string"
                     },
                     "tokens": {
+                      "description": "the whole pack text; the items' tokens plus overhead_tokens",
                       "type": "integer"
                     }
                   },
@@ -8346,7 +10005,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -8583,6 +10242,145 @@
         "summary": "Search the memory log"
       }
     },
+    "/v1/openapi/schema.json": {
+      "get": {
+        "operationId": "openapi_schema",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "an OpenAPI 3.1 document: this document plus, per node type the profile may get, the schemas `<Type>Fields` and `<Type>Node` and the operations of the type's path",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "the OpenAPI document with typed `fields` for the caller's profile"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "oliviadb.read"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "the OpenAPI document of the deployed schema as the caller's profile sees it: typed `fields` for the node types, fields and operations the profile grants, for client generators"
+      }
+    },
     "/v1/path": {
       "get": {
         "operationId": "memory_browse",
@@ -8643,14 +10441,7 @@
                             "type": "string"
                           },
                           "base_version": {
-                            "oneOf": [
-                              {
-                                "type": "integer"
-                              },
-                              {
-                                "type": "string"
-                              }
-                            ]
+                            "type": "string"
                           },
                           "created_ms": {
                             "type": "integer"
@@ -8902,14 +10693,7 @@
                       "type": "string"
                     },
                     "base_version": {
-                      "oneOf": [
-                        {
-                          "type": "integer"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
+                      "type": "string"
                     },
                     "created_ms": {
                       "type": "integer"
@@ -9077,7 +10861,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -9111,14 +10895,7 @@
                       "type": "string"
                     },
                     "base_version": {
-                      "oneOf": [
-                        {
-                          "type": "integer"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
+                      "type": "string"
                     },
                     "created_ms": {
                       "type": "integer"
@@ -9460,7 +11237,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -9634,7 +11411,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -9808,7 +11585,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -10145,7 +11922,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -10294,7 +12071,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -10451,6 +12228,170 @@
           }
         ],
         "summary": "Read agent state"
+      }
+    },
+    "/v1/state/get_many": {
+      "post": {
+        "description": "Read up to 100 documents of one namespace by key in one call (each own, else the tenant's, as state_get). The answer's items hold one entry per requested key, in the order asked: the document, or null where there is none (missing, expired or not visible); asking for a key twice answers it twice. Each document is read on its own, the call is not one snapshot.",
+        "operationId": "state_get_many",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/state_get_many_request"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "description": "one entry per key, in the order of keys: the document or null",
+                      "items": {
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "the tool's result"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "oliviadb.read"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Read several agent state documents"
       }
     },
     "/v1/state/list": {
@@ -10928,7 +12869,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -10940,7 +12881,7 @@
     },
     "/v1/state/search": {
       "post": {
-        "description": "Documents under a namespace prefix matching a filter (field: value, or {$eq,$ne,$gt,$gte,$lt,$lte,$in,$nin,$exists,$contains,$icontains,$has: value}; $and, $or, $not over sub-filters), ranked by a text query (semantic=true: by embedder cosine only) or a vector when given, else in namespace and key order; at most limit (1 to 1000). The answer's next is the cursor of the following page (null: the last page): pass it as after to read on; offset (at most 10000) is kept for small searches.",
+        "description": "Documents under a namespace prefix matching a filter (field: value, or {$eq,$ne,$gt,$gte,$lt,$lte,$in,$nin,$exists,$contains,$icontains,$has: value}; $and, $or, $not over sub-filters), ranked by a text query (semantic=true: by embedder cosine only; lexical=true: by BM25 word matching only) or a vector when given, else in namespace and key order; at most limit (1 to 1000). The answer's next is the cursor of the following page (null: the last page): pass it as after to read on; offset (at most 10000) is kept for small searches.",
         "operationId": "state_search",
         "requestBody": {
           "content": {
@@ -11242,7 +13183,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -11391,7 +13332,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -11540,7 +13481,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -11689,7 +13630,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
@@ -11707,6 +13648,12 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "idempotency_key": {
+                    "description": "needs `idempotency keep <duration>` in the profile: a repeat of the same request under the key within that time answers the stored results with replayed true and writes nothing; the same key with another request is 409 idempotency-conflict. The header Idempotency-Key is the same key",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "ops": {
                     "items": {
                       "$ref": "#/components/schemas/TxnOp"
@@ -11731,6 +13678,10 @@
                   "properties": {
                     "attempts": {
                       "type": "integer"
+                    },
+                    "replayed": {
+                      "description": "with an idempotency key: true when the answer is the stored result of an earlier request under the key (version is then the version the first request committed at)",
+                      "type": "boolean"
                     },
                     "results": {
                       "description": "one result per operation, in the order sent",
@@ -11803,6 +13754,16 @@
               }
             },
             "description": "problem"
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "an `unchanged` operation names a version older than the history kept (the node cannot be compared with it)"
           },
           "412": {
             "content": {
@@ -11878,14 +13839,14 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {
             "apiKey": []
           }
         ],
-        "summary": "Native aggregates: several writes as one serializable transaction (all or none) over any records the caller's profile may write: one aggregate record under txn scope aggregate (403 for a second), several under txn scope cross within its bound (413 txn-too-large over it, or over the server's byte limit). put inserts or updates; delete with if_exists ignores a missing node; unchanged (with since) is a precondition: 412 when the node changed since that version; update with add adds numbers to the current values (integer, decimal and float64 fields) in the transaction and answers the new values (values), which as names for a later operation's path ($name as a key); check is a precondition on field values (where: a value, or one comparison eq, ne, gt, ge, lt, le per field): 412 when one does not hold"
+        "summary": "Native aggregates: several writes as one serializable transaction (all or none) over any records the caller's profile may write: one aggregate record under txn scope aggregate (403 for a second), several under txn scope cross within its bound (413 txn-too-large over it, or over the server's byte limit). put inserts or updates; delete with if_exists ignores a missing node; unchanged (with since) is a precondition: 412 when the node changed since that version; update with add adds numbers to the current values (integer, decimal and float64 fields) in the transaction and answers the new values (values), which as names for a later operation's path ($name as a key); check is a precondition on field values (where: a condition object as for a listing: field values and comparisons, and, or, not): 412 when one does not hold"
       }
     },
     "/v1/vector-search/{index}": {
@@ -11942,14 +13903,8 @@
                     "type": "integer"
                   },
                   "min_version": {
-                    "oneOf": [
-                      {
-                        "type": "integer"
-                      },
-                      {
-                        "type": "string"
-                      }
-                    ]
+                    "description": "a version: a decimal string (a request may also send it as a number)",
+                    "type": "string"
                   },
                   "query": {
                     "maxLength": 8192,
@@ -11971,6 +13926,10 @@
                     "maximum": 5000,
                     "minimum": 0,
                     "type": "integer"
+                  },
+                  "where": {
+                    "description": "conditions applied inside the search (eq, ne, gt, ge, lt, le, and, or, not)",
+                    "type": "object"
                   }
                 },
                 "type": "object"
@@ -11986,14 +13945,8 @@
                 "schema": {
                   "properties": {
                     "applied_through": {
-                      "oneOf": [
-                        {
-                          "type": "integer"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
+                      "description": "a version: a decimal string (a request may also send it as a number)",
+                      "type": "string"
                     },
                     "complete": {
                       "description": "Present and false when fewer than `limit` records are returned only because a filter kept too few graph candidates and the tenant is too large for the exact fallback scan; `exact: true` scans.",
@@ -12039,14 +13992,8 @@
                       "type": "integer"
                     },
                     "version": {
-                      "oneOf": [
-                        {
-                          "type": "integer"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
+                      "description": "a version: a decimal string (a request may also send it as a number)",
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -12260,7 +14207,7 @@
         "security": [
           {
             "oauth2": [
-              "oliviadb.memory"
+              "oliviadb.write"
             ]
           },
           {

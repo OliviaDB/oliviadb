@@ -48,8 +48,8 @@ coverage](../dli-coverage.md#every-status-code).
 | `PSB line N: unknown statement ROWS` at the server's start | a view PSB in the library directory | keep view PSBs outside `lib/` (stage 2, step 5) |
 | `byte offset N is covered by no FIELD of the DBD and is not a space` | `oliviadb bulk convert` cannot convert bytes it has no type for | a conversion DBD whose `FIELD`s cover every byte (stage 4, step 3) |
 | `unexpected trailing bytes after 0x00 end marker` | the unload file was padded after its end | write or transfer it without padding (stage 4, step 1) |
-| `no unload reader for format hd in this build` | an IMS unload format on the open core's `oliviadb load` | OliviaDB Enterprise's `oliviadb-migrate`, or the portable unload format |
-| 403 from `oliviadb bulk load` | the operator's view PSB lacks `PROCOPT` I or A, hides or masks a field of the segment, or `ROWS` excludes it; or the key lacks the `admin` and `memory` profiles | stage 4, step 4 |
+| `no unload reader for format hd in this build` | an IMS unload format on the open core's `oliviadb load` | OliviaDB Enterprise's `oliviadb-migrate`, or the portable unload format (`oliviadb load --format ims-unload`) |
+| 403 from `oliviadb bulk load` | the operator's view PSB lacks `PROCOPT` I or A, hides or masks a field of the segment, or `ROWS` excludes it; or the key lacks the `admin` and `write` scope | stage 4, step 4 |
 | 409 from `oliviadb bulk load` | a segment exists already, its parent is missing, or twins arrive out of order | load into an empty store; keep the unload in hierarchic sequence |
 | A PSB refused at scheduling through the server | the key's principal has no grant for it | `dli.programs.grants` (stage 2, step 5) |
 | A PSB refused at scheduling with `POS=M` | multiple positioning on HSAM, SHSAM, through a logical database, with `PROCSEQ=`, or on an index database | change the PSB (stage 1, step 4) |

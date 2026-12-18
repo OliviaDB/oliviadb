@@ -194,8 +194,7 @@ fn an_insert_grant_on_a_child_makes_the_subtree_unbounded() {
 /// Changes that drop data or weaken a guarantee are warnings, and a rule that only matters for
 /// later deletes is not a breaking type change (issue 128). The wording of each warning follows
 /// from the rule it names: history older than the window is collected (spec/schema.md 4.8),
-/// `pii` masks (schema-language, Data protection), `unique async` is not checked at commit
-/// (spec/schema.md 4.8, indexes), an `on delete` rule is applied when a node is deleted
+/// `pii` masks (schema-language, Data protection), an `on delete` rule is applied when a node is deleted
 /// (spec/schema.md 3, `Ref`).
 #[test]
 fn plan_warns_about_changes_that_drop_data_or_weaken_a_guarantee() {
@@ -224,7 +223,8 @@ index by_name on X(name) {index}
     let warn = |what: &str, part: &str| p.changes.iter().any(|c| c.what == what && c.warning && !c.breaking && c.change.contains(part));
     assert!(warn("aggregate X", "history older than 1d is dropped"), "{t}");
     assert!(warn("field X.name", "see this field masked"), "{t}");
-    assert!(warn("index by_name", "uniqueness is no longer checked at commit"), "{t}");
+    // `unique async` is checked at commit like `unique` (issue 219): no warning.
+    assert!(!t.contains("uniqueness is no longer checked"), "{t}");
     assert!(warn("field X.owner", "on delete keep -> cascade"), "{t}");
     // A longer history is no warning; a changed kind of twins is refused for its own reason.
     let longer = load(&base("30y", "", "keep", "unique", "ordered")).unwrap();
@@ -294,7 +294,6 @@ fn optional_is_refused_where_the_field_must_have_a_value() {
     for (src, what) in [
         ("schema o version 1\naggregate A { key id: string(4)\n 1 k: enum { a = \"A\" } optional\n variant on k { a { 2 x: int8 } } }", "discriminator"),
         ("schema o version 1\naggregate A { key id: string(4)\n 1 k: enum { a = \"A\" }\n variant on k { a { 2 x: int8 optional } } }", "variant case"),
-        ("schema o version 1\naggregate A { key id: string(4)\n 1 n: string(3) optional }\nindex i on A(n)", "index"),
     ] {
         let e = load(src).unwrap_err().iter().map(|d| d.to_string()).collect::<Vec<_>>().join("; ");
         assert!(e.contains("required") || e.contains("optional"), "{what}: {e}");
@@ -342,4 +341,146 @@ fn issue_288_a_regroup_is_a_layout_change() {
     // The same group written in another case, or `primary` spelled out, is no change.
     assert!(!plan::plan(&grouped, &t(" group BS", "")).breaking());
     assert!(!plan::plan(&plain, &t(" group primary", "")).breaking());
+}
+
+// ---- the default twin kind of a keyed child (issue 247; spec/schema.md "Defaults") ----
+
+fn entry_schema(kind: &str) -> String {
+    format!(
+        "schema t version 1\naggregate Party {{\n  key id: string(4)\n  1 name: string(8)\n  child Entry [posted: timestamp desc, seq: int32] {kind} {{ 1 amount: decimal(18,2) }}\n}}\n"
+    )
+}
+
+fn twins_of(src: &str) -> &'static str {
+    let s = load(src).unwrap();
+    s.aggregates[0].root.children[0].twins.word()
+}
+
+/// A keyed child that says neither `unique` nor `duplicate` is unique, as the root's key is; each word
+/// still means what it says. Moving a schema written for 0.5 (default `duplicate`) to the new default
+/// is a change of twin kind: refused, with the way out named.
+#[test]
+fn a_keyed_child_that_says_nothing_is_unique() {
+    assert_eq!(twins_of(&entry_schema("")), "unique");
+    assert_eq!(twins_of(&entry_schema("unique")), "unique");
+    assert_eq!(twins_of(&entry_schema("duplicate")), "duplicate");
+    let old = load(&entry_schema("duplicate")).unwrap();
+    let mut new = load(&entry_schema("")).unwrap();
+    new.version = 2;
+    let t = plan::plan(&old, &new).to_text();
+    assert!(t.contains("twins duplicate -> unique") && t.contains("write `duplicate` to keep the stored kind"), "{t}");
+    // Said or not, a unique child is unchanged against a unique one.
+    let mut same = load(&entry_schema("unique")).unwrap();
+    same.version = 2;
+    assert!(!plan::plan(&load(&entry_schema("")).unwrap(), &same).breaking());
+}
+
+/// A renamed type (issue 314): the plan refuses it as a removal and an addition, and the
+/// refusal names the likely rename and the way out; a removal with no look-alike says nothing more.
+#[test]
+fn a_renamed_type_is_refused_with_a_hint() {
+    let v1 = "schema t version 1\naggregate Customer {\n  key id: string(12)\n  child Account [number: string(20)] unique {\n    1 balance: decimal(18,2)\n    child Entry [seq: int64] unique {\n      1 amount: decimal(18,2)\n      2 ref: string(32)\n    }\n  }\n}\n";
+    let v2 = v1.replace("child Entry", "child Posting");
+    let p = plan::plan(&load(v1).unwrap(), &load(&v2).unwrap());
+    assert!(p.breaking());
+    let text = p.to_text();
+    assert!(text.contains("REFUSED node Customer/Account/Entry: removed (its stored nodes would be orphaned); Posting has the same key and fields"), "{text}");
+    assert!(text.contains("a type cannot be renamed"), "{text}");
+    // A different key: not a look-alike.
+    let v3 = v2.replace("[seq: int64]", "[seq: int32]");
+    let text = plan::plan(&load(v1).unwrap(), &load(&v3).unwrap()).to_text();
+    assert!(text.contains("Entry: removed (its stored nodes would be orphaned)\n") && !text.contains("cannot be renamed"), "{text}");
+}
+
+/// An optional index part (issue 217): the schema loads, and a required indexed field may become
+/// optional (every stored node has a value, so the index holds all of them).
+#[test]
+fn an_optional_index_part_loads_and_a_required_one_may_become_optional() {
+    let src = |opt: &str, v: u32| format!("schema o version {v}\naggregate A {{ key id: string(4)\n 1 n: string(3){opt} }}\nindex i on A(n) unique");
+    let old = load(&src("", 1)).unwrap();
+    let new = load(&src(" optional", 2)).unwrap();
+    let p = plan::plan(&old, &new);
+    assert!(!p.breaking(), "{}", p.to_text());
+}
+
+/// A partial index (issue 217): adding, changing or removing the `where` condition of an index
+/// is a rebuild of the index, not a breaking change (spec/schema.md 4.5).
+#[test]
+fn a_changed_index_condition_rebuilds_the_index() {
+    let src = |cond: &str, v: u32| {
+        format!(
+            "schema o version {v}\naggregate A {{ key id: string(4)\n 1 s: enum {{ open = \"O\", shut = \"S\" }}\n 2 n: string(3) }}\nindex i on A(n){cond}"
+        )
+    };
+    let old = load(&src("", 1)).unwrap();
+    for (cond, v) in [(" where s = open", 2), (" where s != open", 3)] {
+        let new = load(&src(cond, v)).unwrap();
+        let p = plan::plan(&old, &new);
+        assert!(!p.breaking(), "{}", p.to_text());
+        assert_eq!(p.build, ["i"], "{}", p.to_text());
+        // And back: the condition removed also rebuilds it.
+        let p = plan::plan(&new, &old.clone());
+        assert!(!p.breaking() || p.to_text().contains("version"), "{}", p.to_text());
+    }
+    let a = load(&src(" where s = open", 2)).unwrap();
+    let b = load(&src(" where s = shut", 3)).unwrap();
+    let p = plan::plan(&a, &b);
+    assert!(!p.breaking(), "{}", p.to_text());
+    assert_eq!(p.build, ["i"]);
+}
+
+/// OliviaDB/oliviadb#455: a changed profile is itemized, and what it loses is marked. Each case
+/// changes one thing of the bank example's profiles; the expected lines follow from the rules of
+/// spec/schema.md 6 (a grant removed or narrowed takes access away, a grant added gives it).
+fn profile_lines(edit: impl Fn(String) -> String) -> (plan::Plan, String) {
+    let old = load(&bank()).unwrap();
+    let new = load(&edit(bank())).unwrap();
+    let p = plan::plan(&old, &new);
+    let t = p.to_text();
+    (p, t)
+}
+
+#[test]
+fn a_changed_profile_says_what_it_loses_and_what_it_gains() {
+    let (p, t) = profile_lines(|s| s.replace("  lookup card_by_pan -> Customer\n", ""));
+    assert!(t.contains("warning profile teller: loses lookup card_by_pan"), "{t}");
+    assert!(p.loses_access() && !t.contains("profile teller changed"), "{t}");
+    for (line, verb) in [
+        ("  get    Customer/{id}                       fields(name, branch, kind)\n", "get Customer/{id}"),
+        ("  list   Customer/{id}/Account\n", "list Customer/{id}/Account"),
+        ("  range  Customer/{id}/Account/{n}/Txn by posted limit 100\n", "range Customer/{id}/Account/{n}/Txn"),
+        ("  update Customer/{id}/Account/{n}           fields(status)\n", "update Customer/{id}/Account/{n}"),
+        ("  insert Customer/{id}/Note\n", "insert Customer/{id}/Note"),
+    ] {
+        let (p, t) = profile_lines(|s| s.replace(line, ""));
+        assert!(t.contains(&format!("warning profile teller: loses {verb}")), "{verb}: {t}");
+        assert!(p.loses_access());
+    }
+    let (p, t) = profile_lines(|s| s.replace("  lookup card_by_pan -> Customer\n", "  lookup card_by_pan -> Customer\n  delete Customer/{id}/Note/{n}\n"));
+    assert!(t.contains("ok      profile teller: gains delete Customer/{id}/Note/{n}"), "{t}");
+    assert!(!p.loses_access(), "{t}");
+    let (_, t) = profile_lines(|s| s.replace("fields(name, branch, kind)", "fields(name)"));
+    assert!(t.contains("warning profile teller: loses part of get Customer/{id} fields(name, branch, kind) -> get Customer/{id} fields(name)"), "{t}");
+    let (p, t) = profile_lines(|s| s.replace("by posted limit 100", "by posted limit 500"));
+    assert!(t.contains("ok      profile teller: gains range") && !p.loses_access(), "{t}");
+    let (_, t) = profile_lines(|s| s.replace("by posted limit 100", "by posted limit 10"));
+    assert!(t.contains("warning profile teller: loses part of range"), "{t}");
+    let (_, t) = profile_lines(|s| s.replace("  rows Customer where branch = $user.branch\n", ""));
+    assert!(t.contains("ok      profile teller: gains: rows Customer where branch"), "{t}");
+    let (_, t) = profile_lines(|s| s.replace("  mask Customer.tax_id partial(4)\n", ""));
+    assert!(t.contains("ok      profile teller: gains: mask on Customer.tax_id removed"), "{t}");
+    let (_, t) = profile_lines(|s| s.replace("  mask Customer.tax_id partial(4)\n", "  mask Customer.tax_id partial(4)\n  mask Customer.name token\n"));
+    assert!(t.contains("warning profile teller: loses the plain value of Customer.name"), "{t}");
+    let (_, t) = profile_lines(|s| s.replace("  pii masked\n", ""));
+    assert!(t.contains("ok      profile kyc_agent: gains: pii masked"), "{t}");
+    let (_, t) = profile_lines(|s| s.replace("60 calls/min", "30 calls/min"));
+    assert!(t.contains("warning profile kyc_agent: quota 60 calls per min -> 30 calls per min"), "{t}");
+    let (_, t) = profile_lines(|s| s.replace("  quota  60 calls/min\n", ""));
+    assert!(t.contains("ok      profile kyc_agent: quota 60 calls per min -> no quota"), "{t}");
+    let (_, t) = profile_lines(|s| s.replace("except Customer/Account/Txn.note", "except Customer/Account/Txn.note, Customer.tax_id"));
+    assert!(t.contains("warning profile kyc_agent: loses part of get"), "{t}");
+    let (_, t) = profile_lines(|s| s.replace("  txn scope cross max 4 records on (Customer)\n", "  txn scope aggregate\n"));
+    assert!(t.contains("warning profile payments: loses transactions over several aggregates"), "{t}");
+    let (p, t) = profile_lines(|s| s);
+    assert!(p.profile_changes.is_empty() && !p.loses_access() && t == "no changes\nplan accepted\n", "{t}");
 }

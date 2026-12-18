@@ -67,7 +67,7 @@ have=$(sed -n 's/^version = "\(.*\)"/\1/p' "$CORE/Cargo.toml" | head -1)
 
 if want release || want pypi || want maven; then
   say "core binaries (release.yml, binaries job, this host)"
-  (cd "$CORE" && cargo build --release --locked -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-mcp -p oliviadb-dli-lib -p oliviadb-dli-jni)
+  (cd "$CORE" && cargo build --release --locked -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-mcp -p oliviadb-dli-lib -p oliviadb-dli-jni -p oliviadb-embedded-ffi -p oliviadb-embedded-jni -p oliviadb-embedded-node)
 fi
 
 if want release; then
@@ -77,10 +77,12 @@ if want release; then
   d=$STAGE/release/pkg/$name
   mkdir -p "$d"
   for f in oliviadb oliviadb-server oliviadb-sql-server oliviadb-lsp oliviadb-mcp; do cp "$TDIR/release/$f" "$d/"; done
-  for f in liboliviadb_dli.so liboliviadb_dli.dylib liboliviadb_dli.a liboliviadb_dli_jni.so liboliviadb_dli_jni.dylib; do
+  for f in liboliviadb_dli.so liboliviadb_dli.dylib liboliviadb_dli.a liboliviadb_dli_jni.so liboliviadb_dli_jni.dylib \
+    liboliviadb_embedded_ffi.so liboliviadb_embedded_ffi.dylib liboliviadb_embedded_jni.so liboliviadb_embedded_jni.dylib \
+    liboliviadb_embedded_node.so liboliviadb_embedded_node.dylib; do
     [ -f "$TDIR/release/$f" ] && cp "$TDIR/release/$f" "$d/"
   done
-  cp "$CORE/open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h" "$CORE/LICENSE" "$CORE/LICENSE.md" "$CORE/NOTICE" "$CORE/THIRD_PARTY.md" "$CORE/README.md" "$d/"
+  cp "$CORE/open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h" "$CORE/open/crates/oliviadb-embedded-ffi/include/oliviadb_embedded.h" "$CORE/LICENSE" "$CORE/LICENSE.md" "$CORE/NOTICE" "$CORE/THIRD_PARTY.md" "$CORE/README.md" "$d/"
   for f in "$d"/*.dylib; do
     [ -f "$f" ] && { otool -D "$f" | tail -1 | grep -qx "@rpath/$(basename "$f")" || { echo "local-stage: $f is not relocatable" >&2; exit 1; }; }
   done
@@ -151,9 +153,12 @@ if want maven; then
   nat=$JAVA/dli/oliviadb-dli/natives
   rm -rf "$nat" && mkdir -p "$nat/$PLAT"
   cp "$TDIR/release/liboliviadb_dli_jni.$EXT" "$nat/$PLAT/"
+  enat=$JAVA/oliviadb-embedded/natives
+  rm -rf "$enat" && mkdir -p "$enat/$PLAT"
+  cp "$TDIR/release/liboliviadb_embedded_jni.$EXT" "$enat/$PLAT/"
   # The release job's modules; oliviadb-sql-jdbc-test is tests only and not published.
   # The build pins a JDK 21 (the java checkout's tools/jdk21.sh finds one).
   (cd "$JAVA" && . tools/jdk21.sh && mvn -B -q -Dmaven.repo.local="$STAGE/m2" -P release -Dgpg.skip -DskipTests install)
-  rm -rf "$nat"
+  rm -rf "$nat" "$enat"
 fi
 say "done: $STAGE"

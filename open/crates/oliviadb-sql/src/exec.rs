@@ -295,13 +295,64 @@ struct Ctx<'a> {
 /// The longest LIKE pattern accepted (characters).
 const MAX_LIKE_PATTERN: usize = 4000;
 
-/// The elements of an array in PostgreSQL's text form `{a,b,"c d"}`, without the quotes.
-fn array_elements(t: &str) -> Vec<String> {
-    let inner = t.trim().trim_start_matches('{').trim_end_matches('}');
-    if inner.is_empty() {
-        return vec![];
+/// The elements of a one-dimension array in PostgreSQL's text form `{a,b,"c d"}` (8.15.2
+/// "Array Value Input": double quotes protect commas, braces and blanks, a backslash escapes
+/// the next character; an unquoted `NULL` is a null element, here `None`).
+fn array_items(t: &str) -> Vec<Option<String>> {
+    let t = t.trim();
+    let inner = t.strip_prefix('{').and_then(|x| x.strip_suffix('}')).unwrap_or(t);
+    let mut out = vec![];
+    let mut cur = String::new();
+    let (mut quoted, mut seen, mut esc, mut in_q) = (false, false, false, false);
+    for ch in inner.chars() {
+        if esc {
+            cur.push(ch);
+            esc = false;
+        } else if ch == '\\' {
+            esc = true;
+            seen = true;
+        } else if ch == '"' {
+            in_q = !in_q;
+            quoted = true;
+            seen = true;
+        } else if ch == ',' && !in_q {
+            out.push(item(&mut cur, quoted));
+            quoted = false;
+            seen = false;
+        } else if in_q || !ch.is_whitespace() || !cur.is_empty() {
+            cur.push(ch);
+            seen = true;
+        }
     }
-    inner.split(',').map(|x| x.trim().trim_matches('"').to_string()).collect()
+    if seen || !out.is_empty() {
+        out.push(item(&mut cur, quoted));
+    }
+    return out;
+    fn item(cur: &mut String, quoted: bool) -> Option<String> {
+        let v = std::mem::take(cur);
+        let v = if quoted { v } else { v.trim_end().to_string() };
+        if !quoted && v.eq_ignore_ascii_case("null") { None } else { Some(v) }
+    }
+}
+
+fn array_elements(t: &str) -> Vec<String> {
+    array_items(t).into_iter().flatten().collect()
+}
+
+/// The text form of an array of values (`ARRAY[...]`): elements that hold a comma, a brace, a
+/// quote, a backslash, a blank, or are empty or `NULL` are quoted.
+fn array_text(items: &[Val]) -> String {
+    let parts: Vec<String> = items
+        .iter()
+        .map(|v| match v.as_text() {
+            None => "NULL".to_string(),
+            Some(t) if t.is_empty() || t.eq_ignore_ascii_case("null") || t.chars().any(|c| matches!(c, ',' | '{' | '}' | '"' | '\\') || c.is_whitespace()) => {
+                format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\""))
+            }
+            Some(t) => t,
+        })
+        .collect();
+    format!("{{{}}}", parts.join(","))
 }
 
 /// LIKE: `%` any run, `_` one character, `\` escapes the next. Linear matching without
@@ -359,6 +410,7 @@ fn type_by_name(t: &str) -> Option<SqlType> {
         "date" => SqlType::Date,
         "timestamptz" => SqlType::Timestamptz,
         "timestamp" => SqlType::Timestamp,
+        "interval" => SqlType::Interval,
         "text" | "varchar" | "char" | "bpchar" | "name" | "character" => SqlType::Text,
         _ => return None,
     })
@@ -387,6 +439,48 @@ fn promote(a: Option<SqlType>, b: Option<SqlType>) -> Option<SqlType> {
         (Some(x), None) | (None, Some(x)) if x.is_numeric() => Some(x),
         _ => None,
     }
+}
+
+/// The type of `+ - * /` when an operand is a date, a timestamp or an interval (PostgreSQL 16
+/// documentation, 9.9 "Date/Time Functions and Operators", Table 9.33): timestamp plus or
+/// minus interval is a timestamp (a date and an interval give a timestamp), the difference of
+/// two timestamps is an interval, of two dates the number of days (integer), interval times
+/// or divided by a number an interval. A text literal beside a date or timestamp in `+`/`-`
+/// is read as an interval, as for PostgreSQL's unknown-type literals.
+fn temporal_result(o: &str, ta: Option<SqlType>, tb: Option<SqlType>, a: &Expr, b: &Expr) -> Option<SqlType> {
+    use SqlType::*;
+    let unknown = |e: &Expr| matches!(e, Expr::Lit(Val::Text(_)));
+    let ts = |t: SqlType| if t == Date { Timestamp } else { t };
+    let tm = |t: Option<SqlType>| t.filter(|t| t.is_temporal());
+    let (ta, tb) = match (o, ta, tb) {
+        ("+" | "-", Some(t), None) if t.is_temporal() && unknown(b) => (ta, Some(Interval)),
+        ("+", None, Some(t)) if t.is_temporal() && unknown(a) => (Some(Interval), tb),
+        _ => (ta, tb),
+    };
+    match (o, ta, tb) {
+        ("+" | "-", Some(t), Some(Interval)) if t.is_temporal() => Some(ts(t)),
+        ("+", Some(Interval), Some(t)) if t.is_temporal() => Some(ts(t)),
+        ("+" | "-", Some(Interval), Some(Interval)) => Some(Interval),
+        ("-", _, _) if tm(ta).is_some() && tm(tb).is_some() => Some(if ta == Some(Date) && tb == Some(Date) { Int4 } else { Interval }),
+        ("+" | "-", Some(Date), Some(Int2 | Int4 | Int8)) | ("+", Some(Int2 | Int4 | Int8), Some(Date)) => Some(Date),
+        ("*", Some(Interval), Some(n)) | ("*", Some(n), Some(Interval)) if n.is_numeric() => Some(Interval),
+        ("/", Some(Interval), Some(n)) if n.is_numeric() => Some(Interval),
+        _ => None,
+    }
+}
+
+/// A date, timestamp or timestamp with time zone as microseconds since 1970-01-01.
+fn temporal_micros(v: &Val, t: SqlType) -> Result<i64, String> {
+    let text = v.as_text().unwrap_or_default();
+    Ok(match t {
+        SqlType::Date => crate::datetime::parse_date(&text)? * 86_400_000_000,
+        SqlType::Timestamptz => crate::datetime::parse_timestamptz(&text)?,
+        _ => crate::datetime::parse_timestamp(&text)?,
+    })
+}
+
+fn interval_of(v: &Val) -> Result<crate::interval::Interval, String> {
+    crate::interval::Interval::parse(&v.as_text().unwrap_or_default())
 }
 
 fn num(v: &Val) -> Result<Option<Dec>, String> {
@@ -428,6 +522,8 @@ fn cast(v: Val, ty: &str) -> Result<Val, String> {
         "date" => Val::Text(crate::datetime::fmt_date(crate::datetime::parse_date(&v.as_text().unwrap_or_default())?)),
         "timestamptz" => Val::Text(crate::datetime::fmt_timestamptz(crate::datetime::parse_timestamptz(&v.as_text().unwrap_or_default())?)),
         "timestamp" => Val::Text(crate::datetime::fmt_timestamp(crate::datetime::parse_timestamp(&v.as_text().unwrap_or_default())?)),
+        // An interval is kept in PostgreSQL's output form (module `interval`).
+        "interval" => Val::Text(crate::interval::Interval::parse(&v.as_text().unwrap_or_default())?.text()),
         "text" | "varchar" | "char" | "bpchar" | "name" | "character" => Val::Text(v.as_text().unwrap_or_default()),
         "bool" | "boolean" => Val::Bool(v.truth().ok_or("22P02:invalid input syntax for type boolean")?),
         "oid" => match &v {
@@ -435,6 +531,10 @@ fn cast(v: Val, ty: &str) -> Result<Val, String> {
             _ => v,
         },
         "regclass" | "regtype" | "regproc" | "regnamespace" => v,
+        // An array is kept in its text form `{a,b}` (see `array_items`): a cast to an array
+        // of a type the elements are compared in changes nothing.
+        "text[]" | "varchar[]" | "bpchar[]" | "char[]" | "int[]" | "int2[]" | "int4[]" | "int8[]" | "integer[]" | "smallint[]" | "bigint[]" | "numeric[]"
+        | "float4[]" | "float8[]" => v,
         t => return Err(format!("0A000:casts to {t} are not supported")),
     })
 }
@@ -452,6 +552,10 @@ impl Ctx<'_> {
                 Some(b) => Val::Bool(!b),
                 None => Val::Null,
             },
+            Expr::Neg(a) if self.sty(a) == Some(SqlType::Interval) => match self.eval(a)? {
+                Val::Null => Val::Null,
+                v => Val::Text(interval_of(&v)?.negate()?.text()),
+            },
             Expr::Neg(a) => match num(&self.eval(a)?)? {
                 Some(d) => int_or_num(d.negate(), matches!(self.eval(a)?, Val::Int(_))),
                 None => Val::Null,
@@ -466,6 +570,11 @@ impl Ctx<'_> {
                 for xe in list {
                     let x = self.eval(xe)?;
                     let (v, x) = if x.is_null() { (v.clone(), x) } else { self.coerce(a, xe, v.clone(), x)? };
+                    let (v, x) = if self.sty(a) == Some(SqlType::Interval) && !x.is_null() {
+                        (Val::Num(Dec { m: interval_of(&v)?.key(), s: 0 }), Val::Num(Dec { m: interval_of(&x)?.key(), s: 0 }))
+                    } else {
+                        (v, x)
+                    };
                     match v.compare(&x) {
                         Some(Ordering::Equal) => return Ok(Val::Bool(!neg)),
                         None => null = true,
@@ -485,6 +594,12 @@ impl Ctx<'_> {
                     if v.is_null() || x.is_null() { Ok((v.clone(), x)) } else { self.coerce(a, e, v.clone(), x) }
                 };
                 let ((vl, l), (vh, h)) = (bound(lo)?, bound(hi)?);
+                let ((vl, l), (vh, h)) = if self.sty(a) == Some(SqlType::Interval) && !v.is_null() {
+                    let k = |v: Val| if v.is_null() { Ok(v) } else { interval_of(&v).map(|i| Val::Num(Dec { m: i.key(), s: 0 })) };
+                    ((k(vl)?, k(l)?), (k(vh)?, k(h)?))
+                } else {
+                    ((vl, l), (vh, h))
+                };
                 match (vl.compare(&l), vh.compare(&h)) {
                     (Some(x), Some(y)) => Val::Bool((x != Ordering::Less && y != Ordering::Greater) != *neg),
                     _ => Val::Null,
@@ -587,7 +702,18 @@ impl Ctx<'_> {
         if x.is_null() || y.is_null() {
             return Ok(Val::Null);
         }
+        if let (true, Some(v)) = (matches!(o, "+" | "-" | "*" | "/"), self.temporal(o, a, b, &x, &y)?) {
+            return Ok(v);
+        }
         let (x, y) = if matches!(o, "=" | "<>" | "<" | "<=" | ">" | ">=") { self.coerce(a, b, x, y)? } else { (x, y) };
+        // Intervals compare by the order PostgreSQL uses (a month is 30 days), not as text.
+        let (x, y) = if matches!(o, "=" | "<>" | "<" | "<=" | ">" | ">=") && (self.sty(a) == Some(SqlType::Interval) || self.sty(b) == Some(SqlType::Interval))
+        {
+            let k = |v: &Val| interval_of(v).map(|i| Val::Num(Dec { m: i.key(), s: 0 }));
+            (k(&x)?, k(&y)?)
+        } else {
+            (x, y)
+        };
         let c = || x.compare(&y).ok_or_else(|| format!("42883:cannot compare {} with {}", x.as_text().unwrap_or_default(), y.as_text().unwrap_or_default()));
         Ok(match o {
             "=" => Val::Bool(c()? == Ordering::Equal),
@@ -630,6 +756,45 @@ impl Ctx<'_> {
         })
     }
 
+    /// `+ - * /` with a date, timestamp or interval operand; None when the operands are not of
+    /// those types (see `temporal_result`).
+    fn temporal(&self, o: &str, a: &Expr, b: &Expr, x: &Val, y: &Val) -> Result<Option<Val>, String> {
+        use crate::interval::Interval;
+        let (ta, tb) = (self.sty(a), self.sty(b));
+        let Some(rt) = temporal_result(o, ta, tb, a, b) else { return Ok(None) };
+        let unknown_iv = |e: &Expr, t: Option<SqlType>| t.is_none() && matches!(e, Expr::Lit(Val::Text(_)));
+        let ta = if unknown_iv(a, ta) { Some(SqlType::Interval) } else { ta };
+        let tb = if unknown_iv(b, tb) { Some(SqlType::Interval) } else { tb };
+        let (Some(ta), Some(tb)) = (ta, tb) else { return Ok(None) };
+        let shown = |micros: i64| match rt {
+            SqlType::Timestamptz => crate::datetime::fmt_timestamptz(micros),
+            _ => crate::datetime::fmt_timestamp(micros),
+        };
+        let sign = |i: Interval| if o == "-" { i.negate() } else { Ok(i) };
+        Ok(Some(match (ta, tb) {
+            (SqlType::Interval, SqlType::Interval) => {
+                let (i, j) = (interval_of(x)?, interval_of(y)?);
+                Val::Text(if o == "+" { i.plus(j)? } else { i.minus(j)? }.text())
+            }
+            (t, SqlType::Interval) if t.is_temporal() => Val::Text(shown(sign(interval_of(y)?)?.add_to(temporal_micros(x, t)?)?)),
+            (SqlType::Interval, t) if t.is_temporal() => Val::Text(shown(interval_of(x)?.add_to(temporal_micros(y, t)?)?)),
+            (SqlType::Date, SqlType::Date) => Val::Int((temporal_micros(x, ta)? - temporal_micros(y, tb)?) / 86_400_000_000),
+            (s, t) if s.is_temporal() && t.is_temporal() => Val::Text(Interval::between(temporal_micros(x, s)?, temporal_micros(y, t)?)?.text()),
+            (SqlType::Date, n) if n.is_numeric() => {
+                let d = y.as_dec().and_then(Dec::to_i64).ok_or("42883:date arithmetic needs an integer")?;
+                let days = crate::datetime::parse_date(&x.as_text().unwrap_or_default())?;
+                Val::Text(crate::datetime::fmt_date(if o == "+" { days + d } else { days - d }))
+            }
+            (n, SqlType::Date) if n.is_numeric() => {
+                let d = x.as_dec().and_then(Dec::to_i64).ok_or("42883:date arithmetic needs an integer")?;
+                Val::Text(crate::datetime::fmt_date(crate::datetime::parse_date(&y.as_text().unwrap_or_default())? + d))
+            }
+            (SqlType::Interval, n) if n.is_numeric() => Val::Text(interval_of(x)?.scale(y.as_float().ok_or("22P02:invalid number")?, o == "/")?.text()),
+            (n, SqlType::Interval) if n.is_numeric() => Val::Text(interval_of(y)?.scale(x.as_float().ok_or("22P02:invalid number")?, false)?.text()),
+            _ => return Ok(None),
+        }))
+    }
+
     /// Integer arithmetic in the width PostgreSQL gives the operands' types: an overflow is
     /// 22003 (numeric_value_out_of_range) naming the type, never a wider value.
     fn int_arith(&self, o: &str, i: i64, j: i64, a: &Expr, b: &Expr) -> Result<Val, String> {
@@ -662,6 +827,8 @@ impl Ctx<'_> {
         let (ta, tb) = (self.sty(a), self.sty(b));
         let unknown = |e: &Expr, v: &Val| matches!(e, Expr::Lit(_) | Expr::Param(_)) && matches!(v, Val::Text(_));
         Ok(match (ta, tb) {
+            (Some(SqlType::Interval), _) if unknown(b, &y) => (x, cast(y, "interval")?),
+            (_, Some(SqlType::Interval)) if unknown(a, &x) => (cast(x, "interval")?, y),
             (Some(t), _) if t.is_temporal() && unknown(b, &y) => (x, cast(y, t.typname())?),
             (_, Some(t)) if t.is_temporal() && unknown(a, &x) => (cast(x, t.typname())?, y),
             (Some(s), Some(t)) if s.is_temporal() && t.is_temporal() && s != t => {
@@ -727,13 +894,15 @@ impl Ctx<'_> {
             return Ok(Val::Text(format!("{{{}}}", items.join(","))));
         }
         let a: Vec<Val> = args.iter().map(|e| self.eval(e)).collect::<Result<_, _>>()?;
+        if name == "array_lit" {
+            return Ok(Val::Text(array_text(&a)));
+        }
         if name == "any" {
             let (o, x, arr) = (a[0].as_text().unwrap_or_default(), &a[1], a[2].as_text().unwrap_or_default());
             if x.is_null() || a[2].is_null() {
                 return Ok(Val::Null);
             }
-            let items: Vec<Val> =
-                arr.trim_matches(|c| c == '{' || c == '}').split(',').filter(|t| !t.is_empty()).map(|t| Val::Text(t.trim_matches('"').to_string())).collect();
+            let items: Vec<Val> = array_elements(&arr).into_iter().map(Val::Text).collect();
             let hit = items.iter().any(|y| match (o.as_str(), x.compare(y)) {
                 ("=", Some(Ordering::Equal)) => true,
                 ("<>", Some(c)) => c != Ordering::Equal,
@@ -813,7 +982,7 @@ impl Ctx<'_> {
             "oliviadb_role" => Val::Text((s.node)().role),
             "oliviadb_position" => Val::Int(s.position() as i64),
             "current_setting" => Val::Text(s.show(&text(0).unwrap_or_default())?),
-            "pg_table_is_visible" | "pg_type_is_visible" | "has_table_privilege" | "has_schema_privilege" => Val::Bool(true),
+            "pg_table_is_visible" | "pg_type_is_visible" | "has_table_privilege" | "has_schema_privilege" | "has_function_privilege" => Val::Bool(true),
             // PostgreSQL 16, 9.27.5 "System Catalog Information Functions": whether a schema is
             // another session's temporary schema. The projection has no temporary schemas.
             "pg_is_other_temp_schema" => Val::Bool(false),
@@ -1322,6 +1491,8 @@ impl Session {
                 Ok(Outcome::Rows(ResultSet { cols: vec![(name.to_ascii_lowercase(), SqlType::Text)], rows: vec![vec![Val::Text(v)]], tag: "SHOW".into() }))
             }
             Stmt::Explain { select: s, analyze } => {
+                let bound = Self::bind_as_of(s, params)?;
+                let s: &Select = &bound;
                 let mut lines = self.explain(s, params)?;
                 if *analyze {
                     self.data.begin(self.as_of(s)?.is_some())?;
@@ -1344,6 +1515,8 @@ impl Session {
                 }))
             }
             Stmt::Select(s) => {
+                let bound = Self::bind_as_of(s, params)?;
+                let s: &Select = &bound;
                 // Checks per statement of the source (a profile's quota and consistency).
                 if let Some(result) = self.vector_select(s, params, false) {
                     return result.map(Outcome::Rows);
@@ -1466,6 +1639,21 @@ impl Session {
     /// time).
     fn version_of(&self, a: &AsOf, dbd: Option<&str>) -> Result<u64, String> {
         self.data.version_of(a, dbd)
+    }
+
+    /// The statement with `AS OF TIMESTAMP $n` bound to the text of its parameter (UTC, as the
+    /// literal form is read).
+    fn bind_as_of<'a>(s: &'a Select, params: &[Val]) -> Result<std::borrow::Cow<'a, Select>, String> {
+        let Some(AsOf::TimestampParam(n)) = &s.as_of else { return Ok(std::borrow::Cow::Borrowed(s)) };
+        let v = n.checked_sub(1).and_then(|i| params.get(i)).ok_or_else(|| format!("08P01:there is no parameter ${n}"))?;
+        let text = match v {
+            Val::Text(t) | Val::Char(t) => t.clone(),
+            Val::Null => return Err(format!("22004:AS OF TIMESTAMP ${n} is null")),
+            _ => return Err(format!("42804:AS OF TIMESTAMP ${n} must be text (YYYY-MM-DD HH:MM:SS[.ffffff], UTC)")),
+        };
+        let mut b = s.clone();
+        b.as_of = Some(AsOf::Timestamp(text));
+        Ok(std::borrow::Cow::Owned(b))
     }
 
     fn as_of(&self, s: &Select) -> Result<Option<AsOf>, String> {
@@ -1606,10 +1794,21 @@ impl Session {
     /// already fixes, and whose list depends only on earlier sources: the column's slot and
     /// the list. The data are then read by one lookup per value (a statement with `IN` over
     /// a key is the union of its `=` lookups: PostgreSQL 16 documentation, 9.25.1 `IN`).
-    fn in_list<'e>(&self, sc: &Scope, i: usize, t: &Table, keys: &HashMap<usize, Expr>, conds: &'e [Expr]) -> Option<(usize, &'e [Expr])> {
+    ///
+    /// `col = ANY (array)` (an array parameter, `ARRAY[...]`, a text array) is the same list:
+    /// the result is then the one expression that holds the array, and the flag is true
+    /// (PostgreSQL 16 documentation, 9.25.3 `ANY`/`SOME` (array): the result is true if any
+    /// comparison with an element is true).
+    fn in_list<'e>(&self, sc: &Scope, i: usize, t: &Table, keys: &HashMap<usize, Expr>, conds: &'e [Expr]) -> Option<(usize, &'e [Expr], bool)> {
         for c in conds {
-            let Expr::In(a, list, false) = c else { continue };
-            let Expr::Col(q, n) = &**a else { continue };
+            let (a, list, array): (&Expr, &[Expr], bool) = match c {
+                Expr::In(a, list, false) => (a, list, false),
+                Expr::Func(f, args, false, false) if f == "any" && matches!(&args[..], [Expr::Lit(Val::Text(o)), _, _] if o == "=") => {
+                    (&args[1], &args[2..], true)
+                }
+                _ => continue,
+            };
+            let Expr::Col(q, n) = a else { continue };
             let Ok((si, slot)) = sc.resolve(q, n) else { continue };
             let col = slot.checked_sub(sc.srcs[i].offset)?;
             if si != i || keys.contains_key(&col) || !t.columns[col].plain() || !(0..t.path.len()).any(|l| t.key_cols(l).contains(&col)) {
@@ -1627,7 +1826,7 @@ impl Session {
             let mut with = keys.clone();
             with.insert(col, Expr::Lit(Val::Int(1)));
             if levels(&with) > levels(keys) {
-                return Some((col, list));
+                return Some((col, list, array));
             }
         }
         None
@@ -1715,6 +1914,7 @@ impl Session {
         // `col >= x AND col <= y` (PostgreSQL 16 documentation, 9.2 "Comparison Functions and
         // Operators").
         let mut bounds: Vec<(bool, &Expr, bool)> = vec![];
+        let mut like_bounds: Vec<String> = vec![];
         let is_key = |e: &Expr| match e {
             Expr::Col(q, n) => sc.resolve(q, n).is_ok_and(|(si, slot)| si == i && slot - sc.srcs[i].offset == kc),
             _ => false,
@@ -1739,7 +1939,39 @@ impl Session {
                     bounds.push((true, &**lo, true));
                     bounds.push((false, &**hi, true));
                 }
+                // `col LIKE 'abc%'` on a text key: the keys from `abc` up to, not including,
+                // `abd` (the pattern's literal prefix and the prefix with its last character
+                // one code point higher; PostgreSQL 16 documentation, 9.7.1 `LIKE`).
+                Expr::Like(a, p, false, false) if is_key(a) && matches!(t.columns[kc].ty, SqlType::Text | SqlType::Varchar(_)) => {
+                    let mut r = vec![];
+                    if refs(p, sc, &mut r).is_err() || !r.iter().all(|&s| s < i) || has_agg(p) {
+                        continue;
+                    }
+                    if let Ok(v) = val(p)
+                        && let Some(pat) = v.as_text()
+                    {
+                        let prefix: String = pat.chars().take_while(|c| !matches!(c, '%' | '_' | '\\')).collect();
+                        if !prefix.is_empty() {
+                            like_bounds.push(prefix);
+                        }
+                    }
+                }
                 _ => {}
+            }
+        }
+        for prefix in like_bounds {
+            if h.lower.is_none() {
+                h.lower = Some(Lower { col: kc, text: prefix.clone(), inclusive: true });
+            }
+            if h.upper.is_none() {
+                let mut chars: Vec<char> = prefix.chars().collect();
+                while let Some(last) = chars.pop() {
+                    if let Some(next) = (last as u32 + 1..=0x10FFFF).find_map(char::from_u32) {
+                        chars.push(next);
+                        h.upper = Some(Lower { col: kc, text: chars.into_iter().collect(), inclusive: false });
+                        break;
+                    }
+                }
             }
         }
         for (below, other, inclusive) in bounds {
@@ -1874,6 +2106,7 @@ impl Session {
                 AsOf::Version(v) => format!("as of version {v}"),
                 AsOf::Source(t) => format!("as of source time {t} (version {})", out.first().copied().unwrap_or(now)),
                 AsOf::Timestamp(ts) => format!("as of {ts} UTC (version {})", out.first().copied().unwrap_or(now)),
+                AsOf::TimestampParam(n) => format!("as of ${n} (version {})", out.first().copied().unwrap_or(now)),
             }
         } else {
             format!("current version {now}")
@@ -2423,7 +2656,7 @@ impl Session {
             Expr::Bin(o, a, b) => match o.as_str() {
                 "=" | "<>" | "<" | "<=" | ">" | ">=" | "and" | "or" | "~" | "~*" | "!~" | "!~*" => SqlType::Bool,
                 "||" => SqlType::Text,
-                _ => return promote(st(a), st(b)),
+                _ => return temporal_result(o, st(a), st(b), a, b).or_else(|| promote(st(a), st(b))),
             },
             Expr::Func(n, args, ..) => match n.as_str() {
                 "count" | "pg_backend_pid" | "oliviadb_version" | "oliviadb_position" => SqlType::Int8,
@@ -2454,7 +2687,8 @@ impl Session {
                 | "pg_type_is_visible"
                 | "pg_is_other_temp_schema"
                 | "has_table_privilege"
-                | "has_schema_privilege" => SqlType::Bool,
+                | "has_schema_privilege"
+                | "has_function_privilege" => SqlType::Bool,
                 _ => return None,
             },
             Expr::Case(_, arms, els) => {
@@ -2553,7 +2787,7 @@ impl Session {
                     let conds: Vec<Expr> = if b.kind == JoinKind::Left { on[i].clone() } else { post[i].clone() };
                     let mut keys = self.key_exprs(&sc, i, &conds)?;
                     // `col IN (...)` on a key: one lookup per value, shown as `= ANY`.
-                    let in_col = self.in_list(&sc, i, t, &keys, &conds).map(|(c, list)| {
+                    let in_col = self.in_list(&sc, i, t, &keys, &conds).map(|(c, list, _)| {
                         keys.insert(c, Expr::Lit(Val::Int(1)));
                         (c, format!("{} = ANY ({})", t.columns[c].name, list.iter().map(show_expr).collect::<Vec<_>>().join(", ")))
                     });
@@ -2829,15 +3063,23 @@ impl Levels<'_> {
                 let base = s.key_exprs(sc, i, conds)?;
                 // `col IN (a, b, ...)` on a key column: one pass per distinct non-NULL value.
                 let mut variants: Vec<Option<(usize, Expr)>> = vec![None];
-                if let Some((col, list)) = s.in_list(sc, i, t, &base, conds) {
+                if let Some((col, list, array)) = s.in_list(sc, i, t, &base, conds) {
                     let snapshot = row.clone();
                     let c = Ctx { sc, row: &snapshot, group: None, params: self.params, session: s };
                     let mut seen = std::collections::HashSet::new();
                     variants.clear();
                     for e in list {
                         let v = c.eval(e)?;
-                        if !v.is_null() && seen.insert(v.as_text().unwrap_or_default()) {
-                            variants.push(Some((col, Expr::Lit(v))));
+                        let vals: Vec<Val> = if array {
+                            // The array's non-NULL elements (a NULL one never makes `=` true).
+                            if v.is_null() { vec![] } else { array_elements(&v.as_text().unwrap_or_default()).into_iter().map(Val::Text).collect() }
+                        } else {
+                            vec![v]
+                        };
+                        for v in vals {
+                            if !v.is_null() && seen.insert(v.as_text().unwrap_or_default()) {
+                                variants.push(Some((col, Expr::Lit(v))));
+                            }
                         }
                     }
                 }

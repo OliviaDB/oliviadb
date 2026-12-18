@@ -125,7 +125,7 @@ async fn aggregates_over_mcp_under_each_profile() {
     // The tools: the data tools beside memory's, each with the profile it needs; no DL/I
     // databases are served here, so no dli_read.
     let t = names(&app, &teller).await;
-    for n in ["aggregate_read", "aggregate_lookup", "aggregate_search", "aggregate_txn", "memory_recall"] {
+    for n in ["aggregate_read", "aggregate_lookup", "aggregate_find", "aggregate_search", "aggregate_txn", "memory_recall"] {
         assert!(t.contains(&n.to_string()), "{n} in {t:?}");
     }
     assert!(!t.contains(&"dli_read".to_string()), "{t:?}");
@@ -191,8 +191,18 @@ async fn aggregates_over_mcp_under_each_profile() {
     assert_eq!(v["results"].as_array().unwrap().len(), 1, "{v}");
     assert_eq!(v["results"][0]["record"], "Customer/C1");
     assert_eq!(v["results"][0]["root"]["fields"], json!({"name": "Ada Lovelace", "branch": "B1", "kind": "retail"}));
+    let v1_results = v["results"].clone();
     let v = tool(&app, &teller, "aggregate_lookup", json!({"index": "card_by_pan", "key": "5500000000000004"})).await.unwrap();
     assert_eq!(v["results"], json!([]), "another branch's card: {v}");
+    // find: the same question asked by the type and field, the server chooses the index (issue 114).
+    let f = tool(&app, &teller, "aggregate_find", json!({"type": "Customer/Card", "by": "pan", "key": "4111111111111111"})).await.unwrap();
+    assert_eq!(f["index"], "card_by_pan", "{f}");
+    assert_eq!(f["results"], v1_results, "find answers as the lookup does");
+    assert_eq!(
+        tool(&app, &teller, "aggregate_find", json!({"type": "Customer/Card", "by": "nope", "key": "x"})).await.unwrap_err().0,
+        422,
+        "no index on that field"
+    );
     assert_eq!(tool(&app, &teller, "aggregate_lookup", json!({"index": "txn_by_merchant", "key": "M1"})).await.unwrap_err().0, 403, "no lookup grant");
     // update ... fields(status) only.
     let w = |f: Value| json!({"ops": [{"op": "update", "path": "Customer/C1/Account/A1", "fields": f}]});
@@ -224,9 +234,12 @@ async fn aggregates_over_mcp_under_each_profile() {
     let v = tool(&app, &kyc, "aggregate_search", json!({"aggregate": "Customer", "query": "Lovelace", "budget": 4000})).await.unwrap();
     assert_eq!(v["results"], json!([]), "{v}");
     assert_eq!(tool(&app, &kyc, "aggregate_search", json!({"aggregate": "Customer", "query": "HRB", "budget": 4001})).await.unwrap_err().0, 403);
-    // propose insert is not a grant.
+    // propose insert is not a grant: a profile whose only write grants are propose grants is not
+    // offered aggregate_txn at all (issue 417, docs/mcp.md), so the call is an unknown tool.
     let note = json!({"ops": [{"op": "insert", "path": "Customer/C1/Note", "fields": {"text": "x"}}]});
-    assert_eq!(tool(&app, &kyc, "aggregate_txn", note).await.unwrap_err().0, 403);
+    assert!(!names(&app, &kyc).await.contains(&"aggregate_txn".to_string()));
+    let e = rpc(&app, &kyc, "tools/call", json!({"name": "aggregate_txn", "arguments": note})).await;
+    assert!(e["error"]["message"].as_str().unwrap_or_default().contains("Unknown tool"), "{e}");
 
     // A malformed call names what is wrong.
     let (st, p) = tool(&app, &teller, "aggregate_read", json!({"path": "Customer/C1", "bogus": 1})).await.unwrap_err();
@@ -463,4 +476,45 @@ async fn mcp_aggregate_page_serializes_once_and_matches_value_path() {
         assert_eq!(lgot.as_ref(), lwant.as_slice(), "legacy revision mismatch for {args}");
     }
     assert!(oliviadb_mcp::raw_host_envelopes() >= before + 4, "all four aggregate_read calls should take the raw envelope path");
+}
+
+/// OliviaDB/oliviadb#417: a refused or failed memory_*/state_* call answers like the data tools
+/// (docs/mcp.md: the text is `<status> <kind>: <detail>`, `structuredContent` the problem
+/// document with `status`, `type`, `detail`, `retryable`), and `serverInfo.name` says which
+/// server this is. The statuses are those the same calls get over HTTP (docs/agent-memory.md:
+/// the second writer gets 409; a missing document 404; a malformed path 422).
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_and_state_errors_carry_status_and_problem() {
+    let app = app("memstate-errors");
+    let c = caller("helper", &[], vec![Profile::Read, Profile::Memory]);
+    let call = |name: &'static str, args: Value| {
+        let (app, c) = (app.clone(), c.clone());
+        async move {
+            let r = rpc(&app, &c, "tools/call", json!({"name": name, "arguments": args})).await;
+            let res = r["result"].clone();
+            assert_eq!(res["isError"], true, "{name}: {r}");
+            (res["content"][0]["text"].as_str().unwrap().to_string(), res["structuredContent"].clone())
+        }
+    };
+    let (text, p) = call("state_get", json!({"namespace": ["p"], "key": "nope"})).await;
+    assert!(text.starts_with("404 not-found: "), "{text}");
+    assert_eq!((&p["status"], &p["retryable"]), (&json!(404), &json!(false)), "{p}");
+    assert!(p["type"].as_str().unwrap().ends_with("/problems/not-found"), "{p}");
+
+    let (text, p) = call("state_update", json!({"namespace": ["p"], "key": "k", "ops": [{"op": "set", "path": "owner", "value": "y"}]})).await;
+    assert!(text.starts_with("422 invalid-request: "), "{text}");
+    assert_eq!(p["status"], 422, "{p}");
+
+    tool(&app, &c, "state_put", json!({"namespace": ["p"], "key": "d", "value": {"a": 1}})).await.unwrap();
+    tool(&app, &c, "state_put", json!({"namespace": ["p"], "key": "d", "value": {"a": 2}})).await.unwrap();
+    let (text, p) = call("state_put", json!({"namespace": ["p"], "key": "d", "value": {"a": 3}, "expected_version": 1})).await;
+    assert!(text.starts_with("409 conflict: "), "{text}");
+    assert_eq!(p["status"], 409, "{p}");
+
+    let (text, p) = call("memory_assert", json!({"entity": "Ada", "attr": "role", "value": "x", "evidence": "e", "visibility": "team:beta"})).await;
+    assert!(text.starts_with("403 forbidden: ") || text.starts_with("422 "), "{text}");
+    assert_eq!(p["status"].as_u64().unwrap().to_string(), text[..3], "{p}");
+
+    let d = rpc(&app, &c, "server/discover", json!({})).await;
+    assert_eq!(d["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "oliviadb-server", "{d}");
 }

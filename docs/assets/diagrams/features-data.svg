@@ -21,18 +21,18 @@
 </g>
 <path class="d-l" d="M370,155 L400,155" marker-end="url(#a)"/>
 <g class="d-s"><rect x="400" y="226" width="150" height="50" rx="6"/>
-<text x="475.0" y="247.5" font-size="13" text-anchor="middle" font-weight="650">async index</text>
+<text x="475.0" y="247.5" font-size="13" text-anchor="middle" font-weight="650">async / vector index</text>
 <text x="475.0" y="263.5" font-size="13" text-anchor="middle">lags the data</text>
 </g>
 <path class="d-l" d="M475,180 L475,226" marker-end="url(#a)"/>
 <g class="d-g"><rect x="10" y="226" width="330" height="74" rx="6"/>
-<text x="175.0" y="251.5" font-size="13" text-anchor="middle" font-weight="650">lookup through an async index</text>
-<text x="175.0" y="267.5" font-size="13" text-anchor="middle">answers: applied_through, pending</text>
-<text x="175.0" y="283.5" font-size="13" text-anchor="middle">pending false: nothing newer waits</text>
+<text x="175.0" y="251.5" font-size="13" text-anchor="middle" font-weight="650">lookup or vector search</text>
+<text x="175.0" y="267.5" font-size="13" text-anchor="middle">answers: applied_through (and pending)</text>
+<text x="175.0" y="283.5" font-size="13" text-anchor="middle">vector search: pass min_version + wait_ms</text>
 </g>
 <path class="d-l" d="M400,251 L340,251" marker-end="url(#a)"/>
 <text class="d-n" x="10" y="336" font-size="12" text-anchor="start">A synchronous index and a recall index are in the commit: no waiting. Only async</text>
-<text class="d-n" x="10" y="353" font-size="12" text-anchor="start">indexes lag.</text>
-<text class="d-n" x="10" y="370" font-size="12" text-anchor="start">Waiting: repeat the lookup until pending is false, or applied_through reaches the</text>
-<text class="d-n" x="10" y="387" font-size="12" text-anchor="start">version your write answered.</text>
+<text class="d-n" x="10" y="353" font-size="12" text-anchor="start">ordered indexes and aggregate vector indexes lag.</text>
+<text class="d-n" x="10" y="370" font-size="12" text-anchor="start">Waiting: repeat an async lookup until pending is false, or pass min_version</text>
+<text class="d-n" x="10" y="387" font-size="12" text-anchor="start">and wait_ms on vector search until applied_through reaches your write.</text>
 </svg>

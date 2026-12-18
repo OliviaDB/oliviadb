@@ -22,7 +22,7 @@ when you would do this: [Legacy & DL/I](legacy.md).
   you unpacked and put it on `PATH`:
 
     ```sh
-    export OLIVIADB_HOME=$PWD/oliviadb-v0.5.5-x86_64-unknown-linux-gnu
+    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.0-x86_64-unknown-linux-gnu
     export PATH=$OLIVIADB_HOME:$PATH
     ```
 
@@ -302,7 +302,7 @@ may schedule:
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data",
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
-               "tenant": "acme", "principal": "batch", "profiles": ["read"]}],
+               "tenant": "acme", "principal": "batch", "scopes": ["read"]}],
  "dli": {"store": "parts", "library": "lib", "runtime": "ascii-be",
          "views": {"batch": "view.psb"},
          "programs": {"unix": "dli.sock", "record_prefetch_bytes": 262144, "pattern_bytes": 262144,
@@ -430,6 +430,28 @@ database PARTDB: 1 segments, 0 index entries, 0 logical-link entries
 result: clean (0 errors, 0 warnings)
 ```
 
+**Replacing a store that holds data.** `oliviadb load` refuses an extract whose keys are already in the store.
+`oliviadb load --replace` puts an extract in place of the store's contents, all or nothing: the
+extract is read and checked first, and a refused extract leaves the old contents. Here a second extract
+with another description of the same part replaces `parts-copy`. A plain load of it is refused, because
+the store already holds that key:
+
+<!-- test: guide-dli/08b-replace.sh -->
+```sh
+hex=$(printf 'P00002%-14s' WASHER | od -An -tx1 | tr -d ' \n' | tr a-f A-F)
+printf '{"dbd":"PARTDB","oliviadb_extract":1,"version":"1"}\n{"data":"x:%s","dbd":"PARTDB","layout":null,"segment":"PART"}\n' "$hex" > WASHER.txt
+# The store holds that key: a plain load is refused, and nothing changes.
+if oliviadb load --store parts-copy --lib lib --in WASHER.txt --ascii 2>/dev/null; then exit 1; fi
+oliviadb extract --store parts-copy --lib lib --dbd PARTDB --online --out before.txt >/dev/null
+grep -q 484558204E5554 before.txt
+# --replace swaps the contents: the old description is gone, the new one is there.
+oliviadb load --store parts-copy --lib lib --in WASHER.txt --ascii --replace
+oliviadb extract --store parts-copy --lib lib --dbd PARTDB --online --out after.txt
+grep -q "x:$hex" after.txt
+! grep -q 484558204E5554 after.txt
+oliviadb check --store parts-copy --lib lib --ascii
+```
+
 **From IMS.** An HD Reorganization Unload (and HISAM, SHISAM and DEDB unloads) of the
 production database loads the same way, with `oliviadb-migrate load --format hd --dbd
 PARTDB --in PARTDB.unl --store parts --lib lib` (OliviaDB Enterprise; keys, secondary
@@ -499,8 +521,14 @@ as long as the program runs (a new program starts without one); a PCB with PROCO
 Fast Path or GSAM PCB is not run ahead; and the answer stops at `programs.pattern_bytes` and at
 the window, which follows the program as the walk's does.
 
+A pattern run that `programs.pattern_bytes` cuts short while the pattern has steps left is not
+answered: the server runs the ordinary read-ahead of the same call instead (the whole record
+walk after a GU, the next calls after a GN or GNP), so a small `pattern_bytes` does not turn one
+request into two. It is then not counted as a pattern hit.
+
 | Switch | Where | Effect |
 |---|---|---|
+| `OLIVIADB_DLI_COMPACT=0` | library (also the connect option `compact`) | do not ask for the compact call frames: every call sends its mask and areas whole |
 | `OLIVIADB_DLI_PATTERN=0` | library (also the connect option `pattern`) | learn no patterns and send none |
 | `programs.pattern_bytes` | server configuration | the most bytes of one pattern's results sent ahead; `0` turns it off and the server does not offer it |
 
@@ -538,6 +566,7 @@ the table below, and the `programs.record_prefetch_bytes` key is in the configur
 | `OLIVIADB_DLI_STORE` | the server's default store | the store, when the server serves several | unset |
 | `OLIVIADB_DLI_READ_AHEAD` | 1024 | the most calls asked of the server to run ahead of a GN, GNP, GHN, GHNP or after a GU; the window follows the program (above) | `0` |
 | `OLIVIADB_DLI_RECORD_PREFETCH` | on | the database record after a GU in the GU's answer, when the program was seen to read it | `0` |
+| `OLIVIADB_DLI_COMPACT` | on | call and answer frames as the bytes that differ from the program's last call on the PCB (`spec/dli-programs.md` 3.9) | `0` |
 | `OLIVIADB_DLI_PATTERN` | on | the call patterns of a program, learned and sent with its first call of a repetition (above) | `0` |
 | `OLIVIADB_DLI_LIB` | the system's library search path (Rust); the copy in the wheel (Python) | the `liboliviadb_dli` file the Rust and Python bindings load | unset |
 | `OLIVIADB_JNI_LIB`, system property `oliviadb.jni.lib` | the copy in the jar | the JNI library the Java binding loads | unset |
@@ -723,7 +752,7 @@ prints.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-dli</artifactId>
-  <version>0.5.5</version>
+  <version>0.6.0</version>
 </dependency>
 ```
 
@@ -733,8 +762,8 @@ classes alone and on that platform's library, each its own classifier of the sam
 library on the class path whichever jar holds it:
 
 ```xml
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.5.5</version><classifier>slim</classifier></dependency>
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.5.5</version><classifier>linux-x86_64</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.0</version><classifier>slim</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.0</version><classifier>linux-x86_64</classifier></dependency>
 ```
 
 <!-- test: dli-java/Main.java -->

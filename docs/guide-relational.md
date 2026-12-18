@@ -88,9 +88,9 @@ a migration is weeks of work and one risky switch.
   PostgreSQL that exist are listed, with their conditions, on the [evidence page](performance.md);
   none is a claim about every workload, so measure your own;
 * you need a feature that is not here yet. [Gaps and plans](status.md#what-is-open) lists them.
-  The automatic conversion of SQL DDL into a `.olv` file is planned:
-  [issue 182](https://github.com/OliviaDB/oliviadb/issues/182). **It does not exist
-  today**: step 3 is done by hand or with your coding agent.
+  `oliviadb schema import-ddl` proposes a `.olv` file from SQL DDL
+  ([convert the DDL](#convert-the-ddl-to-a-draft)); it is a draft for review, and what it
+  refuses is listed.
 
 A common outcome is a **hybrid**: the operational core (customers, accounts, orders) moves, and
 reporting stays on the relational database fed by the change stream, or reads the new data
@@ -101,7 +101,7 @@ the second list apply. If the second list wins, stop here.
 
 !!! agent "Ask your agent"
     ```text
-    Using the oliviadb-migrate skill, read our relational schema (db/schema.sql) and the queries in src/repo/. Say, with the reasons, whether this application should move to OliviaDB: how many of its reads are a parent with its children, which callers need different views of the same data, what is ad-hoc analytics and should stay relational, and which planned feature (the DDL converter, issue 182) we would need and cannot have. Answer yes, no or hybrid, and stop; change no code.
+    Using the oliviadb-migrate skill, read our relational schema (db/schema.sql) and the queries in src/repo/. Say, with the reasons, whether this application should move to OliviaDB: how many of its reads are a parent with its children, which callers need different views of the same data, what is ad-hoc analytics and should stay relational, and which feature we would need and cannot have. Answer yes, no or hybrid, and stop; change no code.
     ```
 
 ## 2. Take an inventory of the source
@@ -337,17 +337,61 @@ A `phone` that is NULL in the source becomes **absent**, and the SQL projection 
 allowed; the other way is refused until every record has a value. A source column that is not
 NULL stays required: a load that omits it is refused with 422, which is what you want.
 
-**Converting DDL automatically is not available yet.** It is planned as
-[issue 182](https://github.com/OliviaDB/oliviadb/issues/182); until it ships, write the
-`.olv` by hand, or have your coding agent propose it from the DDL and check it with the two
-commands above.
+### Convert the DDL to a draft
+
+`oliviadb schema import-ddl` reads `CREATE TABLE`, `CREATE [UNIQUE] INDEX` and `ALTER TABLE ... ADD`
+of keys, and writes a `.olv` draft on standard output. It decides nothing about your access
+(it writes no profile) and nothing about the four tests; it applies the rules below, and
+puts every choice it made and everything it did not carry at the top of the file as `// note:` and
+`// refused:` comments (and the refusals on standard error, exit code 2).
+
+<!-- test: schema-import-ddl/shop.sql -->
+```sql
+CREATE TABLE customer (id INTEGER PRIMARY KEY, name VARCHAR(80) NOT NULL, phone TEXT);
+CREATE TABLE orders (customer_id INTEGER NOT NULL REFERENCES customer(id), no INTEGER NOT NULL,
+                     status TEXT NOT NULL CHECK (status IN ('O', 'S')), total NUMERIC(18,2) NOT NULL,
+                     PRIMARY KEY (customer_id, no));
+CREATE TABLE note (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customer(id) ON DELETE CASCADE, body TEXT NOT NULL);
+```
+
+<!-- test: schema-import-ddl/01-import.sh -->
+```sh
+oliviadb schema import-ddl shop.sql --name shop > draft.olv
+oliviadb schema check draft.olv
+```
+
+The draft has `Customer` with the child `Orders [no: int32]` (the foreign key that covers the
+start of the key makes the child), `status` as an enum, `phone` as `optional`, and `Note` as an
+aggregate of its own whose `customer_id` is `optional` and `ref Customer on delete cascade`.
+
+| In the DDL | In the draft |
+|---|---|
+| a primary key | the aggregate's `key`; a table with no primary key may use a `UNIQUE` key of `NOT NULL` columns (noted), else it is refused |
+| a foreign key to the whole key of another table, covering the first columns of this table's primary key | this table is a child of that one; the other key columns are the child's key; the foreign key columns are the parent's key and are not repeated |
+| any other single-column foreign key to a one-column key of a root table | a `ref` field; `ON DELETE CASCADE` is `on delete cascade`, `SET NULL` is `on delete keep` (noted), the default is `restrict` |
+| a composite foreign key that is not the owner, or one to a child table | plain columns (noted): a `ref` is one column to the one-column key of a root |
+| `NOT NULL`, a primary key column | a required field; every other column is `optional`, so `NULL` is absence |
+| `CHECK (c IN ('a','b'))` or `c = 'a' OR c = 'b'` on a text column | an `enum` whose members are the values (they must be names) |
+| `UNIQUE`, `CREATE [UNIQUE] INDEX` | an `index`; refused over a nullable column (an index part must be required, issue 217) and when it includes the owning foreign key's column |
+| `INTEGER`, `BIGINT`, `SMALLINT`, `BOOLEAN`, `VARCHAR(n)`, `TEXT`, `NUMERIC(p,s)`, `DATE`, `TIMESTAMP`, `REAL`/`DOUBLE`, `UUID`, `BYTEA(n)` | `int32`, `int64`, `int16`, `bool`, `string(n)`, `text` (`string(64)` in a key), `decimal(p,s)`, `date`, `timestamp`, `float64`, `string(36)`, `bytes(n)` |
+
+Refused, and listed: `NUMERIC` without precision (give `--numeric 18,2`), types with no
+OliviaDB type (`TIME`, `INTERVAL`, arrays, `MONEY`), every other `CHECK`, partial and expression
+indexes, views, triggers, sequences and functions. Defaults and auto-increment are not carried
+(noted): the application or the load gives the values. `INSERT` and `COPY` data are not read
+(use [`oliviadb import`](operations.md#export-and-load-data-in-bulk)). The importer checks its
+own result with the rules of `schema check` and lists what fails.
+
+Read the draft and decide what the tests of the previous step decide: whether a child that
+the foreign key made should be its own aggregate (a large, contended or separately read table),
+and which `ref`s you want. Then add the profile.
 
 **Check:** both commands exit 0. If `profile check` says `paths scan without declaring scan`,
 a grant would read a whole type: add a `limit`, a key, or an index.
 
 !!! agent "Ask your agent"
     ```text
-    Using the oliviadb-migrate skill, take db/schema.sql and propose aggregates: which tables are roots, children (with key parts and sort order), references, enums, indexes and optional fields, and for each decision the reason from the four tests (read together, changed together, contended, bounded). Write schema/app.olv, and run `oliviadb schema check` and `oliviadb profile check` on it until both pass. Do not claim an automatic DDL conversion: it does not exist (issue 182).
+    Using the oliviadb-migrate skill, take db/schema.sql and propose aggregates: which tables are roots, children (with key parts and sort order), references, enums, indexes and optional fields, and for each decision the reason from the four tests (read together, changed together, contended, bounded). Write schema/app.olv, and run `oliviadb schema check` and `oliviadb profile check` on it until both pass. Start from `oliviadb schema import-ddl db/schema.sql` and review its draft against those tests.
     ```
 
 ## 4. Generate typed clients
@@ -439,19 +483,19 @@ cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"}, "schema": "shop.olv",
  "api_keys": [
-  {"sha256": "$(h loader)",     "tenant": "shop",     "principal": "loader",  "profiles": ["read", "memory"]},
-  {"sha256": "$(h verify)",     "tenant": "shop",     "principal": "verify",  "profiles": ["read"]},
-  {"sha256": "$(h shop)",       "tenant": "shop",     "principal": "shop",    "profiles": ["read", "memory"]},
-  {"sha256": "$(h sync)",       "tenant": "shop",     "principal": "sync",    "profiles": ["read"]},
-  {"sha256": "$(h loader-sdk)", "tenant": "shop-sdk", "principal": "loader",  "profiles": ["read", "memory"]},
-  {"sha256": "$(h verify-sdk)", "tenant": "shop-sdk", "principal": "verify",  "profiles": ["read"]}],
+  {"sha256": "$(h loader)",     "tenant": "shop",     "principal": "loader",  "scopes": ["read", "write"]},
+  {"sha256": "$(h verify)",     "tenant": "shop",     "principal": "verify",  "scopes": ["read"]},
+  {"sha256": "$(h shop)",       "tenant": "shop",     "principal": "shop",    "scopes": ["read", "write"]},
+  {"sha256": "$(h sync)",       "tenant": "shop",     "principal": "sync",    "scopes": ["read"]},
+  {"sha256": "$(h loader-sdk)", "tenant": "shop-sdk", "principal": "loader",  "scopes": ["read", "write"]},
+  {"sha256": "$(h verify-sdk)", "tenant": "shop-sdk", "principal": "verify",  "scopes": ["read"]}],
  "sql": {"listen": "127.0.0.1:5433",
          "users": [{"name": "report", "password": "$(oliviadb-sql-server --scram < reports-password)",
                     "tenant": "shop", "principal": "reports"}]}}
 EOF2
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
-until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 ```
 
 The members used, in the order of the file:
@@ -463,7 +507,7 @@ The members used, in the order of the file:
 | `dir` | where the server keeps everything: this is the database |
 | `tls` | `cert` and `key` files; use your own certificate in production |
 | `schema` | the `.olv` file the server serves, with its profiles |
-| `api_keys[]` | `sha256` of the key, its `tenant` (a separate keyspace; two tenants never see each other's data), `principal` (names the profile) and `profiles`: **the key's scopes** (`read`, `memory` for writes, `admin` for operators), not to be confused with the schema's profiles |
+| `api_keys[]` | `sha256` of the key, its `tenant` (a separate keyspace; two tenants never see each other's data), `principal` (names the profile) and `profiles`: **the key's scopes** (`read`, `write` for writes, `admin` for operators), not to be confused with the schema's profiles |
 | `sql` | switches the SQL projection on ([step 10](#10-keep-sql-for-reports)); leave it out to turn it off |
 
 Every member: [run the server](run.md#start-the-binary-with-a-configuration) and
@@ -492,8 +536,30 @@ What exists today, and what does not:
 | **`oliviadb import`** over HTTPS ([operations](operations.md#export-and-load-data-in-bulk)) | loads NDJSON, one tree per line, `--mode insert` or `put`, `--parallel N`, `--resume FILE` | the bulk load, interruptible and idempotent; also the catch-up |
 | **`oliviadb bulk load`** on the server's local socket | NDJSON, CSV or Parquet with an `admin` key and `txn scope cross` | very large loads on the server's machine |
 | **`oliviadb migrate`** | versioned **schema and data steps inside OliviaDB** ([data migrations](migrations.md)) | what comes **after** the cut-over: a field changes type, a value is computed again. It does **not** read a relational database |
-| automatic DDL to `.olv` | **planned**, [issue 182](https://github.com/OliviaDB/oliviadb/issues/182) | not available |
-| Liquibase or Flyway integration | **none ships**; there is no changelog or migration format for them | keep them running on the source until phase 5; then the schema's history lives in the `.olv` file and `oliviadb migrate` steps ([step 13](#13-operate-it)) |
+| automatic DDL to `.olv` | `oliviadb schema import-ddl`, a reviewed draft | [convert the DDL](#convert-the-ddl-to-a-draft) |
+| Liquibase or Flyway integration | the Java libraries `oliviadb-liquibase` (change types `deploySchema` and `backfillField`, the changelog history kept in OliviaDB) and `oliviadb-flyway` (Java migrations `DeploySchemaMigration` and `BackfillMigration`; Flyway's history stays in its JDBC database) deploy OliviaDB schemas and backfills; neither reads your relational source or converts its SQL migrations | keep them running on the source until phase 5; then the schema's history lives in the `.olv` file and `oliviadb migrate` steps ([step 13](#13-operate-it)), or in a Liquibase or Flyway project that calls the libraries |
+
+#### Liquibase on the OliviaDB side
+
+`com.olivia-db:oliviadb-liquibase` (Java 17 or later, Liquibase 4.33; a `provided` dependency, so you
+bring Liquibase) is a Liquibase extension whose **target is OliviaDB**: a connection URL
+`oliviadb:https://HOST:8443?caFile=...&schemaFile=...` with the API key as the password. It keeps
+Liquibase's changelog lock and its history of run changesets in OliviaDB agent state (namespace
+`liquibase` by default), so the application schema needs no extra aggregate, and it adds two change
+types for XML, YAML or JSON changelogs:
+
+* `deploySchema` takes a `.olv` file (`path`, or the text in `schema`), checks it
+  (`oliviadb schema check`, and `oliviadb profile check` with `checkProfiles="true"`), plans it against
+  the schema deployed before it (`oliviadb schema plan`), **refuses a breaking change** unless the
+  changeset says `allowBreaking="true"`, then deploys it: `oliviadb schema apply` into a local store (`store`), and/or a replaced `schemaFile`, since no network call replaces the schema of a running server, so a restart picks it up.
+* `backfillField` (`type`, `from`, `to`, and `onlyDefault`, `stepName`, `pageSize`, `concurrency`,
+  `dryRun`) copies one field to another in guarded transactions and records its progress as
+  `oliviadb migrate` does ([data migrations](migrations.md)).
+
+Rollback is refused for both. The extension does not read a relational source and does not translate
+SQL changelogs: keep the source's own Liquibase until the cut-over, then use it for the OliviaDB
+side. The attributes, the connection properties and the lock's behaviour are in the extension's
+README in the `hdb-java` repository.
 
 ### 6a. Write NDJSON from the source
 
@@ -549,7 +615,7 @@ with open("customers.ndjson", "w") as f:
 <!-- test: guide-relational/05-import.sh -->
 ```sh
 python3 export.py
-imp() { oliviadb import --server https://localhost:8443 --ca server.pem --key-file key-loader "$@"; }
+imp() { oliviadb import --server https://localhost:8443 --ca-file server.pem --key-file key-loader "$@"; }
 imp --in products.ndjson --mode insert
 imp --in customers.ndjson --mode insert --parallel 4 --resume customers.resume | tee import1.txt
 grep -q 'imported 2 of 2' import1.txt
@@ -560,8 +626,8 @@ grep -q 'skipped 2' import2.txt
 
 | Switch | Means |
 |---|---|
-| `--server URL`, `--ca FILE` | the server, and the certificate to trust |
-| `--key-file FILE` | the API key (or the variable `OLIVIADB_KEY`); the loader's key, whose profile may only insert and update |
+| `--server URL`, `--ca-file FILE` (`--ca` is the same; the variable `OLIVIADB_CA_FILE` is the default) | the server, and the certificate to trust |
+| `--key-file FILE` | the API key (`-`: standard input; or the variable `OLIVIADB_KEY`); the loader's key, whose profile may only insert and update |
 | `--in FILE` | the NDJSON file; each line is one aggregate-scoped transaction |
 | `--mode insert\|put` | `insert` answers 409 for an existing record; `put` inserts or updates, so it can be run again |
 | `--parallel N` | 1 to 64 concurrent workers; raise it step by step and watch for 429 |
@@ -656,7 +722,7 @@ s.execute("INSERT INTO customer VALUES (3, 'Grace Hopper', 'grace@example.org', 
 s.commit()
 PY
 python3 export.py          # a real catch-up exports only the rows changed since the marker
-imp() { oliviadb import --server https://localhost:8443 --ca server.pem --key-file key-loader "$@"; }
+imp() { oliviadb import --server https://localhost:8443 --ca-file server.pem --key-file key-loader "$@"; }
 imp --in customers.ndjson --mode put --parallel 4 | tee catchup.txt
 grep -q 'imported 3 of 3' catchup.txt
 # The second tenant is brought to the same state by the loader in code (put is not used there):
@@ -1145,7 +1211,7 @@ fresh tenant per test so tests do not see each other's data: [testing](testing.m
 # Python: needs Docker and an image of the server.
 from oliviadb.testing import OliviaDbContainer
 
-with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.5.5") as db:   # see testing.md for the calls
+with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.0") as db:   # see testing.md for the calls
     ...
 ```
 
@@ -1191,7 +1257,7 @@ details are linked; this is the order to do them in.
    incident, seal log archives, restore to a version ([operations](operations.md#recover-to-a-point-in-time)).
 3. **Check storage** (`oliviadb check`), watch `/metrics` (admin key), and read the
    [audit log](operations.md#the-audit-log).
-4. **Schema changes** replace Liquibase and Flyway: change the `.olv` (new fields get new
+4. **Schema changes** replace Flyway, and Liquibase for the data model (or run them from Liquibase with [its OliviaDB extension](#liquibase-on-the-oliviadb-side)): change the `.olv` (new fields get new
    numbers), `oliviadb schema plan NEW --against OLD` shows what is compatible and refuses what
    would orphan stored data, `oliviadb schema apply` deploys it. A change of a field's **type**
    is a new field plus a data step, run once and recorded, by `oliviadb migrate` (steps are

@@ -14,16 +14,17 @@ Protocols, in this order (docs page "Protocols"): (1) the **native protocol** th
 client and its typed code, the default for services, and **MCP** for AI agents (agent memory and
 state through it); (2) **DL/I** for programs written for IMS; (3) **SQL** (PostgreSQL protocol)
 and the **HTTP API** (scripts, other languages, checks with curl); (4) the Redis facade and the
-Mem0-compatible routes. Write new service code on the native client; reach for HTTP only where no
-client exists.
+Mem0-compatible routes. Write new service code on the native client; reach for HTTP where no
+client exists, and for a service that runs on a high-availability pair (its nodes serve HTTP only:
+give the client both nodes' HTTP URLs).
 
 Work in this order, and verify each step by running it. Never invent API names: the calls
 below are the ones the clients have. If something is not here, read the docs page named, or
 the client's source, before writing code.
 
 For query debugging, see "Observability and profiling". The native query map and the
-MCP `aggregate_read` and `dli_read` tools accept `profile=explain` (plan without data)
-or `profile=stats` (result and stats) for an admin caller who has the ordinary data
+MCP `aggregate_read` and `dli_read` tools accept `explain=plan` (plan without data)
+or `explain=stats` (result and stats) for an admin caller who has the ordinary data
 rights. The native diagnostic reply is JSON, not ROWS. SQL `EXPLAIN ANALYZE SELECT`
 executes the read and reports actual output rows only; the user needs the operator's
 `"profile": true` grant. Do not copy real data or credentials into telemetry or examples.
@@ -36,12 +37,12 @@ Container (Linux amd64/arm64; ports 8443 HTTPS, 7655 native protocol):
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
   -e OLIVIADB_NATIVE=1 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
   -e OLIVIADB_SCHEMA=/etc/oliviadb/bank.olv -v "$PWD/bank.olv:/etc/oliviadb/bank.olv:ro" \
-  -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.5
+  -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
 docker exec oliviadb cat /data/api-key > api-key
 docker cp oliviadb:/data/tls/server.pem server.pem
 ```
 
-The image's key is one identity (`OLIVIADB_PRINCIPAL`, `OLIVIADB_TENANT`, profiles read and
+The image's key is one identity (`OLIVIADB_PRINCIPAL`, `OLIVIADB_TENANT`, key scopes read and
 memory; images up to 0.1.3 added admin). `OLIVIADB_ADMIN_KEY=1` adds an operator key in
 `/data/admin-key` (read, admin). For several keys, run the binary with your own configuration.
 
@@ -59,14 +60,14 @@ cat > config.json <<EOF
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"}, "schema": "bank.olv",
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
-               "tenant": "acme", "principal": "app", "profiles": ["read", "memory"]}]}
+               "tenant": "acme", "principal": "app", "scopes": ["read", "write"]}]}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
 until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 ```
 
-* Key scopes: `read` (reads), `memory` (every write, aggregates included), `admin`.
+* Key scopes: `read` (reads), `write` (every write, aggregates included), `admin`.
 * The rustls-based server refuses a certificate with `CA:TRUE` as its own: keep `CA:FALSE`.
 * Start the server with stdout and stderr redirected, or a parent that waits on its pipes
   hangs. Wait for `/readyz`, never a fixed sleep.
@@ -393,7 +394,7 @@ transaction function that `run_txn` / `txn` repeats on 412).
 Every server has agent memory; no setting switches it on. Page: Agent memory.
 
 * Keys: `read` recalls (`/v1/memory/recall`, `/expand`, `GET /v1/path?p=ENTITY=...`),
-  `memory` writes (`/remember`, `/facts`, `/facts/retract`, `/feedback`), `admin` exports and
+  `write` writes (`/remember`, `/facts`, `/facts/retract`, `/feedback`), `admin` exports and
   erases (`/v1/admin/subjects/export`, `/erase`). All routes are POST with JSON, except path.
 * Remember: `{"step_id", "thread", "text", "entities": [...], "facts": [{"entity", "attr",
   "value", "valid_from"?}]}`. `step_id` is required and makes a retry harmless; a fact's value
@@ -467,7 +468,7 @@ Every server has agent memory; no setting switches it on. Page: Agent memory.
   `memory_watch` (`expires_ms`), `memory_watch_list` and `memory_watch_delete` manage watches
   (old names `oliviadb_path`, `watch_create` are deprecated aliases for one release).
 * Framework adapters: use one when the application already uses that framework (table on the
-  Agent memory page). How to install each (0.5.5):
+  Agent memory page). How to install each (0.6.0):
   * PyPI: `pip install oliviadb-langgraph`, `oliviadb-llamaindex`, `oliviadb-crewai`,
     `oliviadb-agent-framework`, `oliviadb-google-adk`, `oliviadb-openai-agents`.
   * npm: `npm install @olivia-db/ai-sdk`, `@olivia-db/mastra`.
@@ -507,7 +508,7 @@ expect 422. `"proposals": false` switches it off.
   tenant but changed and deleted only by the principal that created them; created with
   `"shared": true`, any principal changes them by passing `expected_version` (403 `forbidden`
   otherwise).
-* The application's key has `read` and `memory`, never `admin`. Operator calls
+* The application's key has `read` and `write`, never `admin`. Operator calls
   (`/v1/admin/...`, `/metrics`, export, erase) need a separate key with `admin` (in the image
   `OLIVIADB_ADMIN_KEY=1` writes it to `/data/admin-key`). Give keys an `id` (the audit log
   names it) and an `expires` (RFC 3339); an expired key gets 401 `API key <id> expired`.
@@ -589,9 +590,9 @@ caller and the request that got it (422 `invalid cursor` otherwise).
   --config FILE` ran with the server stopped.
 * **Editors** (docs page "Editor support"): `oliviadb-lsp` (in every release archive) is the
   `.olv` language server: diagnostics as `oliviadb schema check`, completion, hover with the
-  IMS equivalent, go to definition, formatting. VS Code: the `oliviadb-vscode` extension
-  (`.vsix`; setting `oliviadb.lsp.path`). IntelliJ: the `oliviadb-intellij` plugin with LSP4IJ
-  (`OLIVIADB_LSP` or `PATH`). In CI run `oliviadb schema check` and `oliviadb profile check`.
+  IMS equivalent, go to definition, formatting. There are no
+  dedicated VS Code or IntelliJ plugins yet: connect any LSP client (LSP4IJ, Neovim, Helix) to
+  `oliviadb-lsp` for files `*.olv`, language id `olv`. In CI run `oliviadb schema check` and `oliviadb profile check`.
 * **Operating it** (backups, upgrades, rotation, monitoring, HA): the oliviadb-operate skill.
 
 ## Where things are documented

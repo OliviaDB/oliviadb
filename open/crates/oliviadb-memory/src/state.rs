@@ -207,6 +207,10 @@ pub struct Search {
     /// Only documents that match the query: with a text query, those that share a word with
     /// it (a BM25 hit); with `semantic` or a vector, those with a positive cosine.
     pub only_matches: bool,
+    /// Rank a text query by word matching (BM25) only, with no embedder: a score is the BM25
+    /// score (0 for a document that shares no word with the query, which `only_matches` leaves
+    /// out). Not with `semantic` or a vector.
+    pub lexical: bool,
 }
 
 #[derive(Debug)]
@@ -335,11 +339,68 @@ pub struct StateStore {
     /// Group commit: the tree does not sync per commit; a write returns after a sync
     /// that covers it, shared with the writers committing meanwhile.
     group: crate::gsync::GroupSync,
+    /// Writes that have committed or are about to and are not yet durable: a reader does not
+    /// see them until a sync covers them ([`ReadGate`]).
+    gate_reads: ReadGate,
     /// Replication (a primary with a standby): writes are admitted by it and wait for the
     /// standby.
     gate: Option<Arc<dyn crate::memory::ReplicationGate>>,
     /// Stored items read by listings ([`StateStore::records_read`]).
     records_read: std::sync::atomic::AtomicU64,
+}
+
+/// Which versions a reader may see while writes of this store are in flight (issue 297).
+///
+/// The tree is opened without `sync`: a commit is in the memtable, and visible to a reader of
+/// the tree, as soon as it is appended to the log, and is durable only when the group commit
+/// that follows it has synced. A reader that saw it could act (answer a client, send an
+/// event) on a write a crash then erases and whose writer never got an acknowledgement. A write
+/// therefore registers here **before** it commits, with the newest version appended at that
+/// moment (its floor), and leaves when it is durable (or has failed). While any write is
+/// registered a reader reads at the newest of the oldest registered floor, which no
+/// registered write can have a version at or below, so that every version up to it is
+/// durable, and the newest version a finished sync covers. The reader waits for nothing: it
+/// reads the state before the writes in flight (a writer's own next read is after its
+/// acknowledgement, which is after its sync, so it sees its write).
+pub(crate) struct ReadGate {
+    inflight: Mutex<std::collections::BTreeMap<u64, u64>>,
+    next: std::sync::atomic::AtomicU64,
+    /// The oldest floor of a write in flight; `u64::MAX` when there is none.
+    cap: std::sync::atomic::AtomicU64,
+}
+
+pub(crate) struct Ticket<'a> {
+    gate: &'a ReadGate,
+    id: u64,
+}
+
+impl Default for ReadGate {
+    fn default() -> ReadGate {
+        ReadGate { inflight: Mutex::default(), next: Default::default(), cap: std::sync::atomic::AtomicU64::new(u64::MAX) }
+    }
+}
+
+impl ReadGate {
+    pub(crate) fn begin(&self, appended: u64) -> Ticket<'_> {
+        let mut m = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        m.insert(id, appended);
+        self.cap.store(m.values().copied().min().unwrap_or(u64::MAX), std::sync::atomic::Ordering::SeqCst);
+        Ticket { gate: self, id }
+    }
+
+    /// The oldest floor of a write in flight, `u64::MAX` when none.
+    pub(crate) fn cap(&self) -> u64 {
+        self.cap.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Drop for Ticket<'_> {
+    fn drop(&mut self) {
+        let mut m = self.gate.inflight.lock().unwrap_or_else(|e| e.into_inner());
+        m.remove(&self.id);
+        self.gate.cap.store(m.values().copied().min().unwrap_or(u64::MAX), std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// State reads for one caller. A projection applies before selection, scoring and
@@ -629,7 +690,7 @@ fn matches(value: &Value, filter: &BTreeMap<String, Value>) -> bool {
 
 impl StateStore {
     pub fn open(dir: &str, keys: Arc<KeyStore>, embedder: Arc<dyn Embedder>, clock: Arc<dyn Clock>) -> Result<StateStore> {
-        let db = Db::open(OsVfs::arc(), dir, Options { sync: false, ..Options::point_reads() }, clock.clone())?;
+        let db = Db::open(OsVfs::arc(), dir, Options { sync: false, log_prealloc: oliviadb_core::db::LOG_PREALLOC, ..Options::point_reads() }, clock.clone())?;
         StateStore::open_with_db(db, keys, embedder, clock, None)
     }
 
@@ -654,6 +715,7 @@ impl StateStore {
             spaces: RwLock::new(HashMap::new()),
             next: Mutex::new(0),
             group: Default::default(),
+            gate_reads: ReadGate::default(),
             gate,
             records_read: Default::default(),
         };
@@ -677,11 +739,26 @@ impl StateStore {
         f(&mut self.db.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
+    /// Register a write that is about to commit (see [`ReadGate`]); keep the ticket until it is
+    /// durable.
+    fn writing(&self) -> Ticket<'_> {
+        self.gate_reads.begin(self.sync_pub.appended())
+    }
+
+    /// The newest version a reader may see now: everything while no write of this store is
+    /// in flight, else the newest of the oldest floor of a write in flight and what a finished
+    /// sync covers (every version up to it is durable). Call it with the tree's lock held, so that
+    /// no write commits between this and the read.
+    fn readable(&self) -> u64 {
+        let cap = self.gate_reads.cap();
+        if cap == u64::MAX { u64::MAX } else { cap.max(self.group.synced()) }
+    }
+
     /// Read native data (keys under [`NATIVE`] and the registry): `f` gets the tree and
     /// the version a reader may see (what the standby holds, on a replicated primary).
     pub fn native_read<R>(&self, f: impl FnOnce(&Db, u64) -> R) -> R {
         let db = self.db.read();
-        let ts = db.visible_ts().min(db.last_ts());
+        let ts = db.visible_ts().min(db.last_ts()).min(self.readable());
         f(&db, ts)
     }
 
@@ -690,6 +767,7 @@ impl StateStore {
     /// it returns. A lock timeout or a write freeze is [`StateError::Unavailable`].
     pub fn native_transact<R>(&self, policy: TxPolicy, body: impl FnMut(&mut OTx) -> oliviadb_core::Result<R>) -> Result<(R, TxReport)> {
         self.admit()?;
+        let _writing = self.writing();
         let (r, rep) = self.db.transact(policy, body)?;
         if rep.version > 0 {
             self.durable()?;
@@ -708,8 +786,8 @@ impl StateStore {
     /// The version a reader reads a scope at: the tenant's items as far as they are
     /// replicated (the tree's visible limit, set by replication), the principal's own
     /// items at once.
-    fn read_ts(db: &Db, scope: &str) -> u64 {
-        if is_shared_scope(scope) { db.visible_ts() } else { u64::MAX }
+    fn read_ts(&self, db: &Db, scope: &str) -> u64 {
+        (if is_shared_scope(scope) { db.visible_ts() } else { u64::MAX }).min(self.readable())
     }
 
     /// Wait until every commit so far is synced (group commit) and, with replication, on
@@ -1006,14 +1084,22 @@ impl StateStore {
     /// a stale writer could hold. Small numbers on purpose: clients in languages whose
     /// numbers are doubles (JavaScript) must compare them exactly.
     fn version_of(db: &Db, k: &[u8]) -> Result<u64> {
+        Self::version_at(db, k, u64::MAX)
+    }
+
+    /// The version the item had at `ts`: a read that shows a value as of `ts` (what a reader may
+    /// see while a write is in flight, [`Self::readable`]) shows the version of that value, never
+    /// that of a newer one, or a compare-and-set on the pair would write over a change it never saw.
+    fn version_at(db: &Db, k: &[u8], ts: u64) -> Result<u64> {
         let mut vk = b"v".to_vec();
         vk.extend_from_slice(k);
-        Ok(db.get(&vk, u64::MAX)?.map(|b| u64::from_be_bytes(b[..8].try_into().unwrap())).unwrap_or(0))
+        Ok(db.get(&vk, ts)?.map(|b| u64::from_be_bytes(b[..8].try_into().unwrap())).unwrap_or(0))
     }
 
     /// Write an item; returns its new version.
     pub fn put(&self, tenant: &str, principal: &str, ns: &[String], key: &str, value: Value, opt: &Put) -> Result<u64> {
         self.admit()?;
+        let _writing = self.writing();
         ns.iter().try_for_each(|c| check_part(c, "namespace component"))?;
         check_part(key, "key")?;
         check_part(tenant, "tenant")?;
@@ -1130,8 +1216,9 @@ impl StateStore {
         let claims = is_claims_ns(ns);
         for &scope in scopes.iter().filter(|s| !claims || is_shared_scope(s)) {
             let k = item_key(tenant, scope, ns, key);
-            if let Some(v) = db.get(&k, Self::read_ts(&db, scope))? {
-                let ver = Self::version_of(&db, &k)?;
+            let at = self.read_ts(&db, scope);
+            if let Some(v) = db.get(&k, at)? {
+                let ver = Self::version_at(&db, &k, at)?;
                 if let Some(i) = self.item(tenant, &k, &v, ver, now) {
                     return Ok(Some(i));
                 }
@@ -1187,6 +1274,7 @@ impl StateStore {
         mut body: impl FnMut(&mut StateTx) -> Result<R>,
     ) -> Result<(R, TxReport)> {
         self.admit()?;
+        let _writing = self.writing();
         teams.iter().try_for_each(|t| Self::validate_team(t))?;
         check_part(tenant, "tenant")?;
         let mut failed: Option<StateError> = None;
@@ -1232,6 +1320,7 @@ impl StateStore {
 
     fn delete_in(&self, tenant: &str, principal: &str, scopes: &[&str], ns: &[String], key: &str) -> Result<bool> {
         self.admit()?;
+        let _writing = self.writing();
         if is_claims_ns(ns) {
             return Err(claims_refused(ns));
         }
@@ -1271,6 +1360,7 @@ impl StateStore {
     /// deletes it (this call does) or the store is compacted.
     pub fn delete_prefix_counted(&self, tenant: &str, principal: &str, prefix: &[String], tenant_too: bool) -> Result<(usize, usize)> {
         self.admit()?;
+        let _writing = self.writing();
         // A prefix that reaches the claims is not deleted in the tenant's scope (the caller's own
         // scope may be cleaned: nothing of the claims is stored there any more).
         if tenant_too && (is_claims_ns(prefix) || (prefix.len() < 2 && prefix.iter().zip(["swarm", "claims"]).all(|(a, b)| a == b))) {
@@ -1423,6 +1513,7 @@ impl StateStore {
     /// Delete the items [`StateStore::subject_items`] finds; how many.
     pub fn erase_subject_items(&self, tenant: &str, subject: &str) -> Result<usize> {
         self.admit()?;
+        let _writing = self.writing();
         let found = self.subject_items(tenant, subject)?;
         if found.is_empty() {
             return Ok(0);
@@ -1507,41 +1598,53 @@ impl StateStore {
         let now = self.now();
         let mut merged: BTreeMap<String, Item> = BTreeMap::new();
         // Each scope gives its first `limit` live items after `after` (forward: read from just
-        // after it, stopping at `limit`), or its last `limit` before it (reverse: read from the
-        // namespace's start, keeping only the last `limit`): the page of the two merged is
-        // among them, and no more than `limit` items per scope are held at a time.
+        // after it, stopping at `limit`), or its last `limit` before it (reverse: read backwards
+        // from the end, or from just before `after`, stopping at `limit`): the page of the two
+        // merged is among them, and no more than `limit` items per scope are held at a time.
         let claims = is_claims_ns(ns);
         for &scope in scopes.iter().filter(|s| !claims || is_shared_scope(s)) {
             let mut p = scope_prefix(tenant, scope);
             p.extend(ns_bytes(ns));
             p.push(KEY_MARK);
-            let start = match (after, reverse) {
-                (Some(a), false) => [p.as_slice(), a.as_bytes(), &[0]].concat(),
-                _ => p.clone(),
-            };
-            let mut it = db.iter(Self::read_ts(&db, scope));
-            it.seek(&start)?;
+            let at = self.read_ts(&db, scope);
             let mut kept: std::collections::VecDeque<(Vec<u8>, Item)> = std::collections::VecDeque::new();
-            while it.valid() && it.key().starts_with(&p) {
-                if reverse && after.is_some_and(|a| &it.key()[p.len()..] >= a.as_bytes()) {
-                    break;
-                }
-                self.records_read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if let Some(i) = self.item(tenant, it.key(), it.value(), 0, now) {
-                    kept.push_back((it.key().to_vec(), i));
-                    if kept.len() > limit {
-                        kept.pop_front();
+            if reverse {
+                // Backwards from the end of the namespace's keys (or from just before `after`):
+                // the last `limit` live items are the first `limit` found, so a page of one
+                // reads about one record however large the namespace is.
+                let bound = match after {
+                    Some(a) => Some([p.as_slice(), a.as_bytes()].concat()),
+                    None => successor(&p),
+                };
+                let mut it = db.iter_rev(at);
+                it.set_lower_bound(Some(p.clone()));
+                it.seek_before(bound.as_deref())?;
+                while it.valid() && it.key().starts_with(&p) && kept.len() < limit {
+                    self.records_read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if let Some(i) = self.item(tenant, it.key(), it.value(), 0, now) {
+                        // Ascending, as the forward pass keeps them.
+                        kept.push_front((it.key().to_vec(), i));
                     }
-                    if !reverse && kept.len() == limit {
-                        break;
-                    }
+                    it.next()?;
                 }
-                it.next()?;
+            } else {
+                let start = match after {
+                    Some(a) => [p.as_slice(), a.as_bytes(), &[0]].concat(),
+                    None => p.clone(),
+                };
+                let mut it = db.iter(at);
+                it.seek(&start)?;
+                while it.valid() && it.key().starts_with(&p) && kept.len() < limit {
+                    self.records_read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if let Some(i) = self.item(tenant, it.key(), it.value(), 0, now) {
+                        kept.push_back((it.key().to_vec(), i));
+                    }
+                    it.next()?;
+                }
             }
-            drop(it);
             for (k, mut i) in kept {
                 if !merged.contains_key(&i.key) {
-                    i.version = Self::version_of(&db, &k)?;
+                    i.version = Self::version_at(&db, &k, at)?;
                     merged.insert(i.key.clone(), i);
                 }
             }
@@ -1624,6 +1727,7 @@ impl StateStore {
         // `want` namespaces after the cursor in order and the page is among them.
         let want = offset + limit + 1;
         let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        let now = self.now();
         let mut out = std::collections::BTreeSet::new();
         for scope in &read_scopes(principal, teams, false) {
             let sp = scope_prefix(tenant, scope);
@@ -1634,7 +1738,7 @@ impl StateStore {
                 None => p.clone(),
             };
             let mut found = std::collections::BTreeSet::new();
-            let mut it = db.iter(Self::read_ts(&db, scope));
+            let mut it = db.iter(self.read_ts(&db, scope));
             it.seek(&start)?;
             while it.valid() && it.key().starts_with(&p) && found.len() < want {
                 let k = it.key().to_vec();
@@ -1642,6 +1746,12 @@ impl StateStore {
                 if let Some((mut ns, _)) = split_rest(&k[sp.len()..])
                     && ns.ends_with(suffix)
                 {
+                    // A namespace is listed while it holds a live item: an expired one (or one
+                    // this node cannot open) does not make it, and the next key is tried.
+                    if self.item(tenant, &k, it.value(), 0, now).is_none() {
+                        it.next()?;
+                        continue;
+                    }
                     let cut = max_depth.is_some_and(|d| ns.len() > d);
                     if let Some(d) = max_depth {
                         ns.truncate(d);
@@ -1697,7 +1807,7 @@ impl StateStore {
     fn search_projected(&self, view: &StateView, s: &Search, prefix: &[u8], now: u64) -> Result<Vec<Positioned>> {
         let mut query_vec = match (&s.vector, &s.query) {
             (Some(v), _) => v.clone(),
-            (None, Some(q)) => self.embed_text(q)?,
+            (None, Some(q)) if !s.lexical => self.embed_text(q)?,
             _ => vec![],
         };
         unit(&mut query_vec);
@@ -1708,7 +1818,7 @@ impl StateStore {
                 let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
                 let mut p = scope_prefix(view.tenant, scope);
                 p.extend_from_slice(prefix);
-                let mut it = db.iter(Self::read_ts(&db, scope));
+                let mut it = db.iter(self.read_ts(&db, scope));
                 it.seek(&p)?;
                 while it.valid() && it.key().starts_with(&p) {
                     let k = it.key();
@@ -1739,7 +1849,9 @@ impl StateStore {
             }
             let mut by_vec = vec![];
             let e = &self.embedder;
-            for chunk in texts.chunks(256) {
+            // BM25 alone needs no embedding.
+            let to_embed: &[String] = if s.lexical { &[] } else { &texts };
+            for chunk in to_embed.chunks(256) {
                 let refs: Vec<_> = chunk.iter().map(String::as_str).collect();
                 let vectors = e.try_embed_batch(&refs).map_err(|why| StateError::Unavailable(format!("the embedder {}: {why}", e.model_id())))?;
                 if vectors.len() != refs.len() || vectors.iter().any(|v| v.len() != e.dims()) {
@@ -1755,6 +1867,14 @@ impl StateStore {
                 for (id, sim) in by_vec {
                     scores[id] = sim;
                 }
+            } else if s.lexical {
+                let mut bm25 = Bm25::default();
+                for (id, text) in texts.iter().enumerate() {
+                    bm25.add(id as u64, text);
+                }
+                for (id, sc) in bm25.search(s.query.as_deref().unwrap_or_default(), candidates.len(), |_| true) {
+                    scores[id as usize] = sc;
+                }
             } else {
                 let mut bm25 = Bm25::default();
                 for (id, text) in texts.iter().enumerate() {
@@ -1768,10 +1888,16 @@ impl StateStore {
                     scores[id] += 1.0 / (60.0 + rank as f32);
                 }
             }
-            out.extend(candidates.into_iter().zip(scores).map(|((mut item, key), score)| {
-                item.score = Some(score);
-                (item, score.to_bits(), key)
-            }));
+            out.extend(
+                candidates
+                    .into_iter()
+                    .zip(scores)
+                    .filter(|(_, score)| !s.lexical || (s.min_score.is_none_or(|m| *score >= m) && !(s.only_matches && *score <= 0.0)))
+                    .map(|((mut item, key), score)| {
+                        item.score = Some(score);
+                        (item, score.to_bits(), key)
+                    }),
+            );
         }
         Ok(out)
     }
@@ -1787,8 +1913,17 @@ impl StateStore {
         {
             return Err(StateError::Invalid(format!("vector must have at most {MAX_VECTOR_DIMS} components, got {}", v.len())));
         }
+        if s.lexical && (s.semantic || s.vector.is_some()) {
+            return Err(StateError::Invalid("lexical ranks by word matching only: not with semantic or a vector".into()));
+        }
+        if s.lexical && !s.query.as_deref().is_some_and(|q| !q.trim().is_empty()) {
+            return Err(StateError::Invalid("lexical needs a text query".into()));
+        }
         let ranked = s.query.as_deref().is_some_and(|q| !q.trim().is_empty()) || s.vector.is_some();
         let mut request = json!({"prefix": s.prefix, "query": s.query, "vector": s.vector, "filter": s.filter, "semantic": s.semantic, "min_score": s.min_score, "only_matches": s.only_matches});
+        if s.lexical {
+            request["lexical"] = json!(true);
+        }
         if view.private_only {
             request["private_only"] = json!(true);
         }
@@ -1829,7 +1964,7 @@ impl StateStore {
             // service answers in its own time; one that fails refuses the search as
             // unavailable).
             let query_vec = match (&s.vector, &s.query) {
-                (None, Some(q)) => Some(self.embed_text(q)?),
+                (None, Some(q)) if !s.lexical => Some(self.embed_text(q)?),
                 _ => None,
             };
             {
@@ -1852,6 +1987,22 @@ impl StateStore {
                         _ => vec![],
                     };
                     let n = space.keys.len();
+                    if s.lexical {
+                        // BM25 only: its score; documents that share no word score 0.
+                        let q = s.query.as_deref().unwrap_or_default();
+                        let hits: HashMap<u64, f32> = space.bm25.search(q, n, inside).into_iter().collect();
+                        for (&id, k) in &space.keys {
+                            if !inside(id) {
+                                continue;
+                            }
+                            let sc = hits.get(&id).copied().unwrap_or(0.0);
+                            if s.min_score.is_some_and(|m| sc < m) || (s.only_matches && sc <= 0.0) {
+                                continue;
+                            }
+                            cands.push((k.clone(), sc));
+                        }
+                        continue;
+                    }
                     // Reciprocal rank fusion of BM25 and vectors (vectors only when the
                     // caller gives one).
                     let mut fused: HashMap<u64, f32> = HashMap::new();
@@ -1896,9 +2047,9 @@ impl StateStore {
                 if out.len() >= want {
                     break;
                 }
-                let at = Self::owner(&k).map_or(u64::MAX, |(_, scope, _)| Self::read_ts(&db, &scope));
+                let at = Self::owner(&k).map_or(u64::MAX, |(_, scope, _)| self.read_ts(&db, &scope));
                 let Some(raw) = db.get(&k, at)? else { continue };
-                let ver = Self::version_of(&db, &k)?;
+                let ver = Self::version_at(&db, &k, at)?;
                 if let Some(mut i) = self.item(tenant, &k, &raw, ver, now)
                     && matches(&i.value, &s.filter)
                 {
@@ -1918,11 +2069,12 @@ impl StateStore {
                     Some((fs, k)) if *fs == si => [k.as_slice(), &[0]].concat().max(p.clone()),
                     _ => p.clone(),
                 };
-                let mut it = db.iter(Self::read_ts(&db, scope));
+                let at = self.read_ts(&db, scope);
+                let mut it = db.iter(at);
                 it.seek(&start)?;
                 while it.valid() && it.key().starts_with(&p) {
                     let k = it.key().to_vec();
-                    let ver = Self::version_of(&db, &k)?;
+                    let ver = Self::version_at(&db, &k, at)?;
                     if let Some(i) = self.item(tenant, &k, it.value(), ver, now).map(|i| view.show(i))
                         && matches(&i.value, &s.filter)
                     {
@@ -2139,6 +2291,9 @@ pub fn apply_update_with(doc: Option<Value>, ops: &[Value], create_parents: bool
                     return Err("inc needs a path".into());
                 }
                 let by = &op["by"];
+                if !by.is_number() {
+                    return Err(format!("inc: {path}: inc needs by (a number)"));
+                }
                 let t = slot(&mut d, &parts, path, op["create_parents"].as_bool().unwrap_or(create_parents))?;
                 *t = match (t.clone(), by) {
                     (Value::Null, b) if b.is_number() => b.clone(),

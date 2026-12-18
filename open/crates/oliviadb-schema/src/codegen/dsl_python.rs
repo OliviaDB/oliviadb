@@ -23,7 +23,7 @@ const MEMBERS: &[&str] = &["key", "all", "search", "is_tree", "ordinal", "path",
 
 /// A field's, a step's or a key part's name: snake case, with a trailing `_` when it is a
 /// keyword or a member name (`spec/sdk-dsl.md` 2).
-fn id(s: &str) -> String {
+pub(super) fn id(s: &str) -> String {
     let n = snake(s);
     if KEYWORDS.contains(&n.as_str()) || MEMBERS.contains(&n.as_str()) { format!("{n}_") } else { n }
 }
@@ -94,6 +94,14 @@ impl W<'_> {
         }
     }
 
+    /// The model a reference names when it has a typed key (`<Type>Key`): a type with no parent
+    /// and no twins (OliviaDB/oliviadb#344).
+    fn ref_keyed(&self, n: &DNode, target: &str) -> Option<String> {
+        let name = self.ref_target(n, target)?;
+        let t = self.m.nodes.iter().find(|x| x.name == name)?;
+        (t.parent.is_none() && !t.twin && !t.key.is_empty()).then_some(name)
+    }
+
     fn conv(&self, n: &DNode, f: &DField) -> String {
         if f.masked {
             return "_d.c_str".into();
@@ -108,7 +116,10 @@ impl W<'_> {
             Type::Bool => "_d.c_bool".into(),
             Type::Float64 => "_d.c_float".into(),
             Type::Enum(_) => format!("_d.c_enum({})", self.enum_name(n, &f.name)),
-            Type::Ref { .. } => "_d.c_ref".into(),
+            Type::Ref { target, .. } => match self.ref_keyed(n, target) {
+                Some(t) => format!("_d.c_ref_keyed(lambda r: {t}.of(r))"),
+                None => "_d.c_ref".into(),
+            },
         }
     }
 
@@ -237,6 +248,10 @@ impl W<'_> {
         self.line(&format!("class {name}:"));
         self.line(&format!("    \"\"\"A ``{}`` node{}.\"\"\"", n.tpath, if self.m.profile.is_some() { " as the profile shows it" } else { "" }));
         self.line("");
+        if n.parent.is_none() && !n.twin && !n.key.is_empty() {
+            self.line(&format!("    #: The class of the typed key (``{name}Key``): ``ref.key()`` of a ``Ref[{name}]`` is one."));
+            self.line(&format!("    Key: ClassVar[type[{name}Path]]"));
+        }
         for (k, t) in &n.key {
             self.line(&format!("    {}: {}", id(k), self.decl_ty(&n, k, t)));
         }
@@ -267,7 +282,18 @@ impl W<'_> {
         self.line("        \"\"\"The typed path of this node, as the server named it: what ``update``, ``delete`` and ``get`` take.\"\"\"");
         self.line("        if self.path is None:");
         self.line(&format!("            raise ValueError(\"{name} was not read from the server: it has no path\")"));
-        self.line(&format!("        return {name}Path(_d.Path.from_text(self.path), _T_{name})"));
+        self.line("        p = _d.Path.from_text(self.path)");
+        let keys: Vec<String> = Self::key_fields(&n).iter().map(|k| format!("self.{}", id(&k.name))).collect();
+        if !keys.is_empty() {
+            // A path of the same type with another key would send a write to another node (OliviaDB/oliviadb#343).
+            self.line(&format!("        want = _d.Path.root(\"_\").key({}).text.split(\"/\", 1)[1]", keys.join(", ")));
+            self.line("        last = p.text.rsplit(\"/\", 1)[-1]");
+            self.line("        if last != want and not last.startswith(want + \"~\"):");
+            self.line(&format!(
+                "            raise _d.RequestRefusedError(f\"{{p.text}}: not the path of the {name} the model holds (its key is {{want}}); read the node again instead of building the model\")"
+            ));
+        }
+        self.line(&format!("        return {name}Path(p, _T_{name})"));
         if (n.get || n.list) && n.fields.iter().any(|f| !f.masked) {
             self.line("");
             self.line("    class Where(TypedDict, total=False):");
@@ -432,6 +458,9 @@ impl W<'_> {
         self.line(&format!("    children={{{}}},", children.join(", ")));
         self.line(&format!("    decl={},", self.table(&n, &n.new_fields, &n.new_variants, suffix)));
         self.line(&format!("    writable=({}),", writable.concat().trim_end()));
+        // What the update grant lets change (`writable` also lists the fields the profile may only read back).
+        let granted: Vec<String> = n.update.iter().flatten().filter(|f| !f.masked).map(|f| format!("{}, ", q(&id(&f.name)))).collect();
+        self.line(&format!("    granted=({}),", granted.concat().trim_end()));
         self.line(")");
     }
 
@@ -500,6 +529,12 @@ impl W<'_> {
         }
         if watch.is_some() {
             cb.push(format!("_d.Watchable[{name}Change]"));
+        }
+        if n.parent.is_none() && !n.twin && !n.key.is_empty() {
+            self.line("");
+            self.line("");
+            self.line(&format!("#: The typed key of a ``{}`` node: ``{name}.key(..)``, what ``get`` takes.", n.tpath));
+            self.line(&format!("{name}Key: TypeAlias = {name}Path"));
         }
         self.line("");
         self.line("");
@@ -613,7 +648,9 @@ pub fn render(m: &Dsl) -> Vec<(String, String)> {
     // Re-exported (`X as X`): the runtime's names a program uses with the generated ones, but
     // for a name a type of the schema takes (`Txn`: import it from `oliviadb.dsl`).
     w.line("from oliviadb.dsl import (");
-    let taken = |x: &str| x == "Index" || m.nodes.iter().any(|n| n.name == x || format!("{}Path", n.name) == x || format!("{}Coll", n.name) == x);
+    let taken = |x: &str| {
+        x == "Index" || m.nodes.iter().any(|n| n.name == x || format!("{}Key", n.name) == x || format!("{}Path", n.name) == x || format!("{}Coll", n.name) == x)
+    };
     for n in [
         "Bound",
         "Cmp",

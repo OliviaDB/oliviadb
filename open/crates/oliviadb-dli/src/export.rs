@@ -194,6 +194,28 @@ impl System {
         rt: crate::pcb::Runtime,
         opts: &crate::unload::LoadOptions,
     ) -> Result<(String, u64, crate::unload::LoadStats)> {
+        self.load_text_mode(inp, rt, opts, false)
+    }
+
+    /// Replace the contents of the extract's database with the extract, all or nothing
+    /// ([`System::replace_records`]'s rule, for a text extract): the whole extract is read
+    /// and checked first with the database untouched, then the old segments and the new ones
+    /// are written as ONE commit. The database may hold data. The cost is memory: the extract
+    /// and the old keys are held at once (the chunked [`System::load_text_with`] holds one
+    /// chunk, but loads into an empty database only).
+    pub fn replace_text(&mut self, inp: impl std::io::BufRead, rt: crate::pcb::Runtime) -> Result<(String, u64)> {
+        let opts = crate::unload::LoadOptions { chunk: usize::MAX, sorted: Some(false) };
+        let (dbd, n, _) = self.load_text_mode(inp, rt, &opts, true)?;
+        Ok((dbd, n))
+    }
+
+    fn load_text_mode(
+        &mut self,
+        inp: impl std::io::BufRead,
+        rt: crate::pcb::Runtime,
+        opts: &crate::unload::LoadOptions,
+        replace: bool,
+    ) -> Result<(String, u64, crate::unload::LoadStats)> {
         let bad = |line: usize, what: String| Error::Invalid(format!("text extract line {line}: {what}"));
         let mut lines = inp.lines().enumerate();
         let (_, first) = lines.next().ok_or_else(|| Error::Invalid("text extract: empty".into()))?;
@@ -275,6 +297,10 @@ impl System {
             Some(l) => l,
             None => self.loader(&st, rt, opts)?,
         };
+        if replace {
+            l.atomic = true;
+            self.stage_clear(&mut l, &[], rt)?;
+        }
         self.load_chunk(&mut l, recs, Some(metas))?;
         let stats = l.stats().clone();
         let n = self.finish_load(l)?;

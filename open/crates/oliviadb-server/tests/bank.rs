@@ -48,6 +48,7 @@ fn key(k: &str, principal: &str, attrs: &[(&str, &str)], profiles: Vec<Profile>)
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "bank".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<HashMap<_, _>>(),
+        act_for: vec![],
     }
 }
 
@@ -117,7 +118,10 @@ async fn the_bank_example_under_its_profiles() {
     ins("Customer/C2/Card/5500000000000004", json!({"account": "A9"})).await;
     // A pan is unique across customers (card_by_pan unique); a reference names a node
     // that exists.
-    let (st, v) = call(a, "POST", "/v1/aggregates/Customer/C3/Card/4111111111111111", "k-loader", Some(json!({"fields": {"account": ""}}))).await;
+    // C3 gets an account of its own: a required ref must name its target (#449), so the
+    // duplicate pan below is refused for the pan, not for an empty reference.
+    ins("Customer/C3/Account/A3", json!({"currency": "EUR", "balance": "0", "status": "open"})).await;
+    let (st, v) = call(a, "POST", "/v1/aggregates/Customer/C3/Card/4111111111111111", "k-loader", Some(json!({"fields": {"account": "A3"}}))).await;
     assert_eq!(st, 409, "{v}");
     assert!(v["detail"].as_str().unwrap().contains("card_by_pan"), "{v}");
     let (st, v) = call(
@@ -172,8 +176,8 @@ async fn the_bank_example_under_its_profiles() {
     let (st, txns) = call(a, "GET", "/v1/aggregates/Customer/C1/Account/A1/Txn?limit=100", "k-teller", None).await;
     assert_eq!(st, 200, "{txns}");
     let amounts: Vec<&str> = txns["nodes"].as_array().unwrap().iter().map(|n| n["fields"]["amount"].as_str().unwrap()).collect();
-    assert_eq!(amounts, ["-12.00", "-4.50", "-3.00"], "newest first, equal keys in the order inserted");
-    assert_eq!(txns["nodes"][1]["fields"], json!({"amount": "-4.50", "merchant": "M1", "note": "flat white"}));
+    assert_eq!(amounts, ["-12.00", "-3.00", "-4.50"], "newest first, equal keys too (#378: twins under a desc key list newest first)");
+    assert_eq!(txns["nodes"][2]["fields"], json!({"amount": "-4.50", "merchant": "M1", "note": "flat white"}));
     assert_eq!(call(a, "GET", "/v1/aggregates/Customer/C1/Account/A1/Txn?limit=101", "k-teller", None).await.0, 403);
     let (_, before) = call(a, "GET", "/v1/aggregates/Customer/C1/Account/A1", "k-loader", None).await;
     assert_eq!(call(a, "PATCH", "/v1/aggregates/Customer/C1/Account/A1", "k-teller", Some(json!({"fields": {"status": "closed"}}))).await.0, 200);

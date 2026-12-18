@@ -1,0 +1,28 @@
+# OliviaDB documentation
+
+> OliviaDB is an ACID, OLTP hierarchical database: an aggregate from your code (a customer with its accounts and transactions) is stored as one record and read in one call, with no joins. It is IMS DL/I compatible, so mainframe DL/I programs can run against it, and it has AI features in the core: field-level grants for agents, an MCP server, agent memory and vector search. Every link below is the newest release (/latest/); older releases are at /<version>/ and are not indexed.
+
+## Main pages
+
+- [Get started](https://docs.olivia-db.com/latest/get-started/)
+- [Concepts: how data is stored](https://docs.olivia-db.com/latest/concepts/)
+- [DL/I quickstart](https://docs.olivia-db.com/latest/dli-quickstart/)
+- [Queries](https://docs.olivia-db.com/latest/queries/)
+- [SQL](https://docs.olivia-db.com/latest/sql/)
+- [Protocols](https://docs.olivia-db.com/latest/protocols/)
+- [MCP and agent access](https://docs.olivia-db.com/latest/mcp/)
+- [Agent memory](https://docs.olivia-db.com/latest/agent-memory/)
+- [Mainframe migration guide](https://docs.olivia-db.com/latest/guide-mainframe/)
+- [High availability](https://docs.olivia-db.com/latest/ha/)
+- [Operate](https://docs.olivia-db.com/latest/operate/)
+- [Docker](https://docs.olivia-db.com/latest/docker/)
+- [SDKs](https://docs.olivia-db.com/latest/sdks/)
+- [Comparison with other databases](https://docs.olivia-db.com/latest/compare/)
+- [Release notes](https://docs.olivia-db.com/latest/release-notes/)
+- [Everything in one list](https://docs.olivia-db.com/latest/sitemap.xml)
+
+## Elsewhere
+
+- [Home page](https://olivia-db.com/)
+- [Blog](https://olivia-db.com/blog/)
+- [Repositories](https://github.com/OliviaDB)

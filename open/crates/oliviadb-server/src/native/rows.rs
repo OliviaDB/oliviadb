@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::wire::{self, F_MORE, op, put_lp, put_varint};
+use oliviadb_core::sync::MutexExt;
 use oliviadb_schema::codec::{FieldAt, Placed, type_name};
 use std::sync::Mutex;
 
@@ -220,7 +221,7 @@ impl<'a> RowsOut<'a> {
 
     /// Lets the descriptors this result used be evicted again (call once it ended, however).
     pub fn release(&mut self) {
-        let mut d = self.descs.lock().unwrap();
+        let mut d = self.descs.lock_ok();
         for k in self.pinned.drain(..) {
             if let Some(x) = d.by_key.get_mut(&k) {
                 x.pins -= 1;
@@ -296,7 +297,7 @@ impl<'a> RowsOut<'a> {
     /// descriptor is added): the least recently used ones no result in flight uses, each with
     /// UNDESCRIBE.
     fn issue(&mut self, key: &DKey, body: impl FnOnce(u64) -> Vec<u8>) -> u64 {
-        let mut ds = self.descs.lock().unwrap();
+        let mut ds = self.descs.lock_ok();
         ds.clock += 1;
         let now = ds.clock;
         let room = usize::from(!ds.by_key.contains_key(key));
@@ -407,7 +408,11 @@ impl<'a> RowsOut<'a> {
         let pi = self.plan(n, v, src, agg, ty, m.layout, d)?;
         if self.plans[pi].rows {
             match n.open_value(src, agg, v.tenant(), key, stored, true)? {
-                Opened::Fields(f, _) if n.admits(v, &agg.types[ty], &f) => {}
+                Opened::Fields(f, _) => {
+                    if !n.admits(v, src, &agg.types[ty], &f)? {
+                        return Ok(false);
+                    }
+                }
                 _ => return Ok(false),
             }
         }
@@ -649,7 +654,7 @@ fn describe(
 
 impl Native {
     /// The granted child listings of a node in a tree read: (child type, grant).
-    fn granted(v: &View, agg: &Agg, steps: &[Step]) -> Vec<(usize, Decision)> {
+    pub(super) fn granted(v: &View, agg: &Agg, steps: &[Step]) -> Vec<(usize, Decision)> {
         let ty = steps.last().unwrap().ty;
         if agg.types[ty].children.is_empty() {
             return vec![];
@@ -682,6 +687,7 @@ impl Native {
         d: &Decision,
         budget: &mut usize,
         each: Option<usize>,
+        depth: Option<usize>,
     ) -> Result<bool, Problem> {
         struct Open {
             key: Vec<u8>,
@@ -693,7 +699,7 @@ impl Native {
         }
         let ns = agg.ns(v.tenant()).len();
         let codes = |l: &[(usize, Decision)]| -> Vec<u16> { l.iter().map(|(c, _)| agg.core.types[*c].code).collect() };
-        let l = Self::granted(v, agg, steps);
+        let l = if depth == Some(0) { vec![] } else { Self::granted(v, agg, steps) };
         let has_children = !agg.types[steps.last().unwrap().ty].children.is_empty();
         let own = key.len() - super::keys::own_len(agg, v.tenant(), steps)?;
         if !out.node(self, v, src, agg, steps, key, &key[own..], stored, d, 0, has_children.then(|| codes(&l)).as_deref())? {
@@ -761,11 +767,11 @@ impl Native {
                 top.last = Some(agg.seg_text(&s));
                 let pi = stack.len() - 1;
                 let cd = &stack[pi].lists[li].1;
-                let depth = steps.len() + 1 - depth0;
+                let level = steps.len() + 1 - depth0;
                 steps.push(s);
                 let kids = !agg.types[c.ty].children.is_empty();
-                let l = if kids { Self::granted(v, agg, steps) } else { vec![] };
-                let shown = out.node(self, v, src, agg, steps, k, &body[at..], it.value(), cd, depth, kids.then(|| codes(&l)).as_deref())?;
+                let l = if kids && depth.is_none_or(|d| level < d) { Self::granted(v, agg, steps) } else { vec![] };
+                let shown = out.node(self, v, src, agg, steps, k, &body[at..], it.value(), cd, level, kids.then(|| codes(&l)).as_deref())?;
                 if !shown || l.is_empty() {
                     steps.pop();
                     if kids {
@@ -1314,7 +1320,7 @@ aggregate Doc {
   6 e: enum { red = "R", green = "GR" }
   7 t: text
   8 secret: string(24)
-  child Line [posted: timestamp desc, seq: int32] { 1 qty: int16 2 memo: string(20) }
+  child Line [posted: timestamp desc, seq: int32] duplicate { 1 qty: int16 2 memo: string(20) }
   child Note ordered { 1 text: text }
   child Sub [k: string(6)] unique {
     1 v: int16
@@ -1408,6 +1414,9 @@ profile paths for service "paths" {
             ("Doc/D0", &[("tree", "true")]),
             ("Doc/D0", &[("tree", "true"), ("each", "1")]),
             ("Doc/D0", &[("tree", "true"), ("each", "2")]),
+            ("Doc/D0", &[("tree", "true"), ("depth", "0")]),
+            ("Doc/D0", &[("tree", "true"), ("depth", "1")]),
+            ("Doc/D0", &[("tree", "true"), ("depth", "1"), ("each", "2")]),
             ("Doc/D2", &[("tree", "true")]),
             ("Doc/D0/Sub/s1", &[("tree", "true")]),
             ("Doc/D0/Line", &[]),

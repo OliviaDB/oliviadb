@@ -70,7 +70,7 @@ cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "schema": "shop.olv",
  "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
-               "principal": "ops", "profiles": ["read", "memory", "admin"]}]}
+               "principal": "ops", "scopes": ["read", "write", "admin"]}]}
 EOF2
 oliviadb-server --config config.json > server.log 2>&1 &
 echo $! > oliviadb.pid

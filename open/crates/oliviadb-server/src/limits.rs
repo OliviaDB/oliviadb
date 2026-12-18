@@ -6,6 +6,7 @@
 //! queued behind a slow client.
 
 use bytes::Bytes;
+use oliviadb_core::sync::MutexExt;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::IpAddr;
@@ -93,6 +94,15 @@ impl std::fmt::Display for Refusal {
     }
 }
 
+/// Connections open on every listener of the process (HTTP, native, Redis facade): the graceful
+/// shutdown stays until they are closed or quiet (`crate::drain::Drain::linger`).
+static OPEN_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Connections open now on every listener of the process.
+pub fn open_total() -> usize {
+    OPEN_TOTAL.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// The open connections of one listener, in all and per client address.
 #[derive(Default)]
 pub struct Connections {
@@ -107,7 +117,7 @@ impl Connections {
     /// A place for one more connection from `ip` (`None`: a Unix socket, counted in all only),
     /// given back when the [`Slot`] is dropped.
     pub fn admit(self: &Arc<Self>, ip: Option<IpAddr>, max: usize, per_address: usize) -> Result<Slot, Refusal> {
-        let mut o = self.open.lock().unwrap();
+        let mut o = self.open.lock_ok();
         if o.0 >= max {
             return Err(Refusal::Total(o.0));
         }
@@ -119,12 +129,13 @@ impl Connections {
             *n += 1;
         }
         o.0 += 1;
+        OPEN_TOTAL.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(Slot { of: self.clone(), ip })
     }
 
     /// Connections open now, in all.
     pub fn open(&self) -> usize {
-        self.open.lock().unwrap().0
+        self.open.lock_ok().0
     }
 }
 
@@ -136,7 +147,7 @@ pub struct Slot {
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        let mut o = self.of.open.lock().unwrap();
+        let mut o = self.of.open.lock_ok();
         o.0 -= 1;
         if let Some(ip) = self.ip
             && let Some(n) = o.1.get_mut(&ip)
@@ -178,7 +189,7 @@ impl<K: std::hash::Hash + Eq + Clone> Rates<K> {
             return Ok(());
         }
         let (per, burst) = (rate.per_second as f64, rate.burst.max(1) as f64);
-        let mut m = self.table.lock().unwrap();
+        let mut m = self.table.lock_ok();
         let now = Instant::now();
         if m.buckets.len() >= Self::MAX_KEYS && !m.buckets.contains_key(k) {
             if let Some(at) = m.sweep_at
@@ -207,7 +218,7 @@ impl<K: std::hash::Hash + Eq + Clone> Rates<K> {
 
     /// Buckets kept now.
     pub fn len(&self) -> usize {
-        self.table.lock().unwrap().buckets.len()
+        self.table.lock_ok().buckets.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -243,7 +254,7 @@ impl Activity {
 
     /// A request starts; it is in flight until the guard is dropped (with the response's body).
     pub(crate) fn begin(self: &Arc<Self>) -> InFlight {
-        self.state.lock().unwrap().0 += 1;
+        self.state.lock_ok().0 += 1;
         self.changed.notify_one();
         InFlight(self.clone())
     }
@@ -252,7 +263,7 @@ impl Activity {
     /// completing a request's head do not count as a request.
     pub(crate) async fn idle(&self, idle: Duration) {
         loop {
-            let (n, since) = *self.state.lock().unwrap();
+            let (n, since) = *self.state.lock_ok();
             if n == 0 {
                 let left = idle.saturating_sub(since.elapsed());
                 if left.is_zero() {
@@ -274,7 +285,7 @@ pub(crate) struct InFlight(Arc<Activity>);
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        let mut s = self.0.state.lock().unwrap();
+        let mut s = self.0.state.lock_ok();
         s.0 -= 1;
         if s.0 == 0 {
             s.1 = Instant::now();
@@ -332,6 +343,35 @@ mod tests {
         big.take(&u32::MAX, one).unwrap();
         assert_eq!(big.len(), 2, "the drained bucket and the new one");
         assert!(big.take(&0, one).is_err(), "the drained bucket was kept");
+    }
+
+    /// Issue 302: a panic in a request that held one of these process-wide locks used to make
+    /// every later request panic on the poisoned lock. The state they guard is a counter and a map
+    /// whose every update leaves them valid, so the lock is taken again after a panic.
+    #[test]
+    fn a_panic_while_holding_a_limit_lock_does_not_fail_every_later_request() {
+        let conns = Connections::new();
+        let c2 = conns.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = c2.open.lock().unwrap();
+            panic!("a request panics holding the connection table");
+        })
+        .join();
+        assert!(conns.open.is_poisoned(), "the lock is poisoned (the test's premise)");
+        let slot = conns.admit(None, 10, 0).expect("a connection is still admitted");
+        assert_eq!(conns.open(), 1);
+        drop(slot);
+        assert_eq!(conns.open(), 0);
+
+        let rates: Arc<Rates<u32>> = Arc::new(Rates::default());
+        let r2 = rates.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = r2.table.lock().unwrap();
+            panic!("a request panics holding the rate table");
+        })
+        .join();
+        assert!(rates.table.is_poisoned());
+        assert!(rates.take(&1, Rate { per_second: 10, burst: 3 }).is_ok(), "a rate is still taken");
     }
 
     #[test]

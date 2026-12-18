@@ -26,6 +26,7 @@ profile loader for service "loader" {
 profile ops for service "ops" {
   txn scope cross max 4 records on (Customer)
   get    Customer/{id}/**
+  get    Merchant/{id}
   list   Customer/{id}/Account
   update Customer/{id}/Account/{n}
   lookup card_by_pan -> Customer
@@ -140,6 +141,7 @@ fn key_with(k: &str, principal: &str, attrs: &[(&str, &str)]) -> ApiKey {
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "bank".into(), principal: principal.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<HashMap<_, _>>(),
+        act_for: vec![],
     }
 }
 

@@ -158,7 +158,13 @@ pub struct Conn {
     cursors: HashMap<u64, (String, String)>,
     next_cursor: u64,
     peer: String,
+    /// `CLIENT ID`: unique per connection of this process.
+    id: i64,
+    /// `CLIENT SETNAME` / `HELLO ... SETNAME`.
+    name: Option<String>,
 }
+
+static NEXT_CLIENT_ID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
 
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
@@ -184,13 +190,31 @@ fn problem_reply(p: &Problem) -> Reply {
     }
 }
 
+/// The `N` of "... grants at most N nodes per call".
+fn grant_limit(detail: &str) -> Option<usize> {
+    detail.split("grants at most ").nth(1)?.split(' ').next()?.parse().ok().filter(|n| *n > 0)
+}
+
 fn key_path(k: &[u8]) -> String {
     format!("/v1/aggregates/{}", text(k).trim_matches('/'))
 }
 
 impl Conn {
     pub fn new(app: Arc<App>, peer: String) -> Conn {
-        Conn { app, caller: None, credential: None, proto: 2, multi: None, multi_failed: false, watched: vec![], cursors: HashMap::new(), next_cursor: 1, peer }
+        Conn {
+            app,
+            caller: None,
+            credential: None,
+            proto: 2,
+            multi: None,
+            multi_failed: false,
+            watched: vec![],
+            cursors: HashMap::new(),
+            next_cursor: 1,
+            peer,
+            id: NEXT_CLIENT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            name: None,
+        }
     }
 
     pub fn proto(&self) -> u8 {
@@ -257,7 +281,13 @@ impl Conn {
                     }
                     i += 3;
                 }
-                "SETNAME" if i + 1 < args.len() => i += 2,
+                "SETNAME" if i + 1 < args.len() => {
+                    match Self::client_name(&args[i + 1]) {
+                        Ok(n) => self.name = n,
+                        Err(r) => return r,
+                    }
+                    i += 2
+                }
                 _ => return Reply::err("ERR syntax error in HELLO"),
             }
         }
@@ -269,7 +299,7 @@ impl Conn {
             (Reply::text("server"), Reply::text("oliviadb")),
             (Reply::text("version"), Reply::text(env!("CARGO_PKG_VERSION"))),
             (Reply::text("proto"), Reply::Int(proto as i64)),
-            (Reply::text("id"), Reply::Int(0)),
+            (Reply::text("id"), Reply::Int(self.id)),
             (Reply::text("mode"), Reply::text("standalone")),
             (Reply::text("role"), Reply::text("master")),
             (Reply::text("modules"), Reply::Array(vec![])),
@@ -278,6 +308,30 @@ impl Conn {
 
     /// Fields to write from `HSET` arguments: typed as the node type declares (numbers,
     /// booleans), text otherwise.
+    /// A client name: no spaces, newlines or control characters (as Redis); empty clears it.
+    fn client_name(b: &[u8]) -> Result<Option<String>, Reply> {
+        let n = text(b);
+        if n.chars().any(|c| c <= ' ' || c == '\u{7f}') {
+            return Err(Reply::err("ERR Client names cannot contain spaces, newlines or special characters."));
+        }
+        Ok((!n.is_empty()).then_some(n))
+    }
+
+    /// A key a node command takes must be the path of a node of a served aggregate: an unknown
+    /// type, a bare Redis-style key or a path that names a listing is an error, not a missing
+    /// node (issue 418). A well-formed path of an absent or hidden node is not checked here.
+    fn node_key(&self, key: &[u8]) -> Result<(), Reply> {
+        // Without native data the command goes on to the data plane, which answers it (a draining
+        // server says TRYAGAIN first).
+        let Some(native) = self.app.native.as_ref() else { return Ok(()) };
+        let k = text(key);
+        match native.parse(k.trim_matches('/'), false) {
+            Err(p) => Err(Reply::err(format!("ERR {k:?} is not a path of a served aggregate: {}", p.detail))),
+            Ok((_, _, Some(_))) => Err(Reply::err(format!("ERR {k:?} names a listing, not a node: use SCAN or KEYS to list it"))),
+            Ok(_) => Ok(()),
+        }
+    }
+
     fn hset_fields(&self, key: &[u8], pairs: &[Vec<u8>]) -> Result<serde_json::Map<String, Value>, Reply> {
         let native = self.app.native.as_ref().ok_or_else(|| Reply::err("ERR this server serves no native aggregates"))?;
         let path = text(key);
@@ -288,6 +342,9 @@ impl Conn {
         for p in pairs.chunks(2) {
             let (f, v) = (text(&p[0]), text(&p[1]));
             use oliviadb_schema::ir::Type;
+            if node.field(&f).is_none() {
+                return Err(Reply::err(format!("ERR {} has no field {f}", node.name)));
+            }
             let x = match node.field(&f).map(|x| &x.ty) {
                 Some(Type::Bool) => match v.as_str() {
                     "true" | "1" => json!(true),
@@ -333,7 +390,11 @@ impl Conn {
                 }
                 let f = self.hset_fields(&args[1], &args[2..])?;
                 let n = f.len();
-                Ok(Queued::Hset { op: json!({"op": "put", "path": text(&args[1]).trim_matches('/'), "fields": f}), fields: n, hmset: cmd == "HMSET" })
+                Ok(Queued::Hset {
+                    op: json!({"op": "put", "merge": true, "path": text(&args[1]).trim_matches('/'), "fields": f}),
+                    fields: n,
+                    hmset: cmd == "HMSET",
+                })
             }
             "DEL" | "UNLINK" => {
                 if args.len() < 2 {
@@ -446,20 +507,32 @@ impl Conn {
                 }
             }
             "CLIENT" => match args.get(1).map(|a| text(a).to_ascii_uppercase()).as_deref() {
-                Some("ID") => Reply::Int(0),
-                Some("GETNAME") => Reply::Nil,
-                Some("SETNAME" | "SETINFO" | "NO-EVICT" | "NO-TOUCH") => Reply::ok(),
+                Some("ID") => Reply::Int(self.id),
+                Some("GETNAME") => self.name.clone().map_or(Reply::Nil, Reply::text),
+                Some("SETNAME") if args.len() == 3 => match Self::client_name(&args[2]) {
+                    Ok(n) => {
+                        self.name = n;
+                        Reply::ok()
+                    }
+                    Err(r) => r,
+                },
+                Some("SETINFO" | "NO-EVICT" | "NO-TOUCH") => Reply::ok(),
                 _ => Reply::err("ERR CLIENT: ID, GETNAME, SETNAME and SETINFO only"),
             },
             "COMMAND" => Reply::Array(vec![]),
-            "GET" if args.len() == 2 => match self.call("GET", key_path(&args[1]), BTreeMap::new(), Value::Null).await {
-                Ok((_, v)) => Reply::text(v.to_string()),
-                Err(p) if p.status == 404 => Reply::Nil,
-                Err(p) => problem_reply(&p),
+            "GET" if args.len() == 2 => match self.node_key(&args[1]) {
+                Err(r) => r,
+                Ok(()) => match self.call("GET", key_path(&args[1]), BTreeMap::new(), Value::Null).await {
+                    Ok((_, v)) => Reply::text(v.to_string()),
+                    Err(p) if p.status == 404 => Reply::Nil,
+                    Err(p) => problem_reply(&p),
+                },
             },
             "JSON.GET" if args.len() >= 2 => {
                 if args[2..].iter().any(|a| !matches!(text(a).as_str(), "$" | ".")) {
                     Reply::err("ERR JSON.GET: the whole node ($ or .) only")
+                } else if let Err(r) = self.node_key(&args[1]) {
+                    r
                 } else {
                     let q = BTreeMap::from([("tree".to_string(), "true".to_string())]);
                     match self.call("GET", key_path(&args[1]), q, Value::Null).await {
@@ -472,6 +545,9 @@ impl Conn {
             "EXISTS" if args.len() >= 2 => {
                 let mut n = 0;
                 for k in &args[1..] {
+                    if let Err(r) = self.node_key(k) {
+                        return (r, false);
+                    }
                     match self.call("GET", key_path(k), BTreeMap::new(), Value::Null).await {
                         Ok(_) => n += 1,
                         Err(p) if p.status == 404 => {}
@@ -488,6 +564,9 @@ impl Conn {
                 };
                 if !need {
                     return (wrong(), false);
+                }
+                if let Err(r) = self.node_key(&args[1]) {
+                    return (r, false);
                 }
                 let fields = match self.call("GET", key_path(&args[1]), BTreeMap::new(), Value::Null).await {
                     Ok((_, v)) => v["fields"].as_object().cloned().unwrap_or_default(),
@@ -593,12 +672,26 @@ impl Conn {
         Ok(p.to_string())
     }
 
-    async fn page(&self, listing: &str, after: Option<&str>, count: usize) -> Result<(Vec<Reply>, Option<String>), Reply> {
-        let mut q = BTreeMap::from([("limit".to_string(), count.to_string())]);
-        if let Some(a) = after {
-            q.insert("after".into(), a.to_string());
-        }
-        let (_, v) = self.call("GET", format!("/v1/aggregates/{listing}"), q, Value::Null).await.map_err(|p| problem_reply(&p))?;
+    /// One page of a listing of at most `count` keys. `cap` is the most the caller's `list` grant
+    /// allows per call, once known: `COUNT` is a hint (as in Redis) and `KEYS` pages, so a
+    /// request above the grant's limit is lowered to it (issue 419).
+    async fn page(&self, listing: &str, after: Option<&str>, count: usize, cap: &mut Option<usize>) -> Result<(Vec<Reply>, Option<String>), Reply> {
+        let v = loop {
+            let n = count.min(cap.unwrap_or(usize::MAX)).max(1);
+            let mut q = BTreeMap::from([("limit".to_string(), n.to_string())]);
+            if let Some(a) = after {
+                q.insert("after".into(), a.to_string());
+            }
+            match self.call("GET", format!("/v1/aggregates/{listing}"), q, Value::Null).await {
+                Ok((_, v)) => break v,
+                // "profile P: list PATH grants at most N nodes per call" (oliviadb-schema guard).
+                Err(p) if p.status == 403 && cap.is_none_or(|c| c > 1) => match grant_limit(&p.detail) {
+                    Some(m) if m < n => *cap = Some(m),
+                    _ => return Err(problem_reply(&p)),
+                },
+                Err(p) => return Err(problem_reply(&p)),
+            }
+        };
         let keys = v["nodes"].as_array().map(|a| a.iter().filter_map(|n| n["path"].as_str()).map(Reply::text).collect()).unwrap_or_default();
         Ok((keys, v["next"].as_str().map(String::from)))
     }
@@ -638,7 +731,7 @@ impl Conn {
                 None => return Reply::err("ERR invalid cursor"),
             }
         };
-        match self.page(&listing, after.as_deref(), count).await {
+        match self.page(&listing, after.as_deref(), count, &mut None).await {
             Ok((keys, next)) => {
                 let c = match next {
                     Some(n) => {
@@ -665,8 +758,9 @@ impl Conn {
         };
         let mut all = vec![];
         let mut after = None;
+        let mut cap = None;
         loop {
-            match self.page(&listing, after.as_deref(), 1000).await {
+            match self.page(&listing, after.as_deref(), 1000, &mut cap).await {
                 Ok((keys, next)) => {
                     all.extend(keys);
                     if all.len() > MAX_KEYS {

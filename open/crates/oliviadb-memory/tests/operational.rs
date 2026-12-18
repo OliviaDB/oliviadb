@@ -305,3 +305,26 @@ fn change_stream() {
     assert!(mk([2; 32]).changes(&all[2].position, 100).is_err());
     assert!(v.changes("cdc_garbage", 1).is_err());
 }
+
+/// A change record's `version` is a decimal string in JSON, whatever its size: the OpenAPI document
+/// types it so, and a generated client fails on a number (OliviaDB/oliviadb#313).
+#[test]
+fn a_change_records_version_is_a_decimal_string() {
+    for v in [0u64, 7, 1 << 60] {
+        let r = ChangeRecord {
+            key: "k".into(),
+            position: "p".into(),
+            collection: "C".into(),
+            path: "C/1".into(),
+            ty: "T".into(),
+            op: ChangeOp::Insert,
+            version: v,
+            source_time: 1,
+            before: None,
+            after: None,
+            layout: None,
+            occurrence_unknown: false,
+        };
+        assert_eq!(serde_json::to_value(&r).unwrap()["version"], serde_json::json!(v.to_string()));
+    }
+}

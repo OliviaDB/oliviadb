@@ -156,6 +156,7 @@ impl Server {
             sha256: oliviadb_server::auth::sha256(KEY.as_bytes()),
             identity: id,
             attrs: HashMap::new(),
+            act_for: vec![],
         }];
         let mut app = oliviadb_server::App::new(
             oliviadb_mcp::Core::new(mem),
@@ -214,6 +215,8 @@ fn unchanged_env(file: &str, tag: &str, randomizers: Vec<(String, PathBuf)>, env
 struct Counted {
     text: String,
     requests: u64,
+    /// Bytes of the DL/I request and answer bodies the server received and sent.
+    bytes: (u64, u64),
     ahead: u64,
     unused: u64,
     /// Call patterns the server was sent that were new, read-aheads run for a pattern, those
@@ -258,10 +261,11 @@ fn counted(file: &str, tag: &str, randomizers: Vec<(String, PathBuf)>, env: &[(&
     let d = tmp(tag);
     let exe = d.join("prog");
     if !compile(file, &exe) {
-        return Counted { text: "skipped ok".into(), requests: 0, ahead: 0, unused: 0, patterns: Patterns::default() };
+        return Counted { text: "skipped ok".into(), requests: 0, bytes: (0, 0), ahead: 0, unused: 0, patterns: Patterns::default() };
     }
     let mut srv = Server { rt: None, dir: d.clone(), sources: c_sources(file), tls: None, tcp: None, app: None, randomizers };
     srv.restart();
+    let bytes0 = (count(&sc::DLI_BYTES_IN), count(&sc::DLI_BYTES_OUT));
     let before = (count(&sc::REQUESTS), count(&sc::AHEAD_RESULTS), count(&sc::AHEAD_UNUSED), pattern_counts());
     let out = Command::new(&exe)
         .arg(d.join("unused"))
@@ -288,7 +292,8 @@ fn counted(file: &str, tag: &str, randomizers: Vec<(String, PathBuf)>, env: &[(&
         misses: a.misses - b.misses,
         unused: a.unused - b.unused,
     };
-    Counted { text, requests: after.0 - before.0, ahead: after.1 - before.1, unused: after.2 - before.2, patterns }
+    let bytes = (count(&sc::DLI_BYTES_IN) - bytes0.0, count(&sc::DLI_BYTES_OUT) - bytes0.1);
+    Counted { text, requests: after.0 - before.0, bytes, ahead: after.1 - before.1, unused: after.2 - before.2, patterns }
 }
 
 #[test]
@@ -322,6 +327,24 @@ fn read_ahead_c_in_client_mode() {
 #[test]
 fn hold_walk_c_in_client_mode() {
     unchanged("hold_walk.c", "hold_walk");
+}
+
+/// Compact call frames (issue #202, spec/dli-programs.md 3.9): the library asks for them and the
+/// server answers them, and the same program reads and writes the same data in fewer bytes: the
+/// run's DL/I request and answer bytes are counted at the server for both. read_ahead.c, with its
+/// own expectations (it says where each comes from), passes in both; the bytes with the frames off
+/// are the old encoding's.
+#[test]
+fn compact_frames_send_fewer_bytes_for_the_same_run() {
+    let off = counted("read_ahead.c", "compact-off", vec![], &[("OLIVIADB_DLI_COMPACT", "0")], &[]);
+    let on = counted("read_ahead.c", "compact-on", vec![], &[], &[]);
+    if on.text.starts_with("skipped") {
+        return;
+    }
+    assert_eq!(on.text, off.text, "the same program output");
+    println!("read_ahead.c: {} requests; request bytes {} -> {}, answer bytes {} -> {}", on.requests, off.bytes.0, on.bytes.0, off.bytes.1, on.bytes.1);
+    assert!(on.bytes.0 * 10 < off.bytes.0 * 7, "request bytes {} against {}", on.bytes.0, off.bytes.0);
+    assert!(on.bytes.1 * 10 < off.bytes.1 * 8, "answer bytes {} against {}", on.bytes.1, off.bytes.1);
 }
 
 /// What dossier.c prints: the digest of everything it read and how many segments.

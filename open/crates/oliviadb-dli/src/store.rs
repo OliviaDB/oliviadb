@@ -145,16 +145,22 @@ pub struct LpLink {
 }
 
 /// The key of a parent-to-child entry: the logical parent's key, then the child's.
-pub fn lcx_key(ns: u16, lp: &[u8], lc: &[u8]) -> Vec<u8> {
+///
+/// The logical parent's key carries a `u16` length prefix: a concatenated key over 65,535
+/// bytes is refused (docs/limits.md), where the prefix used to wrap and the entry of one
+/// parent could read as another's.
+pub fn lcx_key(ns: u16, lp: &[u8], lc: &[u8]) -> Result<Vec<u8>, String> {
+    let n = u16::try_from(lp.len())
+        .map_err(|_| format!("the concatenated key of a logical parent is {} bytes: the limit is {} (a length prefix of 16 bits)", lp.len(), u16::MAX))?;
     let mut k = ns.to_be_bytes().to_vec();
-    k.extend_from_slice(&(lp.len() as u16).to_be_bytes());
+    k.extend_from_slice(&n.to_be_bytes());
     k.extend_from_slice(lp);
     k.extend_from_slice(lc);
-    k
+    Ok(k)
 }
 
 /// The prefix of every entry of logical parent `lp`.
-pub fn lcx_prefix(ns: u16, lp: &[u8]) -> Vec<u8> {
+pub fn lcx_prefix(ns: u16, lp: &[u8]) -> Result<Vec<u8>, String> {
     lcx_key(ns, lp, &[])
 }
 
@@ -472,10 +478,10 @@ impl Store {
             let (o, n) = (old.and_then(lp_of), new.and_then(lp_of));
             if o != n {
                 if let Some(o) = o {
-                    out.push((lcx_key(l.ns, &o, key), None));
+                    out.push((lcx_key(l.ns, &o, key)?, None));
                 }
                 if let Some(n) = n {
-                    out.push((lcx_key(l.ns, &n, key), Some(vec![])));
+                    out.push((lcx_key(l.ns, &n, key)?, Some(vec![])));
                 }
             }
         }
@@ -581,5 +587,24 @@ impl Store {
         } else {
             s.bytes
         }
+    }
+}
+
+#[cfg(test)]
+mod lcx_key_limit_tests {
+    use super::{lcx_key, lcx_prefix};
+
+    #[test]
+    fn a_logical_parent_key_at_the_16_bit_bound_is_kept_and_one_byte_more_is_refused() {
+        // Boundary of the length prefix (docs/limits.md, concatenated key): 65,535 fits, 65,536
+        // used to wrap to 0, so the entries of two parents read as one.
+        let at = vec![7u8; 65_535];
+        let k = lcx_key(1, &at, b"c").unwrap();
+        assert_eq!(&k[2..4], &[0xFF, 0xFF]);
+        assert_eq!(k.len(), 4 + 65_535 + 1);
+        let over = vec![7u8; 65_536];
+        assert!(lcx_key(1, &over, b"c").unwrap_err().contains("65536 bytes"));
+        assert!(lcx_prefix(1, &over).is_err());
+        assert!(lcx_prefix(1, &at).is_ok());
     }
 }

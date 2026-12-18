@@ -50,10 +50,13 @@ field-level grants. Programs written for IMS DL/I run against it unchanged.
 ```sh
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
   -e OLIVIADB_NATIVE=1 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
-  -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.5
+  -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
 docker exec oliviadb cat /data/api-key > api-key        # the generated API key
 docker cp oliviadb:/data/tls/server.pem server.pem       # its certificate, to trust it
 ```
+
+On macOS or Linux without Docker: `brew tap oliviadb/tap && brew install oliviadb` installs the
+binaries ([Run the server](https://docs.olivia-db.com/latest/run/)).
 
 Then follow [Get started](https://docs.olivia-db.com/latest/get-started/): connect, create a
 database, write a schema, and connect an application in your language.
@@ -102,7 +105,7 @@ and its quality score.
 | `open/crates/oliviadb-dli-view` | DL/I data views: agent PSBs, catalog, copybook layouts, replica reads | Apache-2.0 |
 | `open/crates/oliviadb-dli-serve` | the DL/I engine of a server: programs of many clients on one DL/I system, waits, deadlocks, units of work | Apache-2.0 |
 | `open/crates/oliviadb-sql` | SQL projection over the PostgreSQL wire protocol | Apache-2.0 |
-| `open/crates/oliviadb-lsp` | `oliviadb-lsp`, the language server of `.olv` schemas (the editor plugins in `oliviadb-vscode` and `oliviadb-intellij` start it; `docs/editors.md`) | Apache-2.0 |
+| `open/crates/oliviadb-lsp` | `oliviadb-lsp`, the language server of `.olv` schemas (an editor's LSP client starts it; `docs/editors.md`) | Apache-2.0 |
 | `open/crates/oliviadb-ops` | the `oliviadb` command: check, backup/restore, extract/load, stats, freeze, demo, the DL/I server | Apache-2.0 |
 | `open/crates/oliviadb-shm` | the shared-memory call slot of the DL/I server's local call path | Apache-2.0 |
 | (repository `oliviadb-enterprise`) | Fast Path and HALDB (`oliviadb-dli-fp`), IMS log capture and IMS unload readers (`oliviadb-dli-capture`, `oliviadb-dli-migrate`, `oliviadb-migrate`), `liboliviadb_dli_enterprise` and its JNI binding, the IMS agent replica (`oliviadb-agent`, `oliviadb-agent-server`), high availability (`oliviadb-ha`), the enterprise Docker image | proprietary |

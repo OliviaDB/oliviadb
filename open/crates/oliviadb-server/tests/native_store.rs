@@ -132,7 +132,8 @@ profile p for service "test" {
     assert_eq!(request(&n, "GET", "/v1/aggregates/Reg/9", "").unwrap().1["fields"]["val"], 99);
     let local = app().with_native_data().unwrap();
     assert_eq!(request(&local, "GET", "/v1/aggregates/Reg/9", "").unwrap_err().status, 404);
-    assert_eq!(commit(&local).unwrap_err().status, 422);
+    // `read` is a transaction operation of the built-in store too (#313: the OpenAPI document lists it).
+    assert_eq!(commit(&local).unwrap().0, 200);
     drop((local, n, mem));
     std::fs::remove_dir_all(dir).unwrap();
 }

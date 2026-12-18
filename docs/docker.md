@@ -6,7 +6,7 @@ protocol, MCP for agents and the web console (`oliviadb-server`), and the SQL pr
 (`oliviadb-sql-server`), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd64` and
-`arm64`, tagged by release (`0.5`, `0.5.5`).
+`arm64`, tagged by release (`0.6`, `0.6.0`).
 
 <figure class="olv-diagram" markdown>
 
@@ -19,7 +19,7 @@ Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd6
 
 ```sh
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 -p 5432:5432 \
-  -e OLIVIADB_NATIVE=1 -e OLIVIADB_ADMIN_KEY=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.5
+  -e OLIVIADB_NATIVE=1 -e OLIVIADB_ADMIN_KEY=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
 docker exec oliviadb cat /data/api-key > api-key          # the application's key
 docker exec oliviadb cat /data/admin-key > admin-key      # the operator's key
 docker cp oliviadb:/data/tls/server.pem server.pem         # the self-signed certificate
@@ -35,7 +35,7 @@ It prints `{"status":"ok"}`. Then:
 * MCP clients: `https://localhost:8443/mcp` with `Authorization: Bearer <key>`
   ([MCP server](mcp.md)).
 
-The generated API key has the `read` and `memory` profiles: it is the application's key and
+The generated API key has the `read` and `write` scope: it is the application's key and
 cannot reach the operator routes (`/v1/admin/...`, `/metrics`). `OLIVIADB_ADMIN_KEY=1` adds a
 second key with the `read` and `admin` profiles for operators; leave it out where nobody
 operates through the API. For production give each application its own key and profile
@@ -44,7 +44,7 @@ operates through the API. For production give each application its own key and p
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-operate skill, write a docker compose file for OliviaDB: the image
-    ghcr.io/oliviadb/oliviadb:0.5, a named volume for /data, our certificate mounted at
+    ghcr.io/oliviadb/oliviadb:0.6, a named volume for /data, our certificate mounted at
     /data/tls, OLIVIADB_NATIVE=1, no demo bank, and a healthcheck. Start it and show that
     /readyz answers, that the admin key from the volume reads /v1/admin/stats and that the
     API key is refused there (403).
@@ -75,7 +75,7 @@ the container.
 
 | Variable | Default | Effect | Turn off |
 |---|---|---|---|
-| `OLIVIADB_API_KEY` | generated into `/data/api-key` | the application's key (profiles `read`, `memory`; no `admin`) | give your own configuration instead (below) |
+| `OLIVIADB_API_KEY` | generated into `/data/api-key` | the application's key (profiles `read`, `write`; no `admin`) | give your own configuration instead (below) |
 | `OLIVIADB_TENANT`, `OLIVIADB_PRINCIPAL` | `demo`, `operator` | that key's tenant and principal; the principal names its profile in a schema | |
 | `OLIVIADB_ADMIN_KEY` | none: no operator key | an operator key (profiles `read`, `admin`) beside the API key: `1` generates one into `/data/admin-key`, any other value is the key itself; it must differ from the API key | unset |
 | `OLIVIADB_ADMIN_PRINCIPAL` | `admin` | the operator key's principal, in the same tenant | |
@@ -87,6 +87,7 @@ the container.
 | `OLIVIADB_TXN_MAX_RECORDS` | `256` | `txn_limits.max_records`: server ceiling for records written in one aggregate transaction | |
 | `OLIVIADB_TXN_MAX_BYTES` | `4194304` (4 MiB) | `txn_limits.max_bytes`: buffered write bytes per aggregate transaction, not the incoming body size ([limits](limits.md)) | |
 | `OLIVIADB_CHANGE_INTERVAL_MS` | `250` | `change_interval_ms`: how often an open change stream looks for new changes, 10 to 60000 ([Network API](network-api.md#native-aggregates)) | |
+| `OLIVIADB_UPGRADE_FORMAT` | `0` | `1`: the first start on a volume of an earlier version takes the pre-upgrade backup and raises its format mark (without it the server refuses such a volume, untouched, and names the commands) | unset |
 | `OLIVIADB_CACHE_MB` | none: 64 MiB per tree | one block cache of that many MiB for every tree | unset |
 | `OLIVIADB_RECALL_INDEX_MB` | 256 | the agent memory's recall index budget in MiB | |
 | `OLIVIADB_HTTP_LIMITS` | on | `off` removes the HTTP listener's request-rate limits ([limits](limits.md)); for measuring behind Docker's one gateway address | |
@@ -136,7 +137,7 @@ with `randomizing module DFSHDC40 is not registered` (with your DBD's module nam
 docker run -d --name oliviadb -v oliviadb-data:/data -v "$PWD/dli:/dli:ro" -p 7655:7655 \
   -e OLIVIADB_NATIVE=1 -e OLIVIADB_DLI_STORE=/data/dli -e OLIVIADB_DLI_LIBRARY=/dli/lib \
   -e OLIVIADB_DLI_PROGRAMS=HPSB -e OLIVIADB_DLI_SOCKET=/data/dli.sock \
-  -e OLIVIADB_DLI_RANDOMIZERS=DFSHDC40=OLVHASH1 ghcr.io/oliviadb/oliviadb:0.5
+  -e OLIVIADB_DLI_RANDOMIZERS=DFSHDC40=OLVHASH1 ghcr.io/oliviadb/oliviadb:0.6
 ```
 
 * `DFSHDC40=OLVHASH1`: the module the DBD names, and what serves it. `*=OLVHASH1` serves every
@@ -165,7 +166,7 @@ the server with it instead of the entrypoint (the entrypoint takes no arguments)
 
 ```sh
 docker run --rm -v "$PWD/conf:/etc/oliviadb:ro" -v oliviadb-data:/data \
-  --entrypoint /usr/bin/tini ghcr.io/oliviadb/oliviadb:0.5 -- \
+  --entrypoint /usr/bin/tini ghcr.io/oliviadb/oliviadb:0.6 -- \
   oliviadb-server --config /etc/oliviadb/server.json
 ```
 
@@ -192,10 +193,12 @@ can do no more than the server needs ([Docker's runtime privilege and capability
 options](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities)):
 
 ```sh
+# the profile ships in the image (it is Docker's own default, see below); the daemon reads it from the host
+docker run --rm --entrypoint cat ghcr.io/oliviadb/oliviadb:0.6 /usr/share/oliviadb/seccomp-default.json > seccomp-default.json
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 -p 5432:5432 \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
-  --cap-drop ALL --security-opt no-new-privileges \
-  -e OLIVIADB_NATIVE=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.5
+  --cap-drop ALL --security-opt no-new-privileges --security-opt seccomp=seccomp-default.json \
+  -e OLIVIADB_NATIVE=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
 ```
 
 | Flag | What it takes away | Turn off |
@@ -203,11 +206,18 @@ docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 -p 5432:5432 \
 | `--read-only` (with `--tmpfs /tmp`) | writing anywhere but the `/data` volume and a small `/tmp` | leave it out (nothing in the image needs it) |
 | `--cap-drop ALL` | every Linux capability (the server binds ports above 1024 and needs none) | leave it out |
 | `--security-opt no-new-privileges` | gaining privileges through any executable | leave it out |
-| Docker's default seccomp profile (on without a flag) | the system calls Docker's profile does not allow ([seccomp in Docker](https://docs.docker.com/engine/security/seccomp/)) | `--security-opt seccomp=unconfined`: do not |
+| `--security-opt seccomp=seccomp-default.json` | the system calls Docker's default profile does not allow ([seccomp in Docker](https://docs.docker.com/engine/security/seccomp/)) | `--security-opt seccomp=unconfined`: do not |
 
-The server needs nothing beyond Docker's default seccomp profile; do not run it with
-`seccomp=unconfined`. To tighten it further, give your own profile with `--security-opt
-seccomp=profile.json`, starting from Docker's default and removing calls, and run `tools/docker-test.sh`
+Docker applies its default seccomp profile when no flag is given, but not on every host: a daemon
+that runs with `seccomp=unconfined` as its default (Docker Desktop was seen so) gives the container
+no filter at all, and `/proc/1/status` says `Seccomp: 0`. The flag above names the filter, so
+the container has it whatever the daemon's default is. `docker/seccomp-default.json` is a copy of
+Docker's own default profile (moby, `profiles/seccomp/default.json`, Apache-2.0, see `NOTICE`), shipped
+with the image at `/usr/share/oliviadb/seccomp-default.json`; `tools/docker-test.sh` runs the image
+with it and checks `Seccomp: 2` (filter mode, proc(5)).
+
+The server needs nothing beyond that profile; do not run it with `seccomp=unconfined`. To tighten it
+further, give your own profile, starting from this one and removing calls, and run `tools/docker-test.sh`
 (`OLIVIADB_IMAGE=your-image`) against it: the server's own calls are those of a Rust program using
 sockets, files, threads and `mmap`.
 
@@ -216,7 +226,7 @@ The same in a compose file:
 ```yaml
 services:
   oliviadb:
-    image: ghcr.io/oliviadb/oliviadb:0.5
+    image: ghcr.io/oliviadb/oliviadb:0.6
     ports: ["8443:8443", "7655:7655", "5432:5432"]
     environment:
       OLIVIADB_NATIVE: "1"
@@ -224,7 +234,7 @@ services:
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
     cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+    security_opt: ["no-new-privileges:true", "seccomp=./seccomp-default.json"]
 volumes:
   oliviadb-data: {}
 ```
@@ -276,8 +286,8 @@ Each image says what it was built from. The labels give the source repository an
 to 0.1.3), and `/etc/oliviadb-revision` in the image holds the same commit:
 
 ```sh
-docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ghcr.io/oliviadb/oliviadb:0.5
-docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}' ghcr.io/oliviadb/oliviadb:0.5
+docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ghcr.io/oliviadb/oliviadb:0.6
+docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}' ghcr.io/oliviadb/oliviadb:0.6
 ```
 
 Release images also carry a build provenance (SLSA, with every build parameter) and an SPDX
@@ -285,8 +295,8 @@ SBOM as attestations next to the image in the registry (OCI image index with att
 manifests: [BuildKit attestations](https://docs.docker.com/build/metadata/attestations/)):
 
 ```sh
-docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:0.5 --format '{{ json .Provenance }}'
-docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:0.5 --format '{{ json .SBOM }}'
+docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:0.6 --format '{{ json .Provenance }}'
+docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:0.6 --format '{{ json .SBOM }}'
 ```
 
 **Which SBOM covers what.** The image's SBOM attestation is made by BuildKit's scanner from the
@@ -306,7 +316,7 @@ specification](https://github.com/opencontainers/distribution-spec/blob/main/spe
 and tags). Verify it with the release's workflow identity, not with a key you have to find:
 
 ```sh
-cosign verify ghcr.io/oliviadb/oliviadb:0.5 \
+cosign verify ghcr.io/oliviadb/oliviadb:0.6 \
   --certificate-identity-regexp '^https://github.com/OliviaDB/oliviadb/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -319,7 +329,7 @@ checked December 2026).
 
 Images of releases before the repository was public have the attestations only, no signature.
 
-Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.5.5` in a
+Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.6.0` in a
 clone), and, to rebuild it yourself, check that commit out and build with
 `--build-arg OLIVIADB_REVISION=<commit>` (above).
 
@@ -337,19 +347,23 @@ clone), and, to rebuild it yourself, check that commit out and build with
 2. Pull the new image and start a container with the same volume:
 
     ```sh
-    docker pull ghcr.io/oliviadb/oliviadb:0.5
+    docker pull ghcr.io/oliviadb/oliviadb:0.6
     docker stop oliviadb && docker rm oliviadb
     docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 -p 5432:5432 \
-      -e OLIVIADB_NATIVE=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.5
+      -e OLIVIADB_NATIVE=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
     ```
+
+   A volume written by an earlier version is not upgraded by starting on it: the server refuses and
+   names the command (`oliviadb upgrade --server-dir /data --backup ...`, or a start with
+   `OLIVIADB_UPGRADE_FORMAT=1`; [upgrading to 0.5](upgrade-0.5.md)).
 
 3. Check: `/readyz` answers, and `GET /v1/admin/check` reports `"result":"clean"`.
 
-A tag such as `0.5` moves to the newest 0.5 release; pin `0.5.5` to choose when you move.
+A tag such as `0.6` moves to the newest 0.6 release; pin `0.6.0` to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: `docker run --rm --entrypoint oliviadb-server -v
-oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.5 memory-index reindex --config
+oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6 memory-index reindex --config
 /data/server.json`.
 
 ## The image
@@ -360,9 +374,33 @@ oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.5 memory-index reindex --config
 | User | `oliviadb`, uid and gid 10001, login shell `nologin`; `/data` is its home and the only writable place (with `--read-only`, plus `/tmp` as tmpfs) |
 | Health | `HEALTHCHECK` every 10 s: `oliviadb-server --health` on `https://127.0.0.1:8443/readyz` (and the SQL port when it is on); no `curl` in the image |
 | Init | `tini` (signals, zombies), then `docker/entrypoint.sh`, which starts `oliviadb-sql-server` and then `exec oliviadb-server` |
-| Labels | `org.opencontainers.image.source`, `.revision` (the commit), `.version`, `.licenses` (above, "Verify an image") |
+| Labels | `org.opencontainers.image.source`, `.revision` (the commit), `.version`, `.licenses` (above, "Verify an image"); `.created`, `.url`, `.documentation`, `.vendor` and the `io.artifacthub.package.*` labels ([Artifact Hub](#artifact-hub)) |
 | Setuid, setgid | none: the bits are removed from every file at build time |
 | Build it yourself | `docker build -f docker/Dockerfile --build-arg OLIVIADB_REVISION="$(git rev-parse HEAD)" -t oliviadb:dev .` |
+
+## Artifact Hub
+
+The image carries the labels [Artifact Hub](https://artifacthub.io/docs/topics/repositories/container-images/)
+reads for a container image: the required `io.artifacthub.package.readme-url` (the raw Markdown
+`README.md` of the commit built), `org.opencontainers.image.created` (the build date, RFC 3339) and
+`org.opencontainers.image.description`, and `.title`, `.url`, `.documentation`, `.vendor`,
+`io.artifacthub.package.category` (`database`), `.keywords`, `.license` and `.maintainers`. The
+release passes the date and the readme URL as build arguments (`OLIVIADB_CREATED`,
+`OLIVIADB_README_URL`); a build without them gets the epoch and the readme of `main`.
+
+```sh
+docker inspect --format '{{ json .Config.Labels }}' ghcr.io/oliviadb/oliviadb:0.6
+```
+
+The repository metadata file (`docker/artifacthub-repo.yml`: the owners, and the repository ID
+that Artifact Hub gives when the repository is added) is pushed to the registry under the tag
+`artifacthub.io`, as the page says, by `tools/artifacthub-push.sh REPOSITORY REPOSITORY_ID`
+(the `oras` client from a pinned container image). The release job runs it for each registry
+repository when the repository variable `OLIVIADB_ARTIFACTHUB_REPOSITORY_ID` is set; without it
+nothing is pushed. The tracked tags (at most ten, each mutable or immutable) are chosen on
+Artifact Hub, not in the image. Tested: the labels are built into an image and read back, and the
+push script against a local registry (`tools/artifacthub_test.py` checks the labels, the release
+step and the file).
 
 ## Licences of what goes into the image
 

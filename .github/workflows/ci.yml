@@ -129,6 +129,10 @@ jobs:
         run: |
           pip install --require-hashes -r docs/requirements.txt
           mkdocs build --strict
+          # As `mike deploy` builds a version: canonical links and the sitemap name /latest/
+          # (tools/check_docs_site.py; also checks docs-root/robots.txt and llms.txt).
+          MIKE_DOCS_VERSION=0.0.0 mkdocs build --strict -d site-check
+          python3 tools/check_docs_site.py site-check
 
   # The crates `oliviadb-embedded` is built from, packaged and built from their packages as
   # crates.io would (`cargo publish --dry-run`: the packaged files are enough to build, and the

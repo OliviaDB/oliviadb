@@ -10,6 +10,7 @@ use crate::native::keys::internal;
 use crate::native::{big, sv};
 use oliviadb_core::Db;
 use oliviadb_core::pathkey::ordinal_between;
+use oliviadb_core::sync::MutexExt;
 use oliviadb_dli::store::Store;
 use oliviadb_dli::system::{CATALOG_NS, Ops};
 use oliviadb_dli_view::layout::{encode, key_text};
@@ -446,7 +447,7 @@ impl Dli {
             }
         }
         let limit: usize = q.get("limit").and_then(|l| l.parse().ok()).filter(|n| (1..=256).contains(n)).ok_or_else(|| invalid("limit: 1 to 256"))?;
-        let requested = q.get("as_of").map(|v| v.parse::<u64>().map_err(|_| invalid("as_of: an unsigned version"))).transpose()?;
+        let requested = q.get("as_of").map(|v| crate::native::parse_as_of(v)).transpose()?;
         let at = requested.unwrap_or_else(|| self.src.version());
         self.bulk_cut(&dbd_name, at)?;
 
@@ -597,7 +598,7 @@ impl Dli {
         let mut staged: BTreeMap<usize, StagedMap> = BTreeMap::new();
         let mut staged_raw: StagedRaw = HashMap::new();
         let mut layout_cache: HashMap<(String, usize), u32> = HashMap::new();
-        let mut persisted = self.bulk_twins.lock().unwrap();
+        let mut persisted = self.bulk_twins.lock_ok();
         let mut twins = TwinCtx::new(&persisted, &self.bulk_twin_scans);
         let dummy_tkey = [0u8; 32];
         // Records come in hierarchic sequence, so consecutive records share their ancestors:

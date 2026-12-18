@@ -5,7 +5,8 @@ An index is a second way to find records: an ordered list of the values you sear
 entry naming the record it came from. This page lists every kind of index OliviaDB has, what each
 costs when you write, when to pick it, which grant a profile needs to use it, and how the typed
 clients call it. [What OliviaDB does not have yet](#not-yet) is on its own list, with the issue
-that tracks each item.
+that tracks each item. How the tree itself is stored, and what an index adds to it, is on
+[Storing trees](storing-trees.md).
 
 ## What it is for
 
@@ -42,6 +43,7 @@ The kinds of index, each described below:
 | [Child key](#aggregate-and-child-keys) | `[parts]` of a child, `unique`, `duplicate`, `ordered` | the children of one parent, in key order | in the write | `get`, `list`, `range` |
 | [Secondary index](#secondary-indexes) | `index NAME on PATH(parts)` | records by other fields: exact, range, prefix | in the write, or `async` after commit | `lookup` |
 | [Listing index](#listing-indexes) | `listing index` in a type | a page of a type's children, without seeking past subtrees | in the write | the same `list` or `range` grant |
+| [Text index](full-text-search.md) | `index NAME text on PATH(fields) language en` | the records that mention these words, ranked | in the background | `search` |
 | [Vector index](#vector-indexes) | `index NAME vector on PATH(fields)` | the nearest records to a text or a vector | in the background | `search` |
 | [Text search](#text-search) | no index; a `search` grant | the best matches for some words | scanned at query time | `search` |
 | [DL/I indexes](#dli-indexes) | the DBD | the same, for programs that call DL/I | in the write | the PSB |
@@ -59,7 +61,7 @@ aggregate Customer {
   child Account [number: string(20)] unique {
     1 currency: string(3)
 
-    child Txn [posted: timestamp desc, seq: int32] {
+    child Txn [posted: timestamp desc, seq: int32] unique {
       1 amount: decimal(18,2)
     }
   }
@@ -119,7 +121,7 @@ aggregate Customer {
   2 email:  string(120)
   3 region: string(4)
 
-  child Order [placed: timestamp desc, seq: int32] {
+  child Order [placed: timestamp desc, seq: int32] unique {
     1 total:  decimal(18,2)
     2 status: enum { open = "O", paid = "P" }
   }
@@ -148,7 +150,8 @@ profile support for service "support-ui" {
 * **`async`**: the entry is written by the server's maintenance pass after the transaction commits
   (about every second) instead of in it. Reads through an async index may lag the data: the
   answer says `applied_through` and `pending`.
-* A part must be a required field: an `optional` field cannot be an index part (below).
+* A part may be an `optional` field: a record without a value for it has no entry in the index
+  (below). A vector index part must be required.
 
 Querying:
 
@@ -159,9 +162,11 @@ Querying:
 * Results come in index order, a page at a time; give the answer's `next` back as `after`. The
   [Queries page](queries.md) has the parameters, the examples and the bound on each call.
 
-An example of the refusal (an optional field is not allowed as an index part):
+An optional field as a part: a record that has no value for it is not in the index, so a
+`unique` index lets any number of records go without one (PostgreSQL's unique index treats
+NULLs the same way), and a lookup finds only records that have a value:
 
-<!-- test: schema-indexes/03-optional-part.bad.olv -->
+<!-- test: schema-indexes/03-optional-part.olv -->
 ```text
 schema shop version 1
 
@@ -171,15 +176,103 @@ aggregate Customer {
   2 phone: string(20) optional
 }
 
-index customer_by_phone on Customer(phone)
+index customer_by_phone on Customer(phone) unique
 ```
 
-is refused:
+Setting the value puts the record into the index, clearing it (`null`) takes it out. A lookup
+cannot ask for "no phone": list the records and filter. Making an optional field required later
+leaves the entries of records that had no value missing until those records are written again.
 
-<!-- test: schema-indexes/03-optional-part.bad.err -->
+**A partial index** holds only the records that meet a condition. Add `where FIELD = value`,
+`FIELD != value`, `FIELD in (value, ...)` or `FIELD is present` (PostgreSQL's partial index is the
+same idea). A record is in the index only while the condition is true of it: a write that moves it
+into the condition adds its entry, one that moves it out removes the entry, and a record whose
+field is absent is never in it, not even for `!=`. `unique` then holds among the records in the
+index, so an account number may repeat across closed accounts and not across open ones:
+
+<!-- test: schema-indexes/04-partial.olv -->
 ```text
-index customer_by_phone: phone is optional; an index part must be required
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name: string(80)
+
+  child Account [number: string(20)] unique {
+    1 status: enum { open = "O", closed = "C" }
+    2 owner:  string(80)
+  }
+}
+
+index open_by_owner on Customer/Account(owner) where status = open unique
 ```
+
+The index is smaller and cheaper to keep than a full one when few records meet the condition.
+It is used when a call names it (`GET /v1/lookup/open_by_owner?key=...`); a query that does not
+name it is never answered from a partial index, so SQL and `where` read the records as before.
+The condition compares a field or key part of the indexed type, with strings, whole numbers,
+`true`/`false` or enum member names; changing the condition in `schema plan` rebuilds the index
+online. An imported IMS secondary index with `NULLVAL` on one character search field of the
+indexed segment gets the condition `where FIELD != "<the character repeated over the field>"`
+(IMS does not index a source whose search fields all hold the null character); a `NULLVAL` the
+condition cannot say (several search fields, a raw byte such as `ZERO`, another field type) stays
+in the index's `ims` member, which the DL/I engine reads. `EXTRTN` (an index maintenance exit
+routine) is never turned into a condition: it runs only in the DL/I engine, and a native index
+built from such a definition is refused with an error naming the exit.
+
+**An expression index** orders the records by a function of a field, as PostgreSQL's index on an
+expression does (`CREATE INDEX ON t (lower(email))`). Write the function around the field in the
+part list. The set is small and fixed so the value is the same on every write and every replay:
+
+| Part | Field | Value |
+|---|---|---|
+| `lower(f)`, `upper(f)`, `trim(f)` | `string(n)` | the string, case-mapped or with white space removed at both ends |
+| `prefix(f, n)` | `string(m)` | the first `n` characters (1 to 255) |
+| `date(f)` | `timestamp` | the UTC day, a `date` |
+| `year(f)`, `month(f)`, `day(f)` | `date` or `timestamp` | the UTC calendar part, an `int32` |
+
+<!-- test: schema-indexes/04-expression.olv -->
+```text
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)
+  2 email:  string(120)
+  3 joined: timestamp
+}
+
+index customer_by_email on Customer(lower(email)) unique
+index customer_by_initials on Customer(prefix(name, 2))
+index customer_by_month on Customer(year(joined), month(joined))
+
+profile support for service "support-ui" {
+  get Customer/{id}
+  lookup customer_by_email -> Customer
+  lookup customer_by_initials -> Customer
+  lookup customer_by_month -> Customer
+}
+```
+
+Design: the entry holds the function's value, typed as the function's result, so the index orders
+and ranges like an index on a field of that type. A node whose field is absent has no entry.
+`unique` is unique over the value (`Ada@X.org` and `ada@x.org` collide, with 409). A lookup takes
+the value in the result's text form (`customer_by_month?key=2026,12`) and applies the string
+functions to it, so `key=ADA@X.org` finds the record of `ada@x.org`. A function takes one field of
+the indexed type and does not nest; the schema check names a field of the wrong type. Replacing a
+part's function in `schema plan` rebuilds the index online. As for a partial index, only a call
+that names the index uses it: SQL and `where` read the records as before (the planner does not yet
+match `lower(email) = ...` to the index), and concatenating fields is not in the set.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, make the e-mail lookup of shop.olv case-insensitive:
+    replace `index customer_by_email on Customer(email) unique` with
+    `index customer_by_email on Customer(lower(email)) unique`. Run `oliviadb schema check`,
+    `oliviadb schema plan shop.olv --against <deployed schema>` (it rebuilds the index online),
+    then insert `Ada@Example.org`, look it up with `key=ADA@example.org`, and check that a second
+    insert of `ada@example.org` is refused with 409.
+    ```
 
 **Costs on write.** One entry per record, written with the record and removed with it; changing an
 indexed field changes its entry. A synchronous index does that in the same
@@ -191,8 +284,9 @@ follows.
 and the number of entries per lookup is a page rather than the whole table. Use `unique` for an
 identifier the application guarantees (an e-mail address, an account number): a lookup then
 returns one record or none. Use `async` when a short delay is acceptable (a report, a search
-box) and the write path matters more; never for a rule that must hold at once. The uniqueness of
-an `async unique` index is not enforced yet ([#219](https://github.com/OliviaDB/oliviadb/issues/219)).
+box) and the write path matters more; never for a rule that must hold at once. A `unique` index
+is always kept in the writing transaction, so `async unique` refuses a duplicate like `unique`
+and the `async` has no effect (the schema check warns).
 Do not create an index "just in case": each one is written on every insert.
 
 **Grants.** `lookup INDEX -> AGGREGATE` in the profile; the record shown is what the profile's
@@ -222,6 +316,89 @@ takes the leading parts and bounds the rest, and pages and counts. See
     customer through the index and a second insert with the same e-mail that is refused 409.
     ```
 
+## Code that survives a change of the tree
+
+A program that builds full paths (`Customer/C1/Account/A1`) depends on the shape of the tree:
+when a level is added between Customer and Account, the old path is refused (422). A program that
+starts from a unique index on the child's own business number does not: the lookup returns the
+record with its **current** path.
+
+<!-- test: schema-indexes/05-flat.olv -->
+```text
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name: string(80)
+
+  child Account [number: string(20)] unique {
+    1 iban: string(34)
+  }
+}
+
+index account_by_iban on Customer/Account(iban) unique
+
+profile app for service "app" {
+  insert Customer
+  insert Customer/{id}/Account
+  get Customer/{id}/Account/{number}
+  lookup account_by_iban -> Customer
+}
+```
+
+Later a level is added: accounts now belong to a contract.
+
+<!-- test: schema-indexes/05-deeper.olv -->
+```text
+schema shop version 2
+
+aggregate Customer {
+  key id: string(12)
+  1 name: string(80)
+
+  child Contract [code: string(12)] unique {
+    child Account [number: string(20)] unique {
+      1 iban: string(34)
+    }
+  }
+}
+
+index account_by_iban on Customer/Contract/Account(iban) unique
+
+profile app for service "app" {
+  insert Customer
+  insert Customer/{id}/Contract
+  insert Customer/{id}/Contract/{code}/Account
+  get Customer/{id}/Contract/{code}/Account/{number}
+  lookup account_by_iban -> Customer
+}
+```
+
+`GET /v1/lookup/account_by_iban?key=X1` answers the same account in both trees, with the path it
+has in each; the old path `Customer/C1/Account/A1` is refused in the second one. SQL reports
+are not affected either: a table is named by its aggregate and type, so `SELECT ... FROM
+customer.account` gives the same rows in both. (Both trees and the lookup are tested in
+`oliviadb-server/tests/lookup_survives_tree_change.rs`.)
+
+What to do:
+
+* Give a child that programs look for directly a **unique index on its own business number**
+  (an IBAN, a card number, an order number), not only on its key within the parent.
+* Start from the lookup and use the path it returns. Do not store paths in other systems; store
+  the business number.
+* Use SQL for reports: a table is named by its aggregate and type, not by its path.
+
+What still breaks when the tree changes: calls that build a full path (`get`, `put`, `delete`
+with a path), the shape of `tree=true` answers (a new level is a new nesting), grants that name
+full paths (the profile of the new schema must grant the new paths), and everything, indexes
+included, when a type moves to another aggregate (its keys change; see
+[Moving a subtree](moving-a-subtree.md)).
+
+The cost of the one more index: one entry per record in the same transaction as the write (or
+after it for an `async` index), and its storage; a unique index also checks every insert and
+update of its parts. See [Choosing an index](#choosing-an-index) and
+[Change it later](schemas.md#change-it-later).
+
 ## Listing indexes
 
 <!-- test: schema-indexes/04-listing.olv -->
@@ -239,7 +416,7 @@ aggregate Customer {
     1 currency: string(3)
     2 balance:  decimal(18,2)
 
-    child Txn [posted: timestamp desc, seq: int32] {
+    child Txn [posted: timestamp desc, seq: int32] unique {
       1 amount: decimal(18,2)
     }
   }
@@ -459,6 +636,49 @@ index XCOLOR on ITEMDB(COLOR) ims {"dbd":"ITEMDB","extrtn":null,"index_dbd":"ITE
   whole database. The page [Storage layout](storage-layout.md) says what it costs and how to
   change it.
 
+**Sparse indexes (`NULLVAL`).** A secondary index whose `XDFLD` has `NULLVAL=BLANK` (or another
+character) on one character search field is exported with the condition that says the same, so a
+native index built from it skips the same records:
+
+<!-- test: schema-indexes-sparse/lib/ITEMDB.dbd -->
+```text
+         DBD   NAME=ITEMDB,ACCESS=(HIDAM,VSAM)
+         SEGM  NAME=ITEM,PARENT=0,BYTES=16
+         FIELD NAME=(ITEMNO,SEQ,U),BYTES=8,START=1,TYPE=C
+         FIELD NAME=COLOR,BYTES=8,START=9,TYPE=C
+         LCHILD NAME=(XSEG,ITEMX),PTR=INDX
+         XDFLD NAME=XCOLOR,SRCH=COLOR,NULLVAL=BLANK
+         DBDGEN
+         FINISH
+         END
+```
+
+<!-- test: schema-indexes-sparse/lib/ITEMX.dbd -->
+```text
+         DBD   NAME=ITEMX,ACCESS=(INDEX,VSAM)
+         SEGM  NAME=XSEG,PARENT=0,BYTES=8
+         FIELD NAME=(XK,SEQ,U),BYTES=8,START=1
+         LCHILD NAME=(ITEM,ITEMDB),INDEX=XCOLOR
+         DBDGEN
+         FINISH
+         END
+```
+
+<!-- test: schema-indexes-sparse/10-export.sh -->
+```sh
+oliviadb schema export --lib lib --name items | grep '^index'
+```
+
+<!-- test: schema-indexes-sparse/10-export.out -->
+```text
+index XCOLOR on ITEMDB(COLOR) where COLOR != "        " ims {"dbd":"ITEMDB","extrtn":null,"index_dbd":"ITEMX","nullval":{"char":32},"segment":"ITEM","source":"ITEM","srch":["COLOR"],"subseq":[],"xdfld":"XCOLOR"}
+```
+
+A `NULLVAL` the condition cannot say (several search fields, `ZERO` or a hexadecimal value, a field
+that is not `TYPE=C`) and an `EXTRTN=` exit routine are not conditions. The DL/I engine still
+applies both (the exit must be registered); building a native index from such a definition is
+refused with an error that names the exit or `NULLVAL`.
+
 **Costs on write.** A secondary index entry is maintained in the same call that changes the
 segment. A group adds one key range that a whole-record read has to visit.
 
@@ -474,7 +694,7 @@ typed clients use the schema's `index` and `lookup` forms above.
     ```text
     Using the oliviadb-migrate skill, copy the DBD sources of ims/ into lib/, including every index
     database, run `oliviadb schema export --lib lib` and list for each database its primary key,
-    its secondary indexes (the XDFLD and the field it searches), its randomizing module and its
+    its secondary indexes (the XDFLD, the field it searches, and any NULLVAL or EXTRTN), its randomizing module and its
     data set groups. Name any module that must be registered before the database opens.
     ```
 
@@ -488,7 +708,7 @@ Each item is planned and tracked; none of them can be used today.
 |---|---|
 | An advisor that says which indexes are missing or unused, from real usage | [#216](https://github.com/OliviaDB/oliviadb/issues/216) |
 | Partial (filtered) secondary indexes, and IMS sparse indexes from the DBD | [#217](https://github.com/OliviaDB/oliviadb/issues/217) |
-| Expression indexes (lower, trim, prefix, date parts) | [#218](https://github.com/OliviaDB/oliviadb/issues/218) |
+| Using an expression index from SQL and `where` (`lower(email) = ...`), and a concatenation of fields as a part | [#218](https://github.com/OliviaDB/oliviadb/issues/218) |
 | Enforcing uniqueness of `async unique` indexes | [#219](https://github.com/OliviaDB/oliviadb/issues/219) |
 | A full-text index on schema fields, with hybrid ranking next to vector search | [#220](https://github.com/OliviaDB/oliviadb/issues/220) |
 | Filtered vector search: conditions and row rules inside the nearest-neighbor scan | [#221](https://github.com/OliviaDB/oliviadb/issues/221) |

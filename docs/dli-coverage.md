@@ -12,6 +12,9 @@ you find out for your own programs.
 <figcaption>Every DL/I call gets one of three answers; none of them is a silent success</figcaption>
 </figure>
 
+See also the [compatibility matrix](dli-compat-matrix.md): what the tests cover, by access method
+and logical relationship, generated from the test sources.
+
 ## What works
 
 * **Full-function databases**: HDAM, HIDAM, HISAM, SHISAM, HSAM, SHSAM, GSAM, secondary
@@ -79,6 +82,60 @@ error that names it.
 | A PCB with multiple positioning (`POS=M`) | IMS keeps a position in each hierarchic path; retrieving a segment clears its dependents' positions only; qualified GN and GNP move forward in the path their SSAs name; GU and ISRT take missing levels from the position at each level; an unqualified GN or GNP starts from the last call and leaves one path; a GU of a root resets (Application Programming, chapter 15, "Multiple positioning" to "Resetting position with multiple positioning", p.250-255) | Built on physical databases, Table 41's four examples as tests; the calls the manual calls unpredictable are refused (AO, naming the rule); an unqualified GNP after a GNP that ended GE ends GE again, as the reference runs show (suite fp1); refused at schedule on HSAM, logical databases, secondary processing sequences and index databases (see "What is refused"). Before, a PSB with `POS=M` was refused at load |
 | A qualified GNP that finds nothing, then another GNP (single positioning) | Position follows the last segment IMS examined (Application Programming, "Position after an unsuccessful retrieval or ISRT call", p.247); in Table 41, example 1, single positioning, GNP B finds nothing to the right of C11 and the next GNP C returns C12 (p.252) | The same: a GNP that examined no segment of its path's types leaves position where it was. Before, it moved position to the end of the parent and the next GNP found nothing |
 | Program isolation through a logical database | IMS locks the database record when position is first obtained in it, and the other segments an insert or delete alters (Database Administration, "Locking to provide program isolation") | Built: a call through a logical database locks every physical database record on the path of the segment it reaches (the logical root's, each concatenated segment's logical child and destination parent, in whichever database and store); an insert, replace or delete of a physically paired logical child also locks the record of its pair, and a delete the records its delete rules reach. Test `oliviadb-dli/tests/logical_isolation.rs` |
+
+## How well the engine's own tests catch faults (mutation score)
+
+Passing tests prove little if they would also pass with the code broken. Two measures exist.
+The planted-fault sweep (`tools/dli-mutation.sh`, [conformance mutation](conformance-mutation.md))
+plants named faults in the engine and checks the suites notice. The second measure, described
+here, is automatic: **cargo-mutants** (version 27.1) replaces each function's body and flips
+each operator in the source of the engine's pure-logic modules, and runs the engine's own test
+crate (`oliviadb-engine-dli`: unit tests and every test in `tests/`) against each change. A
+mutant that makes a test fail is **caught**; one that still passes is a **survivor**: behaviour
+no test pins; one that does not compile is **unviable** and not counted.
+
+Scope: `index.rs`, `pcb.rs`, `pattern.rs`, `dataset.rs`, `randomizer.rs`, `inqy.rs` and
+`status.rs` (270 mutants); the whole crate is about 5,000 mutants and is not run. Command:
+
+```sh
+cargo mutants -p oliviadb-engine-dli -j 1 --timeout 180 --minimum-test-timeout 60 \
+  --file open/crates/oliviadb-dli/src/index.rs --file open/crates/oliviadb-dli/src/pcb.rs \
+  --file open/crates/oliviadb-dli/src/pattern.rs --file open/crates/oliviadb-dli/src/dataset.rs \
+  --file open/crates/oliviadb-dli/src/randomizer.rs --file open/crates/oliviadb-dli/src/inqy.rs \
+  --file open/crates/oliviadb-dli/src/status.rs
+```
+
+| Run | Mutants tested | Unviable | Caught | Survived | Hung | Score (caught / viable) |
+|---|---:|---:|---:|---:|---:|---:|
+| First run, existing tests | 270 | 12 | 189 | 67 | 2 | 73% (189 of 258) |
+| After the tests added for it | 266 | 12 | 252 | 1 | 1 | 99% (252 of 254) |
+
+The first run's survivors were the secondary-index namespace prefix and exit wrappers, the
+INQY ENVIRON user ID of a BMP, `Call::shape_eq` and the pattern learner and its limits, the
+`oliviadb-dli` data set replacement (which must delete only its own records), the whole
+`OLVHASH1` randomizer (nothing checked its places), the DB PCB mask writers (level, key
+feedback and its length) and the `Display` of a status. Each now has a test with its expected
+value taken from the manual it implements (INQY ENVIRON, the DB PCB mask, Messages and Codes) or from the
+published FNV-1a test vectors for `OLVHASH1`. One dead computation in `SecIndex::split_value` was
+removed instead of tested (its mutants could not matter).
+
+Two mutants remain, both of one function, the pattern encoder's variable-length integer: the
+mutant that replaces `|` by `^` is **equivalent** (the operand's high bit is clear, so the two
+give the same bytes), and the one that inverts the loop's end test never ends: the run's time-out
+stops it, which is a detection by a hang, and it is counted apart.
+
+Read it as a lower bound: the score covers these seven modules only, mutants that do not change
+behaviour a test can see (equivalent) are counted as survivors until judged, and a high score
+says the tests would notice a changed line, not that the line does what IMS does (that is the
+job of the reference comparisons above).
+
+!!! agent "Ask your agent"
+    ```text
+    Run cargo-mutants on the engine module I name (for example open/crates/oliviadb-dli/src/status.rs
+    with -p oliviadb-engine-dli) as docs/dli-coverage.md describes, list the survivors, and for
+    each say whether it is equivalent or which test would kill it, citing the manual for the
+    expected value. Do not write a test whose expected value came from the code's own output.
+    ```
 
 ## How you find out
 

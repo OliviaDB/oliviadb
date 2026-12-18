@@ -24,13 +24,45 @@ struct State {
     active: usize,
     /// Of those, the ones that may write.
     writers: usize,
+    /// When a request was last refused because the server drains.
+    last_refused: Option<Instant>,
+}
+
+/// How [`Drain::linger`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Linger {
+    /// Every connection closed.
+    Closed,
+    /// No request was refused for the quiet time: the clients have stopped sending.
+    Quiet,
+    /// The longest wait ran out while requests were still being refused.
+    Cap,
 }
 
 /// Counts the requests in work and refuses new ones once draining has begun.
-#[derive(Default)]
 pub struct Drain {
     state: Mutex<State>,
     changed: Condvar,
+    /// `true` once draining has begun: what a stream waits on to end at once.
+    begun: tokio::sync::watch::Sender<bool>,
+    /// Change streams open (they are not requests in work; they end when draining begins).
+    streams: std::sync::atomic::AtomicUsize,
+}
+
+impl Default for Drain {
+    fn default() -> Drain {
+        Drain { state: Mutex::default(), changed: Condvar::new(), begun: tokio::sync::watch::channel(false).0, streams: Default::default() }
+    }
+}
+
+/// A change stream that is open: [`Drain::linger`] does not end while one is.
+#[must_use = "the stream counts as open while this is held"]
+pub struct StreamGuard(Arc<Drain>);
+
+impl Drop for StreamGuard {
+    fn drop(&mut self) {
+        self.0.streams.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// A request in work; the drain waits for it until it is dropped.
@@ -66,6 +98,7 @@ impl Drain {
     pub fn enter(&self, writes: bool) -> Option<Active<'_>> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if s.draining {
+            s.last_refused = Some(Instant::now());
             return None;
         }
         s.active += 1;
@@ -96,15 +129,55 @@ impl Drain {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).draining
     }
 
-    /// New requests are refused from now on.
+    /// New requests are refused from now on, and the streams are told to end.
     pub fn begin(&self) {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).draining = true;
+        self.begun.send_replace(true);
+    }
+
+    /// Resolves once draining has begun (at once when it has).
+    pub async fn begun(&self) {
+        let mut rx = self.begun.subscribe();
+        let _ = rx.wait_for(|b| *b).await;
+    }
+
+    /// A change stream opens; hold the guard until it ends.
+    pub fn stream(self: &Arc<Self>) -> StreamGuard {
+        self.streams.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        StreamGuard(self.clone())
     }
 
     /// Requests in work: all, and those that may write.
     pub fn counts(&self) -> (usize, usize) {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         (s.active, s.writers)
+    }
+
+    /// After the requests in work are done: keeps the process (and so the open connections) until
+    /// the clients have been told. A request already sent on a connection the server holds is not
+    /// yet read when the count of requests in work reaches zero; if the process exits then, the
+    /// connection is dropped and the client cannot tell whether the request was done (issue 292).
+    /// Here the server goes on answering, a refusal (503 `shutting-down`, not done) to each, and
+    /// returns when no connection is open, or when no request was refused for `quiet`, or after
+    /// `max`. Returns how it ended.
+    pub fn linger(&self, quiet: Duration, max: Duration) -> Linger {
+        let start = Instant::now();
+        loop {
+            if crate::limits::open_total() == 0 {
+                return Linger::Closed;
+            }
+            let last = self.state.lock().unwrap_or_else(|e| e.into_inner()).last_refused.unwrap_or(start).max(start);
+            let now = Instant::now();
+            // Streams end by themselves when draining begins; waiting for them is what the quiet time
+            // would otherwise cut short.
+            if now.duration_since(last) >= quiet && self.streams.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                return Linger::Quiet;
+            }
+            if now.duration_since(start) >= max {
+                return Linger::Cap;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Blocks until no request is in work, or until `grace` has passed and none that may
@@ -177,6 +250,36 @@ mod tests {
         assert_eq!(left, 1, "the read the deadline cut");
         assert!(logged >= 1);
         drop(read);
+    }
+
+    #[test]
+    fn the_linger_ends_when_the_connections_are_closed_or_the_refusals_stop() {
+        let d = Drain::default();
+        d.begin();
+        // Nothing open (the tests of this module open none, but others may run in parallel in the
+        // process: the quiet time is the bound that matters here).
+        let t0 = Instant::now();
+        let how = d.linger(Duration::from_millis(80), Duration::from_secs(10));
+        assert!(matches!(how, Linger::Closed | Linger::Quiet), "{how:?}");
+        assert!(t0.elapsed() < Duration::from_secs(5));
+        // A refusal restarts the quiet time; refusals that never stop run into the cap, but only while a connection is open.
+        let _hold = crate::limits::Connections::new().admit(None, 10, 0).unwrap();
+        let d2 = Arc::new(Drain::default());
+        d2.begin();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (d3, s3) = (d2.clone(), stop.clone());
+        let t = std::thread::spawn(move || {
+            while !s3.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = d3.enter(false);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let how = d2.linger(Duration::from_millis(100), Duration::from_millis(400));
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        t.join().unwrap();
+        assert_eq!(how, Linger::Cap, "requests kept arriving, so the server kept answering them");
+        let how = d2.linger(Duration::from_millis(100), Duration::from_secs(10));
+        assert_eq!(how, Linger::Quiet, "no refusal for the quiet time");
     }
 
     #[test]

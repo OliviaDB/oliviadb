@@ -5,7 +5,7 @@
 // (docs/network-api.md, "Values"): `null` for an optional field, a 64-bit integer as a decimal
 // string (or a number where a JavaScript number holds it), a decimal as a string.
 import { createRequire } from "node:module";
-import { NewAccountSchema, NewDocSchema } from "./ledger.ts";
+import { NewAccountSchema, NewDocSchema, newDocJson, newAccountJson } from "./ledger.ts";
 
 const require = createRequire(process.argv[2]);
 const Ajv = require("ajv");
@@ -39,6 +39,11 @@ refuse("a missing required field", { id: "A1", name: "Ann" });
 refuse("null for a required field", { ...base, name: null });
 refuse("an unknown member", { ...base, extra: 1 });
 refuse("an int64 that is not digits", { ...base, visits: "12x" });
+refuse("an int64 past the largest", { ...base, visits: "9223372036854775808" });
+refuse("an int64 of 20 digits", { ...base, visits: "10000000000000000000" });
+refuse("an int64 below the smallest", { ...base, visits: "-9223372036854775809" });
+refuse("a uint32 past its range", { ...base, tries: "4294967296" });
+refuse("a leading zero", { ...base, visits: "012" });
 refuse("a negative uint32 string", { ...base, tries: "-1" });
 refuse("an int32 past its range", { ...base, age: 2147483648 });
 refuse("an int32 as a string", { ...base, age: "7" });
@@ -52,8 +57,9 @@ refuse("a decimal of 8 integer digits", { ...base, balance: "12345678.00" });
 refuse("a decimal of 3 fraction digits", { ...base, balance: "1.234" });
 
 // The variant: the discriminator is one of the enum's members, and each case has its own fields
-// (what the TypeScript interface of NewDoc allows). Properties are named as the interface names
-// them (camel case); `x-oliviadb-field` carries the wire name.
+// (what the TypeScript interface of NewDoc allows). Properties are named as the network API names
+// them (snake case): the schema describes the wire form, which `newDocJson` makes of the interface
+// (its variant nested as `kind: { kind, size }`, camel case) .
 const doc = ajv.compile((({ $schema, ...rest }) => rest)(NewDocSchema));
 const docOk = (what, v) => {
   if (!doc(v)) throw new Error(`${what}: refused: ${ajv.errorsText(doc.errors)}`);
@@ -61,13 +67,18 @@ const docOk = (what, v) => {
 const docNo = (what, v) => {
   if (doc(v)) throw new Error(`${what}: accepted`);
 };
-docOk("a small case", { id: "D1", totalDue: "1.50", kind: "small", size: 3 });
-docOk("a large case", { id: "D1", totalDue: "1.50", kind: "large", floors: 40 });
-docNo("an unknown member", { id: "D1", totalDue: "1.50", kind: "huge" });
-docNo("a case without its field", { id: "D1", totalDue: "1.50", kind: "small" });
-docNo("another case's field", { id: "D1", totalDue: "1.50", kind: "small", size: 3, floors: 4 });
-docNo("a field out of its range", { id: "D1", totalDue: "1.50", kind: "small", size: 300 });
-if (NewDocSchema.properties.totalDue["x-oliviadb-field"] !== "total_due") throw new Error("the wire name of totalDue");
+docOk("a small case", { id: "D1", total_due: "1.50", kind: "small", size: 3 });
+docOk("a large case", { id: "D1", total_due: "1.50", kind: "large", floors: 40 });
+docNo("an unknown member", { id: "D1", total_due: "1.50", kind: "huge" });
+docNo("a case without its field", { id: "D1", total_due: "1.50", kind: "small" });
+docNo("another case's field", { id: "D1", total_due: "1.50", kind: "small", size: 3, floors: 4 });
+docNo("a field out of its range", { id: "D1", total_due: "1.50", kind: "small", size: 300 });
+if (!("total_due" in NewDocSchema.properties) || "totalDue" in NewDocSchema.properties) throw new Error("the wire name of total_due");
+// The serializer and the schema agree (OliviaDB/oliviadb#270): what the generated function makes of the
+// interface's value validates, with a variant's case nested in the interface and flat on the wire.
+docOk("newDocJson of a small case", newDocJson({ id: "D1", totalDue: "1.50", kind: { kind: "small", size: 3 } }));
+docOk("newDocJson of a large case", newDocJson({ id: "D1", totalDue: "1.50", kind: { kind: "large", floors: 40 } }));
+accept("newAccountJson", newAccountJson({ id: "A1", name: "Ann", balance: "12.50", visits: 9007199254740993n }));
 
 // No bound is written as a number a JavaScript number cannot hold: the schema text has none of
 // the rounded 64-bit limits.

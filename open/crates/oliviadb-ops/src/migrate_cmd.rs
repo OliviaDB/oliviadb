@@ -24,10 +24,10 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "  oliviadb migrate --dir DIR [--store DIR] [--server URL] [--key-file FILE] [--ca FILE] [--dry-run] [--allow-breaking] [--page N] [--concurrency N] [--json]
+pub const USAGE: &str = "  oliviadb migrate --dir DIR [--store DIR] [--server URL] [--key-file FILE] [--ca-file FILE] [--dry-run] [--allow-breaking] [--materialize] [--rollback STEP]... [--page N] [--concurrency N] [--json]
               (steps are DIR/*.step data steps and DIR/*.olv schema steps, in the order of their names; schema steps
                are applied offline to --store with the server stopped, data steps run against --server; the API key:
-               --key-file, or the variable OLIVIADB_KEY. Exit 4: the next step is for the other kind of run)";
+               --key-file, or the variable OLIVIADB_KEY. --rollback STEP: run the inverse of a finished data step against --server. --materialize: a schema step that makes a field required with a backfill needs a finished `fill` step before it. Exit 4: the next step is for the other kind of run)";
 
 /// A step of the directory.
 pub enum Item {
@@ -95,6 +95,11 @@ pub struct Config<'a> {
     pub api: Option<&'a mut dyn Api>,
     pub opts: Options,
     pub allow_breaking: bool,
+    /// `--materialize`: a schema step that makes an optional field required with a backfill runs only after a
+    /// finished `for T fill F = ...` step of the directory has written the value into the nodes that hold none.
+    pub materialize: bool,
+    /// The (type path, field) pairs of `fill` steps that are done, in the order of the directory (filled in by the run).
+    pub filled: Vec<(String, String)>,
 }
 
 const SIDECAR: &str = "migrations.json";
@@ -159,6 +164,20 @@ fn schema_step(store: &Path, name: &str, text: &str, hash: &str, cfg: &Config) -
             p.to_text()
         ))));
     }
+    if cfg.materialize {
+        let missing: Vec<String> = p
+            .becomes_required()
+            .into_iter()
+            .filter(|x| !cfg.filled.contains(x))
+            .map(|(t, f)| format!("{t}.{f} (add a step `for {t} fill {f} = \"value\"` before this one)"))
+            .collect();
+        if !missing.is_empty() {
+            return Ok(Err(End::Refused(format!(
+                "{name}: --materialize: the data of {} is not complete: no finished fill step before this schema step\n",
+                missing.join(", ")
+            ))));
+        }
+    }
     if cfg.opts.dry_run {
         return Ok(Ok(Line { status: format!("dry run: {}", p.to_text().trim_end().replace('\n', "; ")), ..line("") }));
     }
@@ -167,6 +186,12 @@ fn schema_step(store: &Path, name: &str, text: &str, hash: &str, cfg: &Config) -
     drop(sys);
     mirror(store, "schema", name, hash)?;
     Ok(Ok(line("applied")))
+}
+
+fn note_fill(filled: &mut Vec<(String, String)>, step: &Step) {
+    if matches!(step.kind, oliviadb_backfill::Kind::Fill { .. }) {
+        filled.push((step.types.join("/"), step.to.clone()));
+    }
 }
 
 /// A step that ran, or the step's refusal.
@@ -216,6 +241,7 @@ pub fn run_items(items: &[Item], mut cfg: Config, progress: &mut dyn FnMut(&str)
                     if let Some(store) = cfg.store
                         && mirrored(store, "data", &name, &step.hash)?
                     {
+                        note_fill(&mut cfg.filled, step);
                         progress(&format!("{name}: already applied"));
                         lines.push(Line { step: name, kind: "data", status: "already applied".into(), report: None });
                         continue;
@@ -233,6 +259,9 @@ pub fn run_items(items: &[Item], mut cfg: Config, progress: &mut dyn FnMut(&str)
                 if let (Some(store), false) = (cfg.store, cfg.opts.dry_run) {
                     mirror(store, "data", &name, &step.hash)?;
                 }
+                if !cfg.opts.dry_run {
+                    note_fill(&mut cfg.filled, step);
+                }
                 lines.push(Line { step: name.clone(), kind: "data", status: r.status.clone(), report: Some(r) });
             }
         }
@@ -243,11 +272,33 @@ pub fn run_items(items: &[Item], mut cfg: Config, progress: &mut dyn FnMut(&str)
     Ok((lines, End::Done))
 }
 
+/// `--rollback NAME...`: undoes finished data steps, last file first (whatever order the names were given in), by
+/// running each one's inverse against the server. A schema step is refused: schema steps only add.
+pub fn rollback_items(items: &[Item], names: &[String], api: &mut dyn Api, opts: Options, progress: &mut dyn FnMut(&str)) -> Result<Vec<Line>, String> {
+    let mut picked: Vec<&Step> = vec![];
+    for n in names {
+        match items.iter().find(|i| i.name() == n) {
+            Some(Item::Data(s)) => picked.push(s),
+            Some(Item::Schema { .. }) => return Err(format!("{n}: a schema step is not rolled back (schema steps only add; drop a field with a new step)")),
+            None => return Err(format!("{n}: no such step in the directory")),
+        }
+    }
+    let order = |s: &Step| items.iter().position(|i| i.name() == s.name);
+    picked.sort_by_key(|s| std::cmp::Reverse(order(s)));
+    let mut lines = vec![];
+    for s in picked {
+        let r = Runner::new(api, opts.clone(), progress).rollback(s)?;
+        lines.push(Line { step: r.step.clone(), kind: "data", status: r.status.clone(), report: Some(r) });
+    }
+    Ok(lines)
+}
+
 /// The exit codes are the command's: 0 every step applied (or already was, or a dry run was made), 2 a schema
 /// step was refused, 3 it failed, 4 the next step is for the other kind of run.
 pub fn run(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let (mut server, mut dir, mut key_file, mut ca, mut store) = (None, None, None, None, None);
-    let (mut dry, mut json, mut page, mut conc, mut brk) = (false, false, None, None, false);
+    let (mut dry, mut json, mut page, mut conc, mut brk, mut mat) = (false, false, None, None, false, false);
+    let mut rollback: Vec<String> = vec![];
     let mut i = 0;
     while i < argv.len() {
         let flag = argv[i].as_str();
@@ -260,11 +311,13 @@ pub fn run(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
             "--dir" => dir = Some(PathBuf::from(val()?)),
             "--store" => store = Some(PathBuf::from(val()?)),
             "--key-file" => key_file = Some(PathBuf::from(val()?)),
-            "--ca" => ca = Some(PathBuf::from(val()?)),
+            "--ca" | "--ca-file" => ca = Some(PathBuf::from(val()?)),
             "--page" => page = Some(val()?.parse::<usize>().map_err(|_| "--page takes a number (1 to 1000)")?),
             "--concurrency" => conc = Some(val()?.parse::<usize>().map_err(|_| "--concurrency takes a number (1 to 64)")?),
             "--dry-run" => dry = true,
             "--allow-breaking" => brk = true,
+            "--materialize" => mat = true,
+            "--rollback" => rollback.push(val()?),
             "--json" => json = true,
             _ => return Err(format!("unknown argument {flag}\nusage:\n{USAGE}")),
         }
@@ -280,17 +333,26 @@ pub fn run(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     }
     let mut api = match &server {
         Some(url) => {
-            let key = match key_file {
-                Some(p) => std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?.trim().to_string(),
-                None => std::env::var("OLIVIADB_KEY").map_err(|_| "an API key is required: --key-file FILE or the variable OLIVIADB_KEY")?,
-            };
-            Some(HttpApi::new(url, &key, ca.as_deref())?)
+            let key = crate::ndjson_cmd::read_key(key_file)?;
+            Some(HttpApi::new(url, &key, crate::ndjson_cmd::ca_file(ca).as_deref())?)
         }
         None => None,
     };
     let opts = Options { dry_run: dry, page: page.unwrap_or(100), page_explicit: page.is_some(), concurrency: conc.unwrap_or(1), ..Options::default() };
     let mut progress = |l: &str| eprintln!("{l}");
-    let cfg = Config { store: store.as_deref(), api: api.as_mut().map(|a| a as &mut dyn Api), opts, allow_breaking: brk };
+    if !rollback.is_empty() {
+        let api = api.as_mut().ok_or("--rollback runs against a server: --server URL is required")?;
+        let lines = rollback_items(&items, &rollback, api, opts, &mut progress)?;
+        for l in &lines {
+            if json {
+                let _ = writeln!(out, "{}", line_json(l));
+            } else if let Some(r) = &l.report {
+                let _ = writeln!(out, "{}: {} ({} examined, {} copied, {} skipped)", r.step, r.status, r.examined, r.copied, r.skipped);
+            }
+        }
+        return Ok(0);
+    }
+    let cfg = Config { store: store.as_deref(), api: api.as_mut().map(|a| a as &mut dyn Api), opts, allow_breaking: brk, materialize: mat, filled: vec![] };
     let (lines, end) = run_items(&items, cfg, &mut progress, None)?;
     if json {
         let v: Vec<_> = lines.iter().map(line_json).collect();

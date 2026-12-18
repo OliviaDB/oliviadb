@@ -14,7 +14,7 @@ fn an_unknown_query_parameter_is_refused_by_name() {
     for (path, param) in [
         ("/v1/aggregates/Account/A1?offset=5", "offset"),
         ("/v1/aggregates/Account?limt=5", "limt"),
-        ("/v1/aggregates/Account/A1?tree=true&each=1&depth=2", "depth"),
+        ("/v1/aggregates/Account/A1?tree=true&each=1&levels=2", "levels"),
         ("/v1/proposals?stauts=pending", "stauts"),
     ] {
         let e = t.run("GET", path, Value::Null).unwrap_err();

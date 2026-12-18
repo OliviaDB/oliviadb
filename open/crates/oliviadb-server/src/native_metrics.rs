@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Measurements of native sessions and requests, collected even with tracing disabled.
 
+use oliviadb_core::sync::MutexExt;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -37,6 +38,8 @@ pub(crate) struct NativeMetrics {
     pub(crate) controls: AtomicU64,
     pub(crate) refused_connections: AtomicU64,
     pub(crate) refused_streams: AtomicU64,
+    /// Times a credit-controlled change stream stopped for want of credit (spec section 3).
+    pub(crate) credit_pauses: AtomicU64,
     ops: Mutex<BTreeMap<&'static str, OpStats>>,
 }
 
@@ -91,7 +94,7 @@ impl NativeMetrics {
     fn record(&self, op: &'static str, status: u16, elapsed: Duration) {
         let nanos = elapsed.as_nanos();
         let bin = BOUNDS.partition_point(|(bound, _)| *bound < nanos);
-        let mut ops = self.ops.lock().unwrap();
+        let mut ops = self.ops.lock_ok();
         let stats = ops.entry(op).or_default();
         *stats.status.entry(status).or_default() += 1;
         stats.bins[bin] += 1;
@@ -99,7 +102,7 @@ impl NativeMetrics {
     }
 
     pub(crate) fn visit_requests(&self, mut sample: impl FnMut(u64, &[(&'static str, &str)])) {
-        for (op, stats) in &*self.ops.lock().unwrap() {
+        for (op, stats) in &*self.ops.lock_ok() {
             for (status, count) in &stats.status {
                 sample(*count, &[("op", op), ("status", &status.to_string())]);
             }
@@ -109,7 +112,7 @@ impl NativeMetrics {
     pub(crate) fn write_histograms(&self, text: &mut String) {
         const NAME: &str = "oliviadb_native_request_duration_seconds";
         let _ = writeln!(text, "# TYPE {NAME} histogram");
-        for (op, stats) in &*self.ops.lock().unwrap() {
+        for (op, stats) in &*self.ops.lock_ok() {
             let mut count = 0;
             for ((_, le), bin) in BOUNDS.into_iter().zip(stats.bins) {
                 count += bin;

@@ -67,7 +67,7 @@ const RESERVED: &[&str] = &[
 /// not take them.
 const MEMBERS: &[&str] = &["type", "key", "all", "search", "path", "node", "toString", "constructor", "prototype", "isTree", "ordinal", "__proto__"];
 
-fn camel(s: &str) -> String {
+pub(super) fn camel(s: &str) -> String {
     let p = pascal(s);
     let mut c = p.chars();
     c.next().map(|f| f.to_ascii_lowercase().to_string() + c.as_str()).unwrap_or_default()
@@ -75,7 +75,7 @@ fn camel(s: &str) -> String {
 
 /// A field's, a step's or a key part's name: camel case, with a trailing `_` when it is a
 /// reserved word or a member name (`spec/sdk-dsl.md` 2).
-fn id(s: &str) -> String {
+pub(super) fn id(s: &str) -> String {
     let n = camel(s);
     if RESERVED.contains(&n.as_str()) || MEMBERS.contains(&n.as_str()) { format!("{n}_") } else { n }
 }
@@ -115,7 +115,10 @@ impl W<'_> {
             Type::Bool => "boolean".into(),
             Type::Float64 => "number".into(),
             Type::Enum(_) => self.enum_name(n, field),
-            Type::Ref { target, .. } => format!("Ref<{}>", self.ref_target(n, target).unwrap_or_else(|| "unknown".into())),
+            Type::Ref { target, .. } => match self.ref_keyed(n, target) {
+                Some(t) => format!("Ref<{t}, {t}Key>"),
+                None => format!("Ref<{}>", self.ref_target(n, target).unwrap_or_else(|| "unknown".into())),
+            },
         }
     }
 
@@ -134,8 +137,19 @@ impl W<'_> {
             Type::Bool => "V.bool".into(),
             Type::Float64 => "V.float".into(),
             Type::Enum(members) => format!("V.oneOf([{}] as const)", members.iter().map(|m| q(&m.name)).collect::<Vec<_>>().join(", ")),
-            Type::Ref { target, .. } => format!("V.ref<{}>()", self.ref_target(n, target).unwrap_or_else(|| "unknown".into())),
+            Type::Ref { target, .. } => match self.ref_keyed(n, target) {
+                Some(t) => format!("V.ref<{t}, {t}Key>((r) => {t}.of(r))"),
+                None => format!("V.ref<{}>()", self.ref_target(n, target).unwrap_or_else(|| "unknown".into())),
+            },
         }
+    }
+
+    /// The model a reference names when it has a typed key (`<Type>Key`): a type with no parent
+    /// and no twins, whose key is what the reference holds (OliviaDB/oliviadb#344).
+    fn ref_keyed(&self, n: &DNode, target: &str) -> Option<String> {
+        let name = self.ref_target(n, target)?;
+        let t = self.m.nodes.iter().find(|x| x.name == name)?;
+        (t.parent.is_none() && !t.twin && !t.key.is_empty()).then_some(name)
     }
 
     /// The model a reference names, when the generated code has it.
@@ -296,7 +310,19 @@ impl W<'_> {
             "  /** The typed path of a node read from the server: what `update`, `delete` and `get` take. */\n  node(m: {name}): {name}Path {{"
         ));
         self.line(&format!("    if (m.path === undefined) throw new Error(\"{name} was not read from the server: it has no path\");"));
-        self.line(&format!("    return new {name}Path(Path.fromText(m.path), {name}.type);"));
+        self.line("    const p = Path.fromText(m.path);");
+        if !n.key.is_empty() {
+            // A path of the same type with another key would send a write to another node
+            // (OliviaDB/oliviadb#343): the key the path names is the model's own.
+            let parts: Vec<String> = n.key.iter().map(|(k, _)| format!("enc(keyText(m.{}))", id(k))).collect();
+            self.line(&format!("    const want = [{}].join(\",\");", parts.join(", ")));
+            self.line("    const last = p.text.slice(p.text.lastIndexOf(\"/\") + 1);");
+            self.line("    if (last !== want && !last.startsWith(`${want}~`))");
+            self.line(&format!(
+                "      throw new RequestRefusedError(`${{p.text}}: not the path of the {name} the model holds (its key is ${{want}}); read the node again instead of building the model`);"
+            ));
+        }
+        self.line(&format!("    return new {name}Path(p, {name}.type);"));
         self.line("  },");
         self.line("  type: {");
         self.line(&format!("    type: {},", q(&n.tpath)));
@@ -386,6 +412,10 @@ impl W<'_> {
                 self.line(&format!("  {}?: {t} | Cmp<{t}>;", id(&f.name)));
             }
             self.line("}");
+        }
+        if n.parent.is_none() && !n.twin && !n.key.is_empty() {
+            self.line(&format!("/** The typed key of a `{}` node: the path `{name}.key(..)` gives, what `db.get` takes and `ref.key()` of a `Ref<{name}, {name}Key>` returns. */", n.tpath));
+            self.line(&format!("export type {name}Key = {name}Path;"));
         }
         self.line(&format!("export class {name}Path extends NodePath<{name}> {{"));
         if can_check {
@@ -557,8 +587,8 @@ impl W<'_> {
         let mut props = vec![];
         let mut required = vec![];
         for (k, t) in &n.key {
-            props.push(format!("{}: {}", q(&id(k)), with_wire(&json_schema_of(t), k)));
-            required.push(q(&id(k)));
+            props.push(format!("{}: {}", q(k), with_wire(&json_schema_of(t), k)));
+            required.push(q(k));
         }
         for f in &n.new_fields {
             // A variant's discriminator is one of the members of its enum (the cases' fields are
@@ -569,9 +599,9 @@ impl W<'_> {
             };
             // An optional field has no value as `null` (the TypeScript type is `T | null`).
             let sch = if f.optional { format!("{{ anyOf: [{sch}, {{ type: \"null\" }}] }}") } else { sch };
-            props.push(format!("{}: {}", q(&id(&f.name)), with_wire(&sch, &f.name)));
+            props.push(format!("{}: {}", q(&f.name), with_wire(&sch, &f.name)));
             if f.required && !f.optional {
-                required.push(q(&id(&f.name)));
+                required.push(q(&f.name));
             }
         }
         // The fields of a variant's cases are properties of the same object (the TypeScript
@@ -586,12 +616,12 @@ impl W<'_> {
             for c in &v.cases {
                 for f in &c.fields {
                     let sch = with_wire(&json_schema_of(&f.ty), &f.name);
-                    match case_props.iter_mut().find(|(k, _)| *k == q(&id(&f.name))) {
+                    match case_props.iter_mut().find(|(k, _)| *k == q(&f.name)) {
                         // The same name with another type in another case: any value here, the
                         // case's own schema below decides.
                         Some((_, old)) if *old != sch => *old = "{}".to_string(),
                         Some(_) => {}
-                        None => case_props.push((q(&id(&f.name)), sch)),
+                        None => case_props.push((q(&f.name), sch)),
                     }
                 }
             }
@@ -602,13 +632,13 @@ impl W<'_> {
                 .iter()
                 .map(|c| {
                     let mut names: Vec<String> = top.clone();
-                    let mut ps = vec![format!("{}: {{ const: {} }}", q(&id(&v.field)), q(&c.member))];
-                    let mut req = vec![q(&id(&v.field))];
+                    let mut ps = vec![format!("{}: {{ const: {} }}", q(&v.field), q(&c.member))];
+                    let mut req = vec![q(&v.field)];
                     for f in &c.fields {
-                        names.push(q(&id(&f.name)));
-                        ps.push(format!("{}: {}", q(&id(&f.name)), with_wire(&json_schema_of(&f.ty), &f.name)));
+                        names.push(q(&f.name));
+                        ps.push(format!("{}: {}", q(&f.name), with_wire(&json_schema_of(&f.ty), &f.name)));
                         if f.required {
-                            req.push(q(&id(&f.name)));
+                            req.push(q(&f.name));
                         }
                     }
                     format!("{{ properties: {{ {} }}, required: [{}], propertyNames: {{ enum: [{}] }} }}", ps.join(", "), req.join(", "), names.join(", "))
@@ -624,12 +654,20 @@ impl W<'_> {
             }
         }
         let all_of = if all_of.is_empty() { String::new() } else { format!(", allOf: [{}]", all_of.join(", ")) };
-        self.line(&format!("/** The JSON Schema of `New{name}`'s JSON form (decimals as strings, 64-bit integers as strings or, within 2^53, numbers, an optional field also `null`; a variant's cases as `oneOf`). Property names are those of the TypeScript interface (camel case); `x-oliviadb-field` names the wire field. */"));
+        self.line(&format!("/** The JSON Schema of `New{name}`'s JSON form (decimals as strings, 64-bit integers as strings or, within 2^53, numbers, an optional field also `null`; a variant's cases as `oneOf`). Property names are the wire names of the fields, as the network API takes them (snake case), and the value is what `new{name}Json` returns, not what `stringify` makes of the TypeScript interface (which nests a variant's case and uses camel case). */"));
         self.line(&format!(
             "export const New{name}Schema = {{ $schema: \"https://json-schema.org/draft/2020-12/schema\", type: \"object\", properties: {{ {} }}, required: [{}], additionalProperties: false{all_of} }} as const;",
             props.join(", "),
             required.join(", ")
         ));
+        self.line(&format!("/** A new `{}` node in the form `New{name}Schema` describes: wire names, a variant's case fields beside the others, values as the network API writes them. */", n.tpath));
+        self.line(&format!("export function new{name}Json(n: New{name}): Record<string, unknown> {{"));
+        self.line("  const o = n as unknown as Record<string, unknown>;");
+        self.line(&format!("  const keys = Object.keys({name}.type.key);"));
+        self.line("  const key = Object.fromEntries(keys.map((k) => [k, o[k]]));");
+        self.line("  const rest = Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));");
+        self.line(&format!("  return {{ ...encodeFields({name}.type.key, key), ...encodeFields({name}.type.decl, rest) }};"));
+        self.line("}");
     }
 }
 
@@ -660,8 +698,10 @@ fn json_schema_of(t: &Type) -> String {
                 // range of the string form is the server's to check.
                 let safe = (1i128 << 53) - 1;
                 let (nlo, nhi) = (lo.max(-safe), hi.min(safe));
-                let sign = if *signed { "-?" } else { "" };
-                format!("{{ anyOf: [{{ type: \"integer\", minimum: {nlo}, maximum: {nhi} }}, {{ type: \"string\", pattern: \"^{sign}\\\\d+$\" }}]{limit} }}")
+                format!(
+                    "{{ anyOf: [{{ type: \"integer\", minimum: {nlo}, maximum: {nhi} }}, {{ type: \"string\", pattern: \"{}\" }}]{limit} }}",
+                    int_string_pattern(lo, hi)
+                )
             }
         }
         Type::Decimal { precision, scale } => {
@@ -682,6 +722,33 @@ fn json_schema_of(t: &Type) -> String {
         Type::Enum(members) => format!("{{ enum: [{}] }}", members.iter().map(|m| q(&m.name)).collect::<Vec<_>>().join(", ")),
         Type::Ref { .. } => "{ type: \"string\" }".into(),
     }
+}
+
+/// A regular expression for the decimal strings of the integers `lo..=hi` (no sign for a positive
+/// number, no leading zeros): the string form of a 64-bit integer has its bounds, not only digits.
+fn int_string_pattern(lo: i128, hi: i128) -> String {
+    // The digit strings of at most `max`, written without a leading zero (and `0`).
+    fn up_to(max: u128) -> String {
+        let d: Vec<u8> = max.to_string().bytes().map(|b| b - b'0').collect();
+        let n = d.len();
+        let mut alts = vec![];
+        if n > 1 {
+            alts.push(format!("(?:0|[1-9]\\\\d{{0,{}}})", n - 2));
+        }
+        for i in 0..n {
+            let lower = if i == 0 && n > 1 { 1 } else { 0 };
+            if d[i] > lower {
+                let prefix: String = d[..i].iter().map(|x| x.to_string()).collect();
+                let class = if d[i] - 1 == lower { format!("{lower}") } else { format!("[{lower}-{}]", d[i] - 1) };
+                let rest = if n - i - 1 == 0 { String::new() } else { format!("\\\\d{{{}}}", n - i - 1) };
+                alts.push(format!("{prefix}{class}{rest}"));
+            }
+        }
+        alts.push(max.to_string());
+        format!("(?:{})", alts.join("|"))
+    }
+    let pos = up_to(hi.max(0) as u128);
+    if lo < 0 { format!("^(?:{pos}|-{})$", up_to(lo.unsigned_abs())) } else { format!("^{pos}$") }
 }
 
 /// Integers a JavaScript number holds exactly (`spec/sdk-dsl.md` 2: int8..int32, uint8..uint16).
@@ -714,8 +781,8 @@ pub fn render(m: &Dsl) -> Vec<(String, String)> {
     }
     w.line("/* eslint-disable */");
     w.line("import {");
-    w.line("  CollPath, Decimal, Instant, Many, NodePath, OrdField, Path, PlainDate, Ref, Searchable, SumField, Unique, V,");
-    w.line("  CHECK, DELETE, FILTER, GET, INSERT, LIST, PUT, TREE, UPDATE, WATCH, enc, keyText, twinSuffix,");
+    w.line("  CollPath, Decimal, Instant, Many, NodePath, OrdField, Path, PlainDate, Ref, RequestRefusedError, Searchable, SumField, Unique, V,");
+    w.line("  CHECK, DELETE, FILTER, GET, INSERT, LIST, PUT, TREE, UPDATE, WATCH, enc, encodeFields, keyText, twinSuffix,");
     w.line("  type Cmp, type ModelType, type PatchOf, type Twin,");
     w.line("} from \"@olivia-db/client/dsl\";");
     w.line("export * from \"@olivia-db/client/dsl\";");

@@ -18,9 +18,9 @@ fn tasks(db: &Db) -> Customer {
     assert_eq!(c.accounts.iter().map(|a| a.number.as_str()).collect::<Vec<_>>(), ["A1", "A2"]);
     let a1 = &c.accounts[0];
     assert_eq!((a1.currency.as_str(), a1.status), ("EUR", AccountStatus::Open));
-    // Newest first (posted desc); the two twins of T1 in their insertion order.
+    // Newest first (posted desc); the two twins of T1 newest first too (spec/path-keys.md, twins under a desc key).
     let amounts: Vec<Decimal> = a1.txns.iter().map(|t| t.amount).collect();
-    assert_eq!(amounts, [dec("-12"), dec("-4.50"), dec("-3")]);
+    assert_eq!(amounts, [dec("-12"), dec("-3"), dec("-4.50")]);
     assert_eq!(a1.txns[0].merchant.text, "M2");
     assert_eq!(c.cards.len(), 1);
     assert_eq!((c.cards[0].pan.as_str(), c.cards[0].account.text.as_str()), ("4111111111111111", "A1"));
@@ -39,6 +39,11 @@ fn tasks(db: &Db) -> Customer {
     let txns = || Customer::key("C1").account("A1").txns();
     assert_eq!(db.list(txns()).count().unwrap(), 3);
     assert_eq!(db.list(txns()).where_(TxnWhere::default().merchant(Ref::new("M1"))).count().unwrap(), 2);
+    // A reference gives the typed key of its target, which `get` takes (OliviaDB/oliviadb#344).
+    let t1 = db.list(txns()).where_(TxnWhere::default().merchant(Ref::new("M1"))).send().unwrap();
+    let mk: MerchantKey = t1.nodes[0].merchant.key().unwrap();
+    assert_eq!(mk, MerchantKey::new("M1"));
+    assert_eq!(db.get(mk).send().unwrap().id, "M1");
     let m2 = db.list(txns()).where_(TxnWhere::default().merchant(Ref::new("M2"))).send().unwrap();
     assert_eq!(m2.nodes.iter().map(|t| t.amount).collect::<Vec<_>>(), [dec("-12")]);
     // An index range: txn_by_merchant (merchant, posted desc), M1's two entries, then M2's one.
@@ -87,7 +92,7 @@ fn main() {
     http.txn(|t| {
         if runs.fetch_add(1, Ordering::SeqCst) == 0 {
             t.update_checked(Customer::key("C1").account("A2"), |a| a.balance = Decimal::new(a.balance.unscaled + 100, 2))?;
-            rows.update(Customer::key("C1").account("A2"), AccountPatch::new().add_balance(dec("5.00"))).unwrap();
+            rows.update(Customer::key("C1").account("A2"), AccountPatch::new().add_balance(dec("5.00"))).send().unwrap();
             return Ok(());
         }
         t.update_checked(Customer::key("C1").account("A2"), |a| a.balance = Decimal::new(a.balance.unscaled + 100, 2))

@@ -146,3 +146,37 @@ fn a_filter_that_keeps_too_few_rows_is_not_answered_by_scanning_a_large_tenant()
     assert!(exact.get("complete").is_none());
     assert_eq!(paths(&exact).len(), 3);
 }
+
+// Expected results come from the exact scan of the same index (`exact: true`), and from the
+// rule of the condition language (spec/native-protocol.md 4.6): `or`, `not`, `ne` over a field.
+#[test]
+fn a_where_condition_filters_inside_the_search_and_keeps_recall() {
+    let (_dir, app, c) = setup("filtered-where", "0");
+    load(&app, &c, 6000, |n| format!("s{}", n % 40));
+    let wh = json!({"or": [{"scope": "s3"}, {"scope": "s17"}], "not": {"scope": {"eq": "s3"}}});
+    let (mut hit, mut total) = (0, 0);
+    for q in 0..20 {
+        let query = (30_000 + q * 733).to_string();
+        let approx = req(&app, &c, "POST", PATH, json!({"query":query,"limit":10,"where":wh}));
+        let exact = req(&app, &c, "POST", PATH, json!({"query":query,"limit":10,"where":wh,"exact":true}));
+        assert_eq!(approx["search_method"], "hnsw", "query {q} fell back to a scan");
+        let want = paths(&exact);
+        assert_eq!(want.len(), 10);
+        // Only scope s17 satisfies the condition: every hit is a multiple of 40 away from 17.
+        assert!(want.iter().all(|p| p[4..].parse::<usize>().unwrap() % 40 == 17));
+        assert!(approx["matched"].as_u64().unwrap() >= 10 && approx["examined"].as_u64().unwrap() >= approx["matched"].as_u64().unwrap());
+        hit += paths(&approx).iter().filter(|p| want.contains(p)).count();
+        total += 10;
+    }
+    assert!(hit * 100 >= total * 95, "where recall@10 {hit}/{total}");
+}
+
+#[test]
+fn a_where_that_names_no_field_or_a_bad_comparison_is_refused() {
+    let (_dir, app, c) = setup("filtered-where-bad", "0");
+    load(&app, &c, 10, |n| format!("s{n}"));
+    for wh in [json!({"nope": "x"}), json!({"scope": {"gt": null}}), json!({"or": []}), json!({})] {
+        let r = native::handle(&app, &c, "POST", PATH, &BTreeMap::new(), json!({"query":"1","where":wh}).to_string().as_bytes()).unwrap();
+        assert_eq!(r.unwrap_err().status, 422, "{wh}");
+    }
+}

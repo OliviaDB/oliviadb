@@ -161,7 +161,19 @@ echo "format mark after $OLDV: $FORMAT_OLD"
 
 # 2. the new build reads and writes. First a start whose backup cannot be made (its place is
 # taken) must fail and leave the directory exactly as the old release left it.
-UPG='"upgrade_backup": "pre-upgrade-backup",'
+# A plain start on the old directory must refuse, name the way to upgrade on purpose, and leave the
+# directory exactly as it was: no backup, no raised mark (issue 300).
+UPG=
+(cd data && find . -type f -not -name 'LOCK' | sort | xargs shasum 2>/dev/null) > files-before-unasked.txt
+cfg
+if start new_unasked "$NEWDIR"; then fail "new $NEW started on the old directory without being asked to upgrade it"; stop
+else
+  if grep -q "oliviadb upgrade --server-dir" logs/server-new_unasked.log && grep -q -- "--upgrade-format" logs/server-new_unasked.log; then ok "new $NEW refuses to upgrade the directory by starting, and names how to do it"
+  else tail -5 logs/server-new_unasked.log; fail "new $NEW refused, but the log does not name the way (oliviadb upgrade, --upgrade-format)"; fi
+  (cd data && find . -type f -not -name 'LOCK' | sort | xargs shasum 2>/dev/null) > files-after-unasked.txt
+  diff -q files-before-unasked.txt files-after-unasked.txt >/dev/null && ok "the refused start left the directory as it was" || fail "the refused start changed the directory"
+fi
+UPG='"upgrade_format": true, "upgrade_backup": "pre-upgrade-backup",'
 mkdir -p pre-upgrade-backup
 (cd data && find . -type f -not -name 'LOCK' | sort | xargs shasum 2>/dev/null) > files-before-new.txt
 cfg

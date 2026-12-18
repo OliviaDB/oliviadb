@@ -9,8 +9,9 @@
 <path class="d-l d-dash" d="M273.0,100 L273.0,132" marker-end="url(#a)"/>
 <text class="d-n" x="273.0" y="150" font-size="13" text-anchor="middle">over it: closed / 503</text>
 <g class="d-s"><rect x="376" y="40" width="150" height="60" rx="6"/>
-<text x="451.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">rate (HTTP)</text>
-<text x="451.0" y="83.9" font-size="13" text-anchor="middle">1,000/s per address</text></g>
+<text x="451.0" y="60" font-size="14" text-anchor="middle" font-weight="650">rate (HTTP)</text>
+<text x="451.0" y="76" font-size="13" text-anchor="middle">20,000/s per address</text>
+<text x="451.0" y="91" font-size="13" text-anchor="middle">10,000/s per caller</text></g>
 <path class="d-l" d="M348,70 L376,70" marker-end="url(#a)"/>
 <path class="d-l d-dash" d="M451.0,100 L451.0,132" marker-end="url(#a)"/>
 <text class="d-n" x="451.0" y="150" font-size="13" text-anchor="middle">over it: 429 Retry-After</text>

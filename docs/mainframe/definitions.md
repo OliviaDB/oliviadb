@@ -27,6 +27,10 @@ children of its logical relationships, the physical databases a logical DBD is b
 member that is missing is reported when the database is first opened or the PSB scheduled,
 naming it.
 
+A sparse secondary index (`NULLVAL=` on one character search field) is exported with the matching
+`where` condition; `EXTRTN=` exit routines are kept for the DL/I engine and refused for a native
+index ([Indexes](../indexes.md)).
+
 The server reads the library when it starts, and an in-process host when it calls
 `oliviadb_load_library`. A changed member takes effect at the next start of the server (or
 run of the program). A DBD whose segment layout changes (lengths, sequence fields) needs its

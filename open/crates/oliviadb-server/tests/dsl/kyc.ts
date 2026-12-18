@@ -37,7 +37,7 @@ const c1 = await db.get(Customer.key("C1"), { tree: true });
 eq(c1.kind, { kind: "retail", birthDate: "[masked]" }, "masked birth date");
 const a1 = c1.accounts![0];
 eq(a1.status, "closed", "teller closed it");
-eq(a1.txns!.map((x) => [x.amount.toString(), x.merchant.text]), [["-12.00", "M2"], ["-4.50", "M1"], ["-3.00", "M1"]], "txns");
+eq(a1.txns!.map((x) => [x.amount.toString(), x.merchant.text]), [["-12.00", "M2"], ["-3.00", "M1"], ["-4.50", "M1"]], "txns");
 eq(c1.notes!.map((x) => x.text), ["first", "called back"], "teller put the second note before the first");
 // as_of allowed: the account before teller's update.
 const old = await db.get(Customer.key("C1"), { tree: true, asOf: process.env.OLIVIADB_BEFORE! });

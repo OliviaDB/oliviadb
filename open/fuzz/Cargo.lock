@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-backfill"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
  "rustls",
@@ -1051,14 +1051,14 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-core"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-observe",
 ]
 
 [[package]]
 name = "oliviadb-dli-serve"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "libc",
  "oliviadb-core",
@@ -1069,7 +1069,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-view"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
  "oliviadb-engine-dli",
@@ -1080,7 +1080,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-engine-dli"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
  "oliviadb-observe",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-fuzzing"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
  "oliviadb-engine-dli",
@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-mcp"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-memory",
  "oliviadb-observe",
@@ -1122,7 +1122,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-memory"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.3",
@@ -1136,7 +1136,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-observe"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
@@ -1147,10 +1147,11 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-ops"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "csv",
  "getrandom 0.4.3",
+ "hmac",
  "libc",
  "oliviadb-backfill",
  "oliviadb-core",
@@ -1161,6 +1162,9 @@ dependencies = [
  "oliviadb-schema",
  "oliviadb-shm",
  "parquet",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2",
@@ -1168,14 +1172,15 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-schema"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "oliviadb-core",
+ "serde_json",
 ]
 
 [[package]]
 name = "oliviadb-server"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -1205,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-shm"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "libc",
  "oliviadb-core",
@@ -1213,7 +1218,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-sql"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "hmac",
  "oliviadb-core",
@@ -1229,7 +1234,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-testkit"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "sha2",
 ]

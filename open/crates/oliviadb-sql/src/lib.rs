@@ -16,6 +16,7 @@
 pub mod data;
 pub mod datetime;
 pub mod exec;
+pub mod interval;
 pub mod memsql;
 pub mod model;
 pub mod pgcat;

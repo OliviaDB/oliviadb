@@ -40,7 +40,8 @@ and limits between these parts.
 
 | Key (configuration) | Environment variable (image) | Default | Means |
 |---|---|---|---|
-| `cache_mb` | `OLIVIADB_CACHE_MB` | none: 64 MiB for each tree | one block cache of that many MiB shared by the trees of agent memory, agent state and native aggregates |
+| `cache_mb` | `OLIVIADB_CACHE_MB` | none: 64 MiB for each tree | one block cache of that many MiB shared by the trees of agent memory, agent state, native aggregates and the DL/I databases (allocated once for the process; before 0.6.0 the DL/I stores took a second one of the same size) |
+| `memtable_mb` | `OLIVIADB_MEMTABLE_MB` | none: each tree flushes at its own size (8 MiB) | one memtable budget in MiB for every tree of the process: while the trees together hold more than this, a tree holding at least an eighth of its own size flushes early. Without it the memtables of many trees add up (8 MiB each). The budget bounds memory held by memtables, not the work of flushing: a small value makes small tables and more compaction |
 | `recall_index_mb` | `OLIVIADB_RECALL_INDEX_MB` | 256 | the agent memory's recall index budget in MiB (1 or more) |
 | `models` | `OLIVIADB_MODELS`, `_EMBEDDER`, `_RERANKER`, `_GUARD`, `_MASKER` | none: the lexical embedder | the built-in models; the embedder is about 134 MB on disk, the guard and the masker about 500 MB of memory each ([models](../models.md)). Leave them off to save the memory |
 | (environment only) `OLIVIADB_VECTOR_CACHE_MIB` | the same | 3072 | the estimated graph memory allowance of vector indexes, shared among vector declarations, 0 to 32768; zero disables graph construction; it is not a process memory limit ([vector search](../vector-search.md)) |
@@ -59,7 +60,7 @@ The example starts a server with both settings and reads what the server reports
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data", "cache_mb": 128, "recall_index_mb": 64,
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")",
-               "tenant": "acme", "principal": "ops", "profiles": ["read", "memory", "admin"]}]}
+               "tenant": "acme", "principal": "ops", "scopes": ["read", "write", "admin"]}]}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid

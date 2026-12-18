@@ -203,3 +203,22 @@ fn the_published_openapi_accepts_the_servers_read_answers() {
     check("aggregate of no value", &agg(&t, "aggregate=sum:amount&limit=50&where={\"qty\":-1}"));
     check("node", &t.ok("GET", "/v1/aggregates/Customer/C1", Value::Null));
 }
+
+/// Issue 259: a member the body does not know is refused by name (422), not ignored, and a
+/// value of a query parameter outside its range is 422 like every other invalid value.
+#[test]
+fn unknown_body_members_and_out_of_range_values_are_refused_as_422() {
+    let t = setup("strict259");
+    let p = "/v1/aggregates/Customer/C1/Note/50";
+    let e = t.run("POST", p, json!({"fields": {"amount": "1.00"}, "postion": "first"})).expect_err("a misspelled member is refused");
+    assert_eq!(e.status, 422, "{}", e.detail);
+    assert!(e.detail.contains("postion"), "{}", e.detail);
+    let e = t.run("PATCH", "/v1/aggregates/Customer/C1", json!({"feilds": {"name": "Eve"}})).expect_err("refused");
+    assert_eq!((e.status, e.detail.contains("feilds")), (422, true), "{}", e.detail);
+    // Without the typo the refusal is about the data (missing fields), not about a member.
+    let e = t.run("POST", p, json!({"fields": {"amount": "1.00"}})).err().map(|e| e.detail).unwrap_or_default();
+    assert!(!e.contains("unknown member"), "{e}");
+    for q in ["limit=0", "limit=1001", "limit=abc", "each=0"] {
+        assert_eq!(status(&t, q).0, 422, "{q}");
+    }
+}

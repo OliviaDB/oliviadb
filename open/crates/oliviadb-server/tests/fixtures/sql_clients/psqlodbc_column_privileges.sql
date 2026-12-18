@@ -1,0 +1,1 @@
+select table_catalog as TABLE_CAT, table_schema as TABLE_SCHEM, table_name, column_name, grantor, grantee, privilege_type as PRIVILEGE, is_grantable from information_schema.column_privileges where true and table_schema operator(pg_catalog.=) 'customer' and table_name operator(pg_catalog.=) 'customer' and column_name like '%'

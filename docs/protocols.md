@@ -83,6 +83,61 @@ Mem0 platform API, for agent frameworks already written against it; new agents u
 | Latency | no per-request connection, no JSON on reads; the highest throughput of the network protocols on a get and a page ([evidence](performance.md#every-protocol-of-one-server)) | one HTTP exchange | a function call | one round trip per call | as PostgreSQL clients | one HTTP exchange per call; JSON encoding on both sides | one round trip |
 | Port (default) | 7655 | 8443 (`/mcp`) | – | 7655 or a Unix socket | 5432 | 8443 (image) | configured (`resp_listen`) |
 
+## Per-frame network overhead of the native protocol
+
+What was checked for the native protocol (issue 203), what each check found, and the test that
+keeps it so. Nothing here is a speed claim: the checks are of what reaches the network, counted.
+
+| Check | Result | Kept by |
+|---|---|---|
+| `TCP_NODELAY` on the server's accepted native connections, plain and TLS | set on every accepted TCP socket before TLS starts (`wire.rs`, `serve`). Unix sockets have no Nagle algorithm | the HTTP listener's own test (`http_nodelay.rs`) counts its accepted sockets; the native listener is read in code, not counted: open |
+| `TCP_NODELAY` on the clients in this repository | set in the DL/I library's remote client (`oliviadb-dli-ffi`, `remote.rs`), the command-line client (`oliviadb-ops`, `client.rs`) and the benchmark clients. The Python client sets it on plain and TLS sockets (`native.py`, `connect_tcp`, `connect_tls`), the Java client on plain and TLS sockets (`NativeClient.java`, `connect`); a Unix socket has no Nagle algorithm | code reading, below | code reading |
+| A frame is encoded into one buffer | the server's `encode` and the DL/I library's `send` build header and body in one `Vec`, so no writer can send them apart | `wire.rs` test `frames_queued_together_are_one_transport_write_and_one_tls_record` |
+| Frames queued together are one write | the connection has one writer. What a task answers and what the streams answer are moved into one outbox and written with one `write` of everything queued (up to 64 KiB gathered from the stream queue), then one flush; no `writev` is needed because the frames are already contiguous | the same test: three frames, one write to the transport |
+| One TLS record per write | the TLS layer cuts plaintext into records of at most 16 KiB (RFC 8446, section 5.1): the three frames above are one record, a 40 KB frame is three | the same test parses the records the transport received |
+| Nagle and delayed-ACK stalls under pipelining | none by construction on the server (no small write follows an unacknowledged one: the writer sends everything queued at once with `TCP_NODELAY` set). 300 pipelined requests are answered in order | `pipelined_requests_are_answered_in_order`; a stall is a time and is not asserted |
+
+The Python and Java clients (other repositories, read in code, not counted by a test):
+
+| Check | Python (`oliviadb/native.py`) | Java (`NativeClient.java`) |
+|---|---|---|
+| `TCP_NODELAY` | on the TCP socket after `create_connection`; on the TLS socket after the handshake (the handshake's own flights go with Nagle on: one message each way at a time, so nothing waits) | `setTcpNoDelay(true)` on the socket, and on the plain socket before the TLS layer wraps it |
+| One buffer per frame | `_frame` is `struct.pack(header) + body`, one `sendall` per frame; HELLO and AUTH are two frames in one `sendall` | `frame(...)` builds one array, one `write` and one `flush` per frame; HELLO and AUTH go in one array |
+| Writes per frame | one | one |
+| TLS records | one `sendall` is cut by the TLS library into records of at most 16 KiB; a small frame is one record | the same, by the JDK's TLS layer |
+
+Neither client splits a frame, writes a header apart from its body, or flushes twice. Nothing in
+them needed a change; a test that counts their writes would need a socket stand-in in each
+repository, and is open. The DL/I bindings of both languages load the library of this repository
+(ctypes, JNI), so they send what the library sends, compact frames included.
+
+What the audit did not find: a frame split over two writes, a write per frame of a batch, a second
+record for a header. What it could not check: the kernel's own behaviour on a loaded network, which no test here counts.
+
+## Bytes of a DL/I call on the native protocol
+
+A DL/I call of section 3.2 of the DL/I programs specification carries the PCB's mask, the I/O area
+and every SSA whole, and its answer the mask and the I/O area whole, though from one call to the
+next a program changes a few bytes of them (issue 202). The compact frames (`dli_compact`, section
+3.9) send the bytes that differ from what both ends held after the program's last call on the PCB.
+The library asks for them (`OLIVIADB_DLI_COMPACT=0` or the connect option `compact` turns that off);
+a server that does not offer them, and a client that does not ask, use the old frames, so old and
+new ends interoperate. Counted:
+
+| What | Frames of 3.2 | Compact |
+|---|---|---|
+| a `GU` repeated on a small test database (mask 42 bytes), request body | 106 bytes | 14 bytes |
+| the same, answer body | 70 bytes | 11 bytes |
+| the library's `read_ahead.c` walk (45 requests, all kinds of call): request bytes at the server | 2648 | 1519 |
+| the same: answer bytes at the server | 5435 | 3333 |
+
+(`compact_call_frames_carry_the_difference_from_the_last_call` in the server's `dli_programs.rs` and
+`compact_frames_send_fewer_bytes_for_the_same_run` in the library's `c_abi_client.rs`; the second
+counts at the server, `srvcount::DLI_BYTES_IN` and `DLI_BYTES_OUT`, and fails on the old encoding.)
+The saving grows with the PCB mask and the I/O area: a database PCB with a long key feedback area
+is a few hundred bytes per call in the old frames. The Python and Java DL/I bindings use the
+library, so they send compact frames with the library of this version and need no change.
+
 ## Native layouts and operator routes
 
 Enable `native_listen` (TCP) or `native_socket` (Unix socket) in the server configuration.
@@ -100,7 +155,7 @@ with the same problem document as HTTP.
 | `0x0D ADMIN_STATS` | empty | `GET /v1/admin/stats` | `admin` |
 | `0x0E ADMIN_CHECK` | empty | `GET /v1/admin/check` | `admin` |
 | `0x0F MEMORY_INDEX_PURGE` | empty | `POST /v1/admin/memory/index/purge` | `admin` |
-| `0x11 SWARM` | `claim`, `heartbeat` or `release` | `POST /v1/swarm/{action}` (task claims, [agent memory](agent-memory.md#task-claims)) | `memory` |
+| `0x11 SWARM` | `claim`, `heartbeat` or `release` | `POST /v1/swarm/{action}` (task claims, [agent memory](agent-memory.md#task-claims)) | `write` |
 
 The operator routes use the same audit log and authorization as HTTP. Layout
 administration is read-only. Aggregate erasure and index purge run immediately, as on
@@ -116,6 +171,11 @@ or read it over HTTP.
   official client and its typed code, the recommended default. In the [measurements](performance.md)
   it read whole aggregates at 3.2 times HTTP's rate and 1.78 times PostgreSQL's, and the
   clients decode rows lazily.
+  **One exception: a high-availability pair.** A node of a pair (`--serve`) serves the HTTP API
+  and does not open the native listener, so a service that must fail over between two nodes
+  uses the same typed client over **HTTP**, with both nodes' URLs
+  ([High availability](ha.md#the-native-protocol-and-a-pair)). The typed code and the API
+  are the same; only the transport differs. For one `oliviadb-server`, use the native protocol.
 * **AI agents**: MCP, under an agent profile with masks and row rules; agent memory and agent
   state go through it. Give an agent a narrow profile for any writes through
   `aggregate_txn`.

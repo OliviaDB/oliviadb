@@ -126,7 +126,19 @@ impl Guard {
     }
 
     fn refuse(&self, status: u16, why: String) -> Decision {
-        let why = readable_paths(&why);
+        let mut why = readable_paths(&why);
+        // A caller no profile of the schema names has an empty profile: say whose, and what to add
+        // (issue 265), instead of "profile (no profile)".
+        if self.profile.name == "(no profile)" {
+            why = why.replacen(
+                "profile (no profile) does not grant",
+                &format!(
+                    "principal {:?} has no access profile in the schema (declare `profile NAME for service {:?} {{ ... }}`), so no grant allows",
+                    self.profile.id, self.profile.id
+                ),
+                1,
+            );
+        }
         if self.profile.observe {
             Decision { allowed: true, observed: true, reason: why, fields: None, except: vec![], status: 200, limit: None, txn: None }
         } else {
@@ -182,8 +194,19 @@ impl Guard {
         };
         let mut over_limit = None;
         let mut field_refusal = None;
+        // A `get .../**` grant serves a listing only where no `list` or `range` grant covers
+        // it: the list grant's `limit` governs, a subtree get does not lift it (#275). A check
+        // without a limit (`limit: None`) is not a listing request: it is the question whether a
+        // tree read of the parent includes this child type, which the subtree get answers.
+        let list_governs = matches!(access, Access::List { limit: Some(_) })
+            && self.profile.grants.iter().any(|g| {
+                matches!(g.verb, Verb::List | Verb::Range)
+                    && g.propose == propose
+                    && listing
+                    && GrantPath::parse(&g.path).is_ok_and(|gp| covers(&gp, &agg, &steps))
+            });
         for g in &self.profile.grants {
-            if !verbs.contains(&g.verb) || g.propose != propose {
+            if !verbs.contains(&g.verb) || g.propose != propose || (list_governs && g.verb == Verb::Get) {
                 continue;
             }
             let Ok(gp) = GrantPath::parse(&g.path) else { continue };

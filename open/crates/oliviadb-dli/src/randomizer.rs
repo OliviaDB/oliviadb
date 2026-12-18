@@ -90,3 +90,40 @@ impl Registry {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rm(blocks: u32, anchors: u32) -> Rmname {
+        Rmname { module: "OLVHASH1".into(), anchors, blocks, bytes: 0 }
+    }
+
+    /// OLVHASH1 is FNV-1a over the key (64-bit; offset basis 0xCBF29CE484222325, prime
+    /// 0x100000001B3: the published FNV-1a test vectors give 0xAF63DC4C8601EC8C for "a" and
+    /// 0x85944171F73967E8 for "foobar", the offset basis for the empty key), block = 1 + h mod
+    /// blocks, anchor = 1 + (h div blocks) mod anchors. The expected places are those values
+    /// worked out from the hashes above.
+    #[test]
+    fn olvhash1_places_by_fnv_1a() {
+        let z = OlvHash1;
+        assert_eq!(z.randomize(b"", &rm(1000, 7)), (38, 1));
+        assert_eq!(z.randomize(b"a", &rm(1000, 7)), (997, 5));
+        assert_eq!(z.randomize(b"foobar", &rm(1000, 7)), (969, 4));
+        assert_eq!(z.randomize(b"a", &rm(97, 13)), (48, 8));
+        assert_eq!(z.randomize(b"foobar", &rm(97, 13)), (94, 5));
+        // No blocks or anchors given: one of each.
+        assert_eq!(z.randomize(b"a", &rm(0, 0)), (1, 1));
+        assert_eq!(z.try_randomize(b"a", &rm(97, 13)), Ok((48, 8)));
+    }
+
+    #[test]
+    fn a_function_randomizer_returns_its_places_and_its_errors() {
+        let f = FnRandomizer(Box::new(|k, r| if k == b"bad" { Err("no".into()) } else { Ok((k.len() as u32 + 4, r.anchors + 2)) }));
+        assert_eq!(f.randomize(b"abc", &rm(10, 3)), (7, 5));
+        assert_eq!(f.try_randomize(b"abc", &rm(10, 3)), Ok((7, 5)));
+        assert_eq!(f.try_randomize(b"bad", &rm(10, 3)), Err("no".to_string()));
+        // The infallible form falls back to the first block and anchor.
+        assert_eq!(f.randomize(b"bad", &rm(10, 3)), (1, 1));
+    }
+}

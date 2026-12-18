@@ -95,6 +95,35 @@ fn recall_structured_content_carries_the_text() {
     }
 }
 
+/// Issue 284: the items' tokens and `overhead_tokens` (the header, the notice, the prefix) add up
+/// to the pack's `tokens`.
+#[test]
+fn pack_tokens_are_items_plus_overhead() {
+    let e = env("pack284");
+    let s = agent(&e, "claude", &[]);
+    six_facts(&s);
+    let r = call(&s, "memory_recall", json!({"query": "eval-probe", "budget": 400}));
+    let sc = &r["structuredContent"];
+    let items: u64 = sc["items"].as_array().unwrap().iter().map(|i| i["tokens"].as_u64().unwrap()).sum();
+    let overhead = sc["overhead_tokens"].as_u64().expect("overhead_tokens is reported");
+    assert!(overhead > 0, "{sc}");
+    assert_eq!(items + overhead, sc["tokens"].as_u64().unwrap(), "{sc}");
+}
+
+/// Issue 259: a `limit` outside the list's range is refused (it was clamped, so `limit: 0` was
+/// answered like 1).
+#[test]
+fn memory_lists_refuse_a_limit_outside_their_range() {
+    let e = env("limit259");
+    let s = agent(&e, "claude", &[]);
+    for bad in [0, 201] {
+        let r = call(&s, "memory_list_facts", json!({"limit": bad}));
+        assert_eq!(r["isError"], json!(true), "limit {bad}: {r}");
+        assert!(text(&r).contains("limit: 1 to 200"), "{r}");
+    }
+    assert_ne!(call(&s, "memory_list_facts", json!({"limit": 200}))["isError"], json!(true));
+}
+
 /// Issue 55: expanding a digest returns every fact it stands for, with their ids.
 #[test]
 fn expand_of_a_digest_returns_all_its_facts() {
@@ -619,4 +648,62 @@ fn mcp_consistency_items() {
     let d = rpc(&s, "server/discover", json!({}));
     let v = d["result"]["supportedVersions"].as_array().unwrap();
     assert!(v.contains(&json!("2026-07-28")) && v.contains(&json!("2025-06-18")) && v.contains(&json!("2025-11-25")), "{d}");
+}
+
+/// Refs OliviaDB/oliviadb#430: `state_get_many` reads several keys of one namespace in one call,
+/// one entry per requested key in the order asked (the document, or null where the key is
+/// missing, expired or not the caller's to see), as `state_get` reads each of them.
+#[test]
+fn state_get_many_answers_one_entry_per_key_in_order() {
+    let e = env("getmany430");
+    let (ann, bob) = (agent(&e, "ann", &[]), agent(&e, "bob", &[]));
+    let ns = json!(["many"]);
+    call(&ann, "state_put", json!({"namespace": ns, "key": "a", "value": {"n": 1}}));
+    call(&ann, "state_put", json!({"namespace": ns, "key": "b", "value": {"n": 2}}));
+    call(&ann, "state_put", json!({"namespace": ns, "key": "short", "value": {"n": 3}, "ttl_ms": 1000}));
+    call(&ann, "state_put", json!({"namespace": ns, "key": "shared", "value": {"n": 4}, "visibility": "tenant"}));
+    e.clock.advance(5000);
+    let r = call(&ann, "state_get_many", json!({"namespace": ns, "keys": ["b", "nope", "a", "a", "short", "shared"]}));
+    assert_ne!(r["isError"], json!(true), "{r}");
+    let items = r["structuredContent"]["items"].as_array().expect("items");
+    assert_eq!(items.len(), 6, "{r}");
+    let n = |i: usize| items[i]["value"]["n"].clone();
+    assert_eq!((n(0), n(2), n(3), n(5)), (json!(2), json!(1), json!(1), json!(4)), "{r}");
+    assert_eq!(items[0]["key"], json!("b"));
+    assert!(items[1].is_null() && items[4].is_null(), "a missing and an expired key answer null: {r}");
+    // Each entry is what state_get gives.
+    let one = call(&ann, "state_get", json!({"namespace": ns, "key": "a"}));
+    assert_eq!(items[2], one["structuredContent"]);
+    // Another principal sees only what is the tenant's: ann's private documents are null.
+    let r = call(&bob, "state_get_many", json!({"namespace": ns, "keys": ["a", "shared"]}));
+    let items = r["structuredContent"]["items"].as_array().unwrap();
+    assert!(items[0].is_null() && items[1]["value"]["n"] == json!(4), "{r}");
+    // The text form is the structured content.
+    let t: Value = serde_json::from_str(&text(&r)).unwrap();
+    assert_eq!(t, r["structuredContent"]);
+    // Bounds: 1 to 100 keys, strings only.
+    for keys in [json!([]), json!((0..101).map(|i| format!("k{i}")).collect::<Vec<_>>()), json!(["a", 1])] {
+        let r = call(&ann, "state_get_many", json!({"namespace": ns, "keys": keys}));
+        assert_eq!(r["isError"], json!(true), "{keys}: {r}");
+    }
+    let r = call(&ann, "state_get_many", json!({"namespace": ns, "keys": (0..100).map(|i| format!("k{i}")).collect::<Vec<_>>()}));
+    assert_ne!(r["isError"], json!(true), "100 keys are allowed: {r}");
+}
+
+/// Refs OliviaDB/oliviadb#429: `state_search` with `lexical` ranks by BM25 and says so in `score_scale`.
+#[test]
+fn state_search_lexical_names_its_score_scale() {
+    let e = env("lexical429");
+    let s = agent(&e, "ann", &[]);
+    let ns = json!(["lex"]);
+    call(&s, "state_put", json!({"namespace": ns, "key": "a", "value": {"text": "peanut allergy"}}));
+    call(&s, "state_put", json!({"namespace": ns, "key": "b", "value": {"text": "invoices in EUR"}}));
+    let r = call(&s, "state_search", json!({"namespace_prefix": ns, "query": "peanut allergy", "lexical": true, "only_matches": true}));
+    assert_ne!(r["isError"], json!(true), "{r}");
+    let c = &r["structuredContent"];
+    assert_eq!(c["score_scale"], json!("bm25"), "{r}");
+    assert_eq!(c["items"].as_array().unwrap().len(), 1, "{r}");
+    assert_eq!(c["items"][0]["key"], json!("a"));
+    let r = call(&s, "state_search", json!({"namespace_prefix": ns, "query": "peanut", "lexical": true, "semantic": true}));
+    assert_eq!(r["isError"], json!(true), "{r}");
 }

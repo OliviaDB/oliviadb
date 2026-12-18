@@ -105,3 +105,32 @@ fn as_of_a_time_after_the_last_commit_answers_the_newest_state() {
     let e = t.run("GET", &format!("/v1/aggregates/Acct/A1?as_of={ahead}"), Value::Null).unwrap_err();
     assert_eq!((e.status, e.kind), (412, "not-yet-visible"), "{}", e.detail);
 }
+
+/// Refs OliviaDB/oliviadb#325: `as_of` takes an RFC 3339 time as well as a version. A time is the
+/// newest version of its millisecond (the documented layout), so the time of a version's own
+/// millisecond reads that version; a time that has passed reads the newest state; one still to
+/// come is 412 `not-yet-visible`, retryable (not a failed condition); text that is neither is 400.
+#[test]
+fn as_of_takes_a_time() {
+    let t = setup("tc-asof-time");
+    let latest = t.ok("GET", "/v1/aggregates/Acct/A1/Posting/5", Value::Null)["version"].clone();
+    let v: u64 = latest.as_str().map_or_else(|| latest.as_u64().unwrap(), |s| s.parse().unwrap());
+    let at = oliviadb_schema::codec::timestamp_text(((v >> 16) * 1000) as i64);
+    let r = t.ok("GET", &format!("/v1/aggregates/Acct/A1/Posting/5?as_of={at}"), Value::Null);
+    assert_eq!(r["version"], latest, "{r}");
+    // With an offset: the same instant, written an hour later on the wall clock (RFC 3339 section 5.6).
+    let off = oliviadb_schema::codec::timestamp_text(((v >> 16) * 1000) as i64 + 3_600_000_000).replace('Z', "+01:00");
+    assert_eq!(t.ok("GET", &format!("/v1/aggregates/Acct/A1/Posting/5?as_of={off}"), Value::Null)["version"], latest, "{off}");
+    // A listing and the batch read take it too, and the batch answers its version as a string.
+    assert_eq!(t.ok("GET", &format!("/v1/aggregates/Acct/A1/Posting?limit=10&as_of={at}"), Value::Null)["nodes"].as_array().unwrap().len(), 5);
+    let b = t.ok("POST", "/v1/aggregates:batchGet", json!({"paths": ["Acct/A1/Posting/5"], "as_of": at}));
+    assert_eq!(b["results"][0]["status"], 200, "{b}");
+    assert!(b["version"].is_string(), "{b}");
+    // Still to come: not visible yet, and retryable; its own problem type, not a failed condition.
+    let e = t.run("GET", "/v1/aggregates/Acct/A1/Posting/5?as_of=2999-01-01T00:00:00Z", Value::Null).unwrap_err();
+    assert_eq!((e.status, e.kind, e.retryable), (412, "not-yet-visible", true), "{}", e.detail);
+    // Neither a version nor a time.
+    for bad in ["banana", "2026-12-15", "1969-12-31T23:59:59Z"] {
+        assert_eq!(t.run("GET", &format!("/v1/aggregates/Acct/A1?as_of={bad}"), Value::Null).unwrap_err().status, 400, "{bad}");
+    }
+}

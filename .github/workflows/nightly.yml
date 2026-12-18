@@ -20,6 +20,17 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo run --release --locked -p oliviadb-sim -- --seeds 2000
       - run: cargo test --release --workspace --locked -- --ignored
+      # The server's transaction path and the DL/I engine's call sequences against reference
+      # models (docs/testing.md, "Simulation and fuzzing of OliviaDB itself"): many more seeds
+      # than the per-PR run.
+      - name: Transactions against the reference model
+        env:
+          OLIVIADB_SIM_SEEDS: "400"
+        run: cargo test --release --locked -p oliviadb-server --test txn_model
+      - name: DL/I call sequences against the reference model
+        env:
+          OLIVIADB_SIM_SEEDS: "3000"
+        run: cargo test --release --locked -p oliviadb-engine-dli --test positional_model
   # Elle on transactions across records and under one hot root (tools/elle/run.sh, issue 208):
   # a one-node server (cross-record and hot-root sibling branches with/without secondary &
   # unique indexes and cascading deletes) plus DL/I with active read-ahead holders; list-append

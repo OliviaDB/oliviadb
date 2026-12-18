@@ -88,7 +88,8 @@ Call `aggregate_vector_search` with:
 Send the native example body to `POST /v1/vector-search/passages`. With any of these
 interfaces you can replace `query` with `vector`, an array in the selected model's vector
 space, of exactly its dimension. The result has `results`, `version`, `applied_through`,
-`tokens` and `search_method` (`"hnsw"` or `"exact"`). Each result is a node including
+`tokens` and `search_method` (`"hnsw"` or `"exact"`), and `examined` and `matched` when the
+query has a `filter` or `where`. Each result is a node including
 `path` and `distance`. The example above's
 nearest match is `Library/Guide/Passage/1` with distance approximately zero.
 
@@ -114,7 +115,9 @@ standalone `SELECT`, not as a table, in a transaction, or for an as-of read. The
   node and its ancestors apply. Hidden or masked fields are excluded from vector scoring,
   filters and reranking; returned fields use the usual `get` projection and masks.
   Equality `filter` values are the scalar JSON values as read, on ordinary non-indexed
-  fields of the indexed type; all filters must match.
+  fields of the indexed type; all filters must match. `where` takes the conditions of a
+  listing instead or as well (`eq`, `ne`, `gt`, `ge`, `lt`, `le`, `and`, `or`, `not`; see
+  the [query language](queries.md)); a field the profile hides or masks is refused (403).
 - A schema field marked `pii` is refused as an index part unless the declaration opts in,
   for example `index directory vector on Directory(summary, display_name pii)`. Only opt
   in if it is appropriate to derive and retain that field's vector. If the aggregate has
@@ -124,6 +127,13 @@ standalone `SELECT`, not as a table, in a transaction, or for an as-of read. The
 - When the embedding model is remote, the worker sends the indexed field text. Make sure
   it is permitted to send the declared fields to that service; a caller's masks do not
   govern background indexing. Model `send_masked` applies before text leaves the server.
+
+!!! agent "Ask your agent"
+
+    Using the oliviadb-develop skill, search my vector index for the nearest records among
+    those with `status` equal to `open` or `pending` and `total` at least 100, using
+    `where`. Compare the result with the same query and `exact: true`, and tell me if
+    `matched` is far below `examined`. Don't change data.
 
 !!! agent "Ask your agent"
 
@@ -172,7 +182,11 @@ not changed for three doublings or `OLIVIADB_VECTOR_EF_SEARCH` (default 8192) is
 such as text embeddings, stops early; data without it (random vectors) goes to the limit. With
 `ef_search` the breadth is exactly that.
 
-**Filters.** A filter is checked after the traversal, so a selective one can leave few
+**Filters and `where`.** Row rules and conditions are applied to each candidate before it can
+count as a result, so a result is never dropped after the search ended. When a filter or `where`
+is given the answer has `examined` (candidates tested) and `matched` (candidates that passed);
+a small `matched` against a large `examined` tells you the condition is selective. Conditions
+are checked after the traversal, so a selective one can leave few
 candidates. A filtered query starts at 1024 candidates, measures the share that pass, and
 searches again at the breadth that should leave eight matches per requested neighbor (up to
 16384), skipping the records it has already checked. Only when that still leaves fewer than

@@ -23,6 +23,7 @@ fn key(k: &str, tenant: &str, principal: &str) -> ApiKey {
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: tenant.into(), principal: principal.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: HashMap::new(),
+        act_for: vec![],
     }
 }
 
@@ -347,4 +348,22 @@ async fn cursors_are_refused_unless_this_caller_got_them_for_this_listing() {
         assert_eq!(st, 422, "{path} {body}: {v}");
         assert!(v["detail"].as_str().unwrap_or("").contains(says), "{path} {body}: {v}");
     }
+}
+
+/// Refs OliviaDB/oliviadb#430: `POST /v1/state/get_many` answers one entry per key in the order
+/// asked (null for a key the caller does not see), and refuses more than 100 keys.
+#[tokio::test]
+async fn get_many_is_a_route_that_reads_keys_in_one_request() {
+    let f = start("getmany").await;
+    let space = ns(&["gm"]);
+    f.mem.state.put("acme", "agent-a", &space, "x", json!({"v": 1}), &Put::default()).unwrap();
+    f.mem.state.put("acme", "agent-b", &space, "y", json!({"v": 2}), &Put::default()).unwrap();
+    let r = ok(&f, "key-a", "/v1/state/get_many", json!({"namespace": space, "keys": ["y", "x", "z"]})).await;
+    let items = r["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{r}");
+    assert!(items[0].is_null() && items[2].is_null(), "agent-b's private key and a missing key are null: {r}");
+    assert_eq!((items[1]["key"].clone(), items[1]["value"].clone()), (json!("x"), json!({"v": 1})));
+    let keys: Vec<String> = (0..101).map(|i| format!("k{i}")).collect();
+    let (st, v) = post(&f, "key-a", "/v1/state/get_many", &json!({"namespace": space, "keys": keys})).await;
+    assert!(st >= 400 && v.to_string().contains("100"), "{st} {v}");
 }

@@ -62,7 +62,8 @@ fn fixture_audited(dir: &std::path::Path, otlp: &Otlp, hot: bool, audit: Option<
     let mem = Arc::new(Memory::open(config).unwrap());
     let identity =
         Identity { tenant: "fixture".into(), principal: "fixture".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory, Profile::Admin] };
-    let api_key = |token: &str, identity| ApiKey { id: None, expires_ms: None, sha256: sha256(token.as_bytes()), identity, attrs: Default::default() };
+    let api_key =
+        |token: &str, identity| ApiKey { id: None, expires_ms: None, sha256: sha256(token.as_bytes()), identity, attrs: Default::default(), act_for: vec![] };
     let mut reader = identity.clone();
     reader.profiles = vec![Profile::Read];
     let auth = AuthConfig { jwt: None, api_keys: vec![api_key(TOKEN, identity.clone()), api_key("read-only-fixture", reader)] };
@@ -118,6 +119,13 @@ async fn requests(app: &Arc<App>) {
     assert_eq!(hot["aggregates"], json!([{"id":"Doc", "count_lower_bound":1}]));
     assert_eq!(hot["keys"][0]["id"].as_str().unwrap().len(), 32);
     assert!(!hot.to_string().contains(KEY));
+    // Issue 257: `explain=plan` is the name of `profile=explain`; `explain=stats` of `profile=stats`.
+    let renamed = format!("/v1/aggregates/Doc/{KEY}?explain=plan");
+    let (status, again) = http(at, "GET", &renamed, TOKEN, "", "").await;
+    assert_eq!((status, &again["plan"]), (200, &reply["plan"]));
+    let (status, stats) = http(at, "GET", &format!("/v1/aggregates/Doc/{KEY}?explain=stats"), TOKEN, "", "").await;
+    assert!(status == 200 && stats["result"].is_object() && stats["stats"].is_object(), "{stats}");
+    assert_eq!(http(at, "GET", &renamed, "read-only-fixture", "", "").await.0, 403);
 
     let mcp_path = format!("Doc/{KEY}");
     let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
@@ -216,6 +224,33 @@ fn exercise(transport: Transport, ratio: f64, tag: &str) {
                     && traces.iter().any(|c| c.parent_span_id == s.span_id && c.name == "storage.read")
             });
             assert!(parent.is_some(), "{protocol} must propagate the remote context and parent storage spans");
+        }
+        // Issue 286: spans are named by what they do, and the storage reads of a request are one span
+        // with their count, not one span each.
+        for name in ["GET /v1/aggregates/{path}", "mcp tools/call", "mcp tools/call memory_remember"] {
+            assert!(
+                traces.iter().any(|s| s.name == name),
+                "missing root span {name:?}; have {:?}",
+                traces.iter().map(|s| s.name.clone()).collect::<std::collections::BTreeSet<_>>()
+            );
+        }
+        assert!(!traces.iter().any(|s| s.name == "GET" || s.name == "POST" || s.name == "mcp.request"), "a root span named by its method or protocol only");
+        let int = |s: &opentelemetry_proto::tonic::trace::v1::Span, key: &str| {
+            use opentelemetry_proto::tonic::common::v1::any_value::Value::IntValue;
+            s.attributes.iter().find(|a| a.key == key).and_then(|a| match a.value.as_ref()?.value.as_ref()? {
+                IntValue(n) => Some(*n),
+                _ => None,
+            })
+        };
+        let reads: Vec<_> = traces.iter().filter(|s| s.name == "storage.read").collect();
+        assert!(!reads.is_empty());
+        for r in &reads {
+            assert!(int(r, "oliviadb.storage.reads").is_some_and(|n| n >= 1), "a storage.read span says how many reads it stands for");
+            assert_eq!(
+                reads.iter().filter(|o| o.parent_span_id == r.parent_span_id && o.trace_id == r.trace_id).count(),
+                1,
+                "one storage.read span per request"
+            );
         }
         for phase in ["storage.commit", "storage.write", "storage.lock_wait", "model.embed", "index.vector.maintain", "index.bm25.maintain", "replication"] {
             assert!(traces.iter().any(|s| s.name == phase), "missing span {phase}");

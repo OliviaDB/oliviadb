@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::{App, Metrics, Problem, auth::Caller, native::Reply};
+use oliviadb_core::sync::MutexExt;
 use oliviadb_observe::otlp::{KeyValue, MeterProvider as _, SdkMeterProvider};
 use oliviadb_observe::{Protocol, Request};
 use std::collections::BTreeMap;
@@ -20,7 +21,43 @@ pub(crate) fn http_request(app: &App, req: &hyper::Request<hyper::body::Incoming
         Protocol::Http
     };
     let parent = req.headers().get("traceparent").and_then(|v| v.to_str().ok());
-    app.observe.request(protocol, operation(req.method().as_str(), path), parent, false)
+    let request = app.observe.request(protocol, operation(req.method().as_str(), path), parent, false);
+    // `POST /v1/memory/recall`, not `POST`: the route template, as the metrics have it (no key, no
+    // statement, nothing a caller chose). An MCP call is named once its message is read.
+    if protocol != Protocol::Mcp {
+        request.name(format!("{} {}", req.method().as_str(), crate::route_label(path)));
+    }
+    request
+}
+
+/// The span name of an MCP message: `mcp tools/call memory_recall`. The method is one of a fixed
+/// list and the tool one the session may call (`known`), so that nothing a client invents becomes a name.
+pub(crate) fn mcp_span_name(msg: Option<&serde_json::Value>, known: impl Fn(&str) -> bool) -> String {
+    const METHODS: [&str; 12] = [
+        "initialize",
+        "ping",
+        "tools/list",
+        "tools/call",
+        "resources/list",
+        "resources/read",
+        "resources/templates/list",
+        "prompts/list",
+        "prompts/get",
+        "completion/complete",
+        "logging/setLevel",
+        "notifications/initialized",
+    ];
+    let Some(m) = msg.and_then(|m| m.get("method")).and_then(|m| m.as_str()) else { return "mcp".to_string() };
+    if !METHODS.contains(&m) {
+        return "mcp".to_string();
+    }
+    if m == "tools/call"
+        && let Some(tool) = msg.and_then(|m| m.pointer("/params/name")).and_then(|n| n.as_str())
+        && known(tool)
+    {
+        return format!("mcp tools/call {tool}");
+    }
+    format!("mcp {m}")
 }
 
 pub(crate) fn native_request(app: &App, method: &str, path: &str, query: &BTreeMap<String, String>) -> Request {
@@ -28,7 +65,9 @@ pub(crate) fn native_request(app: &App, method: &str, path: &str, query: &BTreeM
         return Request::default();
     }
     let protocol = if path.starts_with("/v1/dli/") { Protocol::Dli } else { Protocol::Native };
-    app.observe.request(protocol, operation(method, path), query.get("traceparent").map(String::as_str), false)
+    let request = app.observe.request(protocol, operation(method, path), query.get("traceparent").map(String::as_str), false);
+    request.name(format!("{method} {}", crate::route_label(path)));
+    request
 }
 
 pub(crate) fn operation(method: &str, path: &str) -> &'static str {
@@ -45,6 +84,9 @@ pub(crate) fn operation(method: &str, path: &str) -> &'static str {
         return "batch.get";
     }
     if path.starts_with("/v1/lookup/") {
+        return "lookup";
+    }
+    if path.starts_with("/v1/find/") {
         return "lookup";
     }
     if path.starts_with("/v1/search/") {
@@ -74,11 +116,11 @@ pub(crate) enum ProfileMode {
 
 pub(crate) fn profile_mode(caller: &Caller, query: &BTreeMap<String, String>) -> Result<Option<ProfileMode>, Problem> {
     let Some(value) = query.get("profile") else { return Ok(None) };
-    crate::native::need(caller, oliviadb_mcp::Profile::Admin, "profiling needs the admin profile")?;
+    crate::native::need(caller, oliviadb_mcp::Profile::Admin, "query plans need the admin key scope (oliviadb.admin)")?;
     match value.as_str() {
         "stats" => Ok(Some(ProfileMode::Stats)),
         "explain" => Ok(Some(ProfileMode::Explain)),
-        _ => Err(Problem::new(400, "invalid-request", "profile: stats or explain")),
+        _ => Err(Problem::new(400, "invalid-request", "explain: plan or stats")),
     }
 }
 
@@ -112,11 +154,11 @@ impl Hot {
     }
 
     pub(crate) fn note(&self, tenant: &str, aggregate: &str, canonical_key: Option<&[u8]>) {
-        Self::increment(&mut self.aggregates.lock().unwrap(), (tenant.into(), aggregate.into()));
+        Self::increment(&mut self.aggregates.lock_ok(), (tenant.into(), aggregate.into()));
         if let Some(key) = canonical_key {
             let hash = oliviadb_memory::crypto::hmac(&self.key, key);
             let id: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
-            Self::increment(&mut self.keys.lock().unwrap(), (tenant.into(), id));
+            Self::increment(&mut self.keys.lock_ok(), (tenant.into(), id));
         }
     }
 
@@ -145,13 +187,17 @@ pub(crate) fn hot(app: &App, caller: &Caller, query: &BTreeMap<String, String>) 
     crate::native::refuse_unknown_params(query, "GET /v1/admin/hot", &["limit", "traceparent"])?;
     let limit = match query.get("limit") {
         None => 10,
-        Some(s) => s.parse::<usize>().ok().filter(|n| (1..=100).contains(n)).ok_or_else(|| Problem::new(400, "invalid-request", "limit: 1 to 100"))?,
+        Some(s) => s
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=100).contains(n))
+            .ok_or_else(|| Problem::new(422, "invalid-request", "limit: 1 to 100").with("limit", 100u64))?,
     };
     let hot = app.hot.as_ref().ok_or_else(|| Problem::new(404, "not-found", "hot profiling is disabled"))?;
     let tenant = &caller.identity.tenant;
     Ok(serde_json::json!({
-        "aggregates": Hot::top(&hot.aggregates.lock().unwrap(), tenant, limit),
-        "keys": Hot::top(&hot.keys.lock().unwrap(), tenant, limit)
+        "aggregates": Hot::top(&hot.aggregates.lock_ok(), tenant, limit),
+        "keys": Hot::top(&hot.keys.lock_ok(), tenant, limit)
     }))
 }
 
@@ -252,7 +298,7 @@ impl Metric {
     pub(crate) fn visit(self, m: &Metrics, mut sample: impl FnMut(u64, &[(&'static str, &str)])) {
         match self {
             Self::HttpRequests => {
-                for ((route, status), n) in m.by_route.lock().unwrap().iter() {
+                for ((route, status), n) in m.by_route.lock_ok().iter() {
                     sample(*n, &[("route", route), ("status", &status.to_string())]);
                 }
             }
@@ -276,15 +322,15 @@ impl Metric {
             Self::SystemBytes => crate::typestats::metric_rows(&m.type_stats, "system_bytes", sample),
             Self::TypeStatsAge => crate::typestats::metric_rows(&m.type_stats, "age", sample),
             Self::StreamPolls => sample(m.stream_polls.load(Ordering::Relaxed), &[]),
-            Self::Records => sample(m.txn.lock().unwrap().records, &[]),
+            Self::Records => sample(m.txn.lock_ok().records, &[]),
             Self::Refused => {
-                let m = m.txn.lock().unwrap();
+                let m = m.txn.lock_ok();
                 for (st, label) in [(403, "403"), (413, "413")] {
                     sample(m.refused.get(&st).copied().unwrap_or_default(), &[("status", label)]);
                 }
             }
             Self::Commits | Self::Attempts | Self::Pessimistic => {
-                let m = m.txn.lock().unwrap();
+                let m = m.txn.lock_ok();
                 let values = match self {
                     Self::Commits => m.commits,
                     Self::Attempts => m.attempts,

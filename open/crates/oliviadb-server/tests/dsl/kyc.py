@@ -46,7 +46,7 @@ c1 = db.get(Customer.key("C1"), tree=True)
 assert c1.kind == CustomerKindRetail(birth_date="[masked]"), c1.kind
 a1 = c1.accounts[0]
 assert a1.status == AccountStatus.CLOSED, "teller closed it"
-assert [(str(x.amount), x.merchant.text) for x in a1.txns] == [("-12.00", "M2"), ("-4.50", "M1"), ("-3.00", "M1")]
+assert [(str(x.amount), x.merchant.text) for x in a1.txns] == [("-12.00", "M2"), ("-3.00", "M1"), ("-4.50", "M1")]
 assert [x.text for x in c1.notes] == ["first", "called back"], "teller put the second note before the first"
 # as_of allowed: the account before teller's update.
 old = db.get(Customer.key("C1"), tree=True, as_of=int(os.environ["OLIVIADB_BEFORE"]))

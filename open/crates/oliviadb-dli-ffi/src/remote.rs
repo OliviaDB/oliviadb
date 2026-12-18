@@ -40,6 +40,10 @@ pub mod op {
     pub const DLI_LAYOUT: u8 = 0x39;
     pub const DLI_LAYOUT_NUMBER: u8 = 0x3A;
     pub const DLI_CALL_AHEAD: u8 = 0x3B;
+    pub const DLI_CALL_C: u8 = 0x47;
+    pub const DLI_RESULT_C: u8 = 0x48;
+    pub const DLI_CALL_AHEAD_C: u8 = 0x49;
+    pub const DLI_RESULTS_C: u8 = 0x4A;
     pub const DLI_CALL_GROUP: u8 = 0x41;
     pub const DLI_GROUP_RESULT: u8 = 0x42;
     pub const DLI_CALL_GROUP_SYNC: u8 = 0x43;
@@ -73,6 +77,10 @@ pub struct Settings {
     /// calls a program repeats on a PCB and send it with the first call of a repetition, so
     /// the server runs the rest ahead (spec/dli-programs.md 3.6, "Patterns"). `None`: on.
     pub pattern: Option<bool>,
+    /// `compact` (`OLIVIADB_DLI_COMPACT=0` turns it off): ask for the compact call frames
+    /// (spec/dli-programs.md 3.9): a call's PCB mask and areas go as the bytes that differ from
+    /// the program's last call on the PCB. `None`: on.
+    pub compact: Option<bool>,
     /// `defer_repl` (`OLIVIADB_DLI_DEFER_REPL=1`): a REPL right after a successful GHU, GHN or
     /// GHNP answers blank at once and is sent with the program's next call (docs/integration.md,
     /// "Deferred REPL"). Off by default: the REPL's own status then comes with a later call.
@@ -110,6 +118,7 @@ impl Settings {
             store: v("OLIVIADB_DLI_STORE"),
             read_ahead: v("OLIVIADB_DLI_READ_AHEAD").and_then(|x| x.parse().ok()),
             record_prefetch: v("OLIVIADB_DLI_RECORD_PREFETCH").map(|x| !matches!(x.as_str(), "0" | "off" | "false" | "no")),
+            compact: v("OLIVIADB_DLI_COMPACT").map(|x| !matches!(x.as_str(), "0" | "off" | "false" | "no")),
             pattern: v("OLIVIADB_DLI_PATTERN").map(|x| !matches!(x.as_str(), "0" | "off" | "false" | "no")),
             defer_repl: v("OLIVIADB_DLI_DEFER_REPL").is_some_and(|x| matches!(x.as_str(), "1" | "true" | "yes")),
             open_timeout_ms: v("OLIVIADB_DLI_OPEN_TIMEOUT_MS").and_then(|x| x.parse().ok()).filter(|n| *n > 0),
@@ -117,7 +126,7 @@ impl Settings {
     }
 
     /// `address` with the options of a JSON object (`key`, `key_file`, `ca_file`,
-    /// `server_name`, `store`, `read_ahead`, `record_prefetch`, `pattern`, `defer_repl`), or with the environment's when `options` is `None`.
+    /// `server_name`, `store`, `read_ahead`, `record_prefetch`, `pattern`, `compact`, `defer_repl`), or with the environment's when `options` is `None`.
     pub fn with_options(address: &str, options: Option<&str>) -> Result<Settings, String> {
         let mut s = match options {
             None => {
@@ -138,6 +147,7 @@ impl Settings {
                 "server_name" => s.server_name = Some(t),
                 "store" => s.store = Some(t),
                 "record_prefetch" => s.record_prefetch = Some(!matches!(t.as_str(), "0" | "off" | "false" | "no")),
+                "compact" => s.compact = Some(!matches!(t.as_str(), "0" | "off" | "false" | "no")),
                 "pattern" => s.pattern = Some(!matches!(t.as_str(), "0" | "off" | "false" | "no")),
                 "defer_repl" => s.defer_repl = matches!(t.as_str(), "1" | "true" | "yes"),
                 "read_ahead" => s.read_ahead = Some(t.parse().map_err(|_| format!("options.read_ahead: 0 to 65535, not {t:?}"))?),
@@ -196,6 +206,10 @@ struct Conn {
     call_reads: bool,
     /// READY echoed `dli_pattern=1`: DLI_CALL_AHEAD may carry a call pattern.
     pattern: bool,
+    /// READY echoed `dli_compact=1`: compact call frames (spec 3.9).
+    compact: bool,
+    /// What both ends hold of each program's PCB for them.
+    shadows: std::collections::HashMap<(u32, u16), oliviadb_dli::compact::Shadow>,
     max_frame: u32,
     /// Shuts the socket down from another thread (ends a read in progress).
     close: Box<dyn Fn() + Send + Sync>,
@@ -223,12 +237,25 @@ impl Conn {
         } else {
             tls(set)?
         };
-        let mut c = Conn { s, stream: 1, read_ahead: 0, call_group: false, group_sync: false, call_reads: false, pattern: false, max_frame: 0, close };
+        let mut c = Conn {
+            s,
+            stream: 1,
+            read_ahead: 0,
+            call_group: false,
+            group_sync: false,
+            call_reads: false,
+            pattern: false,
+            compact: false,
+            shadows: Default::default(),
+            max_frame: 0,
+            close,
+        };
         let ahead = if control { 0 } else { set.read_ahead.unwrap_or(READ_AHEAD) };
         let mut b = 1u16.to_be_bytes().to_vec();
         b.extend_from_slice(&1u16.to_be_bytes());
         let want_pattern = !control && ahead > 0 && set.pattern.unwrap_or(true);
-        put_varint(&mut b, 1 + 2 * u64::from(!control) + u64::from(ahead > 0) + u64::from(want_pattern));
+        let want_compact = !control && set.compact.unwrap_or(true);
+        put_varint(&mut b, 1 + u64::from(want_compact) + 2 * u64::from(!control) + u64::from(ahead > 0) + u64::from(want_pattern));
         put_lp(&mut b, b"dli_session");
         put_lp(&mut b, session.as_bytes());
         if !control {
@@ -240,6 +267,10 @@ impl Conn {
         if ahead > 0 {
             put_lp(&mut b, b"dli_read_ahead");
             put_lp(&mut b, ahead.to_string().as_bytes());
+        }
+        if want_compact {
+            put_lp(&mut b, b"dli_compact");
+            put_lp(&mut b, b"1");
         }
         if want_pattern {
             put_lp(&mut b, b"dli_pattern");
@@ -266,6 +297,7 @@ impl Conn {
                 c.call_group = opts.iter().any(|(k, v)| k == b"dli_call_group" && (v == b"1" || v == b"2"));
                 c.group_sync = opts.iter().any(|(k, v)| k == b"dli_call_group" && v == b"2");
                 c.call_reads = opts.iter().any(|(k, v)| k == b"dli_call_reads" && v == b"1");
+                c.compact = want_compact && opts.iter().any(|(k, v)| k == b"dli_compact" && v == b"1");
                 c.pattern = want_pattern && c.read_ahead > 0 && opts.iter().any(|(k, v)| k == b"dli_pattern" && v == b"1");
             }
             Ok((_, body)) => return Err(format!("HELLO: {}", problem(&body))),
@@ -659,9 +691,57 @@ impl Remote {
 
     pub fn call(&mut self, prog: u32, pcb: u16, func: &[u8], seq: u64, mask: &[u8], areas: &[&[u8]]) -> Result<Result_, Fail> {
         self.flush(prog)?;
+        if self.compact() {
+            let body = self.compact_call(false, prog, pcb, func, seq, mask, areas, &[])?;
+            return parse_result(&body);
+        }
         let b = call_body(prog, pcb, func, seq, mask, areas);
         let body = self.expect(op::DLI_CALL, &b, op::DLI_RESULT)?;
         parse_result(&body)
+    }
+
+    /// Whether the connection takes compact call frames (spec/dli-programs.md 3.9).
+    fn compact(&self) -> bool {
+        self.conn.as_ref().is_some_and(|c| c.compact)
+    }
+
+    /// A DLI_CALL_AHEAD with `tail` after the areas; the standard DLI_RESULTS body of the answer.
+    #[allow(clippy::too_many_arguments)]
+    fn ahead_call(&mut self, prog: u32, pcb: u16, func: &[u8], seq: u64, mask: &[u8], areas: &[&[u8]], tail: &[u8]) -> Result<Vec<u8>, Fail> {
+        if self.compact() {
+            return self.compact_call(true, prog, pcb, func, seq, mask, areas, tail);
+        }
+        let mut b = call_body(prog, pcb, func, seq, mask, areas);
+        b.extend_from_slice(tail);
+        self.expect(op::DLI_CALL_AHEAD, &b, op::DLI_RESULTS)
+    }
+
+    /// A compact call (spec 3.9): the mask and areas as the bytes that differ from the PCB's
+    /// shadow; the answer expanded to the standard DLI_RESULT (`ahead` false) or DLI_RESULTS
+    /// body, and the shadow replaced. A refused or lost call leaves the shadow as it was.
+    #[allow(clippy::too_many_arguments)]
+    fn compact_call(&mut self, ahead: bool, prog: u32, pcb: u16, func: &[u8], seq: u64, mask: &[u8], areas: &[&[u8]], tail: &[u8]) -> Result<Vec<u8>, Fail> {
+        use oliviadb_dli::compact;
+        let mut f = [b' '; 4];
+        f[..func.len().min(4)].copy_from_slice(&func[..func.len().min(4)]);
+        let call = compact::Call { prog, pcb, func: f, seq, mask: mask.to_vec(), areas: areas.iter().map(|a| a.to_vec()).collect() };
+        let mut b = vec![];
+        let max = {
+            let c = self.conn.as_ref().ok_or_else(|| Fail::Lost("the connection to the DL/I server ended earlier".into()))?;
+            compact::put_call(&mut b, &call, c.shadows.get(&(prog, pcb)));
+            c.max_frame as usize
+        };
+        b.extend_from_slice(tail);
+        let (o, a) = if ahead { (op::DLI_CALL_AHEAD_C, op::DLI_RESULTS_C) } else { (op::DLI_CALL_C, op::DLI_RESULT_C) };
+        let body = self.expect(o, &b, a)?;
+        let base = (&call.mask[..], &call.areas[..]);
+        let bad = |e: compact::Bad| Fail::Refused(e.to_string());
+        let (std, shadow) =
+            if ahead { compact::expand_results(&body, base, max.max(1 << 20)) } else { compact::expand_result(&body, base, max.max(1 << 20)) }.map_err(bad)?;
+        if let Some(c) = self.conn.as_mut() {
+            c.shadows.insert((prog, pcb), shadow);
+        }
+        Ok(std)
     }
 
     /// The most calls the server runs ahead of a GN or GNP (0: it does not).
@@ -690,15 +770,14 @@ impl Remote {
         pattern: Option<(bool, &[u8])>,
     ) -> Result<(Result_, Vec<Result_>), Fail> {
         let served = self.served.remove(&prog).unwrap_or(ALL_SERVED);
-        let mut b = call_body(prog, pcb, func, seq, mask, areas);
-        b.extend_from_slice(&served.to_be_bytes());
-        b.extend_from_slice(&ahead.to_be_bytes());
+        let mut t = served.to_be_bytes().to_vec();
+        t.extend_from_slice(&ahead.to_be_bytes());
         if let Some((new, bytes)) = pattern {
             // The call pattern (`Pattern::encode`): whether it is new to the server, and its bytes.
-            b.push(u8::from(new));
-            put_lp(&mut b, bytes);
+            t.push(u8::from(new));
+            put_lp(&mut t, bytes);
         }
-        let body = self.expect(op::DLI_CALL_AHEAD, &b, op::DLI_RESULTS)?;
+        let body = self.ahead_call(prog, pcb, func, seq, mask, areas, &t)?;
         let bad = |_| Fail::Refused("a malformed DLI_RESULTS".into());
         let mut r = Rd::new(&body);
         let first = parse_result(r.lp().map_err(bad)?)?;
@@ -714,10 +793,9 @@ impl Remote {
     /// The REPL's result, and whether the server kept the read-ahead.
     pub fn call_keep(&mut self, prog: u32, pcb: u16, func: &[u8], mask: &[u8], areas: &[&[u8]], given: u16) -> Result<(Result_, bool), Fail> {
         self.served.remove(&prog);
-        let mut b = call_body(prog, pcb, func, 0, mask, areas);
-        b.extend_from_slice(&given.to_be_bytes());
-        b.extend_from_slice(&ALL_SERVED.to_be_bytes());
-        let body = self.expect(op::DLI_CALL_AHEAD, &b, op::DLI_RESULTS)?;
+        let mut t = given.to_be_bytes().to_vec();
+        t.extend_from_slice(&ALL_SERVED.to_be_bytes());
+        let body = self.ahead_call(prog, pcb, func, 0, mask, areas, &t)?;
         let bad = |_| Fail::Refused("a malformed DLI_RESULTS".into());
         let mut r = Rd::new(&body);
         let first = parse_result(r.lp().map_err(bad)?)?;
@@ -900,6 +978,9 @@ impl Remote {
         }
         if how <= 1 {
             self.states.lock().unwrap().remove(&prog);
+            if let Some(c) = self.conn.as_mut() {
+                c.shadows.retain(|(p, _), _| *p != prog);
+            }
         }
         let seq = if matches!(how, 0 | 2) { self.next_seq() } else { 0 };
         let mut b = prog.to_be_bytes().to_vec();

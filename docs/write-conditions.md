@@ -1,0 +1,133 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Conditions on a write
+
+A rule such as "a debit may not take the balance below minus the overdraft, and only an open
+account is debited" is **one operation**: the write states what must hold, the server checks it in
+the same transaction as the change, and a refusal says which condition failed. There is no read
+before the write, so no second round trip and no race between the read and the write.
+
+The members below are for `update`, `put` and `delete` in `POST /v1/txn`, and in the body of a
+single `PATCH`, `PUT` or `DELETE` of a node. The specification is `spec/native-protocol.md` 4.11.
+
+## The members
+
+| Member | Holds of | Meaning |
+|---|---|---|
+| `where` | the node as it is when the operation runs | a condition object as in [queries](queries.md), or an array of them (at most 16, all must be true) |
+| `after` | the node as the operation leaves it | the same; for `update` and `put` |
+| `if_version` | the node (with `scope`, its subtree) | it has not changed since that version (a lost update is refused) |
+| `scope` | `if_version`, and `unchanged` | `"node"` (default) or `"aggregate"`: the node and everything below it |
+| `returning` | `update`, `put` | `true` or field names: their values after the operation, in `values` |
+
+An item of a `where` or `after` array may carry a name: `{"name": "funds", "cond": {...}}`. The name
+is only echoed in the refusal; the place of the condition in its list is always there too, so a
+client can match a refusal to the condition it sent without comparing text.
+
+## Fields and arithmetic in a comparison
+
+In `where` and `after` the value of a comparison may be computed from the node:
+
+| Operand | Is |
+|---|---|
+| a literal | `"0.00"`, `5`, `"open"` |
+| `{"field": "overdraft"}` | the node's own field (a field the profile shows) |
+| `{"neg": X}` | minus X |
+| `{"plus": [X, Y]}`, `{"minus": [X, Y]}` | the sum, the difference (`plus` takes 2 to 8 operands) |
+| `{"coalesce": [X, Y]}` | the first operand that has a value |
+
+Integers and decimals are exact (a decimal at the scale of the field it is compared with), float64 is
+binary floating point. A field with no value makes a comparison *unknown*, which is not true, and `not`
+of it is not true either (the rule of SQL, as in the [queries](queries.md) page): write
+`coalesce` where a missing value should mean something. The rule above is
+
+```json
+{"op": "update", "path": "Account/A1", "add": {"balance": "-25.00"},
+ "where": [{"name": "open", "cond": {"status": "open"}}],
+ "after": [{"name": "funds", "cond": {"balance": {"ge": {"neg": {"coalesce": [{"field": "overdraft"}, "0.00"]}}}}}],
+ "returning": ["balance"]}
+```
+
+The operands are the fields of the same node. A condition that names a field of another node is not part
+of this version: read the other node in the same transaction and `check` it.
+
+## Versions and subtrees
+
+`if_version` is the `unchanged` test inside the operation. It guards the node's own stored value, so a
+child posted below it is not a change of the node. With `"scope": "aggregate"` the guard covers the node
+**and everything below it**: a child that was changed, added or removed since the version is a change. This is
+what a screen that shows a customer with its accounts needs: the delete of the customer is refused when an
+account was posted after the screen was read. A guard over a subtree reads the subtree, so it is for
+records of the size of an aggregate (at most 100 000 nodes; more is 413), and a profile with `rows` rules on the
+aggregate cannot use it (a change of a node the profile hides would show).
+
+A version older than the history kept is 410, `gone`: the caller's copy is stale either way, and a client may
+treat it as it treats the change.
+
+## What a refusal says
+
+| Refusal | Status and type | Members |
+|---|---|---|
+| a `where` or `after` that does not hold | 412 `condition-failed` | `phase`, `condition`, `condition_name`, `op_index`, `path`, and `field`, `op`, `expected` for a plain comparison |
+| `if_version` or `unchanged` over a changed node | 412 `precondition-failed` | `reason: "changed"`, `since`, `scope`, `op_index`, `path` |
+| a malformed condition | 422 | `condition` |
+
+Every problem of an operation of a transaction has `op_index`, its place in `ops` (a single write is
+operation 0). Problems that said only a status carry `reason`: 404 `node-missing` or `parent-missing`;
+409 `exists`, `unique-index` or `referenced`; 422 `alias`, a second operation of the transaction that
+names the same key as an earlier one (with `alias_of`) once its `$name` is replaced, which is one mutation
+too many for a key. Branch on `type` and `reason`; `detail` is for people. The
+answers in `results` are in the order of `ops`. A server tells what it supports
+before a client uses it: `GET /v1/capabilities` (and READY's `features`) lists `txn.conditions`,
+`txn.aggregate-version`, `txn.returning` and the other names.
+
+## Example
+
+The shelf of the [HTTP examples](http-examples.md): a count that may not go below zero, and a delete of a
+shelf that is refused because a book was added after the shelf was read.
+
+<!-- test: http/16-conditions.sh -->
+```sh
+H='content-type: application/json'
+curl -fsS -X POST "$OLIVIADB_URL/v1/aggregates/Shelf/cnd" -H "Authorization: Token $OLIVIADB_KEY" -H "$H" \
+  -d '{"fields": {"label": "conditions", "count": 5}}' >/dev/null
+# 5 - 3 = 2: the condition on the new value holds, and the answer says what the count is now.
+curl -fsS "$OLIVIADB_URL/v1/txn" -H "Authorization: Token $OLIVIADB_KEY" -H "$H" \
+  -d '{"ops": [{"op": "update", "path": "Shelf/cnd", "add": {"count": -3},
+                "after": [{"name": "not-negative", "cond": {"count": {"ge": 0}}}], "returning": ["count"]}]}' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["results"][0]["values"] == {"count": 2}, d'
+# 2 - 3 = -1: refused, and the refusal names the condition and the operation.
+code=$(curl -sS -o refused.json -w '%{http_code}' "$OLIVIADB_URL/v1/txn" -H "Authorization: Token $OLIVIADB_KEY" -H "$H" \
+  -d '{"ops": [{"op": "update", "path": "Shelf/cnd", "add": {"count": -3},
+                "after": [{"name": "not-negative", "cond": {"count": {"ge": 0}}}]}]}')
+test "$code" = 412
+python3 -c 'import json; d=json.load(open("refused.json")); assert d["type"].endswith("/condition-failed") and d["phase"] == "after" and d["condition_name"] == "not-negative" and d["op_index"] == 0, d'
+# A comparison with a computed value: the count is above the count minus one.
+curl -fsS "$OLIVIADB_URL/v1/txn" -H "Authorization: Token $OLIVIADB_KEY" -H "$H" \
+  -d '{"ops": [{"op": "update", "path": "Shelf/cnd", "fields": {"label": "still"},
+                "where": {"count": {"gt": {"minus": [{"field": "count"}, 1]}}}}]}' >/dev/null
+# The version guard: read the shelf, add a book, then try to delete the shelf as it was read.
+v=$(curl -fsS "$OLIVIADB_URL/v1/aggregates/Shelf/cnd" -H "Authorization: Token $OLIVIADB_KEY" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+curl -fsS "$OLIVIADB_URL/v1/txn" -H "Authorization: Token $OLIVIADB_KEY" -H "$H" \
+  -d '{"ops": [{"op": "insert", "path": "Shelf/cnd/Book/1111111111111", "fields": {"title": "Late", "price": "1.00"}}]}' >/dev/null
+code=$(curl -sS -o stale.json -w '%{http_code}' "$OLIVIADB_URL/v1/txn" -H "Authorization: Token $OLIVIADB_KEY" -H "$H" \
+  -d "{\"ops\": [{\"op\": \"delete\", \"path\": \"Shelf/cnd\", \"if_version\": \"$v\", \"scope\": \"aggregate\"}]}")
+test "$code" = 412
+python3 -c 'import json; d=json.load(open("stale.json")); assert d["reason"] == "changed" and d["scope"] == "aggregate" and d["op_index"] == 0, d'
+# The shelf record itself did not change, so a guard on the node alone passes.
+curl -fsS "$OLIVIADB_URL/v1/txn" -H "Authorization: Token $OLIVIADB_KEY" -H "$H" \
+  -d "{\"ops\": [{\"op\": \"update\", \"path\": \"Shelf/cnd\", \"fields\": {\"label\": \"kept\"}, \"if_version\": \"$v\"}]}" >/dev/null
+curl -fsS -X DELETE "$OLIVIADB_URL/v1/aggregates/Shelf/cnd" -H "Authorization: Token $OLIVIADB_KEY" >/dev/null
+```
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, change the debit of the ledger service so that it is one
+    operation: add the amount to the balance with a `where` that the account is open and an
+    `after` that the balance is not below minus the overdraft (the overdraft is optional, so
+    use coalesce). Then, with a server running, check that a debit to exactly the limit is
+    accepted, that one cent more is refused with the failed condition named, and that a
+    closed account names the other condition. Last, make the delete of a customer carry
+    `if_version` with `scope: "aggregate"` and show that posting to one of its accounts
+    after the read makes the delete fail with nothing deleted.
+    ```

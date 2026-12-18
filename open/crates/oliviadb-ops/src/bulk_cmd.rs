@@ -46,6 +46,7 @@ struct Opts {
     to: Option<String>,
     part_records: usize,
     as_of: Option<u64>,
+    tree: bool,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -58,6 +59,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--kind" => o.kind = Some(val()?),
             "--path" => o.path = Some(val()?),
             "--format" => o.format = Some(Format::parse(&val()?)?),
+            "--tree" => o.tree = true,
             "--out" => o.out = Some(val()?.into()),
             "--in" => o.input = Some(val()?.into()),
             "--job" => o.job = Some(val()?),
@@ -128,6 +130,9 @@ fn is_root(rec: &Record) -> bool {
 fn export(o: &Opts) -> Result<Value, String> {
     let (kind, path) = (o.kind.as_deref().ok_or("--kind is required")?, o.path.as_deref().ok_or("--path is required")?);
     let format = o.format.ok_or("--format is required")?;
+    if o.tree && kind != "aggregate" {
+        return Err("--tree is only for --kind aggregate".into());
+    }
     let dir = o.out.as_deref().ok_or("--out is required")?;
     let socket = o.socket.as_deref().ok_or("--native-socket is required")?;
     let ims: Option<(Dbd, Runtime)> = if format == Format::ImsUnload {
@@ -159,7 +164,7 @@ fn export(o: &Opts) -> Result<Value, String> {
     let mut m = match fs::read(dir.join(MANIFEST)) {
         Ok(b) => {
             let m: Value = serde_json::from_slice(&b).map_err(|x| format!("{MANIFEST}: {x}"))?;
-            if m["kind"] != kind || m["path"] != path || m["format"] != format.name() {
+            if m["kind"] != kind || m["path"] != path || m["format"] != format.name() || m["tree"].as_bool().unwrap_or(false) != o.tree {
                 return Err("--out holds an export of another kind, path or format".into());
             }
             if o.as_of.is_some_and(|v| m["as_of"].as_str().and_then(|s| s.parse::<u64>().ok()) != Some(v)) {
@@ -172,7 +177,7 @@ fn export(o: &Opts) -> Result<Value, String> {
             if fs::read_dir(dir).map_err(e)?.next().is_some() {
                 return Err("--out is not empty and holds no export manifest".into());
             }
-            json!({"kind": kind, "path": path, "format": format.name(), "as_of": o.as_of.map(|v| v.to_string()),
+            json!({"kind": kind, "path": path, "format": format.name(), "tree": o.tree, "as_of": o.as_of.map(|v| v.to_string()),
                    "next": null, "complete": false, "parts": [], "records": 0})
         }
     };
@@ -189,6 +194,9 @@ fn export(o: &Opts) -> Result<Value, String> {
         if format == Format::ImsUnload {
             while !server_done && (pending.len() < o.part_records || pending.iter().rposition(is_root).unwrap_or(0) == 0) {
                 let mut q = vec![("method", "GET".to_string()), ("kind", kind.into()), ("path", path.into()), ("limit", PAGE.to_string())];
+                if o.tree {
+                    q.push(("tree", "true".to_string()));
+                }
                 if let Some(v) = m["as_of"].as_str() {
                     q.push(("as_of", v.into()));
                 }
@@ -250,6 +258,9 @@ fn export(o: &Opts) -> Result<Value, String> {
             let mut done = false;
             while records.len() < o.part_records {
                 let mut q = vec![("method", "GET".to_string()), ("kind", kind.into()), ("path", path.into()), ("limit", PAGE.to_string())];
+                if o.tree {
+                    q.push(("tree", "true".to_string()));
+                }
                 if let Some(v) = m["as_of"].as_str() {
                     q.push(("as_of", v.into()));
                 }
@@ -272,15 +283,42 @@ fn export(o: &Opts) -> Result<Value, String> {
                 }
             }
             if !records.is_empty() {
-                let name = format!("part-{:06}.{}", m["parts"].as_array().map_or(0, Vec::len), format.extension());
-                let tmp = dir.join(format!(".{name}.tmp"));
-                let mut f = File::create(&tmp).map_err(e)?;
-                bulk_format::write(format, &mut f, &records)?;
-                f.sync_all().map_err(e)?;
-                fs::rename(&tmp, dir.join(&name)).map_err(e)?;
-                m["parts"].as_array_mut().unwrap().push(json!({"file": name, "records": records.len(), "sha256": sha_file(&dir.join(&name))?}));
-                m["records"] = json!(m["records"].as_u64().unwrap_or(0) + records.len() as u64);
-                fetched += records.len() as u64;
+                // A part: one file, or for csv-table one file per record type (a table each).
+                let index = m["part_count"].as_u64().unwrap_or(m["parts"].as_array().map_or(0, Vec::len) as u64);
+                let mut groups: Vec<(Option<String>, Vec<Record>)> = vec![];
+                if format == Format::CsvTable {
+                    for r in std::mem::take(&mut records) {
+                        let t = bulk_format::record_type(&r.path).to_string();
+                        match groups.iter_mut().find(|(g, _)| g.as_deref() == Some(t.as_str())) {
+                            Some((_, v)) => v.push(r),
+                            None => groups.push((Some(t), vec![r])),
+                        }
+                    }
+                } else {
+                    groups.push((None, std::mem::take(&mut records)));
+                }
+                for (ty, group) in groups {
+                    let name = match &ty {
+                        Some(t) => format!("part-{index:06}.{}.{}", t.replace(['/', '\\'], "_"), format.extension()),
+                        None => format!("part-{index:06}.{}", format.extension()),
+                    };
+                    let tmp = dir.join(format!(".{name}.tmp"));
+                    let mut f = File::create(&tmp).map_err(e)?;
+                    let mut entry = json!({"file": name, "records": group.len()});
+                    if format == Format::CsvTable {
+                        entry["type"] = json!(ty);
+                        entry["columns"] = json!(bulk_format::write_table(&mut f, &group)?);
+                    } else {
+                        bulk_format::write(format, &mut f, &group)?;
+                    }
+                    f.sync_all().map_err(e)?;
+                    fs::rename(&tmp, dir.join(&name)).map_err(e)?;
+                    entry["sha256"] = json!(sha_file(&dir.join(&name))?);
+                    m["parts"].as_array_mut().unwrap().push(entry);
+                    m["records"] = json!(m["records"].as_u64().unwrap_or(0) + group.len() as u64);
+                    fetched += group.len() as u64;
+                }
+                m["part_count"] = json!(index + 1);
             }
             m["complete"] = json!(done);
             write_atomic(dir, MANIFEST, &serde_json::to_vec_pretty(&m).map_err(e)?)?;
@@ -312,6 +350,9 @@ fn inputs(input: &Path, format: Format) -> Result<Vec<PathBuf>, String> {
 
 fn load(o: &Opts) -> Result<Value, String> {
     let format = o.format.ok_or("--format is required")?;
+    if format == Format::CsvTable {
+        return Err("--format csv-table is for export only; load a csv, ndjson or parquet export".into());
+    }
     let kind = o.kind.as_deref().unwrap_or(if format == Format::ImsUnload { "dli" } else { "aggregate" });
     if !matches!(kind, "aggregate" | "dli") {
         return Err("--kind must be aggregate or dli".into());

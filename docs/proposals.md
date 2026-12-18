@@ -169,6 +169,86 @@ curl -sS -X POST "$OLIVIADB_URL/v1/proposals/$ID/reject"  -H "Authorization: Bea
   -d '{"reason": "wrong region"}'
 ```
 
+## Try it on a server
+
+A small schema with a loader (writes the first record), the agent and the reviewer. The requests
+run in CI (group `guide-proposals`).
+
+<!-- test: guide-proposals/shop.olv -->
+```text
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)
+  2 region: string(4)
+}
+
+profile loader for service "loader" {
+  insert Customer
+  update Customer/{id} fields(region)
+  get Customer/{id}
+}
+
+profile advisor for agent "advisor" {
+  get Customer/{id}
+  propose update Customer/{id} fields(region)
+}
+
+profile reviewer for service "review-ui" {
+  approve proposals of advisor
+  get Customer/{id}
+}
+```
+
+<!-- test: guide-proposals/01-server.sh -->
+```sh
+for k in loader advisor review; do (umask 077; openssl rand -hex 24 > key-$k); done
+h() { oliviadb-server --hash-key "$(cat key-$1)"; }
+cat > config.json <<EOS
+{"listen": "127.0.0.1:8080", "dir": "data", "schema": "shop.olv",
+ "api_keys": [
+  {"sha256": "$(h loader)",  "tenant": "demo", "principal": "loader",    "scopes": ["read", "write"]},
+  {"sha256": "$(h advisor)", "tenant": "demo", "principal": "advisor",   "scopes": ["read", "write"]},
+  {"sha256": "$(h review)",  "tenant": "demo", "principal": "review-ui", "scopes": ["read", "write"]}]}
+EOS
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+for i in $(seq 150); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && exit 0; sleep 0.2; done
+echo "the server did not start: see server.log" >&2; exit 1
+```
+
+<!-- test: guide-proposals/02-propose.sh -->
+```sh
+U=http://127.0.0.1:8080; J='content-type: application/json'
+as() { echo "Authorization: Token $(cat key-$1)"; }
+curl -fsS "$U/v1/aggregates/Customer/C1" -H "$(as loader)" -H "$J" -d '{"fields": {"name": "Ada", "region": "EU"}}' >/dev/null
+# The agent proposes; nothing is written.
+id=$(curl -fsS "$U/v1/proposals" -H "$(as advisor)" -H "$J" \
+  -d '{"reason": "customer moved to the US", "ops": [{"op": "update", "path": "Customer/C1", "fields": {"region": "US"}}]}' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"] == "pending", d; print(d["id"])')
+curl -fsS "$U/v1/aggregates/Customer/C1" -H "$(as loader)" \
+  | python3 -c 'import json,sys; assert json.load(sys.stdin)["fields"]["region"] == "EU"'
+# The reviewer sees the queue and the difference, then approves: the change is written.
+curl -fsS "$U/v1/proposals" -H "$(as review)" \
+  | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["proposals"]) == 1'
+curl -fsS "$U/v1/proposals/$id" -H "$(as review)" | grep -q '"US"'
+test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$U/v1/proposals/$id/approve" -H "$(as advisor)")" = 403
+curl -fsS -X POST "$U/v1/proposals/$id/approve" -H "$(as review)" -H "$J" -d '{"reason": "checked with the customer"}' >/dev/null
+curl -fsS "$U/v1/aggregates/Customer/C1" -H "$(as loader)" \
+  | python3 -c 'import json,sys; assert json.load(sys.stdin)["fields"]["region"] == "US"'
+# A second proposal goes stale when the record changes before it is decided: 409, nothing written.
+id2=$(curl -fsS "$U/v1/proposals" -H "$(as advisor)" -H "$J" \
+  -d '{"reason": "back to the EU", "ops": [{"op": "update", "path": "Customer/C1", "fields": {"region": "EU"}}]}' \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+curl -fsS -X PATCH "$U/v1/aggregates/Customer/C1" -H "$(as loader)" -H "$J" -d '{"fields": {"region": "UK"}}' >/dev/null
+code=$(curl -sS -o stale.json -w '%{http_code}' -X POST "$U/v1/proposals/$id2/approve" -H "$(as review)" -H "$J" -d '{}')
+test "$code" = 409
+grep -q proposal-stale stale.json
+curl -fsS "$U/v1/aggregates/Customer/C1" -H "$(as loader)" \
+  | python3 -c 'import json,sys; assert json.load(sys.stdin)["fields"]["region"] == "UK"'
+```
+
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-develop skill, add a profile for a support agent that may propose
@@ -185,7 +265,7 @@ curl -sS -X POST "$OLIVIADB_URL/v1/proposals/$ID/reject"  -H "Authorization: Bea
 
 | Route | Who | Does |
 |---|---|---|
-| `POST /v1/proposals` | a profile with propose grants (scope `oliviadb.memory`) | submit `{"reason", "ops", "expires_in"?}` (`expires_in`: a number is seconds, `3600`; a string is a duration, `"12h"` or `"2d"`; at most `30d`); `ops` are `insert`, `update`, `delete` as in `POST /v1/txn` (not `put`, not `unchanged`); answers 201 with the pending proposal |
+| `POST /v1/proposals` | a profile with propose grants (scope `oliviadb.write`) | submit `{"reason", "ops", "expires_in"?}` (`expires_in`: a number is seconds, `3600`; a string is a duration, `"12h"` or `"2d"`; at most `30d`); `ops` are `insert`, `update`, `delete` as in `POST /v1/txn` (not `put`, not `unchanged`); answers 201 with the pending proposal |
 | `GET /v1/proposals` | the author and the approvers (scope `oliviadb.read`) | `status` (`pending` by default, `approved`, `rejected`, `stale`, `expired`, `withdrawn`, `erased`, `all`), `limit` (1 to 1000, 100), `after`; oldest first; `{"proposals", "next"}`, pass `next` as `after` |
 | `GET /v1/proposals/{id}` | the same | the proposal, each operation as a difference (`before`, `after`, or per field `changes: {f: {from, to}}`; `hidden_changes: N` when N changed fields are not shown by the viewer's `fields` or `except`; `hidden` when the viewer's profile does not grant `get`), and `applies` while pending |
 | `POST /v1/proposals/{id}/approve` | a profile that approves the author's profile | applies it; `{"reason"}` is a note for the audit log |
@@ -235,6 +315,12 @@ decided proposals become unreadable with the key: inspecting one shows the opera
 subject's records, the paths of its operations (which hold the record's key) and the reason,
 decision and error texts are removed (the answer counts them as `proposals_scrubbed`). The
 audit log keeps what it logged: do not put personal data in a reason.
+
+The audit log records a proposal's `reason`, and the `decision` of an approval or rejection,
+verbatim. A server that must keep free text out of it, as the text of SQL statements is kept
+out, sets `"audit_proposal_text": "redacted"` in its configuration: the lines then carry
+`reason_bytes` and `reason_sha256` (and the same for `decision` and `error`) instead of the
+text, and the digest lets you match a line with the proposal you hold.
 
 Erasing needs a confirmation, as `memory_erase_subject` does: the first call answers 202 with
 `input_required` (the URL where another principal with the admin profile confirms,

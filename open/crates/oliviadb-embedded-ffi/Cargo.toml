@@ -1,0 +1,17 @@
+[package]
+name = "oliviadb-embedded-ffi"
+description = "OliviaDB: the aggregates in the caller's process through a C ABI (liboliviadb_embedded_ffi), for the Java, Python and JavaScript SDKs' embedded mode; header include/oliviadb_embedded.h"
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "oliviadb_embedded_ffi"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+oliviadb-embedded = { path = "../oliviadb-embedded", version = "=0.6.0" }
+serde_json = "1.0.128"

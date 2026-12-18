@@ -86,6 +86,9 @@ fn replay_matches_reference_after_rollover_reopen_and_gc() {
     let (sealed, bytes) = pitr::archive(&inv, &base, &archive).unwrap();
     assert!(at < sealed && bytes > 45 * 1024);
     pitr::end(&inv, &base).unwrap();
+    // After `end` the retention is off: archiving says so and what to do, not the operating system's error.
+    let e = pitr::archive(&inv, &base, &scratch.path("after-end")).unwrap_err();
+    assert!(e.contains("WAL retention is not on") && e.contains("pitr begin") && !e.contains("No such file"), "{e}");
     // No original source is consulted during recovery, after normal reopen has retired WALs.
     let db = open(&source, Options::default());
     assert!(fs::read_dir(&source).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with("wal-")).count() < 3);
@@ -94,8 +97,12 @@ fn replay_matches_reference_after_rollover_reopen_and_gc() {
     assert_eq!(pitr::restore(&base, &archive, &restored, at, None).unwrap(), 46);
     let expected = inventory(reference.clone());
     assert_eq!(pitr::verify(&restored, &expected).unwrap(), (at, 47));
-    open(&reference, Options::default()).commit(&[put(b"unexpected", b"not at the cut")]).unwrap();
-    assert!(pitr::verify(&restored, &expected).unwrap_err().contains("differs"));
+    // The reference goes on after the cut (a version past it, as a server that kept running writes).
+    open(&reference, Options::default()).apply_replicated(at + 1, &[put(b"unexpected", b"not at the cut")]).unwrap();
+    let e = pitr::verify(&restored, &expected).unwrap_err();
+    assert!(e.contains("differs"), "{e}");
+    // The reference was committed to after the cut: the message says it is the newer side.
+    assert!(e.contains("newer than the cut") && e.contains(&at.to_string()), "{e}");
     assert!(pitr::restore(&base, &archive, &restored, at, None).unwrap_err().contains("exists"));
     for v in [baseline - 1, sealed + 1] {
         assert!(pitr::restore(&base, &archive, &scratch.path("outside"), v, None).unwrap_err().contains("outside sealed coverage"));
@@ -154,6 +161,9 @@ fn a_cut_replays_every_tree_and_recovers_cross_store_units() {
     for p in &paths {
         open(p, Options::default()).commit(&[put(b"k", b"base")]).unwrap();
     }
+    // The memory directory's format mark: baseline and restore carry its bytes, so a start on the
+    // restored directory does not take it for data of 0.4.0 or earlier.
+    fs::write(server.join("memory").join(oliviadb_ops::backup::FORMAT_FILE), b"mark-fixture").unwrap();
     let keys = scratch.path("key-state-fixture");
     fs::create_dir_all(keys.join("memory/keys")).unwrap();
     // Format-only test material; no running server ever uses it.
@@ -196,6 +206,7 @@ fn a_cut_replays_every_tree_and_recovers_cross_store_units() {
             assert_eq!(db.get(b"k", u64::MAX).unwrap().as_deref(), Some(if i < 3 { b"base" } else { expected }));
             assert_eq!(db.get(prep, u64::MAX).unwrap(), None);
         }
+        assert_eq!(fs::read(restored.join("memory").join(oliviadb_ops::backup::FORMAT_FILE)).unwrap(), b"mark-fixture");
         assert!(!restored.join("memory/keys/6162").exists());
         assert!(restored.join("memory/keys/6162.destroyed").is_file());
     }
@@ -478,4 +489,109 @@ fn a_target_inside_a_chunked_bulk_load_restores_all_or_none_of_it() {
     assert_eq!(held(load_ts, "at"), 5, "the load's version restores all of it");
     assert_eq!(held(load_ts + 1, "after-one"), 5, "a version between the load and its seal restores all of it");
     assert_eq!(held(sealed_ts, "sealed"), 5);
+}
+
+fn read(p: &Path, key: &[u8]) -> Option<Vec<u8>> {
+    open(p, Options::default()).get(key, u64::MAX).unwrap()
+}
+
+/// The WAL of a tree that stays open (the server runs) is shipped in pieces, with no stop, and
+/// every cut restores exactly. Expected values are the ones the test committed itself.
+#[test]
+fn ship_from_a_running_tree_in_pieces_restores_each_cut() {
+    let scratch = Scratch::new();
+    let src = scratch.path("src");
+    let inv = inventory(src.clone());
+    let (base, log) = (scratch.path("base"), scratch.path("log"));
+    let opts = Options { memtable_bytes: 4096, ..Options::default() };
+    open(&src, opts.clone()).commit(&[put(b"k", b"base")]).unwrap();
+    let baseline = pitr::begin(&inv, &base).unwrap();
+    // The server keeps the tree open for the rest of the test: nothing below stops it.
+    let mut live = open(&src, opts);
+    let v1 = live.commit(&[put(b"k", b"one"), put(b"gone", b"x")]).unwrap();
+    live.sync_log().unwrap();
+    assert!(v1 > baseline);
+    let (n, first) = pitr::ship(&inv, &base, &log, v1).unwrap();
+    assert_eq!(n, 1);
+    assert!(first > 0);
+    assert_eq!(pitr::ship(&inv, &base, &log, v1).unwrap(), (0, 0), "nothing new, nothing shipped");
+    // More commits, with rollovers to new log files; the second ship adds only what is new.
+    for i in 0..30u8 {
+        live.commit(&[put(format!("f{i:02}").as_bytes(), &[i; 512])]).unwrap();
+    }
+    let v2 = live.commit(&[put(b"k", b"two"), (b"gone".to_vec(), None)]).unwrap();
+    live.sync_log().unwrap();
+    assert!(live.wal_sequence() > 1);
+    let (n, second) = pitr::ship(&inv, &base, &log, v2).unwrap();
+    assert_eq!(n, 2);
+    assert!(second > 30 * 512);
+    // A commit after the cut is not needed by the cut; a torn record after the valid prefix is not shipped.
+    let tail = src.join(format!("wal-{:08}.log", live.wal_sequence()));
+    let mut f = fs::OpenOptions::new().append(true).open(&tail).unwrap();
+    std::io::Write::write_all(&mut f, &[0x17; 13]).unwrap();
+    assert_eq!(pitr::ship(&inv, &base, &log, v2).unwrap(), (0, 0));
+    for (at, k, gone) in [(v1, &b"one"[..], true), (v2, &b"two"[..], false)] {
+        let out = scratch.path(&format!("r{at}"));
+        pitr::restore(&base, &log, &out, at, None).unwrap();
+        let store = out.join("dli").join("0");
+        assert_eq!(read(&store, b"k").as_deref(), Some(k));
+        assert_eq!(read(&store, b"gone").is_some(), gone);
+        assert_eq!(read(&store, b"f29").is_some(), at == v2);
+    }
+    // A version the tree does not yet hold is refused, not guessed.
+    let e = pitr::ship(&inv, &base, &log, v2 + (1 << 40)).unwrap_err();
+    assert!(e.contains("seal the cut first"), "{e}");
+    // Integrity and no gaps: a changed piece, a removed manifest, an edited manifest.
+    let parts: Vec<_> = fs::read_dir(log.join("0")).unwrap().map(|e| e.unwrap().path()).collect();
+    let part = parts.iter().min().unwrap();
+    let saved = fs::read(part).unwrap();
+    let mut bad = saved.clone();
+    bad[0] ^= 1;
+    fs::write(part, &bad).unwrap();
+    assert!(pitr::restore(&base, &log, &scratch.path("x1"), v2, None).unwrap_err().contains("checksum"));
+    assert!(!scratch.path("x1").exists());
+    fs::write(part, &saved).unwrap();
+    let first = log.join("SHIP-00000001.json");
+    let keep = fs::read(&first).unwrap();
+    fs::remove_file(&first).unwrap();
+    assert!(pitr::restore(&base, &log, &scratch.path("x2"), v2, None).unwrap_err().contains("gap in the archive"));
+    let edited = String::from_utf8(keep.clone()).unwrap().replace("\"bytes\": \"", "\"bytes\": \"1");
+    fs::write(&first, edited).unwrap();
+    assert!(pitr::restore(&base, &log, &scratch.path("x3"), v2, None).unwrap_err().contains("hash chain"));
+    fs::write(&first, keep).unwrap();
+    pitr::restore(&base, &log, &scratch.path("x4"), v2, None).unwrap();
+    // A retained log that is gone from the source leaves a gap: the ship says so.
+    let seq = live.wal_sequence();
+    live.commit(&[put(b"late", b"1")]).unwrap();
+    fs::remove_file(src.join(format!("wal-{:08}.log", seq - 1))).ok();
+    let missing = pitr::ship(&inv, &base, &scratch.path("fresh"), v2);
+    assert!(missing.is_err(), "a fresh archive cannot be built over a missing log");
+}
+
+/// A ship that died after copying pieces and before its manifest appeared (or in the middle of
+/// writing it) leaves files no manifest names; the next ship replaces them and the archive stays
+/// exact. The crash is made by hand: the pieces of a ship are copied, its manifest never renamed.
+#[test]
+fn a_crashed_ship_leaves_nothing_the_next_ship_trusts() {
+    let scratch = Scratch::new();
+    let src = scratch.path("src");
+    let inv = inventory(src.clone());
+    let (base, log) = (scratch.path("base"), scratch.path("log"));
+    open(&src, Options::default()).commit(&[put(b"k", b"base")]).unwrap();
+    pitr::begin(&inv, &base).unwrap();
+    let mut live = open(&src, Options::default());
+    let v1 = live.commit(&[put(b"k", b"one")]).unwrap();
+    pitr::ship(&inv, &base, &log, v1).unwrap();
+    let v2 = live.commit(&[put(b"k", b"two")]).unwrap();
+    live.sync_log().unwrap();
+    // Crash residue: a stray piece with garbage and a half-written manifest.
+    fs::write(log.join("0").join("wal-00000001.0000000000009999.part"), b"garbage").unwrap();
+    fs::write(log.join("SHIP-00000002.json.tmp"), b"{\"format\": 1, \"num").unwrap();
+    assert_eq!(pitr::ship(&inv, &base, &log, v2).unwrap().0, 2);
+    let out = scratch.path("out");
+    pitr::restore(&base, &log, &out, v2, None).unwrap();
+    assert_eq!(read(&out.join("dli").join("0"), b"k").as_deref(), Some(&b"two"[..]));
+    // A manifest that is not the next one in the chain is refused.
+    fs::copy(log.join("SHIP-00000001.json"), log.join("SHIP-00000004.json")).unwrap();
+    assert!(pitr::restore(&base, &log, &scratch.path("out2"), v2, None).unwrap_err().contains("gap in the archive"));
 }

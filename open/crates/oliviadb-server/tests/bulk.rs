@@ -20,7 +20,7 @@ aggregate Customer {
   key id: string(6)
   1 name: string(30)
   2 card: string(20)
-  child Note [n: int32] { 1 text: string(20) }
+  child Note [n: int32] duplicate { 1 text: string(20) }
 }
 aggregate Item {
   key id: string(8)
@@ -38,6 +38,9 @@ profile ops for service "operator" {
   insert Secret
   list Item
   insert Item
+  list Customer/{id}/Note
+  get Customer/{id}/Note/{n}
+  insert Customer/{id}/Note
   consistency strong, as_of allowed
   txn scope cross max 256 records on (Customer, Secret, Item)
   mask Customer.card partial(4)
@@ -58,6 +61,7 @@ fn build(name: &str) -> Arc<App> {
         sha256: sha256(label.as_bytes()),
         identity: Identity { tenant: "t".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: HashMap::new(),
+        act_for: vec![],
     };
     let all = vec![Profile::Read, Profile::Memory, Profile::Admin];
     let auth = AuthConfig {
@@ -223,16 +227,84 @@ async fn export_enforces_roles_masks_and_a_fixed_version() {
     assert_eq!(seen, ["C00001", "C00002", "C00003", "C00004", "C00005"]);
     // A key mask would show a path nobody can load back: refused.
     Client::ready_as(a, "k-keyed").await.call("GET", "export", &[("kind", "aggregate"), ("path", "Customer")], &Value::Null, 403).await;
+    // Issue 257: `as_of` takes an RFC 3339 time here too; a time still to come is not yet visible,
+    // text that is neither a version nor a time is refused naming both.
+    let t =
+        op_.call("GET", "export", &[("kind", "aggregate"), ("path", "Customer"), ("limit", "2"), ("as_of", "2999-01-01T00:00:00Z")], &Value::Null, 412).await;
+    assert!(t["detail"].as_str().unwrap().contains("newer"), "{t}");
+    let e = op_.call("GET", "export", &[("kind", "aggregate"), ("path", "Customer"), ("as_of", "yesterday")], &Value::Null, 400).await;
+    assert!(e["detail"].as_str().unwrap().contains("RFC 3339"), "{e}");
     // after without as_of, a bad kind and unknown parameters are refused.
     op_.call("GET", "export", &[("kind", "aggregate"), ("path", "Customer"), ("after", "x")], &Value::Null, 400).await;
     op_.call("GET", "export", &[("kind", "other"), ("path", "Customer")], &Value::Null, 400).await;
     op_.call("GET", "export", &[("kind", "aggregate"), ("path", "Customer"), ("x", "1")], &Value::Null, 400).await;
     op_.call("GET", "export", &[("kind", "aggregate"), ("path", "Customer"), ("limit", "257")], &Value::Null, 400).await;
-    // Issue 294: a wildcard path is refused, not exported as an empty, complete listing.
-    for wild in ["Customer/*/Note", "Customer/*", "*"] {
+    // Issue 294: a `*` that does not stand for a key is refused, not exported as an empty,
+    // complete listing.
+    for wild in ["Customer/*", "*", "Cust*/C1/Note"] {
         let e = op_.call("GET", "export", &[("kind", "aggregate"), ("path", wild)], &Value::Null, 400).await;
-        assert!(e["detail"].as_str().unwrap().contains("wildcard"), "{wild}: {e}");
+        assert!(e["detail"].as_str().unwrap().contains("path:"), "{wild}: {e}");
     }
+}
+
+/// Pages of a wildcard or tree export until `next` is null: the paths in order.
+async fn walk(c: &mut Client, path: &str, tree: bool, limit: usize) -> Vec<String> {
+    let limit = limit.to_string();
+    let mut q: Vec<(&str, &str)> = vec![("kind", "aggregate"), ("path", path), ("limit", &limit)];
+    if tree {
+        q.push(("tree", "true"));
+    }
+    let p = c.call("GET", "export", &q, &Value::Null, 200).await;
+    let version = p["version"].as_str().map_or_else(|| p["version"].to_string(), String::from);
+    let paths = |p: &Value| p["records"].as_array().unwrap().iter().map(|r| r["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let mut seen = paths(&p);
+    let mut next = p["next"].as_str().map(String::from);
+    while let Some(after) = next {
+        let mut q2 = q.clone();
+        q2.push(("as_of", &version));
+        q2.push(("after", &after));
+        let p = c.call("GET", "export", &q2, &Value::Null, 200).await;
+        seen.extend(paths(&p));
+        next = p["next"].as_str().map(String::from);
+    }
+    seen
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wildcard_and_tree_exports_walk_the_hierarchy_in_key_order_and_resume() {
+    let app = build("walk");
+    let a = start(app.clone()).await;
+    let mut c = Client::ready_as(a, "k-op").await;
+    let mut rows: Vec<Value> = vec![];
+    for i in 1..=3 {
+        rows.push(rec(&format!("C{i}"), "n", "4111111111111111"));
+        for n in 1..=(i + 1) {
+            rows.push(json!({"path": format!("Customer/C{i}/Note/{n}~01"), "fields": {"text": format!("t{i}-{n}")}}));
+        }
+    }
+    c.call("POST", "load", &[], &json!({"kind":"aggregate","job":"w","source":SRC,"offset":"0","records":rows}), 200).await;
+    // Expected from the data loaded: customers in key order, each followed by its notes.
+    let (mut notes, mut tree) = (vec![], vec![]);
+    for i in 1..=3 {
+        tree.push(format!("Customer/C{i}"));
+        for n in 1..=(i + 1) {
+            notes.push(format!("Customer/C{i}/Note/{n}~01"));
+            tree.push(format!("Customer/C{i}/Note/{n}~01"));
+        }
+    }
+    // Any page size gives the same records: the cursor resumes inside a listing and across parents.
+    for limit in [1, 2, 3, 100] {
+        assert_eq!(walk(&mut c, "Customer/*/Note", false, limit).await, notes, "wildcard, limit {limit}");
+        assert_eq!(walk(&mut c, "Customer", true, limit).await, tree, "tree, limit {limit}");
+    }
+    assert_eq!(walk(&mut c, "Customer/C2/Note", true, 2).await, notes[2..5]);
+    // Masks apply on every listing of the walk.
+    let p = c.call("GET", "export", &[("kind", "aggregate"), ("path", "Customer"), ("tree", "true"), ("limit", "1")], &Value::Null, 200).await;
+    assert_eq!(p["records"][0]["fields"]["card"], "************1111", "{p}");
+    // A cursor from another export is refused; dli takes neither a wildcard nor tree.
+    let q = [("kind", "aggregate"), ("path", "Customer/*/Note"), ("as_of", "1"), ("after", "Item/I1")];
+    c.call("GET", "export", &q, &Value::Null, 400).await;
+    c.call("GET", "export", &[("kind", "dli"), ("path", "X"), ("tree", "true")], &Value::Null, 400).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

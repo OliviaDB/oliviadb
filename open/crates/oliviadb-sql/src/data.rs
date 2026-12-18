@@ -219,6 +219,7 @@ impl Data for DliData {
                 return Ok(*v);
             }
             AsOf::Source(t) => *t,
+            AsOf::TimestampParam(n) => return Err(format!("08P01:AS OF TIMESTAMP ${n} was not bound")),
             AsOf::Timestamp(ts) => crate::exec::stck_of(ts).ok_or_else(|| format!("22007:invalid timestamp '{ts}' (YYYY-MM-DD HH:MM:SS[.ffffff], UTC)"))?,
         };
         let dbds: Vec<String> = match dbd {

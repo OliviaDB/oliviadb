@@ -45,6 +45,7 @@ fn app(name: &str, expires_in_ms: i64) -> Arc<App> {
         sha256: sha256(label.as_bytes()),
         identity: Identity { tenant: "t".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: HashMap::new(),
+        act_for: vec![],
     };
     let auth = AuthConfig { jwt: None, api_keys: vec![key("k-soon", Some(now_ms() + expires_in_ms)), key("k-always", None)] };
     Arc::new(
@@ -229,4 +230,7 @@ async fn event_streams_end_when_the_key_expires() {
     .expect("the stream ends once the key expired");
     assert!(text.starts_with("HTTP/1.1 200"), "{text}");
     assert!(text.contains("event: error") && text.contains("expired"), "{text}");
+    // The stream says where it started before anything else (OliviaDB/oliviadb#379).
+    let (st, er) = (text.find("event: started"), text.find("event: error"));
+    assert!(st.is_some() && st < er && text.contains("\"position\""), "{text}");
 }

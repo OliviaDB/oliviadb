@@ -7,27 +7,42 @@ use oliviadb_backfill::http::HttpApi;
 use oliviadb_backfill::ndjson::{self, ExportOptions, ImportMode, ImportOptions};
 use serde_json::json;
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::PathBuf;
 
 pub const EXPORT_USAGE: &str =
-    "  oliviadb export --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out FILE [--key-file FILE] [--ca FILE] [--page N] [--json]
-              (the API key: --key-file, or the variable OLIVIADB_KEY; use --out - for standard output)";
+    "  oliviadb export --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out FILE [--key-file FILE] [--ca-file FILE] [--page N] [--concurrency N] [--json]
+              (the API key: --key-file (`-`: standard input), or the variable OLIVIADB_KEY; the CA file: --ca-file, or OLIVIADB_CA_FILE; use --out - for standard output)";
 
 pub const IMPORT_USAGE: &str =
-    "  oliviadb import --server URL --in FILE [--mode insert|put] [--parallel N] [--resume FILE] [--key-file FILE] [--ca FILE] [--json]
-              (the API key: --key-file, or the variable OLIVIADB_KEY)";
+    "  oliviadb import --server URL --in FILE [--mode insert|put] [--parallel N] [--resume FILE] [--key-file FILE] [--ca-file FILE] [--json]
+              (the API key: --key-file (`-`: standard input), or the variable OLIVIADB_KEY; the CA file: --ca-file, or OLIVIADB_CA_FILE)";
 
-fn read_key(key_file: Option<PathBuf>) -> Result<String, String> {
+/// The API key of a command that talks to a server: the file `--key-file FILE` names, standard input
+/// for `--key-file -`, else the variable OLIVIADB_KEY (one convention for every command, issue 263).
+pub(crate) fn read_key(key_file: Option<PathBuf>) -> Result<String, String> {
     match key_file {
+        Some(p) if p.as_os_str() == "-" => {
+            let mut s = String::new();
+            std::io::stdin().read_to_string(&mut s).map_err(|e| format!("standard input: {e}"))?;
+            Ok(s.trim().to_string())
+        }
         Some(p) => Ok(fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?.trim().to_string()),
-        None => std::env::var("OLIVIADB_KEY").map_err(|_| "an API key is required: --key-file FILE or the variable OLIVIADB_KEY".to_string()),
+        None => {
+            std::env::var("OLIVIADB_KEY").map_err(|_| "an API key is required: --key-file FILE (`-`: standard input) or the variable OLIVIADB_KEY".to_string())
+        }
     }
+}
+
+/// The CA file of the server's certificate: `--ca-file FILE` (`--ca` is the same), else OLIVIADB_CA_FILE
+/// (the name the client libraries use).
+pub(crate) fn ca_file(flag: Option<PathBuf>) -> Option<PathBuf> {
+    flag.or_else(|| std::env::var_os("OLIVIADB_CA_FILE").filter(|v| !v.is_empty()).map(PathBuf::from))
 }
 
 pub fn run_export(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let (mut server, mut aggregate, mut out_file, mut key_file, mut ca) = (None, None, None, None, None);
-    let (mut tree, mut as_of, mut page, mut as_json) = (false, None, None, false);
+    let (mut tree, mut as_of, mut page, mut as_json, mut concurrency) = (false, None, None, false, None);
     let mut i = 0;
     while i < argv.len() {
         let flag = argv[i].as_str();
@@ -42,8 +57,11 @@ pub fn run_export(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
             "--as-of" => as_of = Some(val()?.parse::<u64>().map_err(|_| "--as-of takes an unsigned version")?),
             "--out" => out_file = Some(PathBuf::from(val()?)),
             "--key-file" => key_file = Some(PathBuf::from(val()?)),
-            "--ca" => ca = Some(PathBuf::from(val()?)),
+            "--ca" | "--ca-file" => ca = Some(PathBuf::from(val()?)),
             "--page" => page = Some(val()?.parse::<usize>().map_err(|_| "--page takes a number (1 to 1000)")?),
+            "--concurrency" => {
+                concurrency = Some(val()?.parse::<usize>().ok().filter(|n| (1..=64).contains(n)).ok_or("--concurrency takes a number (1 to 64)")?)
+            }
             "--json" => as_json = true,
             _ => return Err(format!("unknown argument {flag}\nusage:\n{EXPORT_USAGE}")),
         }
@@ -53,8 +71,10 @@ pub fn run_export(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let aggregate = aggregate.ok_or("--aggregate is required")?;
     let out_file = out_file.ok_or("--out is required")?;
     let key = read_key(key_file)?;
-    let mut api = HttpApi::new(&server, &key, ca.as_deref())?;
-    let opts = ExportOptions { aggregate, tree, as_of, page: page.unwrap_or(100), page_explicit: page.is_some(), ..ExportOptions::default() };
+    let mut api = HttpApi::new(&server, &key, ca_file(ca).as_deref())?;
+    // With --tree one request per aggregate is the cost: four at a time unless told otherwise (issue 295).
+    let concurrency = concurrency.unwrap_or(if tree { 4 } else { 1 });
+    let opts = ExportOptions { aggregate, tree, as_of, page: page.unwrap_or(100), page_explicit: page.is_some(), concurrency, ..ExportOptions::default() };
     let started = std::time::Instant::now();
     let to_stdout = out_file.as_os_str() == "-";
     let rep = if to_stdout {
@@ -138,7 +158,7 @@ pub fn run_import(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
             "--parallel" => parallel = Some(val()?.parse::<usize>().map_err(|_| "--parallel takes a number (1 to 64)")?),
             "--resume" => resume = Some(PathBuf::from(val()?)),
             "--key-file" => key_file = Some(PathBuf::from(val()?)),
-            "--ca" => ca = Some(PathBuf::from(val()?)),
+            "--ca" | "--ca-file" => ca = Some(PathBuf::from(val()?)),
             "--json" => as_json = true,
             _ => return Err(format!("unknown argument {flag}\nusage:\n{IMPORT_USAGE}")),
         }
@@ -147,7 +167,7 @@ pub fn run_import(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let server = server.ok_or("--server is required")?;
     let input = input.ok_or("--in is required")?;
     let key = read_key(key_file)?;
-    let mut api = HttpApi::new(&server, &key, ca.as_deref())?;
+    let mut api = HttpApi::new(&server, &key, ca_file(ca).as_deref())?;
     let opts = ImportOptions { mode, parallel: parallel.unwrap_or(1), resume, ..ImportOptions::default() };
     let started = std::time::Instant::now();
     let mut on_refused = |msg: &str| eprintln!("oliviadb import: {msg}");

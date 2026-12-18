@@ -7,9 +7,11 @@ mod ann;
 mod hnsw;
 
 use super::keys::{Cursor, ReadView, Snap, Src, internal, inv};
+use super::query::Filter;
 use super::{Agg, NATIVE, NATIVE_JOURNAL, Native, Opened, PStep, Step, big};
 use crate::auth::Caller;
 use crate::{App, Problem};
+use oliviadb_core::sync::MutexExt;
 use oliviadb_core::{Db, Txn, journal, json::Json, otx::TxPolicy, pathkey::prefix_successor, sha256::digest};
 use oliviadb_memory::crypto::{open_raw, seal_raw};
 use oliviadb_memory::text::{ApproxTokens, Embedder, HashEmbedder, TokenCounter};
@@ -116,7 +118,7 @@ impl Indexes {
     }
 
     fn published(&self) {
-        let _lock = self.published.lock().unwrap();
+        let _lock = self.published.lock_ok();
         self.wake.notify_all();
     }
 }
@@ -129,7 +131,7 @@ fn mark_key(name: &str) -> Vec<u8> {
     [MARK, name.as_bytes()].concat()
 }
 
-fn cursor<'a>(db: &'a Db, at: u64, prefix: &[u8], after: &[u8]) -> Result<Cursor<'a>, Problem> {
+pub(super) fn cursor<'a>(db: &'a Db, at: u64, prefix: &[u8], after: &[u8]) -> Result<Cursor<'a>, Problem> {
     // Appending zero advances past exactly the last key, not past its descendants.
     let next = (!after.is_empty()).then(|| [after, b"\0"].concat());
     ReadView::Tree(Snap { db, txn: Txn::new(at) }).cursor(next.as_deref().unwrap_or(prefix), prefix_successor(prefix))
@@ -199,6 +201,11 @@ fn doc_text(text: &str) -> Option<&str> {
 }
 
 impl Native {
+    /// The aggregate and type index of a vector index.
+    pub(super) fn vectors_index_type(&self, name: &str) -> Option<(String, usize)> {
+        self.vectors.indexes.get(name).map(|i| (i.agg.clone(), i.ty))
+    }
+
     pub(crate) fn has_vector_indexes(&self) -> bool {
         !self.vectors.is_empty()
     }
@@ -428,7 +435,7 @@ impl Native {
     }
 }
 
-fn field<'a>(fields: &'a [(String, Json)], name: &str) -> Option<&'a Json> {
+pub(super) fn field<'a>(fields: &'a [(String, Json)], name: &str) -> Option<&'a Json> {
     fields.iter().find(|(k, _)| k == name).map(|(_, v)| v)
 }
 
@@ -507,6 +514,7 @@ struct Query<'a> {
     limit: usize,
     budget: Option<u64>,
     filters: Option<&'a BTreeMap<String, Json>>,
+    cond: Option<&'a Json>,
     min_version: Option<u64>,
     wait: Duration,
     rerank: bool,
@@ -527,10 +535,9 @@ fn bounded(body: &BTreeMap<String, Json>, name: &str, min: u64, max: u64) -> Res
 
 impl<'a> Query<'a> {
     fn parse(body: &'a BTreeMap<String, Json>) -> Result<Self, Problem> {
-        if let Some(k) = body
-            .keys()
-            .find(|k| !matches!(k.as_str(), "query" | "vector" | "filter" | "limit" | "budget" | "min_version" | "wait_ms" | "rerank" | "exact" | "ef_search"))
-        {
+        if let Some(k) = body.keys().find(|k| {
+            !matches!(k.as_str(), "query" | "vector" | "filter" | "where" | "limit" | "budget" | "min_version" | "wait_ms" | "rerank" | "exact" | "ef_search")
+        }) {
             return Err(inv(format!("unknown vector search argument {k}")));
         }
         let (text, raw_vector) = match (body.get("query"), body.get("vector")) {
@@ -565,6 +572,7 @@ impl<'a> Query<'a> {
             limit: bounded(body, "limit", 1, MAX_NEIGHBORS as u64)?.unwrap_or(10) as usize,
             budget: bounded(body, "budget", 1, MAX_BUDGET)?,
             filters,
+            cond: body.get("where"),
             min_version,
             wait: Duration::from_millis(wait.unwrap_or(if min_version.is_some() { 2000 } else { 0 })),
             rerank,
@@ -603,14 +611,14 @@ impl<'a> Query<'a> {
     }
 }
 
-fn visible_field(d: &super::Decision, name: &str) -> bool {
+pub(super) fn visible_field(d: &super::Decision, name: &str) -> bool {
     d.fields.as_ref().is_none_or(|f| f.iter().any(|x| x == name)) && !d.except.iter().any(|x| x == name)
 }
 
 // Grant paths match type names and the presence of keys, not key values. Use the
 // guard itself on representative keyed paths, so the first matching get grant and
 // profile-wide exceptions are handled exactly as for an actual row.
-fn ann_admission(view: &super::View<'_>, agg: &Agg, ix: &Index, masked: &[bool], q: &Query<'_>) -> Option<super::Decision> {
+fn ann_admission(view: &super::View<'_>, agg: &Agg, ix: &Index, masked: &[bool], q: &Query<'_>, cond: Option<&Filter>) -> Option<super::Decision> {
     if ix.ann.is_none() || q.exact || masked.contains(&true) {
         return None;
     }
@@ -626,7 +634,8 @@ fn ann_admission(view: &super::View<'_>, agg: &Agg, ix: &Index, masked: &[bool],
     (d.allowed
         && !d.observed
         && ix.fields.iter().all(|f| visible_field(&d, f))
-        && q.filters.is_none_or(|filters| filters.keys().all(|f| visible_field(&d, f) && Native::mask_of(view, agg, &agg.types[ix.ty], f).is_none())))
+        && q.filters.is_none_or(|filters| filters.keys().all(|f| visible_field(&d, f) && Native::mask_of(view, agg, &agg.types[ix.ty], f).is_none()))
+        && cond.is_none_or(|c| c.fields().iter().all(|f| visible_field(&d, f) && Native::mask_of(view, agg, &agg.types[ix.ty], f).is_none())))
     .then_some(d)
 }
 
@@ -750,6 +759,10 @@ impl Native {
                 }
             }
         }
+        let cond = match q.cond {
+            Some(j) => Some(Self::parse_where(&view, agg, ty, &grant, "where", j)?),
+            None => None,
+        };
         let reranker = if q.rerank { Some(self.mem.reranker().ok_or_else(|| inv("no reranker is configured"))?) } else { None };
         // A version the node has not committed cannot be reached by waiting for it.
         if let Some(m) = q.min_version {
@@ -762,7 +775,7 @@ impl Native {
         let _caller = CallerSlot::take(&self.vectors.callers, (view.tenant().to_string(), caller.identity.principal.clone()))?;
         // The wait holds no process-wide slot: only the scan below does.
         let until = Instant::now() + q.wait;
-        let mut lock = self.vectors.published.lock().unwrap();
+        let mut lock = self.vectors.published.lock_ok();
         loop {
             sql_check()?;
             let at = self.mem.state.native_read(|db, at| applied(db, at, name, ix))?;
@@ -796,8 +809,8 @@ impl Native {
         let (mut rows, mut bytes) = (0, 0u64);
         let mut after = Vec::new();
         let masked: Vec<_> = ix.fields.iter().map(|f| Self::mask_of(&view, agg, ty, f).is_some()).collect();
-        let ann_decision = ann_admission(&view, agg, ix, &masked, &q);
-        let filtered = q.filters.is_some_and(|f| !f.is_empty());
+        let ann_decision = ann_admission(&view, agg, ix, &masked, &q, cond.as_ref());
+        let filtered = q.filters.is_some_and(|f| !f.is_empty()) || cond.is_some();
         let mut ef_used = q.ef_search.or(filtered.then_some(FILTER_EF0));
         let ann_search = |ef: Option<usize>| {
             let Some(ann) = &ix.ann else { return Ok(None) };
@@ -903,14 +916,21 @@ impl Native {
                             let Some(raw) = snap.get(k)? else { return Ok(None) };
                             let Opened::Fields(fields, _) = self.open_value(&mut snap, agg, tenant, k, &raw, true)? else { return Ok(None) };
                             if let Some(steps) = &exact_steps
-                                && (!self.admits(&view, ty, &fields) || !self.ancestors_visible(&view, &mut snap, agg, steps, steps.len() - 1)?)
+                                && (!self.admits(&view, &mut snap, ty, &fields)? || !self.ancestors_visible(&view, &mut snap, agg, steps, steps.len() - 1)?)
                             {
                                 return Ok(None);
                             }
                             Ok(Some(fields))
                         })?;
                         examined += 1;
+                        let met = match (&fields, &cond) {
+                            (Some(fields), Some(c)) => {
+                                c.fields().iter().all(|f| visible_field(d, f) && Self::mask_of(&view, agg, ty, f).is_none()) && c.matches(fields)?
+                            }
+                            _ => true,
+                        };
                         if let Some(fields) = fields
+                            && met
                             && q.filters.is_none_or(|o| {
                                 o.iter().all(|(f, x)| {
                                     visible_field(d, f) && Self::mask_of(&view, agg, ty, f).is_none() && field(&fields, f).is_some_and(|v| v == x)
@@ -977,6 +997,7 @@ impl Native {
                         best.clear();
                         after.clear();
                         (rows, bytes) = (0, 0);
+                        (examined, passed) = (0, 0);
                         continue;
                     }
                 }
@@ -1027,6 +1048,10 @@ impl Native {
                 results.push(node);
             }
             let mut reply = json!({"results": results, "version": big(version), "applied_through": big(mark), "tokens": used, "search_method": search_method});
+            if filtered {
+                reply["examined"] = json!(examined);
+                reply["matched"] = json!(passed);
+            }
             if !complete {
                 reply["complete"] = json!(false);
             }

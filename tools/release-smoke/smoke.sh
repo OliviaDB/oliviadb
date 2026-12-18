@@ -361,7 +361,8 @@ with_server() { [ -f "$WORK/server.env" ] || { fail "$1: no server (run the imag
 step_clients() {
   with_server clients || return
   local id
-  id=S$(date +%s)
+  # S + 8 digits + a 2-letter language suffix = 11 bytes, within the schema's string(12) key
+  id=S$(( $(date +%s) % 100000000 ))
   local d=$WORK/clients
   rm -rf "$d" && mkdir -p "$d" && cd "$d" || return
   # Installs first, without the server's CA in SSL_CERT_FILE (it would replace the system's).
@@ -785,8 +786,18 @@ step_upgrade() {
       -d '{\"thread\": \"upg-t\", \"step_id\": \"upg-1\", \"text\": \"Upgrade canary from 0.4.0.\", \"facts\": [{\"entity\": \"Canary\", \"attr\": \"origin\", \"value\": \"v040\"}]}' > /dev/null"
   run upgrade-old-no-format docker exec "$cid" test ! -e /data/state/memory/FORMAT
   docker stop -t 15 "$cid" >/dev/null && docker rm "$cid" >/dev/null
-  # 2. Start the new image on the exact same volume: automatic backup, format level 2, data readable.
-  docker run -d --name "$cid" -p 127.0.0.1:0:8443 \
+  # 2. A plain start of the new image on the volume refuses and leaves it as it was (issue 300); the
+  # start that asks for the upgrade takes the backup, raises the level, and the data stays readable.
+  docker run -d --name "$cid-plain" -e OLIVIADB_DEMO=0 -e OLIVIADB_SQL=0 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
+    -e OLIVIADB_SCHEMA=/etc/oliviadb/bank.olv -v "$HERE/bank.olv:/etc/oliviadb/bank.olv:ro" -v "$vol:/data" "$new_img" >/dev/null
+  for _ in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Running}}' "$cid-plain" 2>/dev/null)" = true ] || break; sleep 1; done
+  docker logs "$cid-plain" >"$d/plain.log" 2>&1
+  if [ "$(docker inspect -f '{{.State.Running}}' "$cid-plain" 2>/dev/null)" = true ]; then
+    fail "upgrade-plain-start: the new image started on the old volume without being asked to upgrade it"
+  elif grep -q "oliviadb upgrade --server-dir" "$d/plain.log"; then ok "upgrade-plain-start-refused"
+  else tail -5 "$d/plain.log"; fail "upgrade-plain-start-refused: the refusal does not name the command"; fi
+  docker rm -f "$cid-plain" >/dev/null 2>&1
+  docker run -d --name "$cid" -p 127.0.0.1:0:8443 -e OLIVIADB_UPGRADE_FORMAT=1 \
     -e OLIVIADB_DEMO=0 -e OLIVIADB_SQL=0 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
     -e OLIVIADB_SCHEMA=/etc/oliviadb/bank.olv -v "$HERE/bank.olv:/etc/oliviadb/bank.olv:ro" \
     -v "$vol:/data" "$new_img" >/dev/null

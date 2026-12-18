@@ -173,6 +173,9 @@ pub struct KeyPart {
     pub name: String,
     pub ty: Type,
     pub desc: bool,
+    /// `auto per_parent` (spec/schema.md 4.11): the server assigns the part's value, a counter per
+    /// value of the key parts before it (per parent node for the last part of a child's key).
+    pub auto: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +190,9 @@ pub struct Field {
     /// was optional and had none, on a field that is required now (`backfill`,
     /// `spec/schema.md` 4.5).
     pub backfill: Option<String>,
+    /// `auto commit_time` (spec/schema.md 4.11): the server writes the time of the commit that
+    /// writes the node; the client does not give it.
+    pub auto_time: bool,
     /// Personal-data class (`pii(name)`; `pii` alone: "personal").
     pub pii: Option<String>,
     pub label: Option<String>,
@@ -236,6 +242,33 @@ impl OnDelete {
     }
 }
 
+/// What erasing a `subject` aggregate's data subject does to the nodes that refer to it through
+/// a `ref` field (`on erase`). `seal` (sealing the personal fields with the subject's key) is not
+/// offered: no per-record subject key exists, and the schema compiler refuses the word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OnErase {
+    #[default]
+    Keep,
+    Cascade,
+}
+
+impl OnErase {
+    pub fn word(self) -> &'static str {
+        match self {
+            OnErase::Keep => "keep",
+            OnErase::Cascade => "cascade",
+        }
+    }
+
+    pub fn from_word(w: &str) -> Option<OnErase> {
+        Some(match w {
+            "keep" => OnErase::Keep,
+            "cascade" => OnErase::Cascade,
+            _ => return None,
+        })
+    }
+}
+
 /// A relationship of a node type to another (IMS: a logical child to its logical parent).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ref {
@@ -280,6 +313,7 @@ pub enum Type {
     Ref {
         target: String,
         on_delete: OnDelete,
+        on_erase: OnErase,
     },
 }
 
@@ -302,7 +336,45 @@ pub struct Index {
     /// Updated in the writing transaction, or asynchronously with a freshness mark.
     pub asynchronous: bool,
     pub vector: Option<VectorIndex>,
+    /// A full-text index (`spec/schema.md` 3): tokenised, ranked by BM25.
+    pub text: Option<TextIndex>,
     pub ims: Option<Json>,
+    /// A partial index: a node has an entry only when the condition is true of it
+    /// (`spec/schema.md` 3).
+    pub cond: Option<IndexCond>,
+}
+
+/// The condition of a partial index: `where FIELD = v`, `!= v`, `in (v, ...)`, `is present`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexCond {
+    pub field: String,
+    pub op: IndexOp,
+    /// Text forms of the values (none for `Present`).
+    pub values: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexOp {
+    Eq,
+    Ne,
+    In,
+    Present,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextIndex {
+    /// The language of the analyser: `en` (lower-casing, English stop words and suffix
+    /// stripping) or `none` (lower-casing only).
+    pub language: String,
+    /// Personal fields explicitly allowed to be indexed by this declaration.
+    pub pii: Vec<String>,
+}
+
+impl Index {
+    /// An ordered index (neither a vector nor a text index).
+    pub fn ordered(&self) -> bool {
+        self.vector.is_none() && self.text.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -317,6 +389,23 @@ pub struct VectorIndex {
 pub struct IndexPart {
     pub field: String,
     pub desc: bool,
+    /// A function of the field the index orders by (`lower(email)`), `None` for the field itself.
+    pub func: Option<IdxFn>,
+}
+
+/// A function of an expression index part (see [`crate::expr`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdxFn {
+    Lower,
+    Upper,
+    Trim,
+    /// The first `n` characters.
+    Prefix(u32),
+    /// The UTC day of a timestamp.
+    Date,
+    Year,
+    Month,
+    Day,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -386,8 +475,12 @@ pub enum RowOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rows {
     pub on: String,
-    /// `None`: every record (`all`).
+    /// `None`: every record (`all`), or the records the `via` reference reaches.
     pub cond: Option<RowCond>,
+    /// `rows <type> via <ref field>` (spec/schema.md 6.5): a record is visible when the node its
+    /// reference field names is visible to the caller (it exists, and the profile's rows rules of its
+    /// type and ancestors admit it).
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -506,6 +599,11 @@ pub struct Profile {
     /// Transactions may write several aggregate records (`txn scope cross`,
     /// `spec/schema.md` 6.2).
     pub cross_aggregate: bool,
+    /// `cross_aggregate` was not written: a service profile with no `txn scope` line whose
+    /// direct write grants reach more than one aggregate gets `cross` (spec/schema.md 6.2).
+    /// Not part of the canonical form (which writes the scope itself); a server that turns
+    /// `cross_txn` off keeps such a profile to one aggregate instead of refusing it.
+    pub txn_inferred: bool,
     /// `txn scope cross max N records`: at most N records per transaction (`None`: the
     /// server's default bound).
     pub txn_max_records: Option<u32>,
@@ -513,6 +611,9 @@ pub struct Profile {
     /// (empty: any).
     pub txn_on: Vec<String>,
     pub purpose: Option<String>,
+    /// `idempotency keep <duration>` (spec/schema.md 6.4): a transaction of this profile may carry an
+    /// idempotency key, and the server keeps its result for this long. The duration in its text form.
+    pub idempotency: Option<String>,
     pub rows: Vec<Rows>,
     pub masks: Vec<Mask>,
     /// Aggregates whose text passes the personal-data masker (`pii masked`; `*`: all).
@@ -535,7 +636,9 @@ impl Profile {
             observe: false,
             consistency: Consistency::default(),
             cross_aggregate: false,
+            txn_inferred: false,
             txn_max_records: None,
+            idempotency: None,
             txn_on: vec![],
             purpose: None,
             rows: vec![],

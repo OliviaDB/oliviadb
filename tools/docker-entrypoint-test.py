@@ -31,7 +31,12 @@ class EntrypointTest(unittest.TestCase):
   exit
 fi
 exit 0''')
-        self.stub("oliviadb-sql-server", '[ "$1" != --scram ] || { touch "$TEST_DATA/scram"; echo verifier; }')
+        # --scram prints a verifier; otherwise it is the SQL server, which runs until it is told to stop.
+        self.stub("oliviadb-sql-server", '''if [ "$1" = --scram ]; then touch "$TEST_DATA/scram"; echo verifier; exit 0; fi
+sleep 30 >/dev/null 2>&1 &
+S=$!
+trap 'kill $S 2>/dev/null; touch "$TEST_DATA/sql-stopped"; exit 0' TERM
+wait $S''')
         # The health check needs no curl and no bash: neither is on the PATH of the test.
 
     def stub(self, name, script):
@@ -67,6 +72,47 @@ exit 0''')
         self.assertNotEqual(self.entry("--health", **config).returncode, 0)
         self.assertEqual(self.entry("--health", **config, SQL_LISTENING="1").returncode, 0)
         self.assertEqual(self.entry("--health", **config, OLIVIADB_SQL="0").returncode, 0)
+
+    SQL = {"OLIVIADB_REPLICA": "app/store", "OLIVIADB_LIBRARY": "app/library", "OLIVIADB_AGENT_PSB": "app/view.psb"}
+
+    def test_the_container_ends_with_the_reason_when_the_sql_server_dies(self):
+        # Issue 289: the SQL server was started and forgotten; its death was not logged and nothing
+        # ended the container, which only turned unhealthy.
+        self.stub("oliviadb-sql-server", '''if [ "$1" = --scram ]; then echo verifier; exit 0; fi
+sleep 1; exit 3''')
+        self.stub("oliviadb-server", '''sleep 30 >/dev/null 2>&1 &
+S=$!
+trap 'kill $S 2>/dev/null; touch "$TEST_DATA/server-stopped"; exit 143' TERM
+wait $S''')
+        result = self.entry(**self.SQL)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("oliviadb-sql-server exited (status 3)", result.stderr)
+        self.assertTrue((self.data / "server-stopped").exists(), "the server was stopped with it")
+
+    def test_the_sql_server_is_stopped_with_the_server_and_the_status_is_the_servers(self):
+        self.stub("oliviadb-server", "sleep 1; exit 7")
+        result = self.entry(**self.SQL)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertTrue((self.data / "sql-stopped").exists(), "the SQL server was told to stop")
+
+    def test_a_signal_reaches_both_and_the_exit_is_clean(self):
+        import os, signal, time
+        self.stub("oliviadb-server", '''sleep 30 >/dev/null 2>&1 &
+S=$!
+trap 'kill $S 2>/dev/null; touch "$TEST_DATA/server-stopped"; exit 0' TERM
+touch "$TEST_DATA/server-up"
+wait $S''')
+        p = subprocess.Popen(["sh", self.entrypoint], env={**self.env, **self.SQL}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.time() + 5
+        while not (self.data / "server-up").exists():
+            self.assertLess(time.time(), deadline, "the server did not start")
+            time.sleep(0.02)
+        time.sleep(0.2)
+        p.send_signal(signal.SIGTERM)
+        out, err = p.communicate(timeout=5)
+        self.assertEqual(p.returncode, 0, err)
+        self.assertTrue((self.data / "server-stopped").exists() and (self.data / "sql-stopped").exists())
+        self.assertNotIn("sql-server exited", err, "a stop is not a failure")
 
 
 if __name__ == "__main__":

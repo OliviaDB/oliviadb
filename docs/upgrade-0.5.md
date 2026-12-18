@@ -18,30 +18,46 @@ directory that 0.4.0 (or an earlier version) wrote.
 Nothing else in the directory is converted: the trees, the keys and the DL/I store keep their
 formats.
 
-## The automatic backup
+## The backup, and asking for the upgrade
 
-The published 0.4.0 cannot protect a directory it wrote, so 0.5.0 makes the protection itself.
-On the first start of `oliviadb-server` on a directory that holds data and has no mark, or a mark
-below level 2, **before** it raises the level, it takes a backup of the whole server
-directory (the three trees, the keys and the master key: the same as `oliviadb backup
---server-dir`) and logs where it went:
+The published 0.4.0 cannot protect a directory it wrote, so 0.5.0 makes the protection itself:
+**before** it raises the level it takes a backup of the whole server directory (the three trees,
+the keys and the master key: the same as `oliviadb backup --server-dir`) and logs where it went.
+
+A start does not upgrade a directory by itself. On a directory that holds data and has no mark, or
+a mark below level 2, `oliviadb-server` **refuses to start** and leaves it untouched, so that
+a new image started once on a production volume, even by mistake, does not commit the volume to
+the new format. The message names both ways to do it on purpose:
+
+```text
+data holds data of an earlier version (no mark (0.4.0 or earlier)); this is 0.5.6 (format 2). Starting on it
+would raise its format mark, which the earlier version cannot undo, so the server does not do that by
+starting. The directory and its mark are untouched. Upgrade it on purpose, with the server stopped:
+`oliviadb upgrade --server-dir data --backup data.pre-0.5.6-backup` (takes the backup, then raises the
+mark), then start; or start once with --upgrade-format ("upgrade_format": true in the configuration),
+which takes the backup first as `oliviadb upgrade` does
+```
+
+With `--upgrade-format` (or `"upgrade_format": true`) the first start takes the backup and then raises
+the level, and logs where the backup went:
 
 ```text
 oliviadb-server: upgrade: data had no mark (0.4.0 or earlier); backup of it at version 41872 written to
-data.pre-0.5.1-backup (3 tree files checked); the mark is raised to format 2 now. To go back, restore that
+data.pre-0.5.0-backup (3 tree files checked); the mark is raised to format 2 now. To go back, restore that
 backup with the version that wrote the data (docs/upgrade-0.5.md)
 ```
 
 * The backup is a copy, never hard links to live tables (a damaged live table must not reach it).
   It needs as much free space as the trees take.
-* The default place is beside the data directory, `<dir>.pre-<version>-backup` (`<version>` is the
-  version of the server that makes it, for example `<dir>.pre-0.5.1-backup`), on the same file
+* The default place is beside the data directory, `<dir>.pre-<version>-backup` (the version of the
+  server that takes it: `data.pre-0.5.0-backup` by 0.5.0, `data.pre-0.5.1-backup` by 0.5.1), on the same file
   system. Name another with `"upgrade_backup": "/path"` in the server configuration; the path
   must not exist.
 * If the backup cannot be made (the place exists, no space, a tree cannot be read, the copy
   fails its check), the server **does not start** and the mark stays as it was. The message
   says why. Nothing was changed, so the 0.4.0 binary still starts on the directory.
-* Later starts of 0.5.0 (level 2) take no backup.
+* Later starts (level 2) need no flag and take no backup. Take the flag out of the configuration
+  after the first start, so that the next upgrade is a decision again.
 
 Run it offline instead of at the first start with `oliviadb upgrade`, with the server stopped:
 

@@ -84,6 +84,7 @@ fn key(k: &str, principal: &str) -> ApiKey {
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: Default::default(),
+        act_for: vec![],
     }
 }
 
@@ -326,6 +327,13 @@ async fn as_of_a_known_history() {
     let now = oliviadb_schema::codec::timestamp_text(now_us).replace('T', " ").replace('Z', "");
     assert_eq!(rows(&mut s, &format!("SELECT count(*) FROM account AS OF TIMESTAMP '{now}'")), [t(&["2"])]);
     assert!(err(&mut s, &format!("SELECT * FROM account AS OF VERSION {}", u64::MAX >> 1)).starts_with("22023:"));
+    // #325: AS OF TIMESTAMP takes a bind parameter (the text of a UTC time), not only a literal.
+    let q = "SELECT count(*) FROM account AS OF TIMESTAMP $1";
+    assert_eq!(run_params(&mut s, q, &[Val::Text(now.clone())]).unwrap(), [t(&["2"])]);
+    assert_eq!(run_params(&mut s, q, &[Val::Text("2001-01-01 00:00:00".into())]).unwrap(), [t(&["0"])]);
+    assert!(run_params(&mut s, q, &[Val::Text("2999-01-01 00:00:00".into())]).unwrap_err().starts_with("22023:"));
+    assert!(run_params(&mut s, q, &[Val::Null]).unwrap_err().starts_with("22004:"));
+    assert!(run_params(&mut s, q, &[Val::Int(5)]).unwrap_err().starts_with("42804:"));
     // A source system's time is the DL/I replica's notion.
     assert!(err(&mut s, "SELECT * FROM account AS OF SOURCE 1").starts_with("0A000:"));
     // teller's profile does not allow reading as of an older version (the native API's 403).
@@ -739,6 +747,15 @@ async fn psql_and_jdbc_catalog_queries_answer() {
     assert_eq!(du, [t(&["oliviadb", "f", "t", "f", "f", "t", "-1", "NULL", "f", "f"])]);
     // \df: no user functions.
     assert_eq!(rows(&mut s, &fixture("psql16_df.sql", &oid)), Vec::<Vec<Option<String>>>::new());
+    // \dT, \dx and \dp (OliviaDB/oliviadb#278; the queries are those of psql's describe.c,
+    // PostgreSQL REL_16_STABLE: describeTypes, listExtensions, permissionsList). No user
+    // types, no extensions, no privileges granted (the projection has no GRANT): the table
+    // is listed with an empty access list.
+    let dt = rows(&mut s, &fixture("psql16_dT.sql", &oid));
+    assert!(dt.is_empty(), "{dt:?}");
+    assert_eq!(rows(&mut s, &fixture("psql16_dx.sql", &oid)), Vec::<Vec<Option<String>>>::new());
+    let dp = rows(&mut s, &fixture("psql16_dp.sql", &oid));
+    assert!(dp.iter().any(|r| r[1].as_deref() == Some("account") && r[2].as_deref() == Some("table") && r[3].as_deref() == Some("")), "{dp:?}");
     // \d+: the head row (relkind r, an index, no checks), the column list, the index.
     let head = rows(&mut s, &fixture("psql16_d_head.sql", &oid));
     assert_eq!(head.len(), 1, "{head:?}");
@@ -768,6 +785,68 @@ async fn psql_and_jdbc_catalog_queries_answer() {
     assert_eq!(ix.len(), 2, "{ix:?}");
     assert_eq!(ix[0][..9].to_vec(), t(&["oliviadb", "customer", "account", "f", "NULL", "account_pkey", "3", "1", "customer_id"]));
     assert_eq!(ix[1][6..10].to_vec(), t(&["3", "2", "number", "A"]));
+}
+
+/// psqlodbc 17 (through unixODBC) catalog functions (issue 181): the statements are those of the
+/// driver's own communication log (`CommLog=1`) for `SQLForeignKeys` (the table is the parent,
+/// then the child), `SQLStatistics`, `SQLProcedureColumns` and `SQLColumnPrivileges`. Expected
+/// rows from the PostgreSQL 17 documentation: pg_constraint (53.12) and the key's columns in
+/// ODBC's SQLForeignKeys result (KEY_SEQ 1, UPDATE_RULE 3 = SQL_NO_ACTION, DELETE_RULE 0 =
+/// SQL_CASCADE for a child that goes with its parent), pg_index (53.27: indkey, indoption of the
+/// primary key), pg_proc (53.39: no functions, no rows) and information_schema.column_privileges
+/// (35.13: SELECT, INSERT, UPDATE and REFERENCES of the owner on every column).
+#[tokio::test(flavor = "multi_thread")]
+async fn psqlodbc_catalog_function_queries_answer() {
+    let (a, app) = start("psqlodbc-catalog").await;
+    load(a).await;
+    let mut s = session(&app, "svc-admin", &[], None);
+    let fk = rows(&mut s, &fixture("psqlodbc_foreign_keys_of_pk.sql", "0"));
+    assert_eq!(fk.len(), 1, "{fk:?}");
+    assert_eq!(fk[0][..9].to_vec(), t(&["oliviadb", "customer", "customer", "id", "oliviadb", "customer", "account", "customer_id", "1"]));
+    assert_eq!(fk[0][9..12].to_vec(), t(&["3", "0", "account_parent_fkey"]));
+    let q = fixture("psqlodbc_foreign_keys_of_fk.sql", "0").replace("'order'", "'account'");
+    assert_eq!(rows(&mut s, &q), fk);
+    // SQLStatistics: the primary key's index row; indkey and indoption are int2vector (oid 22),
+    // the type the driver binds them by.
+    let st = rows(&mut s, &fixture("psqlodbc_statistics.sql", "0"));
+    assert_eq!(st.len(), 1, "{st:?}");
+    assert_eq!(
+        (st[0][0].as_deref(), st[0][1].as_deref(), st[0][2].as_deref(), st[0][4].as_deref()),
+        (Some("customer_pkey"), Some("1"), Some("t"), Some("btree"))
+    );
+    assert_eq!(st[0][9].as_deref(), Some("0"));
+    assert!(rows(&mut s, &fixture("psqlodbc_procedure_columns.sql", "0")).is_empty());
+    let cp = rows(&mut s, &fixture("psqlodbc_column_privileges.sql", "0"));
+    assert_eq!(cp.len(), 4 * 4, "{cp:?}");
+    assert_eq!(cp[0], t(&["oliviadb", "customer", "customer", "id", "oliviadb", "oliviadb", "INSERT", "YES"]));
+}
+
+/// Statements ETL and BI drivers send at connect or for table lists (issue 181): pgJDBC's
+/// `getTransactionIsolation()` sends `SHOW TRANSACTION ISOLATION LEVEL`, psycopg and ODBC
+/// drivers `SET TIME ZONE` and `SET NAMES` (PostgreSQL 16 documentation, SET: "SET TIME ZONE
+/// 'value' is an alias for SET timezone TO 'value'", "SET NAMES value is an alias for SET
+/// client_encoding TO value"), and tools list tables from `pg_catalog.pg_tables` (Chapter 54,
+/// "System Views": schemaname, tablename, tableowner, tablespace, hasindexes, hasrules,
+/// hastriggers, rowsecurity).
+#[tokio::test(flavor = "multi_thread")]
+async fn etl_driver_statements_answer() {
+    let (a, app) = start("etl-statements").await;
+    load(a).await;
+    let mut s = session(&app, "svc-admin", &[], None);
+    assert_eq!(rows(&mut s, "SHOW TRANSACTION ISOLATION LEVEL"), [t(&["read committed"])]);
+    assert_eq!(rows(&mut s, "SHOW transaction_isolation"), [t(&["read committed"])]);
+    s.query("SET TIME ZONE 'UTC'").unwrap();
+    assert_eq!(rows(&mut s, "SHOW TIME ZONE"), [t(&["UTC"])]);
+    s.query("SET NAMES 'UTF8'").unwrap();
+    assert_eq!(rows(&mut s, "SHOW client_encoding"), [t(&["UTF8"])]);
+    assert_eq!(
+        rows(
+            &mut s,
+            "SELECT schemaname, tablename, hasindexes, hasrules, hastriggers, rowsecurity FROM pg_catalog.pg_tables WHERE schemaname = 'customer' ORDER BY tablename"
+        )[0],
+        t(&["customer", "account", "t", "f", "f", "f"])
+    );
+    assert_eq!(rows(&mut s, "SELECT count(*) FROM pg_catalog.pg_views"), [t(&["0"])]);
 }
 
 /// pgJDBC's `DatabaseMetaData` over the wire, as a BI tool calls it on connect (issue 143):
@@ -828,6 +907,12 @@ async fn pgjdbc_metadata_calls_answer() {
     let best = sec("best row identifier");
     assert_eq!(best.len(), 2, "{best:?}");
     assert!(best[0].starts_with("1|customer_id|") && best[1].starts_with("1|number|"), "{best:?}");
+    // The projection defines no functions or procedures (pg_proc is empty), and no GRANT
+    // (relacl and attacl are an empty list: nothing is granted to anyone through SQL; access is
+    // by the profile): the four calls answer with no rows, not with 42601 or 42703.
+    for name in ["functions", "procedures", "table privileges", "column privileges"] {
+        assert_eq!(sec(name), Vec::<&str>::new(), "{name}: {out}");
+    }
 }
 
 /// Key plans (issue 145): `IN` on a key is one lookup per value (allowed for a `get`-only
@@ -922,4 +1007,59 @@ async fn a_draining_server_refuses_a_sql_statement_and_the_drain_counts_the_ones
     app.drain.begin();
     let e = run(&srv, &mut s, "SELECT id FROM customer").expect_err("refused");
     assert!(e.starts_with("57P03:"), "{e}");
+}
+
+/// The other forms of a list of keys (OliviaDB/oliviadb#279): `= ANY (array)` with an array
+/// parameter, `ARRAY[...]` or a text array, and an `OR` of equalities on one column are the
+/// lookups `IN` is (PostgreSQL 16 documentation, 9.25.1 `IN`: equivalent to `OR` of `=`;
+/// 9.25.3 `ANY`/`SOME` (array)), and `LIKE 'abc%'` on a key reads the range of keys with that
+/// prefix (9.7.1 `LIKE`). The session may read 12 entries without a key over 30 customers.
+#[tokio::test(flavor = "multi_thread")]
+async fn key_lists_any_or_like() {
+    let (a, app) = start("anylist").await;
+    for n in 1..=30 {
+        post(a, &format!("/v1/aggregates/Customer/K{n:02}"), json!({"name": format!("N{n}"), "tax_id": "1", "branch": "B1"})).await;
+    }
+    let ids = |s: &mut Session, q: &str| -> Vec<String> { rows(s, q).into_iter().map(|r| r[0].clone().unwrap()).collect() };
+    let with = |s: &mut Session, q: &str, p: Vec<Val>| -> Vec<String> {
+        let st = s.parse(q).unwrap_or_else(|e| panic!("{q}: {e}"));
+        match s.run(&st, &p).unwrap_or_else(|e| panic!("{q}: {e}")) {
+            oliviadb_sql::exec::Outcome::Rows(rs) => oliviadb_sql::server::text_rows(&rs).into_iter().map(|r| r[0].clone().unwrap()).collect(),
+            _ => panic!("{q}: no rows"),
+        }
+    };
+    let mut small = session(&app, "svc-admin", &[], Some(12));
+    assert!(err(&mut small, "SELECT id FROM customer WHERE name = 'N5'").starts_with("54000:"));
+    assert_eq!(ids(&mut small, "SELECT id FROM customer WHERE id = ANY (ARRAY['K20', 'K03', 'K20', NULL]) ORDER BY id"), ["K03", "K20"]);
+    assert_eq!(ids(&mut small, "SELECT id FROM customer WHERE id = ANY ('{K03,\"K28\",K99}') ORDER BY id"), ["K03", "K28"]);
+    assert_eq!(ids(&mut small, "SELECT id FROM customer WHERE id = SOME (ARRAY['K07'])"), ["K07"]);
+    assert_eq!(with(&mut small, "SELECT id FROM customer WHERE id = ANY ($1) ORDER BY id", vec![Val::Text("{K28,K03}".into())]), ["K03", "K28"]);
+    assert_eq!(with(&mut small, "SELECT id FROM customer WHERE id = ANY ($1::text[]) ORDER BY id", vec![Val::Text("{K11}".into())]), ["K11"]);
+    // An empty array and a NULL one match nothing.
+    assert!(with(&mut small, "SELECT id FROM customer WHERE id = ANY ($1)", vec![Val::Text("{}".into())]).is_empty());
+    assert!(with(&mut small, "SELECT id FROM customer WHERE id = ANY ($1)", vec![Val::Null]).is_empty());
+    // An OR of equalities on the key.
+    assert_eq!(ids(&mut small, "SELECT id FROM customer WHERE id = 'K05' OR id = 'K25' OR id = 'K26' ORDER BY id"), ["K05", "K25", "K26"]);
+    assert_eq!(
+        with(&mut small, "SELECT id FROM customer WHERE id = $1 OR id = $2 ORDER BY id", vec![Val::Text("K02".into()), Val::Text("K01".into())]),
+        ["K01", "K02"]
+    );
+    // Another column in the OR leaves the scan (refused by the limit).
+    assert!(err(&mut small, "SELECT id FROM customer WHERE id = 'K05' OR name = 'N6'").starts_with("54000:"));
+    // A get-only grant reads these by key.
+    let mut get_only = session(&app, "lookup", &[], None);
+    assert_eq!(ids(&mut get_only, "SELECT id FROM customer WHERE id = ANY ('{K05,K06}') ORDER BY id"), ["K05", "K06"]);
+    assert_eq!(ids(&mut get_only, "SELECT id FROM customer WHERE id = 'K05' OR id = 'K06' ORDER BY id"), ["K05", "K06"]);
+    // A key prefix is a range.
+    assert_eq!(ids(&mut small, "SELECT id FROM customer WHERE id LIKE 'K1%' ORDER BY id").len(), 10);
+    assert_eq!(ids(&mut small, "SELECT id FROM customer WHERE id LIKE 'K2_' AND id <> 'K25' ORDER BY id").len(), 9);
+    assert_eq!(ids(&mut small, "SELECT id FROM customer WHERE id LIKE 'K30'"), ["K30"]);
+    assert_eq!(with(&mut small, "SELECT id FROM customer WHERE id LIKE $1 ORDER BY id", vec![Val::Text("K0_".into())]).len(), 9);
+    // The pattern with no literal prefix, or a case-blind one, is a scan.
+    assert!(err(&mut small, "SELECT id FROM customer WHERE id LIKE '%5'").starts_with("54000:"));
+    assert!(err(&mut small, "SELECT id FROM customer WHERE id ILIKE 'k1%'").starts_with("54000:"));
+    let p = ids(&mut small, "EXPLAIN SELECT id FROM customer WHERE id LIKE 'K1%'").join("\n");
+    assert!(p.contains("Key lower bound pushed on id") && p.contains("Key upper bound pushed on id"), "{p}");
+    let p = ids(&mut small, "EXPLAIN SELECT id FROM customer WHERE id = ANY (ARRAY['K03', 'K20'])").join("\n");
+    assert!(p.contains("one per value"), "{p}");
 }

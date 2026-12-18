@@ -21,23 +21,26 @@ reaches the same store, under the caller's access profile.
 | Feature | Switch (on / off) | Details |
 |---|---|---|
 | Native binary protocol | `native_listen` (image: `OLIVIADB_NATIVE=1`) / leave out | [Protocols](#1-protocols) |
-| MCP | on with the server (`POST /mcp`); stdio: `oliviadb-mcp`; data tools `mcp_data` | [Agents](#5-agents-memory-state-and-mcp) |
+| MCP | on with the server (`POST /mcp`); stdio: `oliviadb-mcp`; data tools `mcp_data` (server or `api_keys[].mcp_data`) | [Agents](#5-agents-memory-state-and-mcp) |
 | DL/I | the library (in process), or the `dli` section (server) | [DL/I](#8-dli) |
 | SQL projection | the `sql` section; writes: `"writes": true` | [SQL](#7-the-sql-projection) |
 | HTTP and JSON | always on (`listen`) | [Protocols](#1-protocols) |
 | Redis facade | `resp_listen` / leave out | [Protocols](#1-protocols) |
 | Mem0-compatible routes | on with the HTTP API; no separate switch | [Protocols](#1-protocols) |
-| Aggregates, indexes, as-of reads, change stream | the `schema` file; `async` on an index | [Stored data](#2-stored-data-indexes-and-what-eventually-means) |
+| Aggregates, indexes, partial indexes, as-of reads, change stream | the `schema` file; `async` on an index; `where` for a partial index | [Stored data](#2-stored-data-indexes-and-what-eventually-means) |
+| Aggregate vector indexes (asynchronous) | `index ... vector on ... [using MODEL]`; `OLIVIADB_VECTOR_*` / remove from schema | [Search and models](#3-search-by-meaning-and-models) |
+| Aggregate full-text indexes | `index ... text on ... [language en\|none]` / remove from schema | [Stored data](#2-stored-data-indexes-and-what-eventually-means) |
 | Layouts in the database | always on; registration `oliviadb_set_layout_registration` | [Layouts](#10-layouts-in-the-database) |
-| Recall index, vector search | always on in agent memory and agent state | [Search and models](#3-search-by-meaning-and-models) |
-| Built-in models | the `models` block (image: `OLIVIADB_MODELS`) / remove it | [Search and models](#3-search-by-meaning-and-models) |
+| Recall index (agent memory and state) | always on in agent memory and agent state; `recall_index_mb` | [Search and models](#3-search-by-meaning-and-models) |
+| Built-in models | the `models` block (image: `OLIVIADB_MODELS`) / set keys to `false` or remove it | [Search and models](#3-search-by-meaning-and-models) |
 | Models behind a service | `embedder` / `reranker` as objects with a `provider` | [Search and models](#3-search-by-meaning-and-models) |
 | Access profiles, masks, `pii masked`, tokens | `schema` file; `environment` | [Access](#4-access-profiles-and-masking) |
-| Agent memory (two times, erasure) | always on; `recall_index_mb` | [Agents](#5-agents-memory-state-and-mcp) |
+| Proposals (propose and approve) | `proposals` (default `true`) / `"proposals": false`; `audit_proposal_text` | [Access](#4-access-profiles-and-masking) |
+| Agent memory (two times, matching, erasure) | always on; `recall_index_mb`, `memory_matching` | [Agents](#5-agents-memory-state-and-mcp) |
 | Agent state and cursors | always on (`state_*`, `/v1/state/...`) | [Agents](#5-agents-memory-state-and-mcp) |
 | Transactions across records | `txn scope cross`; server `txn_limits`, `cross_txn` | [Transactions](#6-transactions-across-records) |
 | High availability pair, streamed snapshots (Enterprise) | `oliviadb-ha-node` / run one `oliviadb-server` | [HA](#9-high-availability-enterprise) |
-| Backup, audit log, change-stream sinks, console, metrics | `oliviadb backup`, `audit_log`, `cdc_sinks`, `/console`, `/metrics` | [Operating](#11-operating-a-server) |
+| Backup, audit log, change-stream sinks, console, metrics, ephemeral | `oliviadb backup`, `audit_log`, `audit_fail`, `cdc_sinks`, `/console`, `/metrics`, `ephemeral` | [Operating](#11-operating-a-server) |
 
 How to read a switch: a **configuration key** is a member of the server's JSON
 configuration file (`oliviadb-server --config FILE`); the **container image** builds that
@@ -60,12 +63,12 @@ HTTP, then the facades. All of them end in one server and one access profile.</f
 | # | Protocol | For | Switch on | Switch off |
 |---|---|---|---|---|
 | 1 | **Native binary protocol** ([spec](spec/native-protocol.md)): length-prefixed frames on one TLS connection, rows decoded per field | services in Rust, Java, Node.js, Python (typed clients) | `"native_listen": "0.0.0.0:7655"`; a Unix socket: `"native_socket"`; plain text off loopback only with `"native_plaintext_remote": true`; limits `native_limits`; image `OLIVIADB_NATIVE=1` | leave `native_listen` out |
-| 1 | **MCP** ([MCP server](mcp.md)): `POST /mcp`, or stdio | AI agents | always with the server; stdio: run `oliviadb-mcp` | do not give keys the `read` or `memory` profile; data tools: `"mcp_data": false` |
+| 1 | **MCP** ([MCP server](mcp.md)): `POST /mcp`, or stdio | AI agents | always with the server; stdio: run `oliviadb-mcp` | do not give keys the `read` or `write` scope; data tools: `"mcp_data": false` |
 | 2 | **DL/I** ([quick start](dli-quickstart.md)): `CBLTDLI`, `AIBTDLI`, `PLITDLI`, `ASMTDLI` | IMS programs | in process: link `liboliviadb_dli`; through the server: a `dli` section, `OLIVIADB_DLI_SERVER` in the program | leave out the `dli` section |
 | 3 | **SQL** ([SQL projection](sql.md)): PostgreSQL wire protocol | psql, JDBC, BI tools | an `sql` section with `listen` and `users`; image: on with the demo or custom SQL paths | leave out `sql` |
 | 3 | **HTTP and JSON** ([network API](network-api.md)) | any language; scripts; browsers | always (`listen`, `tls`, `api_keys` or `jwt`) | not available; listen on `127.0.0.1` or publish no port |
 | 4 | **Redis protocol** ([facades](facades.md)) | applications written for Redis | `"resp_listen": "0.0.0.0:6380"` | leave out |
-| 4 | **Mem0-compatible routes** ([network API](network-api.md#mem0-compatible-api)) | agent frameworks written against Mem0 | on with the HTTP API; no separate switch | give the keys no `memory` profile |
+| 4 | **Mem0-compatible routes** ([network API](network-api.md#mem0-compatible-api)) | agent frameworks written against Mem0 | on with the HTTP API; no separate switch | give the keys no `write` scope |
 
 What to use when: [Protocols](protocols.md) compares them (what each reads, writes, latency,
 default port). The native protocol read whole aggregates at the highest rate in the [measurements](performance.md); MCP is the agent's way;
@@ -85,15 +88,15 @@ DL/I keeps IMS programs unchanged; SQL and HTTP are for reports and other langua
 child type with a code in the key. The schema (`schema` in the configuration, a `.olv` file)
 declares the types, keys, `index` entries, references, `history` and `subject`. **Why.** One
 read gives a whole customer; a transaction on it is serializable; any past state can be read
-with `?as_of=<version>` when the profile says `as_of allowed`. A change stream follows every
-commit ([Concepts](concepts.md), [The schema language](schema-language.md)).
+with `?as_of=<version-or-timestamp>` when the profile says `as_of allowed`. A change stream follows
+every commit ([Concepts](concepts.md), [The schema language](schema-language.md)).
 
 <figure class="olv-diagram" markdown>
 
 --8<-- "docs/assets/diagrams/features-data.svg"
 
-<figcaption>A commit holds the record and its synchronous indexes. An async index is written
-afterwards from the change journal and reports how far it has got.</figcaption>
+<figcaption>A commit holds the record and its synchronous indexes. An async index or aggregate
+vector index is written afterwards from the change journal and reports how far it has got.</figcaption>
 </figure>
 
 ### What is searchable when
@@ -101,17 +104,20 @@ afterwards from the change journal and reports how far it has got.</figcaption>
 | Written | Visible when | Waiting |
 |---|---|---|
 | a record, a node | in the commit that wrote it | none |
-| an index without `async`, a `unique` index | in the same commit | none |
+| an index without `async`, a `unique` index, a partial index (`where ...`) | in the same commit | none |
+| a **full-text index** (`index ... text`) | brought up to the latest committed version from the change journal when a query arrives | none: a text search right after a write sees it ([Full-text search](full-text-search.md)) |
 | the **recall index of agent memory and agent state**: words, entities, days and the **vector** of the text | in the same commit as the episode, fact or item: the vector is computed before the commit, and a model that fails refuses the write (503, retryable) and nothing is stored | none: a recall after `remember` has answered finds it |
-| an `async` index (`index ... async`) | after the server's maintenance pass (about every second) has applied the change journal | repeat the lookup until `pending` is `false`, or `applied_through` is at least the `version` your write answered |
+| an `async` ordered index (`index ... async`) | after the server's maintenance pass (about every second) has applied the change journal | repeat the lookup until `pending` is `false`, or `applied_through` is at least the `version` your write answered |
+| an **aggregate vector index** (`index ... vector`) | after the background worker embeds declared fields and commits the vectors with a checkpoint; writes never wait for the model or HNSW graph | pass the write's `version` as `min_version` with `wait_ms` (up to 5,000 ms; default 2,000 ms when `min_version` is set) or check `applied_through` ([Aggregate vector search](vector-search.md)) |
 | a read on a follower or the standby | when that node holds the commit (`consistency follower max_lag 2s`) | for memory: `min_ts` (below) |
 | a store written before the recall index existed, or with another embedder | after `oliviadb-server memory-index build` or `reindex` (the server refuses to start meanwhile) | stop the server, run it, start |
 
-So **"eventually searchable" applies to `async` indexes and to replicas, not to the vector
-index of memory and state**: that is written with the record, so a recall made after
-the write's answer on the same node includes it. To be sure on another node (a standby, a
-follower), pass the write's `wts` as `min_ts` to `memory_recall`: a node that has not applied
-it yet answers `412 not-yet-visible` (retry after a moment). For an `async` aggregate index:
+So **"eventually searchable" applies to `async` ordered indexes, aggregate vector indexes and
+replicas, not to synchronous aggregate indexes or the recall index of agent memory and state**:
+those are written with the record, so a read or recall made after the write's answer on the same
+node includes it. To be sure on another node (a standby, a follower), pass the write's `wts` as
+`min_ts` to `memory_recall`: a node that has not applied it yet answers `412 not-yet-visible`
+(retry after a moment). For an `async` ordered aggregate index:
 
 ```text
 GET /v1/lookup/order_by_status?key=OPEN
@@ -138,11 +144,20 @@ synchronous (written in the transaction, a little slower writes, no lag). `listi
 
 ## 3. Search by meaning, and models
 
-**What.** Agent memory and agent state search five ways at once (entities, words, vectors,
-the conversation's recent episodes, one hop of related entities) and fit the best into a token
-budget. **Why.** An agent asks "In which city is Caroline employed?" and finds "Caroline works
-at the Lisbon office". Search of native aggregates (`search ... by text`) is a ranked text
-search (BM25) over what the caller's profile shows; it uses no model.
+**What.** Two kinds of search by meaning share the server's embedder and reranker:
+
+* **Agent memory and agent state** search five ways at once (entities, words, vectors, the
+  conversation's recent episodes, one hop of related entities) and fit the best into a token
+  budget; their vectors commit synchronously with the write.
+* **Aggregate vector indexes** (`index ... vector on ...`) embed declared text fields of
+  aggregate records asynchronously in a background worker and serve cosine nearest-neighbor
+  search (HNSW for large sets, exact scan for small or restricted sets) over HTTP, the native
+  protocol, MCP (`aggregate_vector_search`) and SQL (`SELECT vector_search(...)`).
+
+**Why.** An agent asks "In which city is Caroline employed?" and finds "Caroline works at the
+Lisbon office", and an application finds matching passages or product descriptions without
+copying records into a separate vector database. Ordinary aggregate text search (`search ... by
+text`) and [full-text indexes](full-text-search.md) use BM25 and need no model.
 
 <figure class="olv-diagram" markdown>
 
@@ -151,6 +166,30 @@ search (BM25) over what the caller's profile shows; it uses no model.
 <figcaption>The embedder turns text into vectors when it is written and when it is asked; the
 reranker reorders the best candidates. Each is built in or a service you name.</figcaption>
 </figure>
+
+### Aggregate vector indexes (asynchronous)
+
+An aggregate vector index keeps one vector per declared text field per record, committed alongside
+a durable checkpoint by a background worker. Writes never block on the model or graph. Search
+enforces the caller's access profile, row rules and field masks: hidden or masked fields never
+affect scores, and `pii` fields are refused unless the index explicitly opts in (`field pii`).
+Pass `min_version` and `wait_ms` to read your own write ([Aggregate vector
+search](vector-search.md)).
+
+<figure class="olv-diagram" markdown>
+
+--8<-- "docs/assets/diagrams/aggregate-vectors.svg"
+
+<figcaption>The background worker reads committed changes, embeds declared fields, and publishes
+vectors with a checkpoint; each query checks the caller's profile before returning neighbors.</figcaption>
+</figure>
+
+| Switch | Effect |
+|---|---|
+| `index NAME vector on TYPE(FIELDS) [using MODEL]` | turns on an async vector index; `using lexical` keeps it independent of `models.embedder`; removing the line drops the index |
+| `rerank: true`, `exact: true`, `ef_search` (per query) | rerank up to `max(80, limit)` candidates with the configured reranker; force an exact scan; set fixed HNSW search breadth (1–4096) |
+| `OLIVIADB_VECTOR_M`, `OLIVIADB_VECTOR_EF_CONSTRUCTION`, `OLIVIADB_VECTOR_EF_SEARCH` | HNSW graph degree (4–64, default 32), build breadth (M–1024, default 128), and adaptive search ceiling (1–16384, default 8192) |
+| `OLIVIADB_VECTOR_FALLBACK_ROWS`, `OLIVIADB_VECTOR_CACHE_MIB` | max indexed records for exact fallback on selective filters (default 250,000; `0` never scans), and total HNSW RAM allowance across vector indexes (default 3072 MiB; `0` disables HNSW) |
 
 ### The built-in models
 
@@ -209,11 +248,13 @@ Here a LiteLLM proxy serves Titan Text Embeddings V2 and Cohere Rerank 3.5 from 
 AWS credentials stay with the proxy and OliviaDB holds only the proxy's key, read from the
 variable named in `api_key_env` and never logged. For Ollama give a 768-dimension
 `nomic-embed-text` embedder with no key and `"reranker": false`. Further keys: `batch`,
-`timeout_ms`, `retries`, `concurrency`, `send_masked` (personal data is masked before the text
-leaves the server), `insecure_http`, `ca_file`. A service that fails answers the request 503,
-retryable, with nothing written; recall never falls back to another model. After changing
-provider, model or `dims` run `memory-index reindex`. The image takes the whole block as JSON
-in `OLIVIADB_MODELS_BLOCK`. The full walk-through, with a runnable proxy stand-in, is on
+`timeout_ms` (default 10,000), `budget_ms` (default 20,000, shared across all retries and batches
+of one call), `retries` (default 2), `concurrency` (default 4), `send_masked` (personal data is
+masked before the text leaves the server), `insecure_http`, `ca_file`. Transient failures answer
+`503` (retryable, nothing written); non-retryable `4xx` responses or dimension mismatches answer
+`502 model-refused`; recall never falls back to another model. After changing provider, model or
+`dims` run `memory-index reindex`. The image takes the whole block as JSON in
+`OLIVIADB_MODELS_BLOCK`. The full walk-through, with a runnable proxy stand-in, is on
 [Models](models.md#your-own-models-openai-compatible-litellm-bedrock). The guard and masker are
 not configurable; library users of `oliviadb-memory` can plug in their own `Embedder`,
 `Reranker`, `TextGuard` and masker.
@@ -313,7 +354,7 @@ ok   assistant: search Customer by text budget 2000 tokens -> BM25 scan (at most
 ```
 
 **Switch.** Profiles are enforced when the configuration has `"schema": "shop.olv"`; the key's
-`profiles` (`read`, `memory`, `admin`) and the profile `for service|agent|program "ID"`
+`profiles` (`read`, `write`, `admin`) and the profile `for service|agent|program "ID"`
 select who is under which. `"environment": "production"` (default) gives a caller without a
 profile no data; `"staging"` honours `mode observe` and lets callers without a profile through,
 recording each call a profile would have refused. API keys are stored as SHA-256
@@ -323,7 +364,10 @@ name, for example `"attr_claims": {"department": "branch"}` makes the string cla
 `department` available to a row rule as `$user.branch`. A list or a non-string value
 stops startup. An empty tenant claim is refused with 401; only an absent claim can use
 `default_tenant`. `audit_log` writes each refusal and each several-record transaction as a
-JSON line. Reference: [The schema language](schema-language.md#profiles).
+JSON line (`"audit_fail": "closed"` refuses requests while the log cannot be written; default
+`"open"`). `"proposals": false` turns off the propose-and-approve routes and MCP proposal tools,
+and `"audit_proposal_text": "redacted"` keeps proposal free text out of the audit log (default
+`"full"`). Reference: [The schema language](schema-language.md#profiles), [Proposals](proposals.md).
 
 !!! agent "Ask your agent"
     ```text
@@ -350,7 +394,7 @@ JSON line. Reference: [The schema language](schema-language.md#profiles).
   it at `/v1/admin/confirmations/<nonce>`, and the requester repeats the request.
 * **State**: namespaced JSON documents with versions, optional TTL, compare-and-set,
   filters and ranked search (`state_put`, `state_append`, `state_update`, `state_get`,
-  `state_delete`, `state_list`, `state_namespaces`, `state_search`). Pages end with `next`; pass
+  `state_get_many` (up to 100 keys in one call), `state_delete`, `state_list`, `state_namespaces`, `state_search`). Pages end with `next`; pass
   it back as `after` to read the next page with no depth bound; each item that stays in place is
   returned exactly once while others write.
 
@@ -377,9 +421,11 @@ erasure of aggregates, the admin layouts.
 
 | Feature | Switch on | Switch off |
 |---|---|---|
-| MCP endpoint | `POST /mcp` with the server; stdio `oliviadb-mcp` | do not publish the port; keys without `read`/`memory` offer no tools |
-| Data tools | on while the server serves data (a `schema`, or a `dli` section) | `"mcp_data": false` (image: `OLIVIADB_MCP_DATA=0`): memory and state only (the routes and native protocol go on) |
+| MCP endpoint | `POST /mcp` with the server; stdio `oliviadb-mcp` | do not publish the port; keys without `read`/`write` offer no tools |
+| Data tools | on while the server serves data (a `schema`, or a `dli` section) | `"mcp_data": false` (image: `OLIVIADB_MCP_DATA=0`), or per-key `"mcp_data": false` in `api_keys[]` |
+| Proposals | on by default (`"proposals": true`) | `"proposals": false` (routes return 404; proposal tools hidden from MCP) |
 | Memory visibility | `"visibility": "tenant"` on `memory_remember` / `memory_assert` | the default is private to the writer |
+| Write-time entity matching and recall splitting | `memory_matching` (`match_threshold`, `dedupe_cos`, `identity_attrs`, `attribute_aliases`, `split_large`) | defaults apply (`match_threshold` 0.85, `split_large` true); `"split_large": false` disables splitting |
 | Recall index cache | `recall_index_mb` (default 256) | not a switch: only speed |
 | Models | [section 3](#3-search-by-meaning-and-models) | remove the block: word hashing |
 
@@ -481,7 +527,7 @@ server over the native protocol.</figcaption>
 | **In process** | `liboliviadb_dli` opens the store itself: the fastest path, one process per store | the program uses `oliviadb_open(dir, sync)` |
 | **Through the server** | the same library in client mode: many programs share the databases with program isolation | the server's `dli` section (`store`, `library`, `databases`, `runtime`, `views`, `randomizers`, `programs` with `unix`, `lock_timeout_s`, `grants`); the program sets `OLIVIADB_DLI_SERVER` (`host:port` or `unix:/path`), `OLIVIADB_DLI_KEY` or `OLIVIADB_DLI_KEY_FILE`, `OLIVIADB_DLI_CA_FILE`, `OLIVIADB_DLI_SERVER_NAME`, `OLIVIADB_DLI_STORE`; image: `OLIVIADB_DLI_STORE`, `OLIVIADB_DLI_LIBRARY`, `OLIVIADB_DLI_PROGRAMS` ...; `oliviadb serve` for a stand-alone server |
 | **Read-ahead** | the server runs a program's next GN or GNP calls ahead and sends the results with the answer; another program never waits for a record read ahead beyond the first program's position | `OLIVIADB_DLI_READ_AHEAD` (the window follows the program, up to 1024; `0` off), `OLIVIADB_DLI_RECORD_PREFETCH=0` (the whole record after a GU off), `OLIVIADB_DLI_PATTERN=0` (call patterns off: a dossier of several segment types in one request once its shape is learned), or the connect options `read_ahead`, `record_prefetch`, `pattern` |
-| **Group commit** | a sync point writes its unit of work to the log without syncing; one log sync makes every commit before it durable; a DL/I sync point returns, and its program-isolation locks go, only once its commit is durable. Native aggregates, agent state and agent memory also group their syncs, but their transactions hold no locks and their readers do not wait: a commit is visible to other readers and to change streams as soon as it is appended, up to one group-commit interval (at most 2 ms of waiting, plus the log sync itself) before it is durable, and the writer is told it succeeded only after it is durable. A crash in that window can lose a commit that another reader or a change stream consumer has already seen, and whose writer was never answered | always on, in process and through the server; there is no switch |
+| **Group commit** | a sync point writes its unit of work to the log without syncing; one log sync makes every commit before it durable; a DL/I sync point returns, and its program-isolation locks go, only once its commit is durable. Native aggregates and agent state also group their syncs, and their readers and change streams do not see a commit until it is durable: while a write of the store is in flight, a read is at the newest version that a finished sync covers (or the version the oldest write in flight started from), so it reads the state before the writes in flight and never waits for them; the writer is told it succeeded only after it is durable, and reads its write after that. Agent memory (recall, facts, episodes) also groups its syncs, but its readers do not wait: a memory commit is visible to other readers as soon as it is appended, up to one group-commit interval (at most 2 ms of waiting, plus the log sync itself) before it is durable, and a crash in that window can lose a memory write that another reader has already seen, whose writer was never answered (`docs/limits.md`) | always on, in process and through the server; there is no switch |
 
 Retrievals (GU, GN, GNP and their hold forms) run with the DL/I system shared rather than
 under one lock, on a lock table sharded by record. Fast Path and HALDB are Enterprise. Details:
@@ -565,13 +611,15 @@ writes, and a read-only console.</figcaption>
 
 | Feature | On | Off | Details |
 |---|---|---|---|
-| Health, metrics | `/healthz`, `/readyz`; `/metrics` and `/v1/admin/stats` need `admin` | | [Operations](operations.md#monitor) |
-| Audit log | `"audit_log": "audit.jsonl"` | leave out | [Operations](operations.md#the-audit-log) |
+| Health, metrics, type stats | `/healthz`, `/readyz`; `/metrics` and `/v1/admin/stats` need `admin`; `type_stats_interval_secs` (default 300) | `"type_stats_interval_secs": 0` turns periodic type counting off | [Operations](operations.md#monitor) |
+| Audit log | `"audit_log": "audit.jsonl"`; `"audit_fail": "closed"` (fail closed on write error); `"audit_proposal_text": "redacted"` | leave out `audit_log`; defaults `"audit_fail": "open"`, `"audit_proposal_text": "full"` | [Operations](operations.md#the-audit-log) |
 | Change stream | `GET /v1/changes` (JSON batches or SSE; native binary); file sink `"cdc_sinks": [{"tenant", "principal", "paths", "file", "from", "interval_ms"}]` | leave out the sink | [Network API](network-api.md#change-stream-cdc) |
 | Backup | `oliviadb backup --server-dir DIR --out DIR`, `oliviadb restore --backup DIR --server-dir NEWDIR` while the server writes | | [Operations](operations.md#back-up-and-restore) |
 | Integrity check | `oliviadb check`; `GET /v1/admin/check` | | [Operations](operations.md#integrity-check-oliviadb-check) |
 | Console | `GET /console` (read-only; the key you type stays in the tab) | do not publish the port | [Container image](docker.md) |
-| Limits | `http_limits`, `native_limits`, `watch_limits`, `stream_limits`, `change_interval_ms`, `txn_limits`, `memory_query`, `cache_mb`, `recall_index_mb` | | [Limits](limits.md) |
+| Memory, cache and limits | `http_limits`, `native_limits`, `watch_limits`, `stream_limits`, `change_interval_ms`, `txn_limits`, `memory_query`, `cache_mb`, `memtable_mb`, `recall_index_mb`, `shutdown_grace_ms`, `shutdown_linger_ms` | defaults apply when left out | [Limits](limits.md) |
+| Format upgrades | `"upgrade_format": true` (or `--upgrade-format`), `upgrade_backup`, `upgrade_without_backup` | leave out (older directory format is refused untouched) | [Upgrading to 0.5.x](upgrade-0.5.md), [Upgrading to 0.6.0](upgrade-0.6.md) |
+| Ephemeral test server | `"ephemeral": true` (or `--ephemeral`) with `"dir": ":memory:"` | omit for normal durable storage | [Testing](testing.md) |
 | TLS, keys | `tls`, `api_keys`, `jwt`, `public_url` | plain text only on loopback | [Network API](network-api.md#turn-it-on-change-it-turn-it-off) |
 
 !!! agent "Ask your agent"

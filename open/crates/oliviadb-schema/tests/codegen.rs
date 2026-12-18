@@ -304,3 +304,38 @@ profile app for service "app" {
     let rust: String = generate(&sc, Lang::Rust, &opts).unwrap().into_iter().map(|(_, t)| t).collect();
     assert!(rust.contains("const OPTIONAL: &'static [&'static str] = &[\"tier\"];"), "{rust}");
 }
+
+// Issue 218: a lookup on an expression index is asked for in the function's result type
+// (spec/schema.md 3): `year(joined)` is a whole number, `lower(email)` a string.
+#[test]
+fn lookup_on_an_expression_index_takes_the_result_type() {
+    let sc = oliviadb_schema::load(
+        "schema s version 1
+aggregate C {
+  key id: string(4)
+  1 email: string(40)
+  2 joined: timestamp
+}
+index by_email on C(lower(email))
+index by_year on C(year(joined))
+profile p for service \"svc\" {
+  get C/{id}
+  lookup by_email -> C
+  lookup by_year -> C
+}
+",
+    )
+    .unwrap();
+    let api = model(&sc, "p").unwrap();
+    let part = |ix: &str| {
+        api.methods
+            .iter()
+            .find_map(|m| match &m.kind {
+                Kind::Lookup { index, parts, .. } if index == ix => Some(parts[0].ty.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(matches!(part("by_email"), Scalar::Str));
+    assert!(matches!(part("by_year"), Scalar::Small { bits: 32, signed: true }), "{:?}", part("by_year"));
+}

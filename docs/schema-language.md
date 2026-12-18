@@ -5,7 +5,8 @@ A schema is one text file, by convention `NAME.olv`. It says what your data is (
 their record types, keys and fields), how it is found (indexes) and who may do what with it
 (profiles). This page shows every construct you can write, each with an example and what it
 means. The normative definition, with the grammar and the intermediate representation, is the
-specification [Schemas, access profiles and the layout registry](spec/schema.md); where this
+specification [Schemas, access profiles and the layout registry](spec/schema.md) (the
+[glossary](glossary.md) has one name per concept); where this
 page and the specification differ, the specification wins.
 
 Every example on this page is a complete schema file that passes `oliviadb schema check` (and
@@ -23,7 +24,7 @@ Commands that read schema files:
 
 | Command | Does |
 |---|---|
-| `oliviadb schema check FILE...` | parses and validates; errors name the line and column. A declaration that works but has no effect or costs more than it looks is a `warning:` line after `ok` (exit code 0): `insert ... fields(...)` (an insert gives every field), `except` on a key part, a `string` or `bytes` wider than 4,096 bytes (every node stores the full width), `unique async` (uniqueness is not checked when the write commits) |
+| `oliviadb schema check FILE...` | parses and validates; errors name the line and column. A declaration that works but has no effect or costs more than it looks is a `warning:` line after `ok` (exit code 0): `insert ... fields(...)` (an insert gives every field), `except` on a key part, a `string` or `bytes` wider than 4,096 bytes (every node stores the full width), `unique async` (async has no effect on a unique index) |
 | `oliviadb profile check FILE [--profile NAME]` | gives each grant of each profile its access plan, lists the profiles' `txn scope` (`scope P: ...`) and `approve proposals of` (`approve P: ...`) lines; fails (exit code 2) when a grant would scan without saying `scan` |
 | `oliviadb schema fmt FILE [--write]` | writes the file in the one canonical layout |
 | `oliviadb schema json FILE` | prints the schema's canonical JSON (the intermediate representation) |
@@ -97,7 +98,9 @@ aggregate Journal root Entry {
 * **`key NAME: TYPE`** is the root's key; several parts are separated by commas and written
   on one `key` line. Records sort by the first part, then the second, and so on.
 * **`desc`** after a part sorts that part in descending order (newest first for a date or a
-  timestamp).
+  timestamp). A child type whose key starts with a `desc` part lists the **twins** of one key
+  newest first too (a new twin goes before the older ones; `"position": "last"` still puts it
+  last); with any other first part twins list in insertion order, oldest first.
 * A root key is **unique** unless the line ends with **`duplicate`**.
 * **`ordered`** instead of a key: records have no key and keep the order they were inserted
   in.
@@ -307,7 +310,7 @@ aggregate Customer {
   child Account [number: string(20)] unique {
     1 currency: string(3)
 
-    child Txn [posted: timestamp desc, seq: int32] {
+    child Txn [posted: timestamp desc, seq: int32] unique {
       1 amount: decimal(18,2)
     }
   }
@@ -329,15 +332,60 @@ root's: fields, further children, variants, references.
 * The key is in square brackets, parts separated by commas, each `NAME: TYPE` with an optional
   `desc`. A child's key orders and identifies it among the children of one parent: two
   accounts of different customers may have the same number.
-* **`unique`**: no two children of one parent have the same key; a second insert of a key is
-  409. Without `unique` a keyed child allows **duplicates** (`duplicate` says so explicitly): a
-  repeated key makes a twin whose path carries an ordinal (`Entry/R1~02`), a retried insert is
-  written twice, and the key alone cannot be read back. Write `unique` for a key that names one
-  node (a ledger entry, an order line); `oliviadb schema check` and `oliviadb profile check`
-  warn of a keyed child that says neither.
+* **`unique`** (the default for a keyed child, as for a root key): no two children of one parent
+  have the same key; a second insert of a key is 409, so a retried insert is refused and the key
+  names one node (a ledger entry, an order line). **`duplicate`** allows the same key twice: a
+  repeated key makes a twin whose path carries an ordinal (`Entry/R1~02`), and the key alone
+  cannot be read back; write it only where twins are meant (IMS: a segment with `SEQ,M`). Before
+  0.6.0 a keyed child that said neither was `duplicate`: [Upgrading to 0.6.0](upgrade-0.6.md).
 * **`ordered`**, with no key: the children keep the order they were inserted in (IMS: no
   sequence field).
 * A keyed child cannot be `ordered`, and `unique` or `duplicate` need a key.
+
+### Keys and times the server assigns
+
+<!-- test: schema-language/06b-auto.olv -->
+```text
+schema ledger version 1
+
+aggregate Account {
+  key number: string(20)
+  1 balance: decimal(18,2)
+
+  child Posting [seq: int64 auto per_parent] unique {
+    1 posted: timestamp auto commit_time
+    2 amount: decimal(18,2)
+  }
+}
+
+// A root with a composite key: the counter runs per account.
+aggregate Entry {
+  key account: string(20), seq: int64 auto per_parent
+  1 memo: string(80)
+}
+```
+
+* **`auto per_parent`** on the last part of a typed key (an `int64` or `uint64`): the server
+  assigns it. Write `+` for the part in the path of an `insert` of a transaction
+  (`Account/A1/Posting/+`, `Entry/A1,+`); the answer's `path` names the node with the value
+  taken. The counter is one per parent node (per value of the key parts before the last one for
+  a root), starts at 1 and counts by 1. It lives in the transaction that uses it: a refused
+  transaction leaves no gap, a node deleted afterwards does not free its value, and two
+  inserts under one parent conflict and the server retries one, so concurrent postings take
+  distinct numbers without a counter field in the schema. A key written by hand is still
+  allowed; the counter skips a value that exists.
+* **`auto commit_time`** on a required `timestamp` field: the server writes it on `insert`,
+  the same value for every node of one transaction; giving it is a 422. It is the server's
+  clock read once when the transaction's last attempt runs, not a value from the client's
+  clock, so it does not go backwards between clients.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, replace the next_seq counter field of our Account in
+    schema/app.olv with `auto per_parent` on Posting's key and `auto commit_time` on posted, and
+    change the insert of postings to write the path Account/{number}/Posting/+ . Run
+    oliviadb schema plan against the deployed schema and tell me what it says.
+    ```
 
 <!-- test: schema-language/07-unique-without-key.bad.olv -->
 ```text
@@ -393,9 +441,51 @@ A **`ref`** field holds the key of another record.
   **`cascade`** deletes the referring records with it, **`keep`** keeps them with a reference
   to nothing (IMS: the logical delete rules).
 
+**A required `ref` names a target.** An insert or update that gives it the empty text `""` is
+refused (422, `field` names it): the empty text is not a key, and a schema that says every
+employee has a manager must be able to rely on it. "No reference" is an `optional` ref: leave it
+out or give `null`. An `optional` ref given `""` stores no value, so it reads as null in every
+client and in SQL (`IS NULL` is true), never as `""`. A required ref that holds `""` from before
+this check stays updatable while the update leaves the field as it is; give it a target (or make
+the field `optional`) the next time it is written.
+
+Finding the records an older client wrote with `""` (the empty text was the convention of
+earlier client libraries): `SELECT id FROM employee WHERE manager = ''` in SQL. Give each a
+target, or declare the field `optional` (`schema plan` accepts required to optional) and write
+`null` with a `oliviadb migrate` step.
+
+When two `ref` fields of one record point to the same target (a payment whose payer and payee
+are the same customer), a delete of the target applies the strictest of their `on delete` rules,
+whatever the order of the fields: `restrict` over `cascade` over `keep`. Changing one of the two
+fields leaves the other protecting the target.
+
 A **relationship without a field**, `ref NAME -> PATH [on delete RULE]`, written as a statement
 in a type's body, is what imported DBDs' logical relationships become; the network API does not
 serve native aggregates with such statements yet ([network API](network-api.md#native-aggregates)).
+`oliviadb schema check` therefore refuses the statement in an aggregate with typed keys that is not an
+imported definition (the server would answer every request of it with 501); declare a `ref` field instead.
+
+## Integrity on every write path
+
+The rules of this page hold on every write path that goes through the server's native write: a
+parent must exist (404), a key is unique among its siblings (409), a `unique` index admits one
+node per key (409), types and lengths are checked (422), a required field is required (422), a
+`ref` names a node that exists and a required `ref` is not empty (422), an update cannot name a
+field the type lacks or a key field (422), and `on delete` restrict, cascade and keep apply, the
+strictest rule first when two refs of a record point to one target. This is tested for `POST`,
+`PATCH`, `PUT`, `DELETE` and the operations of `POST /v1/txn` in one table (rules in the rows,
+paths in the columns; `integrity_every_path.rs`). MCP, proposals and the native protocol call the
+same write.
+
+Exceptions, by design:
+
+* **Erasing a data subject** does not stop at `on delete restrict`: the erasure goes through, and
+  a reference to the erased record can remain unless its `ref` says `on erase cascade`.
+* **A put that replaces a node** is not an insert: it does not meet the "node exists" conflict.
+
+Paths that have their own code and are **not yet in the table**: SQL writes to DL/I data, bulk
+load, `oliviadb migrate`, restore and point-in-time recovery, and the Redis facade where it writes.
+Until each has a column, do not rely on this page for them.
 
 ## Variants
 
@@ -423,6 +513,10 @@ Each case lists the values it applies to, separated by commas: members of the di
 without commas. Field numbers are shared with the type's other fields. A value belongs to one
 case only.
 
+**`placement`** after a `ref` field of a child type (`1 person: ref Person on delete restrict placement`) says
+that the child places the referenced record in this hierarchy, and adds the reverse index that finds every
+place (`Family_Child_person`). See [one record in several hierarchies](multiple-hierarchies.md).
+
 ## Indexes
 
 Every kind of index, with when to use each, is on the [Indexes](indexes.md) page.
@@ -436,7 +530,7 @@ aggregate Customer {
   1 name:  string(80)
   2 email: string(120)
 
-  child Order [placed: timestamp desc, seq: int32] {
+  child Order [placed: timestamp desc, seq: int32] unique {
     1 total:  decimal(18,2)
     2 status: enum { open = "O", paid = "P" }
   }
@@ -446,16 +540,21 @@ index customer_by_email on Customer(email) unique
 index order_by_status   on Customer/Order(status, placed desc) async
 ```
 
-**`index NAME on TYPE-PATH(FIELD [desc], ...) [unique] [async]`** (IMS: a secondary index,
+**`index NAME on TYPE-PATH(PART [desc], ...) [where CONDITION] [unique] [async]`** (IMS: a secondary index,
 `LCHILD` and `XDFLD`).
 
 * `TYPE-PATH` is the type the index finds (`Customer`, `Customer/Order`); the parts are its
   fields or key parts, or fields of a type under it, each ascending or `desc`.
+* A part is a field, or a function of one: `lower(email)`, `upper(f)`, `trim(f)`, `prefix(f, n)`,
+  `date(f)`, `year(f)`, `month(f)`, `day(f)` (an expression index; the functions do not nest and
+  the lookup takes the function's value, see [indexes](indexes.md#secondary-indexes)).
+* **`where`**: a partial index (`where status = open`, `!=`, `in (a, b)`, `FIELD is present`): a record has an
+  entry only while the condition is true of it, and `unique` holds among those records ([indexes](indexes.md)).
 * **`unique`**: no two indexed records have the same values.
 * **`async`**: the index is brought up to date after each transaction commits instead of in
   it; reads through it may lag the data. Without `async` it changes in the same transaction
-  as the record. The uniqueness of an `async unique` index is not checked yet
-  ([specification, open items](spec/schema.md#9-open)).
+  as the record. A `unique` index is always kept in the transaction, so `async` has no effect on it
+  and a duplicate is refused (409).
 * A profile uses an index with a [`lookup`](#grants) grant.
 
 For nearest-neighbor search, `index NAME vector on TYPE-PATH(FIELD, ...) [using MODEL]`
@@ -492,7 +591,7 @@ aggregate Customer {
   1 name:   string(80)  pii(name)
   2 tax_id: string(12)  pii(tax_id)
 
-  child Txn [posted: timestamp desc, seq: int32] {
+  child Txn [posted: timestamp desc, seq: int32] unique {
     1 amount: decimal(18,2)
     tier cold after 400d
   }
@@ -505,15 +604,15 @@ Statements of the aggregate (at the top level of its body):
 |---|---|---|
 | `subject KEY` | each aggregate record is one data subject's: its data is sealed under a key of its own, and erasing the subject destroys that key | acted on (the root's one-part unique key; [data subjects](network-api.md#native-aggregates)) |
 | `history DURATION` | how long old versions are kept, for reads as of a past version and the change stream | acted on: the server keeps the longest `history` of the aggregates it serves, at least a day |
-| `residency NAME` | where the aggregate's data must live (a label, such as a jurisdiction) | recorded, not acted on yet |
-| `placement hash(KEYS) buckets N` | spread root records over `N` buckets by a hash of these root key parts (IMS: an HDAM randomizer) | accepted; on one node or an HA pair records stay in key order |
-| `partition by range(KEYS)` | divide the aggregate into ranges of these root key parts (IMS: HALDB partitions) | as `placement` |
+| `residency NAME` | where the aggregate's data must live (a label, such as a jurisdiction) | recorded, not acted on yet; `schema check` warns |
+| `placement hash(KEYS) buckets N` | spread root records over `N` buckets by a hash of these root key parts (IMS: an HDAM randomizer) | accepted; on one node or an HA pair records stay in key order; `schema check` warns |
+| `partition by range(KEYS)` | divide the aggregate into ranges of these root key parts (IMS: HALDB partitions) | as `placement` (`schema check` warns too) |
 
 Statements of any type (in its body):
 
 | Statement | Means | Today |
 |---|---|---|
-| `tier NAME after DURATION` | records of this type older than the duration move to a storage tier (`cold`) | recorded, not acted on yet |
+| `tier NAME after DURATION` | records of this type older than the duration move to a storage tier (`cold`) | recorded, not acted on yet; `schema check` warns |
 | `listing index [include (FIELDS)]` | [above](#indexes) | |
 | `code N` | the type's code in stored keys (0 to 65535) | set by the server when the type is first deployed; written only to keep the code of an imported type |
 
@@ -538,7 +637,7 @@ aggregate Customer {
   2 tax_id: string(12)  pii(tax_id)
   3 region: string(4)
 
-  child Order [placed: timestamp desc, seq: int32] {
+  child Order [placed: timestamp desc, seq: int32] unique {
     1 total: decimal(18,2)
     2 note:  text
   }
@@ -589,12 +688,14 @@ holds settings and grants.
 | `consistency strong` | reads see every committed write: served by the primary only | `strong` |
 | `consistency follower [max_lag DURATION]` | reads may come from a follower, while it is less than `max_lag` behind (else 503, retryable); `max_lag 0s` accepts only a follower exactly at the leader's version and `schema check` warns of it | |
 | `..., as_of allowed` | after either consistency: reads as of a past version are allowed (else 403) | not allowed |
-| `txn scope aggregate` | a transaction writes within one aggregate record | `aggregate` |
+| `txn scope aggregate` | a transaction writes within one aggregate record | `aggregate`, unless the profile is a service with no `txn` line whose direct writes name several aggregates: then `cross` ([Consistency and transaction scope](consistency-transactions.md#choosing)) |
 | `txn scope cross [max N records] [on (A, B, ...)]` | a transaction writes any records the profile may write, all or none: at most `N` records (else 413; without `max` the server's bound, 16 by default), of the aggregates `on` names. Services may say it; agents only with `propose` grants (an agent with the scope and no `propose` grant is refused: the scope could never be used); imported PSBs say it without `max` and `on` (a DL/I sync point commits every record the program changed). The server's `"cross_txn": false` refuses such service and agent profiles at start | |
+| `idempotency keep DURATION` | transactions of the profile may carry an `idempotency_key`; the server keeps the result of the request for `DURATION` ([below](#idempotency-keys)) | a key is refused (422) |
 | `purpose "TEXT"` | why the principal reads the data, written to the audit log | |
 | `quota N calls/s\|min\|h` | calls allowed per second, minute or hour; more are answered 429 (retryable) | none |
 | `rows TYPE-PATH where FIELD = \| != \| in VALUES` | only records whose field matches are visible (and what is under them); a write that would leave a record the profile cannot see is refused. Values are strings or `$user.ATTRIBUTE`, taken from the caller's credentials; several in parentheses | every record |
 | `rows TYPE-PATH all` | every record of the type, said explicitly | |
+| `rows TYPE-PATH via REF-FIELD` | a record is visible when the node its `ref` field names is visible to the caller, under the profile's own `rows` rules for that node's type ([below](#rows-that-follow-a-ref)) | |
 | `mask TYPE-PATH.FIELD redact\|token\|partial(N)\|partial(N, fixed)` | the field's value is replaced: `redact` hides it, `token` replaces it with a token, `partial(N)` shows only the last `N` characters, `partial(N, fixed)` the same after a fixed `***` (below) | |
 | `pii masked [on AGGREGATE, ...]` | every `pii` field is masked, of the aggregates named or of all | |
 | `approve proposals of PROFILE, ...` | the profile may list, inspect, approve and reject the [proposals](proposals.md) of the agent profiles named (each must have `propose` grants). A service or program profile only: an agent does not approve | none |
@@ -611,6 +712,262 @@ show); for a name or free text it tells the reader more than they asked for.
 `***ring`, so the length is not disclosed (data minimisation for names and free text). A
 value of `N` characters or fewer is shown whole, after the `***`. `redact` (`[masked]`) or
 `token` hide the value altogether. Test: `open/crates/oliviadb-server/tests/native_mask.rs`.
+
+### Rows that follow a ref
+
+<!-- test: schema-language/12c-rows-via.olv -->
+```text
+schema ledger version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 branch: string(4)
+}
+
+// Postings are an aggregate of their own that refers to the customer.
+aggregate Posting {
+  key id: string(20)
+  1 customer: ref Customer
+  2 amount: decimal(18,2)
+}
+
+profile teller for service "teller" {
+  rows Customer where branch = $user.branch
+  rows Posting via customer
+  get Customer/{id}
+  get Posting/{id}
+  list Posting limit 100
+  insert Posting
+}
+```
+
+A `rows` rule applies to the type it names. When postings are split from the customer, a rule on
+`Customer` does not reach them: a teller of branch B1 would list the postings of a customer it
+cannot read. `rows Posting via customer` says that a posting is visible when the customer its
+`customer` field names is: the node exists and the profile's rows rules for `Customer` (and for its
+ancestors, for a reference to a child) admit it. Reads, listings, lookups, queries and SQL hide
+the others as they hide a record whose own field fails a rule (404 for a read); an insert or
+update whose result the rule would not admit, such as a posting that refers to a customer of
+another branch, is refused (403); a posting with no reference is not visible. The profile must have
+a rule on the referenced type (else the rule would do nothing: `schema check` refuses it), and a
+chain of `via` rules is followed to a depth of 8. Each posting read reads its customer too.
+`oliviadb profile check` warns of a grant on an aggregate that refers to an aggregate the profile
+restricts with `rows` when the grant's aggregate has no rule of its own.
+
+Erasing a data subject follows a reference only when it says so:
+
+<!-- test: schema-language/12d-on-erase.olv -->
+```text
+schema ledger version 1
+
+aggregate Customer {
+  key id: string(12)
+  subject id
+  1 name: string(40)
+}
+
+aggregate Posting {
+  key id: string(20)
+  1 customer: ref Customer on delete restrict on erase cascade
+  2 amount: decimal(18,2)
+}
+```
+
+`on erase cascade` erases the records that refer to the erased `subject` aggregate through this
+field, and the records that refer to those with `on erase cascade` in turn, together with the
+subject's own tree (the erase answer counts them in `nodes_deleted`). Erasure is not stopped by
+`on delete restrict`: the rule applies to ordinary deletes, as before. `on erase keep` (the
+default, not written to the canonical form) leaves the referring record where it is, with its
+reference dangling. The target must be an aggregate that declares a `subject`, or one that is
+itself erased through an `on erase cascade` reference; `schema check` refuses anything else.
+Changing the rule is not breaking (stored nodes do not carry it). `on erase seal` (sealing the
+referring record's fields under the subject's key) is refused when the schema is loaded: no
+key per referring record exists to seal with; use `cascade`.
+
+Open: an ordinary delete of a customer does not yet cascade into the postings through `via`
+(use `on delete cascade`). Test: `open/crates/oliviadb-server/tests/erase_ref.rs`.
+
+**Try both on a running server.** The two rules in one schema, with a teller who sees branch `B1`
+and an operator who erases a data subject. The examples run in CI, in order, as the group
+`guide-rows`; they use plain HTTP on a local port, for a trial only.
+
+<!-- test: guide-rows/shop.olv -->
+```text
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  subject id
+  1 branch: string(4)
+  2 name: string(40)
+}
+
+aggregate Posting {
+  key id: string(20)
+  1 customer: ref Customer on delete restrict on erase cascade
+  2 amount: decimal(18,2)
+}
+
+aggregate Note {
+  key id: string(20)
+  1 customer: ref Customer
+  2 text: string(80)
+}
+
+profile loader for service "loader" {
+  insert Customer
+  insert Posting
+  insert Note
+  delete Customer/{id}
+  get Customer/{id}
+  get Posting/{id}
+  get Note/{id}
+}
+
+profile teller for service "teller" {
+  rows Customer where branch = $user.branch
+  rows Posting via customer
+  get Customer/{id}
+  get Posting/{id}
+  list Posting limit 100
+  insert Posting
+}
+```
+
+<!-- test: guide-rows/00-server.sh -->
+```sh
+h() { oliviadb-server --hash-key "$1"; }
+cat > config.json <<EOF2
+{"listen": "127.0.0.1:8080", "dir": "data", "schema": "shop.olv",
+ "api_keys": [
+  {"sha256": "$(h loader-key)", "tenant": "demo", "principal": "loader", "scopes": ["read", "write"]},
+  {"sha256": "$(h teller-key)", "tenant": "demo", "principal": "teller", "scopes": ["read", "write"],
+   "attrs": {"branch": "B1"}},
+  {"sha256": "$(h ops-key)",  "tenant": "demo", "principal": "ops",  "scopes": ["read", "admin"]},
+  {"sha256": "$(h ops2-key)", "tenant": "demo", "principal": "ops2", "scopes": ["read", "admin"]}]}
+EOF2
+cat > shop.env <<'EOF2'
+OLIVIADB_URL=http://127.0.0.1:8080
+JSON='content-type: application/json'
+as() { who=$1; shift; curl -sS -H "Authorization: Token $who-key" -H "$JSON" "$@"; }
+EOF2
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+for i in $(seq 150); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+curl -fsS http://127.0.0.1:8080/readyz >/dev/null
+. ./shop.env
+put() { as loader -X POST "$OLIVIADB_URL/v1/aggregates/$1" -d "$2" -o /dev/null -w '%{http_code}\n'; }
+test "$(put Customer/C1 '{"fields": {"branch": "B1", "name": "Ada"}}')" = 201
+test "$(put Customer/C2 '{"fields": {"branch": "B2", "name": "Bo"}}')" = 201
+test "$(put Posting/P1 '{"fields": {"customer": "C1", "amount": "5.00"}}')" = 201
+test "$(put Posting/P2 '{"fields": {"customer": "C2", "amount": "7.00"}}')" = 201
+test "$(put Note/N1 '{"fields": {"customer": "C1", "text": "call back"}}')" = 201
+```
+
+The teller reads the postings of its own branch's customers, and no others:
+
+<!-- test: guide-rows/10-rows-via.sh -->
+```sh
+. ./shop.env
+status() { as "$1" -o /dev/null -w '%{http_code}' "$OLIVIADB_URL/v1/aggregates/$2"; }
+# The customer rule: C1 is the teller's branch, C2 is not (404, as for a key that does not exist).
+test "$(status teller Customer/C1)" = 200
+test "$(status teller Customer/C2)" = 404
+# The posting follows its customer: P1 is visible, P2 is hidden. The loader sees both.
+test "$(status teller Posting/P1)" = 200
+test "$(status teller Posting/P2)" = 404
+test "$(status loader Posting/P2)" = 200
+# A listing leaves the hidden posting out.
+as teller "$OLIVIADB_URL/v1/aggregates/Posting" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); s=json.dumps(d); assert "P1" in s and "P2" not in s, d'
+# An insert whose result the rule would not admit is refused: a posting of a customer of branch B2.
+test "$(as teller -X POST "$OLIVIADB_URL/v1/aggregates/Posting/P3" -o /dev/null -w '%{http_code}' \
+  -d '{"fields": {"customer": "C2", "amount": "1.00"}}')" = 403
+test "$(as teller -X POST "$OLIVIADB_URL/v1/aggregates/Posting/P4" -o /dev/null -w '%{http_code}' \
+  -d '{"fields": {"customer": "C1", "amount": "1.00"}}')" = 201
+```
+
+Erasing customer `C1` as a data subject takes its postings with it, because `Posting.customer` says
+`on erase cascade`; the note, whose reference says nothing, stays, and so does everything of `C2`. The
+erasure needs a second operator to confirm it:
+
+<!-- test: guide-rows/20-erase-cascade.sh -->
+```sh
+. ./shop.env
+status() { as "$1" -o /dev/null -w '%{http_code}' "$OLIVIADB_URL/v1/aggregates/$2"; }
+# Before the erasure `on delete restrict` stops an ordinary delete of the customer.
+test "$(as loader -X DELETE "$OLIVIADB_URL/v1/aggregates/Customer/C1" -o /dev/null -w '%{http_code}')" = 409
+body='{"aggregate": "Customer", "subject": "C1"}'
+state=$(as ops -X POST "$OLIVIADB_URL/v1/admin/aggregates/erase" -d "$body" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["request_state"])')
+nonce=${state#ae_}
+test "$(as ops2 -X POST "$OLIVIADB_URL/v1/admin/confirmations/$nonce" -o /dev/null -w '%{http_code}')" = 200
+as ops -X POST "$OLIVIADB_URL/v1/admin/aggregates/erase" \
+  -d "{\"aggregate\": \"Customer\", \"subject\": \"C1\", \"request_state\": \"$state\"}" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["nodes_deleted"] == 3, d'
+# The customer and its two postings (P1, P4) are gone; the note and the other customer's records stay.
+for gone in Customer/C1 Posting/P1 Posting/P4; do test "$(status loader $gone)" = 404; done
+for kept in Note/N1 Customer/C2 Posting/P2; do test "$(status loader $kept)" = 200; done
+```
+
+Stop the server with `kill $(cat oliviadb.pid)`.
+
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, make the Posting aggregate of schema/app.olv go with its
+    customer when the customer is erased as a data subject (on erase cascade), keep the notes
+    that refer to the customer, and run oliviadb schema check.
+    ```
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, run oliviadb profile check on schema/app.olv and tell me
+    for each profile which aggregates that refer to a rows-restricted aggregate have no rows
+    rule. Add `rows X via field` where the records should follow the node they refer to, and
+    show the change.
+    ```
+
+### Idempotency keys
+
+<!-- test: schema-language/12b-idempotency.olv -->
+```text
+schema ledger version 1
+
+aggregate Account {
+  key number: string(20)
+  1 balance: decimal(18,2)
+}
+
+profile app for service "app" {
+  insert Account
+  update Account/{number} fields(balance)
+  idempotency keep 7d
+}
+```
+
+A transaction of `app` may say `{"idempotency_key": "post:R-1001", "ops": [...]}`, or send the key
+in the HTTP header `Idempotency-Key: post:R-1001` (the native protocol: the request parameter
+`idempotency-key`); a header that disagrees with the body is 422. The first
+request runs and the server stores its results under the key, in the same transaction, for
+seven days; the answer has `"replayed": false`. The same request again, for instance after a
+504 whose outcome the client could not know, writes nothing and answers the stored results (the
+values the first request produced, not the state now) with `"replayed": true`. The same key
+with another request is 409 `idempotency-conflict`. A request that failed stores nothing, so a
+retry runs. The key belongs to the tenant, the principal and the profile. Two requests with one
+key at once conflict, and the one that commits second replays. `version` of a replay is the
+version the first request committed at (the key's record learns it right after the commit; if the
+server stopped between the two, the replay names the version it read). Expired results are overwritten when the key is used
+again and are not swept (open). A client library sends the key with the request and resends
+under it after a 429, 503 or 504; the library's page says how to set it.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, add `idempotency keep 7d` to the profile of the posting
+    service in schema/app.olv, put the client's reference into the transaction as its
+    idempotency key, and remove the unique index and the code that rebuilt the answer of a
+    repeated posting from it. Run oliviadb profile check and show me the transaction.
+    ```
 
 ### Grants
 
@@ -636,7 +993,10 @@ Options after the path:
 * **`fields(F, ...)`**: only these fields are shown, or, for `update`, may be changed.
 * **`except TYPE-PATH.FIELD, ...`**: these fields are taken out, from every grant of the profile
   that reaches the type (IMS: `SENFLD`, the other way round).
-* **`limit N`**: at most `N` records per call of a `list` or `range`.
+* **`limit N`**: at most `N` records per call of a `list` or `range`. A `get PATH/**` grant does
+  not lift it: where a `list` or `range` grant covers a listing, that grant alone governs it
+  (a request over its limit is 403), and the subtree `get` serves a listing only where no
+  `list` or `range` grant covers it.
 * **`by FIELD`**: the field of a `range`; `by text` for `search`.
 * **`budget N tokens`**: the most text a `search` returns per call.
 * **`scan`**: the grant may read a whole aggregate or type, and says so ([below](#checking-profiles)).
@@ -669,7 +1029,7 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  child Order [placed: timestamp desc, seq: int32] {
+  child Order [placed: timestamp desc, seq: int32] unique {
     1 total: decimal(18,2)
   }
 }
@@ -710,8 +1070,7 @@ rely on the field. `plan --json` carries the same as `"warning": true`.
 Other changes that are accepted but lose something are `warn` lines too, with exit code 0:
 a shorter `history` (what is older than the new window is dropped, and `as_of` reads and
 change-stream positions before it answer 410); `pii` added to or taken off a field (every
-reader under `pii masked`, SQL and agent readers see it masked or unmasked from then on);
-`unique` becoming `unique async` (duplicates can be written until the index catches up); and
+reader under `pii masked`, SQL and agent readers see it masked or unmasked from then on); and
 a changed `on delete` rule of a `ref` (nothing stored changes; later deletes follow the new
 rule).
 
@@ -797,6 +1156,21 @@ plan refused: breaking changes
 ```
 
 The rules are the specification's [schema evolution checks](spec/schema.md#45-schema-evolution-checks).
+
+### Renaming a type
+
+A field can be renamed (its number is kept), a node type cannot: its stored nodes, the indexes
+on it and the profiles' grants belong to the type's code, which only a new type gets. A plan that
+shows a removed type and a new type of the same parent, key and numbered fields refuses with
+`removed (its stored nodes would be orphaned)` and names the likely rename. Two ways out:
+
+1. Keep the name, and put the better name in the field and key names, labels or descriptions.
+2. Add the new type in a new version (with its indexes and grants), copy the nodes with a
+   program of yours (read each node, insert it under the new type), move the callers to the
+   new type, then remove the old type and its indexes and grants in a later version.
+
+A rename that carries the stored nodes over is not part of the language
+([issue 314](https://github.com/OliviaDB/oliviadb/issues/314)).
 
 ## The IMS equivalents
 

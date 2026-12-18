@@ -48,14 +48,14 @@ cat > config.json <<EOF
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [
-   {"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "acme", "principal": "app", "profiles": ["read", "memory"]},
-   {"sha256": "$(oliviadb-server --hash-key "$(cat api-key-globex)")", "tenant": "globex", "principal": "app", "profiles": ["read", "memory"]}]}
+   {"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "acme", "principal": "app", "scopes": ["read", "write"]},
+   {"sha256": "$(oliviadb-server --hash-key "$(cat api-key-globex)")", "tenant": "globex", "principal": "app", "scopes": ["read", "write"]}]}
 EOF
 # Restart: stop, wait until the process is gone, start, wait until it serves.
 kill "$(cat oliviadb.pid)"; while kill -0 "$(cat oliviadb.pid)" 2>/dev/null; do sleep 0.1; done
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
-until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 ```
 
 The container image configures one identity from its variables. For several keys or

@@ -89,7 +89,7 @@ aggregate Customer {
     group accounts
     1 currency: string(3)
 
-    child Txn [posted: timestamp desc, seq: int32] {
+    child Txn [posted: timestamp desc, seq: int32] unique {
       group txns
       1 amount: decimal(18,2)
     }

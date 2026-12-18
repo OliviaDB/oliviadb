@@ -157,3 +157,53 @@ impl<'a> IoMask<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod mask_tests {
+    use super::*;
+
+    /// The PCB mask fields at their offsets (IMS Application Programming, "DB PCB mask": the
+    /// segment level at 8, the key feedback length fullword at 28, the key feedback area from 36),
+    /// in both character sets and byte orders.
+    #[test]
+    fn a_db_mask_writes_level_key_feedback_and_its_length() {
+        for rt in [Runtime::ASCII_BE, Runtime::EBCDIC] {
+            let mut mem = vec![0xFFu8; DB_MASK_FIXED + 8];
+            let mut m = DbMask { mem: &mut mem, rt, keylen: 8 };
+            m.init("DB", "A", 1);
+            assert_eq!(m.read_kfb_len(), 0);
+            m.level(7);
+            assert_eq!(rt.charset.decode(&m.mem[8..10]), b"07");
+            m.level(12);
+            assert_eq!(rt.charset.decode(&m.mem[8..10]), b"12");
+            m.level(200);
+            assert_eq!(rt.charset.decode(&m.mem[8..10]), b"99");
+            m.kfb_len(5);
+            assert_eq!(m.read_kfb_len(), 5);
+            m.kfb_at(2, b"ABC");
+            assert_eq!(&m.mem[DB_MASK_FIXED + 2..DB_MASK_FIXED + 5], b"ABC");
+            // Clipped to KEYLEN; nothing written at or past it.
+            m.kfb_at(6, b"WXYZ");
+            assert_eq!(&m.mem[DB_MASK_FIXED + 6..DB_MASK_FIXED + 8], b"WX");
+            assert_eq!(m.mem.len(), DB_MASK_FIXED + 8);
+            m.kfb_at(8, b"Q");
+            assert_eq!(m.mem.len(), DB_MASK_FIXED + 8);
+            m.kfb_zero(1, 3);
+            assert_eq!(&m.mem[DB_MASK_FIXED + 1..DB_MASK_FIXED + 5], &[0, 0, 0, b'C']);
+        }
+        let mut mem = vec![0u8; DB_MASK_FIXED + 4];
+        let mut m = DbMask { mem: &mut mem, rt: Runtime::ASCII_LE, keylen: 4 };
+        m.kfb_len(0x0102);
+        assert_eq!(&m.mem[28..32], &[2, 1, 0, 0]);
+        assert_eq!(m.read_kfb_len(), 0x0102);
+    }
+
+    #[test]
+    fn an_io_mask_starts_with_blank_name_zero_level_and_a_blank_status() {
+        let mut mem = vec![0xFFu8; 12];
+        IoMask { mem: &mut mem, rt: Runtime::ASCII_BE }.init();
+        assert_eq!(&mem[0..8], b"        ");
+        assert_eq!(&mem[8..10], &[0, 0]);
+        assert_eq!(&mem[10..12], b"  ");
+    }
+}

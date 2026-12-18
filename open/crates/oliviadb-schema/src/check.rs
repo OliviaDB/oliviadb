@@ -69,7 +69,7 @@ fn plan_of(sc: &Schema, g: &Grant) -> (String, bool) {
                 if keyed && first_key_part(n) == Some(by.as_str()) && !(top && g.limit.is_none()) {
                     return (format!("key prefix, range on {by}"), false);
                 }
-                if let Some(ix) = sc.indexes.iter().find(|i| i.vector.is_none() && i.on == tp && i.parts.first().is_some_and(|p| &p.field == by)) {
+                if let Some(ix) = sc.indexes.iter().find(|i| i.ordered() && i.on == tp && i.parts.first().is_some_and(|p| &p.field == by && p.func.is_none())) {
                     return (format!("index {}", ix.name), false);
                 }
                 return (format!("scan: {by} is neither the first key part of {} nor the first field of an index on {tp}", n.name), true);
@@ -94,6 +94,40 @@ fn plan_of(sc: &Schema, g: &Grant) -> (String, bool) {
 /// `list` or `range` grant) or adds nodes to (an `insert` grant: a child type declared without a
 /// bound can only grow, issue 16): their number is not bounded by the schema, and a tree read of a
 /// record whose subtree holds more than 1000 nodes is cut at 1000 (docs/network-api.md, Reads).
+/// The aggregates a ref field of `n` or of its children points to.
+fn ref_targets(n: &NodeType, out: &mut Vec<(String, String)>) {
+    for f in n.all_fields() {
+        if let Type::Ref { target, .. } = &f.ty {
+            out.push((f.name.clone(), target.split('/').next().unwrap_or("").to_string()));
+        }
+    }
+    for c in &n.children {
+        ref_targets(c, out);
+    }
+}
+
+/// A grant of an aggregate that refers to another aggregate the profile restricts with `rows`,
+/// while the grant's own aggregate has no rows rule (issue 331): a `rows` rule applies to the type it
+/// names, so the records that refer to a hidden one are shown unless `rows <type> via <field>` says
+/// they follow it.
+fn rows_reach(sc: &Schema, p: &Profile, g: &Grant) -> Option<String> {
+    let agg = match g.verb {
+        Verb::Lookup => g.target.clone()?,
+        _ => g.path.split('/').next()?.to_string(),
+    };
+    let a = sc.aggregate(&agg)?;
+    let in_agg = |on: &str| on.split('/').next() == Some(agg.as_str());
+    if p.rows.iter().any(|r| in_agg(&r.on)) {
+        return None;
+    }
+    let mut targets = vec![];
+    ref_targets(&a.root, &mut targets);
+    let (field, to) = targets.into_iter().find(|(_, t)| *t != agg && p.rows.iter().any(|r| r.on.split('/').next() == Some(t.as_str())))?;
+    Some(format!(
+        "rows on {to}, but {agg} (field {field} refers to {to}) has no rows rule: its records are shown whatever {to} node they refer to; write `rows {agg} via {field}` or a rule of its own"
+    ))
+}
+
 fn unbounded_subtree(sc: &Schema, p: &Profile, g: &Grant) -> Option<String> {
     if g.verb != Verb::Get {
         return None;
@@ -158,7 +192,7 @@ pub fn check(sc: &Schema, only: Option<&str>) -> Vec<PathPlan> {
             let grant =
                 text.lines().find(|l| l.trim_start().starts_with(g.verb.word()) || l.trim_start().starts_with("propose")).unwrap_or("").trim().to_string();
             let plan = if scans && g.scan { format!("{plan} (declared)") } else { plan };
-            let warn = unbounded_subtree(sc, p, g).or_else(|| listing_advice(sc, g));
+            let warn = unbounded_subtree(sc, p, g).or_else(|| listing_advice(sc, g)).or_else(|| rows_reach(sc, p, g));
             out.push(PathPlan { profile: p.name.clone(), grant, plan, scans, fails: scans && !g.scan, warn });
         }
     }
@@ -174,7 +208,8 @@ pub fn declaration_lines(sc: &Schema, only: Option<&str>) -> String {
         if p.cross_aggregate {
             let on = if p.txn_on.is_empty() { String::new() } else { format!(" on ({})", p.txn_on.join(", ")) };
             let max = p.txn_max_records.map(|n| format!(" max {n} records")).unwrap_or_default();
-            s.push_str(&format!("scope {}: txn scope cross{on}{max}\n", p.name));
+            let how = if p.txn_inferred { " (inferred from the write grants; say txn scope aggregate to keep one aggregate)" } else { "" };
+            s.push_str(&format!("scope {}: txn scope cross{on}{max}{how}\n", p.name));
         }
         if !p.approves.is_empty() {
             s.push_str(&format!("approve {}: approve proposals of {}\n", p.name, p.approves.join(", ")));

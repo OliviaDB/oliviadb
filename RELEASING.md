@@ -26,7 +26,12 @@ A release is a tag `vX.Y.Z` on `main`. Pushing the tag runs `.github/workflows/r
 3. **Image** (`image`, `image-merge`): `docker/Dockerfile` built natively for linux/amd64
    (`ubuntu-24.04`) and linux/arm64 (`ubuntu-24.04-arm`), each platform image with its
    provenance (`mode=max`) and SBOM attestations, pushed by digest; then one multi-arch manifest
-   per tag (`X.Y.Z` and `X.Y`).
+   per tag (`X.Y.Z` and `X.Y`). The same jobs build a second image, `oliviadb-mcp`
+   (`docker/mcp.Dockerfile`: the stdio MCP server alone, with the label
+   `io.modelcontextprotocol.server.name` that the MCP registry checks), to `ghcr.io/oliviadb/oliviadb-mcp`
+   (and Docker Hub under the same variable). `server.json` at the root is the manifest for the
+   registry; its `version` and the tag of its package identifier move with the workspace version
+   (a test checks it). Publishing it (`mcp-publisher`) is the owner's step, after the image of the release exists.
    * Always on `ghcr.io/oliviadb/oliviadb`, with the workflow's `GITHUB_TOKEN`.
    * On Docker Hub, `docker.io/oliviadb/oliviadb`, only when the repository variable
      `OLIVIADB_DOCKERHUB_PUBLISH` is `true`. The login uses the repository secrets
@@ -59,6 +64,16 @@ workflow is meant to run once the repository is public.
 5. Watch the workflow. Then check: the Release has every archive, `SHA256SUMS` and the SBOM;
    `docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:X.Y.Z` lists both platforms (and
    the same on `docker.io/oliviadb/oliviadb` when Docker Hub is on).
+
+## Documentation site and search engines
+
+`docs.yml` publishes each version with mike under `/X.Y.Z/` and the alias `/latest/`. The
+build sets mike's `canonical_version: latest` (`mkdocs.yml`, `plugins`), so the canonical
+links and `sitemap.xml` of every version name `/latest/`. `robots.txt` and `llms.txt` are kept
+in `docs-root/` and put at the root of `gh-pages` by the workflow (mike never removes them);
+edit them there. `python3 tools/check_docs_site.py <built site>` checks all of it (CI runs it).
+A version published before this setting has canonical links to itself; redeploy it with
+`mike deploy --push --update-aliases X.Y.Z` from that tag to fix it.
 
 ## Docker Hub, once
 

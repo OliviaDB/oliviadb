@@ -71,6 +71,11 @@ pub struct Group {
 }
 
 impl Group {
+    /// The newest commit version a finished sync covers: every commit up to it is durable.
+    pub fn synced(&self) -> u64 {
+        self.state.lock().unwrap().synced
+    }
+
     /// Log syncs made so far.
     pub fn syncs(&self) -> u64 {
         self.state.lock().unwrap().syncs

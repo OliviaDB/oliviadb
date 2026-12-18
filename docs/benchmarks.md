@@ -4,6 +4,10 @@
 **In short.** These are the lab notes behind the published numbers: every run, including
 the ones that went against OliviaDB, and what was changed after each.
 
+* **0.6.0 benchmark series (2026-12-17):** [tree workloads against PostgreSQL's four tree patterns](benchmarks-trees.md),
+  [write-time deduplication of agent memory on a labelled set](benchmarks-dedup.md) and [LongMemEval-V2:
+  what can be run here, and what was](benchmarks-longmemeval-v2.md). Where each of the benchmark issues of the series
+  stands is in [the status table](#status-of-the-benchmark-issues-of-060) below.
 * **Latest numbers (2026-12-08):** [final measurements](#final-measurements-of-2026-12-08-protocols-dli-and-postgresql): native protocol and MCP first, every other protocol, DL/I against the adapter, native and HTTP against PostgreSQL, with the losses. The older sections below are the history of how each number moved.
 * **Agent memory recall** (LoCoMo, LongMemEval-S): with short turns (LoCoMo) OliviaDB's
   recall equals hybrid retrieval at every budget (0.70 of the evidence at 1,000 tokens, 0.87
@@ -26,6 +30,20 @@ This page has four parts: recall quality on public memory benchmarks (first),
 `cargo run --release -p oliviadb-models --example memory_bench -- locomo|lme`
 (datasets in `~/.cache/oliviadb-eval`: `locomo10.json` from snap-research/locomo,
 `longmemeval_s.json` = xiaowu0162/longmemeval-cleaned `longmemeval_s_cleaned.json`, MIT).
+
+## Status of the benchmark issues of 0.6.0
+
+Numbers on these pages are measured ones, with their conditions on the page that gives them; nothing is
+estimated. The comparison page has no numbers. Timing runs started only with the host's one-minute load
+average below 12 and record it.
+
+| issue | what | state |
+|---|---|---|
+| [#185](https://github.com/OliviaDB/oliviadb/issues/185) | DL/I server against a DL/I-to-JDBC adapter on PostgreSQL | published before this series: [DL/I programs through the server, 100 M segments](performance.md#dli-programs-through-the-server-100-m-segments) and [in their own process](performance.md#dli-programs-in-their-own-process-against-a-dli-to-jdbc-adapter-on-postgresql) (summary), with every round, the losses and the load in the second and third parts of this page. Not repeated here |
+| [#194](https://github.com/OliviaDB/oliviadb/issues/194) | LongMemEval-V2 | [not run to an accuracy](benchmarks-longmemeval-v2.md): the benchmark needs a reader model, a judge and screenshots that are not available here; the ingest, latency and answer-phrase presence on the small tier are measured |
+| [#209](https://github.com/OliviaDB/oliviadb/issues/209) | write-time deduplication | [measured on a published labelled set of 920 pairs](benchmarks-dedup.md) |
+| [#211](https://github.com/OliviaDB/oliviadb/issues/211) | SQL, embedded, agent memory and page comparisons | not done in this series: (1) OliviaDB's SQL projection is measured by `bench/protocols` ("Every protocol of one server", 2026-12-08), but the same statements against PostgreSQL over its own protocol are not (the extension of the harness to PostgreSQL targets is unfinished work on the branch `bench-protocols-sql`); (2) embedded mode against SQLite needs the same program on both sides in one language, which is not written; (3) agent memory against a pgvector store needs the pgvector image and a shared embedding set, not available here; (4) the throughput of the SQL and MCP page after 0.5.0 is the protocol harness again |
+| [#245](https://github.com/OliviaDB/oliviadb/issues/245) | tree workloads against PostgreSQL patterns | [measured](benchmarks-trees.md) |
 
 ## Method
 
@@ -3169,3 +3187,96 @@ while the VFS read, byte, 4 KiB page and block-cache hit counts are deterministi
   4 KiB pages with 2.45x more `read_at` calls on full-index recall). The `state`, `durable` and
   `session` trees therefore stay on 4 KiB (`Options::point_reads`, verified by
   `shared_cache::trees_use_point_read_blocks`).
+
+# IMS operational scenarios (work counts and times)
+
+The maintenance patterns an IMS shop runs, as tests (`open/crates/oliviadb-dli/tests/ops_scenarios.rs`,
+issue 370): unload and reload into a reinitialised database, reorganisation after churn, an initial
+load that interleaves ISRT with qualified GU of the previous root, deletion of a key range followed
+by reads and inserts into the gap, and checkpoint and restart in the middle of a batch (symbolic
+CHKP, a program that ends with ROLL, XRST on the last checkpoint). Each runs at two sizes eight
+times apart. **Work** is `iterator_work::visits()`, the keys the iterators examine, and the tests
+bound it per call or per segment, so a quadratic path fails. **Time** is of one run.
+
+**Conditions.** In process, on the simulated in-memory file system (no disk), the DL/I engine
+only (no network, no language binding), a debug build of OliviaDB 0.5.5 plus the 0.6.0 branch, one
+run, on a laptop that was running another build at the same time. The times show the shape (linear
+in size), not a speed to quote; the release-build and per-binding timings (C ABI, Python, Java) are
+not measured yet. Reproduce with
+`cargo test -p oliviadb-engine-dli --test ops_scenarios -- --nocapture --test-threads=1`.
+
+| scenario | size (segments or roots) | work | time |
+|---|---|---|---|
+| unload | 600 / 4800 segments | 600 / 4800 | 0.5 / 4.2 ms |
+| reload (then the unload is byte-equal) | 600 / 4800 segments | the loader does not use the iterators | 1.9 / 21 ms |
+| reorganisation (reload, then a full GN walk) | 900 / 7200 segments | 900 / 7200 | 12.6 / 102 ms |
+| load with lookups (2 GU per root) | 200 / 1600 roots | 398 / 3198 | 21 / 374 ms |
+| delete a range, read, insert into the gap | 200 / 1600 roots | 600 / 4800 (final walk) | 8.9 / 74 ms |
+| checkpoint every 25 roots, ROLL, XRST, finish | 200 / 1600 roots | 400 / 3200 (final walk) | 9.4 / 76 ms |
+
+The work grows eightfold with the eightfold size in every row (about one visit per live segment), and the most one call
+visits in the load and the range-delete scenarios does not grow with the database.
+
+!!! agent "Ask your agent"
+    ```text
+    Run the ops_scenarios tests with --nocapture and --release on this machine, add the table to
+    docs/benchmarks.md with the machine and build stated, and say which scenario's work grew faster
+    than its size.
+The maintenance patterns an IMS shop runs, as tests (issue 370): unload and reload into a
+reinitialised database, reorganisation after churn, an initial load that interleaves ISRT with
+qualified GU of the previous root, deletion of a key range followed by reads and inserts into
+the gap, and checkpoint and restart in the middle of a batch (symbolic CHKP, a program that ends
+with ROLL, XRST on the last checkpoint). The engine's tests are
+`open/crates/oliviadb-dli/tests/ops_scenarios.rs`: each runs at two sizes eight times apart,
+and **work** is `iterator_work::visits()`, the keys the iterators examine, bounded per call or
+per segment, so a quadratic path fails. The same load, walk and range-delete scenarios (600 and
+4,800 segments) also run from the C ABI (`tests/c/ops_scenarios.c`), the Python binding and the
+Java binding, which check their results and print their times.
+
+**Conditions.** A **release build** of the 0.6.0 development branch (commit 21f3585a plus these
+tests), Apple M3 Max, macOS 27.2.1, **a machine shared with other builds and test runs**. The
+engine rows are one run on the simulated in-memory file system (no disk, no network). The binding
+rows run on the real file system without `fsync` (`sync` off), calling the library in process: the
+C test through `CBLTDLI`, Python through `ctypes` (CPython 3.14), Java through JNI (OpenJDK 17);
+each row is the **best of 2 to 4 runs**, because the same run took up to five times as long when
+the machine was busy (the C walk of 1,600 roots: 169 to 493 ms). The times show the shape (about
+linear in size) and an order of magnitude, not a speed to quote.
+
+Engine, work and time (`cargo test --release -p oliviadb-engine-dli --test ops_scenarios --
+--nocapture --test-threads=1`):
+
+| scenario | size (segments or roots) | work | time |
+|---|---|---|---|
+| unload | 600 / 4,800 segments | 600 / 4,800 | 0.1 / 0.5 ms |
+| reload (then the unload is byte-equal) | 600 / 4,800 segments | the loader does not use the iterators | 0.3 / 1.7 ms |
+| reorganisation (reload, then a full GN walk) | 900 / 7,200 segments | 900 / 7,200 | 1.9 / 12.9 ms |
+| load with lookups (2 GU per root) | 200 / 1,600 roots | 398 / 3,198 | 2.6 / 27 ms |
+| delete a range, read, insert into the gap | 200 / 1,600 roots | 600 / 4,800 (final walk) | 1.4 / 9.5 ms |
+| checkpoint every 25 roots, ROLL, XRST, finish | 200 / 1,600 roots | 400 / 3,200 (final walk) | 1.5 / 10.6 ms |
+
+The work grows eightfold with the eightfold size in every row (about one visit per live segment),
+and the most one call visits in the load and the range-delete scenarios does not grow with the
+database.
+
+The same three scenarios through each binding (200 / 1,600 roots, each with two child segments;
+the work is not visible through the API):
+
+| scenario | C ABI (`CBLTDLI`) | Python | Java |
+|---|---|---|---|
+| load with lookups (about 4 calls per root plus 2 per child) | 41 / 272 ms | 16 / 278 ms | 16 / 60 ms |
+| GN walk of every segment | 20 / 169 ms | 3.7 / 86 ms | 3.7 / 24 ms |
+| delete a range, read, insert into the gap | 22 / 146 ms | 3.2 / 75 ms | 3.2 / 28 ms |
+
+Reading: with eight times the roots each scenario took 5 to 9 times as long in its best run (the
+C walk 8.4 times, Python's load 17 times because its smaller size ran at 16 ms in the best run and
+the larger one at 278 ms: the Python figures vary most). The best runs show no scenario growing
+faster than its size; the noisy runs are too noisy to say more. Why the bindings differ from each
+other, and from the engine's in-process numbers (the engine rows have no file system and no call
+boundary), was not measured here.
+
+!!! agent "Ask your agent"
+    ```text
+    Run the ops_scenarios tests with --nocapture and --release on this machine, and the C, Python
+    and Java scenario tests of the bindings, add the tables to docs/benchmarks.md with the machine
+    and build stated, and say which scenario's work or time grew faster than its size.
+    ```

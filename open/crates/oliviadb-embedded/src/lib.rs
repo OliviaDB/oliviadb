@@ -82,6 +82,12 @@ impl Embedded {
     }
 
     /// A session in a tenant no earlier call of this `Embedded` used: its own keyspace.
+    /// The name of a tenant no session has used (`fresh_tenant` without the session): for a binding
+    /// that keeps names, not borrows.
+    pub fn fresh_tenant_name(&self) -> String {
+        format!("test-{}", self.tenants.fetch_add(1, Ordering::Relaxed))
+    }
+
     pub fn fresh_tenant(&self, principal: &str) -> Session<'_> {
         let n = self.tenants.fetch_add(1, Ordering::Relaxed);
         self.session(&format!("test-{n}"), principal)
@@ -109,6 +115,15 @@ impl Session<'_> {
         oliviadb_server::native::handle(&self.e.app, &self.caller, method, path, &q, b.as_bytes())
             .unwrap_or_else(|| Err(Problem::new(404, "not-found", format!("no native route {method} {path}"))))
             .map(|(_, v)| v)
+    }
+
+    /// [`Session::request`] with the status of a success (200, 201 ...) as the route gave it.
+    pub fn request_status(&self, method: &str, path: &str, body: Value) -> Result<(u16, Value), Problem> {
+        let q: BTreeMap<String, String> = oliviadb_server::query(path.split_once('?').map(|(_, qs)| qs));
+        let path = path.split('?').next().unwrap_or(path);
+        let b = if body.is_null() { String::new() } else { body.to_string() };
+        oliviadb_server::native::handle(&self.e.app, &self.caller, method, path, &q, b.as_bytes())
+            .unwrap_or_else(|| Err(Problem::new(404, "not-found", format!("no native route {method} {path}"))))
     }
 
     pub fn get(&self, path: &str) -> Result<Value, Problem> {

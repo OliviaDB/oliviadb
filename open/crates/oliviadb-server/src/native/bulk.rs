@@ -51,8 +51,173 @@ impl<'a> Checkpoint<'a> {
     }
 }
 
+/// The state of one page of a wildcard or tree export: the pattern (`names` of the types,
+/// `specs` of the keys between them, `*` for every key), the records so far and the version
+/// every listing of the page is read at.
+struct Walk {
+    limit: usize,
+    n: usize,
+    tree: bool,
+    names: Vec<String>,
+    specs: Vec<String>,
+    as_of: Option<String>,
+    version: Value,
+    out: Vec<Value>,
+}
+
+impl Walk {
+    fn full(&self) -> bool {
+        self.out.len() >= self.limit
+    }
+}
+
 impl Native {
-    pub(crate) fn bulk_read(&self, app: &App, caller: &Caller, path: &str, q: &BTreeMap<String, String>) -> Result<Value, Problem> {
+    /// One bounded page of an export: a plain listing, or (`tree`, or a `*` in a key position)
+    /// the walk of [`Walk`], which pages across listings with the path of the last record as
+    /// its cursor (issue 294).
+    pub(crate) fn bulk_read(&self, app: &App, caller: &Caller, path: &str, q: &BTreeMap<String, String>, tree: bool) -> Result<Value, Problem> {
+        let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
+        if !tree && !segs.iter().any(|s| s.contains('*')) {
+            return self.bulk_list(app, caller, path, q);
+        }
+        if segs.len().is_multiple_of(2) {
+            return Err(invalid("path: a wildcard or tree export names a type listing (an odd number of segments, ending in a type name)"));
+        }
+        if segs.iter().step_by(2).any(|s| s.contains('*')) || segs.iter().skip(1).step_by(2).any(|s| s.contains('*') && *s != "*") {
+            return Err(invalid("path: * stands for a whole key, in the place of a key"));
+        }
+        let limit: usize = q["limit"].parse().map_err(|_| invalid("invalid bulk limit"))?;
+        let n = segs.len() / 2;
+        let mut w = Walk {
+            limit,
+            n,
+            tree,
+            names: segs.iter().step_by(2).map(|s| s.to_string()).collect(),
+            specs: segs.iter().skip(1).step_by(2).map(|s| s.to_string()).collect(),
+            as_of: q.get("as_of").cloned(),
+            version: Value::Null,
+            out: vec![],
+        };
+        let cursor: Option<Vec<String>> = q.get("after").map(|a| a.trim_matches('/').split('/').map(String::from).collect());
+        if let Some(c) = &cursor {
+            let ok = c.len().is_multiple_of(2) && c.len() >= 2 * (n + 1);
+            let ok = ok && c.iter().step_by(2).zip(&w.names).all(|(a, b)| a == b);
+            let ok = ok && (0..n).all(|i| w.specs[i] == "*" || c.get(2 * i + 1) == Some(&w.specs[i]));
+            if !ok {
+                return Err(invalid("after: not a record path of this export (use the next of the previous page)"));
+            }
+        }
+        // The cursor, from the first key on.
+        let cur: Option<&[String]> = cursor.as_deref().map(|c| &c[1..]);
+        let first = w.names[0].clone();
+        self.walk_level(app, caller, &mut w, 0, "", &first, q, cur)?;
+        let next = if w.out.len() >= w.limit { w.out.last().map(|r| r["path"].clone()) } else { None };
+        Ok(json!({"nodes": w.out, "next": next, "version": w.version}))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk_level(
+        &self,
+        app: &App,
+        caller: &Caller,
+        w: &mut Walk,
+        i: usize,
+        parent: &str,
+        tname: &str,
+        q: &BTreeMap<String, String>,
+        cur: Option<&[String]>,
+    ) -> Result<(), Problem> {
+        if w.full() {
+            return Ok(());
+        }
+        let lp = if parent.is_empty() { tname.to_string() } else { format!("{parent}/{tname}") };
+        let (emit, descend) = (i >= w.n, i < w.n || w.tree);
+        if i < w.n && w.specs[i] != "*" {
+            let node = format!("{lp}/{}", w.specs[i]);
+            return self.walk_children(app, caller, w, i, &node, q, cur.map(|c| &c[1..]));
+        }
+        let mut after: Option<String> = None;
+        if let Some(c) = cur {
+            // The record the cursor names was sent; what is below it is not, nor what follows it.
+            let node = format!("{lp}/{}", c[0]);
+            if descend {
+                self.walk_children(app, caller, w, i, &node, q, Some(&c[1..]))?;
+            }
+            after = Some(c[0].clone());
+        }
+        let chunk = if descend { 32 } else { w.limit };
+        while !w.full() {
+            let mut lq = BTreeMap::new();
+            lq.insert("limit".to_string(), chunk.min(w.limit - w.out.len()).max(1).to_string());
+            if let Some(a) = w.as_of.clone().or_else(|| q.get("as_of").cloned()) {
+                lq.insert("as_of".into(), a);
+            }
+            if let Some(a) = &after {
+                lq.insert("after".into(), a.clone());
+            }
+            let page = self.bulk_list(app, caller, &lp, &lq)?;
+            if w.as_of.is_none() {
+                w.as_of = Some(page["version"].as_str().map_or_else(|| page["version"].to_string(), String::from));
+            }
+            w.version = page["version"].clone();
+            for r in page["nodes"].as_array().ok_or_else(|| Problem::new(500, "internal", "bulk listing returned no nodes"))? {
+                if w.full() {
+                    return Ok(());
+                }
+                let path = r["path"].as_str().ok_or_else(|| Problem::new(500, "internal", "bulk listing returned no path"))?.to_string();
+                if emit {
+                    w.out.push(json!({"path": path, "fields": r["fields"]}));
+                }
+                if descend {
+                    self.walk_children(app, caller, w, i, &path, q, None)?;
+                }
+            }
+            match page["next"].as_str() {
+                Some(n) => after = Some(n.to_string()),
+                None => break,
+            }
+        }
+        Ok(())
+    }
+
+    /// The child listings of one node, in schema order, from the type the cursor names on.
+    #[allow(clippy::too_many_arguments)]
+    fn walk_children(
+        &self,
+        app: &App,
+        caller: &Caller,
+        w: &mut Walk,
+        i: usize,
+        node: &str,
+        q: &BTreeMap<String, String>,
+        rest: Option<&[String]>,
+    ) -> Result<(), Problem> {
+        let types: Vec<String> = if i < w.n {
+            vec![w.names[i + 1].clone()]
+        } else if w.tree {
+            let (agg, steps, _) = self.parse(node, false)?;
+            let ty = steps.last().ok_or_else(|| Problem::new(500, "internal", "bulk walk: empty node path"))?.ty;
+            agg.types[ty].children.iter().map(|c| agg.types[*c].name.clone()).collect()
+        } else {
+            vec![]
+        };
+        let (start, cur) = match rest.filter(|r| !r.is_empty()) {
+            Some(r) => {
+                let p = types.iter().position(|t| *t == r[0]).ok_or_else(|| invalid("after: not a record path of this export"))?;
+                if r.len() < 2 {
+                    return Err(invalid("after: not a record path of this export"));
+                }
+                (p, Some(&r[1..]))
+            }
+            None => (0, None),
+        };
+        for (j, t) in types.iter().enumerate().skip(start) {
+            self.walk_level(app, caller, w, i + 1, node, t, q, if j == start { cur } else { None })?;
+        }
+        Ok(())
+    }
+
+    fn bulk_list(&self, app: &App, caller: &Caller, path: &str, q: &BTreeMap<String, String>) -> Result<Value, Problem> {
         self.local_only("bulk export")?;
         let v = self.view(app, caller)?;
         if v.guard.profile.observe {

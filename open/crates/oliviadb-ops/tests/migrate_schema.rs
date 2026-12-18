@@ -65,7 +65,14 @@ impl Api for Mock {
 fn step(d: &Path, api: Option<&mut Mock>, allow: bool, dry: bool) -> Result<(Vec<(String, String)>, End), String> {
     let items = read_items(&d.join("migrations"))?;
     let store = d.join("store");
-    let cfg = Config { store: Some(&store), api: api.map(|a| a as &mut dyn Api), opts: Options { dry_run: dry, ..Options::default() }, allow_breaking: allow };
+    let cfg = Config {
+        store: Some(&store),
+        api: api.map(|a| a as &mut dyn Api),
+        opts: Options { dry_run: dry, ..Options::default() },
+        allow_breaking: allow,
+        materialize: false,
+        filled: vec![],
+    };
     let (lines, end) = run_items(&items, cfg, &mut |_| {}, None)?;
     Ok((lines.into_iter().map(|l| (l.step, l.status)).collect(), end))
 }
@@ -110,7 +117,7 @@ fn a_crash_between_schema_steps_goes_on_after_the_last_recorded_step() {
     put(&d, "V003.olv", V3);
     let items = read_items(&d.join("migrations")).unwrap();
     let store = d.join("store");
-    let cfg = Config { store: Some(&store), api: None, opts: Options::default(), allow_breaking: false };
+    let cfg = Config { store: Some(&store), api: None, opts: Options::default(), allow_breaking: false, materialize: false, filled: vec![] };
     let mut kill = |n: &str| if n == "V001" { Err("killed".to_string()) } else { Ok(()) };
     let r = run_items(&items, cfg, &mut |_| {}, Some(&mut kill));
     assert_eq!(r.err().as_deref(), Some("killed"));
@@ -195,4 +202,51 @@ fn the_command_exits_4_at_a_step_for_the_other_kind_of_run() {
     // A schema step needs a store; a directory with one and no --store is refused.
     let mut out = vec![];
     assert_eq!(run(&["migrate".into(), "--dir".into(), dir.to_str().unwrap().into(), "--server".into(), "http://127.0.0.1:1".into()], &mut out), 3);
+}
+
+const OPT1: &str = "schema crm version 1\naggregate Customer {\n  key id: string(6)\n  1 name: string(20)\n  2 credit: int32 optional\n}\n";
+const REQ2: &str = "schema crm version 2\naggregate Customer {\n  key id: string(6)\n  1 name: string(20)\n  2 credit: int32 backfill \"0\"\n}\n";
+
+fn step_mat(d: &Path, api: Option<&mut Mock>) -> Result<(Vec<(String, String)>, End), String> {
+    let items = read_items(&d.join("migrations"))?;
+    let store = d.join("store");
+    let cfg =
+        Config { store: Some(&store), api: api.map(|a| a as &mut dyn Api), opts: Options::default(), allow_breaking: false, materialize: true, filled: vec![] };
+    let (lines, end) = run_items(&items, cfg, &mut |_| {}, None)?;
+    Ok((lines.into_iter().map(|l| (l.step, l.status)).collect(), end))
+}
+
+/// Issue #183: with --materialize a field turns required (with its backfill) only after a finished fill step of the
+/// directory has written the value; without one the schema step is refused and nothing is recorded. The
+/// expected statuses follow from the rules of docs/migrations.md "Make a field required", not from the output.
+#[test]
+fn materialize_holds_the_schema_step_until_a_fill_step_is_done() {
+    let d = tmp("materialize");
+    put(&d, "V001_crm.olv", OPT1);
+    put(&d, "V003_required.olv", REQ2);
+    let (l, end) = step_mat(&d, None).unwrap();
+    assert_eq!(l, pairs(&[("V001_crm", "applied")]));
+    assert!(matches!(&end, End::Refused(m) if m.contains("Customer.credit") && m.contains("fill credit")), "{end:?}");
+    assert_eq!(deployed_version(&d), Some(1));
+    // The fill step goes between them; the server's run does it, the next offline run deploys the schema.
+    put(&d, "V002_fill.step", "for Customer fill credit = 0\n");
+    let mut m = Mock::default();
+    let (l, end) = step_mat(&d, Some(&mut m)).unwrap();
+    assert_eq!(l, pairs(&[("V001_crm", "already applied"), ("V002_fill", "applied")]));
+    assert!(matches!(&end, End::Paused(p) if p.starts_with("V003_required is a schema step")), "{end:?}");
+    let (l, end) = step_mat(&d, None).unwrap();
+    assert_eq!(l.last().unwrap(), &("V003_required".to_string(), "applied".to_string()));
+    assert!(matches!(end, End::Done));
+    assert_eq!(deployed_version(&d), Some(2));
+}
+
+/// The old behaviour is kept without the flag: the backfill alone is accepted.
+#[test]
+fn without_materialize_a_backfill_alone_is_accepted() {
+    let d = tmp("no-materialize");
+    put(&d, "V001_crm.olv", OPT1);
+    put(&d, "V002_required.olv", REQ2);
+    let (l, end) = step(&d, None, false, false).unwrap();
+    assert_eq!(l, pairs(&[("V001_crm", "applied"), ("V002_required", "applied")]));
+    assert!(matches!(end, End::Done));
 }

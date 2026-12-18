@@ -72,7 +72,7 @@ pub struct Loader {
     keys: bool,
     out_keys: Vec<Vec<u8>>,
     /// No commit before [`System::finish_load`]: everything buffered is one batch.
-    atomic: bool,
+    pub(crate) atomic: bool,
     /// Segments loaded with at least one non-plain ASCII key (`is_plain_ascii_key`),
     /// committed as `knonplain:` catalog markers when a sorted bulk load finishes.
     nonplain: std::collections::BTreeSet<usize>,
@@ -365,7 +365,7 @@ impl System {
     }
 
     /// Buffer, in the loader's batch, the deletion of everything a replace removes.
-    fn stage_clear(&mut self, ld: &mut Loader, clear: &[Vec<u8>], rt: Runtime) -> Result<()> {
+    pub(crate) fn stage_clear(&mut self, ld: &mut Loader, clear: &[Vec<u8>], rt: Runtime) -> Result<()> {
         let store = ld.store.clone();
         let dx = store.db_ix;
         let pre = store.prefix().to_vec();

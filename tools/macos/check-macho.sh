@@ -29,6 +29,16 @@ for f in "$DIR"/*; do
       id=$("$OTOOL" -D "$f" | tail -1)
       [ "$id" = "@rpath/$(basename "$f")" ] || { echo "check-macho: $f has install name $id" >&2; exit 1; };;
   esac
+  # A dylib exports its C interface, not the Rust symbols of its dependencies, and is no bigger than
+  # the Linux library (5-6 MB; the Zig-linked build without an export list was 17 MB, #274).
+  case "$f" in
+    *.dylib)
+      NM=$(command -v llvm-nm || command -v llvm-nm-18 || command -v llvm-nm-19 || command -v llvm-nm-20 || true)
+      [ -n "$NM" ] || { echo "check-macho: llvm-nm not found (apt install llvm)" >&2; exit 1; }
+      extra=$("$NM" -gU "$f" | awk '{print $3}' | grep -v '^_oliviadb_\|^_\(AIBTDLI\|ASMTDLI\|CBLTDLI\|CEETDLI\|PLITDLI\)$\|^_Java_\|^_JNI_On\|^__mh_dylib_header$\|^___dso_handle$\|^___is\(OS\|Platform\)VersionAtLeast$\|^_rust_eh_personality$' || true)
+      [ -z "$extra" ] || { echo "check-macho: $f exports symbols that are not its C interface (no export list in effect?):" >&2; echo "$extra" | head -5 >&2; exit 1; }
+      [ "$(wc -c < "$f")" -le 12582912 ] || { echo "check-macho: $f is over 12 MB" >&2; exit 1; };;
+  esac
   # Dependencies: only the system's.
   bad=$("$OTOOL" -L "$f" | tail -n +2 | awk '{print $1}' | grep -v '^/usr/lib/\|^/System/Library/\|^@rpath/' || true)
   [ -z "$bad" ] || { echo "check-macho: $f links $bad" >&2; exit 1; }

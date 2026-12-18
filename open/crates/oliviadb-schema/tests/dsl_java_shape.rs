@@ -266,8 +266,9 @@ profile app for service "app" {
             .unwrap()
             .into_iter()
             .collect();
-    // Readonly lacks insert/update/delete, so no repository is generated for it.
-    assert!(!spring.keys().any(|k| k.ends_with("/ReadonlyRepository.java")));
+    // Readonly lacks insert/update/delete: its repository is read-only (OliviaDB/oliviadb#253).
+    assert!(spring.keys().any(|k| k.ends_with("/ReadonlyRepository.java")));
+    assert!(file(&spring, "ShopRepositories").contains("AggregateMapping.readOnly("));
     let repo = file(&spring, "ShelfRepository");
     assert!(repo.contains("public interface ShelfRepository extends AggregateRepository<Shelf, String>"), "{repo}");
     assert!(repo.contains("List<Shelf> findByIdStartingWith(String prefix);"), "{repo}");
@@ -366,14 +367,36 @@ profile app for service "app" {
     let sc = oliviadb_schema::load(schema).unwrap();
     let opts = dsl::DslOptions { profile: Some("app".into()), package: Some("gen.shop".into()), spring: true, ..Default::default() };
     let notes = dsl::spring_notes(&sc, Lang::Java, &opts).unwrap();
-    assert!(notes.contains(&"--spring: no repository for Shelf: the profile has no `delete` grant on it".to_string()), "{notes:?}");
-    assert!(notes.contains(&"--spring: no repository for Readonly: the profile has no `insert` grant on it".to_string()), "{notes:?}");
-    // One line per skipped root, none for what gets a repository, none without the option.
+    // A profile that grants less still gets a repository, and a line says which writes it refuses.
+    assert!(
+        notes.contains(
+            &"--spring: the repository for Shelf is append-only: the profile has no `delete` grant on it; the writes it lacks are refused by name".to_string()
+        ),
+        "{notes:?}"
+    );
+    assert!(
+        notes.contains(
+            &"--spring: the repository for Readonly is read-only: the profile has no `insert` grant on it; the writes it lacks are refused by name".to_string()
+        ),
+        "{notes:?}"
+    );
+    let spring: BTreeMap<String, String> = dsl::generate(&sc, Lang::Java, &opts).unwrap().into_iter().collect();
+    let cfg = file(&spring, "ShopRepositories");
+    assert!(cfg.contains("AggregateMapping.appendOnly("), "{cfg}");
+    assert!(cfg.contains("AggregateMapping.readOnly("), "{cfg}");
+    assert!(!cfg.contains("Ledger"), "{cfg}");
+    // One line per skipped or reduced root, none for a full repository, none without the option.
     assert!(notes.contains(&"--spring: no repository for Ledger: its key has 2 parts, and a repository takes a one-part id".to_string()), "{notes:?}");
     assert_eq!(notes.len(), 3, "{notes:?}");
     let with_delete = schema.replace("  update Shelf/{id} fields(label)\n", "  update Shelf/{id} fields(label)\n  delete Shelf/{id}\n");
     let notes = dsl::spring_notes(&oliviadb_schema::load(&with_delete).unwrap(), Lang::Java, &opts).unwrap();
     assert!(!notes.iter().any(|n| n.contains("Shelf")), "{notes:?}");
+    assert!(
+        dsl::generate(&oliviadb_schema::load(&with_delete).unwrap(), Lang::Java, &opts)
+            .unwrap()
+            .iter()
+            .any(|(k, v)| k.ends_with("ShopRepositories.java") && v.contains("AggregateMapping.of("))
+    );
     let plain = dsl::DslOptions { spring: false, ..opts.clone() };
     assert!(dsl::spring_notes(&sc, Lang::Java, &plain).unwrap().is_empty());
 }

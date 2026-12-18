@@ -44,7 +44,7 @@ fn app_of(dir: &std::path::Path, sink: Sink, closed: bool) -> Arc<App> {
     let mem = Arc::new(Memory::open(Config::new(dir, oliviadb_testkit::key("audit failure fixture"))).unwrap());
     let identity =
         Identity { tenant: "fixture".into(), principal: "fixture".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory, Profile::Admin] };
-    let key = ApiKey { id: None, expires_ms: None, sha256: sha256(TOKEN.as_bytes()), identity, attrs: Default::default() };
+    let key = ApiKey { id: None, expires_ms: None, sha256: sha256(TOKEN.as_bytes()), identity, attrs: Default::default(), act_for: vec![] };
     let auth = AuthConfig { jwt: None, api_keys: vec![key] };
     Arc::new(App::new(Core::new(mem), auth, Arc::new(MemoryOnly)).with_audit(Box::new(sink)).with_audit_fail_closed(closed))
 }

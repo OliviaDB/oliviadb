@@ -26,6 +26,7 @@ fn key(k: &str, principal: &str, teams: &[&str], profiles: &[Profile]) -> ApiKey
             profiles: profiles.to_vec(),
         },
         attrs: HashMap::new(),
+        act_for: vec![],
     }
 }
 

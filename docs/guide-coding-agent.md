@@ -119,7 +119,7 @@ over across sessions. Add this entry to your coding agent's MCP configuration (f
         "--dir", ".oliviadb-agent-memory",
         "--tenant", "dev",
         "--principal", "coding-agent",
-        "--profiles", "read,memory"
+        "--scopes", "read,write"
       ]
     }
   }
@@ -128,13 +128,13 @@ over across sessions. Add this entry to your coding agent's MCP configuration (f
 
 Exact flags (`open/crates/oliviadb-mcp/src/bin/oliviadb-mcp.rs`): `--dir` (created if absent;
 exclusive to one process at a time), `--tenant`, `--principal`, optional `--teams`,
-`--profiles` (`read,memory`), and optionally `--models` / `--no-rerank` when built with the
+`--profiles` (`read,write`), and optionally `--models` / `--no-rerank` when built with the
 `models` feature.
 
 ### Option B: Live dev-server data inspection over Streamable HTTP (`POST /mcp`)
 
 Point your coding agent's HTTP MCP client at your local `oliviadb-server` URL
-(`https://localhost:8443/mcp`) using a **read-only** API key (`"profiles": ["read"]`, bound to
+(`https://localhost:8443/mcp`) using a **read-only** API key (`"scopes": ["read"]`, bound to
 a read-only `for agent` profile in the schema below). The agent can then call `aggregate_read`
 and `aggregate_lookup` to inspect test data without ever holding write tools. Both MCP revision
 `2026-07-28` and earlier revisions (`2025-06-18`, `2025-11-25`) work on the same `/mcp`
@@ -147,7 +147,7 @@ Verify Option A by asking the agent to call `memory_remember` with a short note 
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-develop skill, add the oliviadb-mcp stdio entry to our MCP configuration
-    (--dir .oliviadb-agent-memory, --tenant dev, --principal coding-agent, --profiles read,memory)
+    (--dir .oliviadb-agent-memory, --tenant dev, --principal coding-agent, --scopes read,write)
     and add .oliviadb-agent-memory to .gitignore. Verify with a memory_remember followed by a
     memory_recall in a fresh session.
     ```
@@ -251,9 +251,9 @@ cat > config.json <<JSON
   "schema": "orders.olv",
   "api_keys": [
     {"id": "app-dev", "sha256": "$(hash app)", "tenant": "dev", "principal": "app",
-     "profiles": ["read", "memory"]},
+     "scopes": ["read", "write"]},
     {"id": "agent-dev", "sha256": "$(hash dev-agent)", "tenant": "dev", "principal": "dev-agent",
-     "profiles": ["read"]}
+     "scopes": ["read"]}
   ]
 }
 JSON

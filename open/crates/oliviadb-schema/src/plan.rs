@@ -26,6 +26,9 @@ pub struct Plan {
     pub build: Vec<String>,
     /// Profiles added, removed or changed.
     pub profiles: Vec<String>,
+    /// What a changed profile gains and loses, one line per difference (`warning` set: access
+    /// is lost, `Change::what` is `profile NAME`; OliviaDB/oliviadb#455).
+    pub profile_changes: Vec<Change>,
     /// The candidate with every node type's code filled in: what is deployed when the
     /// plan has no breaking change.
     pub deployed: Schema,
@@ -34,6 +37,23 @@ pub struct Plan {
 impl Plan {
     pub fn breaking(&self) -> bool {
         self.changes.iter().any(|c| c.breaking)
+    }
+
+    /// A deployed profile loses access with this plan (a grant removed or narrowed, a row rule,
+    /// mask, quota or approval added, a profile removed).
+    pub fn loses_access(&self) -> bool {
+        self.profile_changes.iter().any(|c| c.warning) || self.profiles.iter().any(|p| p.ends_with("removed (its callers are refused)"))
+    }
+
+    /// The fields that become required with a backfill (`optional -> required with backfill`), as
+    /// (type path `Aggregate[/Child...]`, field name): nodes written while they were optional may hold no
+    /// value, and readers substitute the backfill until a data step has written it (`for T fill F = "v"`).
+    pub fn becomes_required(&self) -> Vec<(String, String)> {
+        self.changes
+            .iter()
+            .filter(|c| !c.breaking && c.change.starts_with("optional -> required with backfill"))
+            .filter_map(|c| c.what.strip_prefix("field ")?.rsplit_once('.').map(|(t, f)| (t.to_string(), f.to_string())))
+            .collect()
     }
 
     pub fn to_text(&self) -> String {
@@ -60,6 +80,9 @@ impl Plan {
         }
         for p in &self.profiles {
             s.push_str(&format!("profile {p}\n"));
+        }
+        for c in &self.profile_changes {
+            s.push_str(&format!("{} {}: {}\n", if c.warning { "warning" } else { "ok     " }, c.what, c.change));
         }
         s.push_str(if self.breaking() { "plan refused: breaking changes\n" } else { "plan accepted\n" });
         s
@@ -212,11 +235,17 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
             (Some(a), Some(b)) => {
                 // A reference whose `on delete` rule changes: the rule is applied when a node is
                 // deleted, it is not stored with the node, so only future deletes differ.
-                let rule_only = matches!((&a.ty, &b.ty), (Type::Ref { target: x, on_delete: p }, Type::Ref { target: y, on_delete: q }) if x == y && p != q);
-                if rule_only && let (Type::Ref { on_delete: p, .. }, Type::Ref { on_delete: q, .. }) = (&a.ty, &b.ty) {
+                let rule_only = matches!((&a.ty, &b.ty), (Type::Ref { target: x, on_delete: p, on_erase: pe }, Type::Ref { target: y, on_delete: q, on_erase: qe }) if x == y && (p != q || pe != qe));
+                if rule_only && let (Type::Ref { on_delete: p, on_erase: pe, .. }, Type::Ref { on_delete: q, on_erase: qe, .. }) = (&a.ty, &b.ty) {
                     cx.warn(
                         format!("field {what}.{}", b.name),
-                        format!("on delete {} -> {}: stored nodes are unchanged; deletes after the change follow the new rule", p.word(), q.word()),
+                        format!(
+                            "on delete {} -> {}, on erase {} -> {}: stored nodes are unchanged; deletes and erasures after the change follow the new rule",
+                            p.word(),
+                            q.word(),
+                            pe.word(),
+                            qe.word()
+                        ),
                     );
                 } else if a.ty != b.ty {
                     let widened = match (&a.ty, &b.ty) {
@@ -339,9 +368,16 @@ fn compare_node(cx: &mut Ctx, agg: &str, tp: &str, o: &NodeType, n: &NodeType, g
         cx.add(
             format!("node {what}"),
             format!(
-                "twins {} -> {}: the stored nodes are keyed by the old kind, so it cannot change; add a new type and copy the nodes",
+                "twins {} -> {}: the stored nodes are keyed by the old kind, so it cannot change; add a new type and copy the nodes{}",
                 o.twins.word(),
-                n.twins.word()
+                n.twins.word(),
+                // Before 0.6.0 a keyed child that said neither `unique` nor `duplicate` was
+                // `duplicate` (issue 247): a schema written then now parses as `unique`.
+                if o.twins == Twins::Duplicate && n.twins == Twins::Unique {
+                    " (a keyed child that says neither unique nor duplicate is unique since 0.6.0: write `duplicate` to keep the stored kind, docs/upgrade-0.6.md)"
+                } else {
+                    ""
+                }
             ),
             true,
         );
@@ -484,7 +520,25 @@ pub fn plan(old: &Schema, new: &Schema) -> Plan {
         for (name, (op, ot, oc)) in &on {
             let tp = type_path_of(&on, &oa.name, name);
             match nn.get(name) {
-                None => cx.add(format!("node {tp}"), "removed (its stored nodes would be orphaned)", true),
+                None => {
+                    // A removed type and a new one of the same parent, key and numbered fields
+                    // is most likely a renamed type, which a plan cannot carry over: the stored
+                    // nodes belong to the old type's code (issue 314).
+                    let same = |a: &NodeType, b: &NodeType| {
+                        a.twins == b.twins
+                            && a.key.len() == b.key.len()
+                            && a.key.iter().zip(&b.key).all(|(x, y)| x.ty == y.ty && x.desc == y.desc)
+                            && a.fields.len() == b.fields.len()
+                            && a.fields.iter().zip(&b.fields).all(|(x, y)| x.number == y.number && x.ty == y.ty && x.optional == y.optional)
+                    };
+                    let renamed = nn.iter().find(|(n2, (p2, t2, _))| !on.contains_key(*n2) && p2 == op && same(ot, t2)).map(|(n2, _)| n2.clone());
+                    let hint = renamed.map_or(String::new(), |n2| {
+                        format!(
+                            "; {n2} has the same key and fields, but a type cannot be renamed: its stored nodes would be orphaned. Keep the name, or add {n2}, copy the nodes with a program (read each, insert it under the new type), and remove {name} in a later version (docs/schema-language.md, renaming a type)"
+                        )
+                    });
+                    cx.add(format!("node {tp}"), format!("removed (its stored nodes would be orphaned){hint}"), true)
+                }
                 Some((np, nt, _)) => {
                     if op != np {
                         cx.add(format!("node {tp}"), format!("parent changes to {}", np.as_deref().unwrap_or("(root)")), true);
@@ -523,17 +577,11 @@ pub fn plan(old: &Schema, new: &Schema) -> Plan {
         match new.index(&oi.name) {
             None => cx.add(format!("index {}", oi.name), "removed", false),
             Some(ni) if ni != oi => {
-                if ni.vector.is_some() != oi.vector.is_some() {
-                    cx.add(format!("index {}", oi.name), "changes between ordered and vector; use a new name", true);
+                if ni.vector.is_some() != oi.vector.is_some() || ni.text.is_some() != oi.text.is_some() {
+                    cx.add(format!("index {}", oi.name), "changes between ordered, vector and text; use a new name", true);
                 } else if ni.unique && !oi.unique {
                     cx.add(format!("index {}", oi.name), "becomes unique (existing duplicates would fail)", true);
                 } else {
-                    if oi.unique && ni.unique && !oi.asynchronous && ni.asynchronous {
-                        cx.warn(
-                            format!("index {}", oi.name),
-                            "unique -> unique async: uniqueness is no longer checked at commit, so duplicates can be written until the index catches up",
-                        );
-                    }
                     cx.add(format!("index {}", oi.name), "redefined: rebuilt online", false);
                     build.push(ni.name.clone());
                 }
@@ -548,10 +596,17 @@ pub fn plan(old: &Schema, new: &Schema) -> Plan {
         }
     }
     let mut profiles = vec![];
+    let mut profile_changes = vec![];
     for op in &old.profiles {
         match new.profile(&op.name) {
             None => profiles.push(format!("{} removed (its callers are refused)", op.name)),
-            Some(np) if np != op => profiles.push(format!("{} changed", op.name)),
+            Some(np) if np != op => {
+                let d = profile_diff(op, np);
+                if d.is_empty() {
+                    profiles.push(format!("{} changed", op.name));
+                }
+                profile_changes.extend(d);
+            }
             _ => {}
         }
     }
@@ -563,5 +618,142 @@ pub fn plan(old: &Schema, new: &Schema) -> Plan {
     if new.version <= old.version && !cx.changes.is_empty() {
         cx.add("schema", format!("version {} is not above the deployed {}", new.version, old.version), true);
     }
-    Plan { changes: cx.changes, build, profiles, deployed }
+    Plan { changes: cx.changes, build, profiles, profile_changes, deployed }
+}
+
+fn grant_text(g: &Grant) -> String {
+    let mut t = format!("{} {}", g.verb.word(), g.path);
+    if let Some(f) = &g.fields {
+        t.push_str(&format!(" fields({})", f.join(", ")));
+    }
+    if !g.except.is_empty() {
+        t.push_str(&format!(" except {}", g.except.join(", ")));
+    }
+    if let Some(b) = &g.by {
+        t.push_str(&format!(" by {b}"));
+    }
+    if let Some(l) = g.limit {
+        t.push_str(&format!(" limit {l}"));
+    }
+    if g.propose {
+        t.push_str(" propose");
+    }
+    t
+}
+
+/// The grant `new` takes access `old` had away: fewer fields, more exceptions, a lower limit,
+/// another ordering field or target, or writes only by proposal now.
+fn narrows(old: &Grant, new: &Grant) -> bool {
+    let fields = match (&old.fields, &new.fields) {
+        (None, Some(_)) => true,
+        (Some(o), Some(n)) => o.iter().any(|f| !n.contains(f)),
+        _ => false,
+    };
+    let limit = match (old.limit, new.limit) {
+        (None, Some(_)) => true,
+        (Some(o), Some(n)) => n < o,
+        _ => false,
+    };
+    fields || limit || new.except.iter().any(|e| !old.except.contains(e)) || old.by != new.by || old.target != new.target || (new.propose && !old.propose)
+}
+
+/// The differences of a profile that changed, as plan lines: what it loses (`warning`) and what it
+/// gains. Empty when only a part this does not itemize differs.
+fn profile_diff(old: &Profile, new: &Profile) -> Vec<Change> {
+    let what = format!("profile {}", old.name);
+    let mut out: Vec<Change> = vec![];
+    let mut add = |lost: bool, text: String| out.push(Change { what: what.clone(), change: text, breaking: false, warning: lost });
+    for og in &old.grants {
+        match new.grants.iter().find(|g| g.verb == og.verb && g.path == og.path) {
+            None => add(true, format!("loses {}", grant_text(og))),
+            Some(ng) if ng != og => {
+                let t = format!("{} -> {}", grant_text(og), grant_text(ng));
+                if narrows(og, ng) {
+                    add(true, format!("loses part of {t}"));
+                } else {
+                    add(false, format!("gains {t}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    for ng in &new.grants {
+        if !old.grants.iter().any(|g| g.verb == ng.verb && g.path == ng.path) {
+            add(false, format!("gains {}", grant_text(ng)));
+        }
+    }
+    let rows = |r: &Rows| {
+        format!(
+            "rows {}{}",
+            r.on,
+            match (&r.cond, &r.via) {
+                (Some(c), _) => format!(" where {} {:?} {}", c.field, c.op, c.values.join(", ")),
+                (None, Some(v)) => format!(" via {v}"),
+                (None, None) => " all".into(),
+            }
+        )
+    };
+    for orow in &old.rows {
+        match new.rows.iter().find(|r| r.on == orow.on) {
+            None => add(false, format!("gains: {} removed", rows(orow))),
+            Some(nr) if nr != orow => {
+                let opens = nr.cond.is_none() && nr.via.is_none();
+                add(!opens, format!("{} -> {}", rows(orow), rows(nr)));
+            }
+            _ => {}
+        }
+    }
+    for nr in &new.rows {
+        if !old.rows.iter().any(|r| r.on == nr.on) {
+            add(true, format!("loses visibility: {} added", rows(nr)));
+        }
+    }
+    for m in &old.masks {
+        if !new.masks.contains(m) {
+            add(false, format!("gains: mask on {}.{} removed", m.on, m.field));
+        }
+    }
+    for m in &new.masks {
+        if !old.masks.contains(m) {
+            add(true, format!("loses the plain value of {}.{} (mask added)", m.on, m.field));
+        }
+    }
+    for a in &old.pii_masked {
+        if !new.pii_masked.contains(a) {
+            add(false, format!("gains: pii masked of {a} removed"));
+        }
+    }
+    for a in &new.pii_masked {
+        if !old.pii_masked.contains(a) {
+            add(true, format!("loses the plain personal data of {a} (pii masked added)"));
+        }
+    }
+    for a in &old.approves {
+        if !new.approves.contains(a) {
+            add(true, format!("loses approval of proposals of {a}"));
+        }
+    }
+    for a in &new.approves {
+        if !old.approves.contains(a) {
+            add(false, format!("gains approval of proposals of {a}"));
+        }
+    }
+    if old.quota != new.quota {
+        let q = |q: &Option<Quota>| q.as_ref().map(|q| format!("{} calls per {}", q.calls, q.per)).unwrap_or_else(|| "no quota".into());
+        let lost = match (&old.quota, &new.quota) {
+            (None, Some(_)) => true,
+            (Some(o), Some(n)) => n.per == o.per && n.calls < o.calls,
+            _ => false,
+        };
+        add(lost, format!("quota {} -> {}", q(&old.quota), q(&new.quota)));
+    }
+    if old.cross_aggregate && !new.cross_aggregate {
+        add(true, "loses transactions over several aggregates (txn scope cross)".into());
+    } else if !old.cross_aggregate && new.cross_aggregate {
+        add(false, "gains transactions over several aggregates (txn scope cross)".into());
+    }
+    if old.observe != new.observe {
+        add(false, format!("observe mode {}", if new.observe { "on" } else { "off" }));
+    }
+    out
 }

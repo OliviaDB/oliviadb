@@ -73,7 +73,7 @@ This session serves the parts database, described by a DBD, of [the DL/I start p
 reporting user. Every block runs in CI, in order, in one directory (`tools/docs-snippets.py`,
 group `guide-sql`), with `oliviadb`, `oliviadb-sql-server` and `psql` on `PATH`.
 
-The database's DBD, in `lib/`: a `PART` root keyed by part number, with `STOCK` children keyed
+The database's DBD, in the file `lib/PARTDB.dbd`: a `PART` root keyed by part number, with `STOCK` children keyed
 by location.
 
 <!-- test: guide-sql/lib/PARTDB.dbd -->
@@ -249,14 +249,14 @@ cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "schema": "shop.olv",
  "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
-               "principal": "shop-app", "profiles": ["read", "memory"]}],
+               "principal": "shop-app", "scopes": ["read", "write"]}],
  "sql": {"listen": "127.0.0.1:5433",
          "users": [{"name": "north", "password": "$(oliviadb-sql-server --scram < reports-password)",
                     "tenant": "shop", "principal": "reports", "attrs": {"branch": "N"}}]}}
 EOF2
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
-until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 until pg_isready -q -h 127.0.0.1 -p 5433; do sleep 0.2; done
 put() {
   curl -fsS --cacert server.pem -H "authorization: Token $(cat api-key)" \
@@ -292,6 +292,36 @@ psql -X "host=127.0.0.1 port=5433 user=north dbname=oliviadb" \
  customer     | customer   | BASE TABLE
  customer     | order      | BASE TABLE
 (2 rows)
+```
+
+Key lists, `LIKE` on a text key and `interval` arithmetic work on these tables as in PostgreSQL
+(the notes on key lists and on `interval` further down this page have the rules). The user still sees only its
+own branch: `C2` is in the lists and is not returned.
+
+<!-- test: guide-sql/07-lists-and-intervals.sh -->
+```sh
+export PGPASSWORD=$(cat reports-password)
+psql -X -At "host=127.0.0.1 port=5433 user=north dbname=oliviadb" \
+  -c "SELECT id FROM customer.customer WHERE id = ANY (ARRAY['C1', 'C2']) ORDER BY id" \
+  -c "SELECT id FROM customer.customer WHERE id = ANY ('{C1,C9}') ORDER BY id" \
+  -c "SELECT id FROM customer.customer WHERE id LIKE 'C%' ORDER BY id" \
+  -c "SELECT count(*) FROM customer.customer WHERE id LIKE 'c%'" \
+  -c "SELECT timestamp '2026-01-31 00:00:00' + interval '1 month'" \
+  -c "SELECT interval '1 day 2 hours'" \
+  -c "SELECT placed + interval '1 month' FROM customer.\"order\"" \
+  -c "SELECT count(*) FROM customer.\"order\" WHERE placed >= timestamp '2026-03-05 00:00:00' - interval '1 month'"
+```
+
+<!-- test: guide-sql/07-lists-and-intervals.out -->
+```text
+C1
+C1
+C1
+0
+2026-02-28 00:00:00
+1 day 02:00:00
+2026-04-01 10:00:00+00
+1
 ```
 
 * The schema `customer` is the aggregate; the tables `customer` and `order` its node types.
@@ -375,7 +405,7 @@ while kill -0 $(cat oliviadb.pid) 2>/dev/null; do sleep 0.2; done
 cat > programs.json <<EOF2
 {"listen": "127.0.0.1:8444", "dir": "data-programs",
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",
-               "principal": "batch", "profiles": ["read"]}],
+               "principal": "batch", "scopes": ["read"]}],
  "dli": {"store": "replica", "library": "lib",
          "programs": {"unix": "dli.sock", "grants": {"batch": ["PARTPSB"]}}},
  "sql": {"listen": "127.0.0.1:5434",
@@ -512,7 +542,7 @@ while kill -0 $(cat oliviadb.pid) 2>/dev/null; do sleep 0.2; done
 cat > writes.json <<EOF2
 {"listen": "127.0.0.1:8444", "dir": "data-programs",
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",
-               "principal": "batch", "profiles": ["read"]}],
+               "principal": "batch", "scopes": ["read"]}],
  "dli": {"store": "replica", "library": "lib",
          "programs": {"unix": "dli.sock", "grants": {"batch": ["PARTPSB"]}}},
  "sql": {"listen": "127.0.0.1:5434", "writes": true,
@@ -695,7 +725,7 @@ Served by `oliviadb-server` with an `sql` section (`oliviadb_server::sql`), on t
   call of the profile's quota (`53400` past it), and its consistency rule decides whether an
   older version may be read (`42501` without `as_of allowed`).
 * **Versions**: the network API's versions. `AS OF VERSION n` reads version `n` (refused with
-  `22023` when its time is still to come, or older than the history kept; a version whose time
+  `22023` when its time is still to come, when it does not fit in 64 bits, or when it is older than the history kept; a version whose time
   has passed with no commit since is answered by the newest state); `AS OF TIMESTAMP 'UTC'` the
   newest version at or before that time (versions carry their commit time in milliseconds; a
   time that has passed with no commit since gives the newest state, a time still to come is
@@ -705,6 +735,18 @@ Served by `oliviadb-server` with an `sql` section (`oliviadb_server::sql`), on t
   read lock one table read at a time; `scan_rows` and `timeout_ms` bound them as below.
 
 ### Reading as of a version
+
+`AS OF` applies to the whole statement, not to one table, and goes **last**: after `WHERE`,
+`GROUP BY`, `ORDER BY` and `LIMIT`. It is not accepted after a table name in `FROM` (the
+SQL:2011 form `FROM t FOR SYSTEM_TIME AS OF ...` is refused with `42601`). A statement with a
+`WHERE` clause:
+
+```sql
+SELECT partno, desc FROM partdb.part WHERE partno = 'P1' ORDER BY partno LIMIT 1
+  AS OF VERSION 7392811893096448;
+```
+
+The forms:
 
 ```sql
 SELECT ... AS OF VERSION 7392811893096448;
@@ -728,7 +770,10 @@ refused (`22023`). A version beyond what the node holds is refused.
   statement wants, and a table's scan skips each row's children; equalities on every part of a
   synchronous lookup index (`lookup` granted by the profile) read the index entry and the
   record. `key IN (a, b, ...)` is one lookup per distinct value (so a `get`-only grant may
-  use it), and an upper bound (`key < x`, `key <= x`, `key BETWEEN x AND y`, with or without a
+  use it), and so are `key = ANY (array)` (an array parameter, binary or text, `ARRAY[...]`, or
+  `'{a,b}'`) and an `OR` of `key = value` tests with literals or parameters;
+  `key LIKE 'abc%'` on a text key (case-sensitive, a literal prefix) reads the keys from
+  `abc` up to, not including, `abd`; and an upper bound (`key < x`, `key <= x`, `key BETWEEN x AND y`, with or without a
   lower bound) stops the walk at the bound; a query with neither bound reads the keys from
   the first to the last. Text keys compare by bytes and integer keys by value; keys of other
   types (decimal, date, timestamp, descending parts) and asynchronous indexes still scan.
@@ -784,6 +829,20 @@ transactions are refused with `25006`; with [writes as DL/I calls](#writes-as-dl
   `decade`, `century`, `millennium`, `dow`, `isodow`, `doy`, `week`, `epoch`), `now()`,
   `current_date`. Other input forms of PostgreSQL (`3/1/2026`, month names) are refused with
   22007, and the time zone is UTC;
+* `interval`: `interval '1 month'`, `interval '3' day`, `'2 hours'::interval`, `CAST(x AS
+  interval)`; the input forms of PostgreSQL's `postgres` style (`1 year 2 mons 3 days
+  04:05:06`, `2 days ago`, `@ 1 day`, `P1Y2M3DT4H5M6S`, `01:02:03.5`; a number without a unit is
+  seconds; fractions of months become days at 30 a month); a result is written in that style
+  (`1 mon`, `1 day 02:00:00`, `-1 years +1 day`) with type `interval` (OID 1186, binary format
+  as `interval_send`). Operators: `timestamp ± interval` (months first, the day of the month
+  cut to a shorter month: `2026-01-31 + 1 month` is `2026-02-28`), `date ± interval` (a
+  `timestamp`), `interval ± interval`, `-interval`, `interval * n`, `n * interval`, `interval
+  / n`, `timestamp - timestamp` (an interval of days and time, never months), `date - date`
+  (days), `date ± integer`, and `=`, `<>`, `<`, `>`, `BETWEEN`, `IN` on intervals (a month
+  counts as 30 days). So `ts >= now() - interval '1 month'` works. Not supported:
+  `extract(... FROM interval)`, `justify_*`, `age()`, `interval(p)` precision, the
+  `sql_standard` and `iso_8601` output styles, intervals as columns or in `ORDER BY`, a `$n`
+  parameter as an operand of `timestamp ± $n` without a cast (write `$1::interval`);
 * types of expressions follow PostgreSQL: `10/3` is `int4` (integer division), `10.0/3`
   `numeric`, `1.5::float8` `float8`, an aggregate or scalar subquery over `count` `int8`;
   integer arithmetic stays in its width and fails with 22003 past it (`integer out of range`,
@@ -825,10 +884,14 @@ Tested clients (what was run; `x` = works, read-only):
 | Client | Calls | Result |
 |---|---|---|
 | psql 16 (container `postgres:16`; `tools/psql-docker.sh`) | `\dt`, `\dn`, `\d` and `\d+` of a table, `\l`, `\du`, `\df`, `\gdesc`, queries, `EXPLAIN` | x |
+| psql 16 describe queries `\dT`, `\dx`, `\dp` (the statements written from `describe.c` of PostgreSQL's REL_16_STABLE, run through the wire protocol; no psql binary was available) | no types, no extensions, empty access lists | x |
 | psql 19 | `\dt`, `\dn`, `\d` (its describe queries start with a comment, which is skipped as PostgreSQL's lexer does), TLS | x |
-| pgJDBC 42.7.15 | statements, prepared statements with server-side preparation and binary transfer, `ResultSetMetaData`, `DatabaseMetaData.getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getImportedKeys`, `getIndexInfo`, `getTypeInfo`, `getBestRowIdentifier` (the primary key columns, so a grid can be edited) | x |
+| pgJDBC 42.7.15 | statements, prepared statements with server-side preparation and binary transfer, `ResultSetMetaData`, `DatabaseMetaData.getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getImportedKeys`, `getIndexInfo`, `getTypeInfo`, `getBestRowIdentifier` (the primary key columns, so a grid can be edited), `getFunctions`, `getProcedures` (no rows: the projection defines no functions), `getTablePrivileges`, `getColumnPrivileges` (no rows: the projection has no GRANT, so every access list is empty and access is by the profile) | x |
 | pgJDBC 42.7.4 | `getIndexInfo` (it writes the schema and table as literals); `getPrimaryKeys` is refused with 42601 | partly |
-| DBeaver, DataGrip, Metabase, Power BI / ODBC | not run: they issue the catalog queries above (and others) | untested |
+| psycopg 3.3.10 and psycopg2 2.9.13 (Python 3.14) | statements, parameters, binary transfer, `RealDictCursor`, `read_only`, result metadata (type code, precision, scale) | x; named (server-side) cursors and `COPY` refused, see [ETL and BI tools](#etl-and-bi-tools) |
+| pgJDBC 42.7.15, `setTransactionIsolation` and `getTransactionIsolation` | `SHOW TRANSACTION ISOLATION LEVEL`, `SET SESSION CHARACTERISTICS` | x (always read committed) |
+| psqlodbc 17 through unixODBC 2.3 (macOS, `isql` and a C program calling the ODBC catalog functions; statements read from the driver's own `CommLog`) | connect, `SQLTables`, `SQLColumns`, `SQLPrimaryKeys`, `SQLForeignKeys` (by parent table, by child table), `SQLStatistics` (the primary key's index), `SQLSpecialColumns`, `SQLGetTypeInfo`, `SQLProcedures`, `SQLProcedureColumns` (no rows: no functions), `SQLTablePrivileges`, `SQLColumnPrivileges`, direct and prepared statements with parameters, transactions, a static cursor, the read-only refusal (25006) | x |
+| Informatica, Qlik, DBeaver, DataGrip, Metabase, Power BI | not run: Informatica and Qlik are commercial products that were not available; the ones that use ODBC go through the driver above | untested |
 
 `pgjdbc_metadata_calls_answer` and `psql_describes_a_table` in
 `open/crates/oliviadb-server/tests/sql_native.rs` run the real clients (a `java` and the
@@ -838,6 +901,54 @@ driver jar named by `OLIVIADB_PGJDBC_JAR`; `OLIVIADB_PSQL`, which may be
 (`tests/fixtures/sql_clients/`, taken from the log of a PostgreSQL 16 server) in the session.
 Index metadata beyond the primary key, `pg_description` comments and privileges
 (`datacl`) are empty or absent.
+
+### ETL and BI tools
+
+What was run against the projection of a schema-described store (the `shop` schema above: two
+tables, a parent key and a child key, a decimal and a timestamp column), as the user `north`.
+Python 3.14 with psycopg 3.3.10 and psycopg2 2.9.13, pgJDBC 42.7.15 on Java 17, psql 16 (the
+`postgres:16` image), server version string `16.0`. The probes are statement lists a data
+integration tool issues: connection setup, catalog browsing, extraction queries. Nothing else
+was run: **Informatica PowerCenter or Cloud, Qlik Replicate or Qlik Sense,
+DBeaver, DataGrip, Metabase and Power BI were not run** (psqlodbc was, see the table above; found and fixed in 0.6.0: parenthesized join groups in `FROM`, `pg_class.relhassubclass`, `pg_index.indnkeyatts`, the lower-case `operator(pg_catalog.=)` shapes of its primary key and best-row-identifier queries, and for `SQLForeignKeys`, `SQLStatistics`, `SQLProcedureColumns` and `SQLColumnPrivileges`: its foreign key query is answered from the key view, `pg_index.indkey` and `indoption` have the `int2vector` type the driver reads them by, `pg_proc` has the argument columns and `has_function_privilege` answers, and `information_schema.column_privileges` lists the four column privileges of the catalogs' owner), and this page claims nothing for them.
+A tool that reaches PostgreSQL through psycopg, pgJDBC or the protocol as psql uses it issues
+the statements below; a tool that needs more fails with the errors listed here.
+
+| What an ETL tool does | Statement or call | Result |
+|---|---|---|
+| Connect and identify the server | `SELECT version()`, `SHOW server_version`, `current_setting('server_version_num')`, `SHOW client_encoding`, `SHOW standard_conforming_strings`, `SHOW TimeZone`, `SHOW transaction_isolation`, `SELECT current_database(), current_schema(), current_user` | works (`PostgreSQL 16.0 (OliviaDB SQL projection, read-only)`) |
+| Session setup | `SET extra_float_digits`, `SET application_name`, `SET client_encoding`, `SET DateStyle`, `SET statement_timeout`, `SET search_path`, `RESET ALL`, `DISCARD ALL`, `SET TIME ZONE 'UTC'`, `SET NAMES 'UTF8'`, `SHOW TRANSACTION ISOLATION LEVEL`, `SHOW TIME ZONE` | works. The last four forms were refused before 0.6.0 (pgJDBC's `getTransactionIsolation` failed with 42601). `SET TIME ZONE` is stored and shown but not applied: timestamps are always sent in UTC with their offset, so the instants are right and the client converts |
+| Transaction mode | `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...`, `BEGIN ISOLATION LEVEL ...`, `setReadOnly(true)` | accepted; the isolation level is not changed (`SHOW` answers `read committed` after a request for `SERIALIZABLE`: read the answer back if it matters). `READ WRITE` is refused (25006) |
+| Table list | `information_schema.tables`, `information_schema.columns` (type, length, precision, scale, nullability), `pg_class` with `pg_namespace`, `pg_attribute` with `format_type`, `pg_catalog.pg_tables` (new in 0.6.0), `pg_catalog.pg_views` (empty), pgJDBC `getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getImportedKeys`, `getExportedKeys`, `getCrossReference`, `getBestRowIdentifier`, `getTypeInfo`, `getIndexInfo` | works. A parent key is reported as a foreign key (`<table>_parent_fkey`) |
+| Structure of a query without data | `SELECT ... WHERE 1=0`, result metadata of psycopg and JDBC (type code, precision and scale of `numeric(9,2)`, `timestamptz`) | works |
+| Extraction | `SELECT` with `ORDER BY`, `LIMIT/OFFSET`, `FETCH FIRST n ROWS ONLY`, key range and timestamp predicates for incremental loads, joins of parent and child, `GROUP BY`; prepared statements with parameters (text and binary transfer); pgJDBC with `setFetchSize` inside a transaction (the portal is read in batches) | works |
+| Extraction with a named cursor | psycopg's `cursor(name=...)` and psycopg2's server-side cursor (`DECLARE ... CURSOR`, `FETCH`) | **refused**: `DECLARE is not supported by the SQL projection` (psycopg 3 first fails on `pg_catalog.pg_cursors`). Use a client-side cursor, pgJDBC's fetch size, or page by key range |
+| Bulk extraction | `COPY ... TO STDOUT` (psycopg `copy`, `copy_expert`, pgJDBC `CopyManager`) | **refused**: 0A000, "use SELECT" |
+| Loading into OliviaDB | `INSERT`, `UPDATE`, `DELETE`, `COPY ... FROM`, batch inserts | **refused** (25006): the projection is read-only for schema-described data. Load through the [network API](network-api.md), `oliviadb import` or the [Kafka sink connector](kafka.md) |
+| Other catalog and function calls | `pg_stats`, `pg_stat_user_tables`, `pg_stat_activity`, `pg_extension`, `pg_enum`, `pg_total_relation_size`, `pg_table_size`, `pg_is_in_recovery`, `txid_current`, `set_config`, `to_char`, `UNION`, `TABLESAMPLE`, `SHOW ALL`, table privileges (`relacl`: pgJDBC `getTablePrivileges`, `getColumnPrivileges`), `getFunctions`, `getProcedures` | **refused or empty**, with an error that names the missing relation, function or column |
+| Statements that are accepted and do nothing | `LISTEN`, `UNLISTEN`, `SAVEPOINT`, `RELEASE`, `DEALLOCATE`, `CLOSE` | answered with their command tag; no notification is ever delivered |
+
+The user's profile governs what a tool sees: a masked column is `text` and shows the masked value
+to the extraction too, and `rows` rules filter the extract, so a tool that counts rows on both
+sides compares what the profile allows (see the table list above). For a full extract of a
+table with an ETL tool, the choices are a profile that grants the whole table to a service user,
+a key-range loop (`WHERE id > $last ORDER BY id LIMIT 1000`), or the [change
+stream](network-api.md#change-stream-cdc) after an initial load.
+
+`etl_driver_statements_answer` in `open/crates/oliviadb-server/tests/sql_native.rs` runs the
+statements added for this section (`SHOW TRANSACTION ISOLATION LEVEL`, `SET TIME ZONE`, `SET
+NAMES`, `pg_tables`, `pg_views`). The rest of the table was run by hand with the clients named
+above; the statement lists are not kept as tests. Expected values are PostgreSQL's: the
+`SET`/`SHOW` forms from its documentation (SET, "Description"), and `SHOW TRANSACTION ISOLATION
+LEVEL`, which the SHOW page does not list, because pgJDBC sends it.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, connect our ETL tool to the OliviaDB SQL projection: list
+    the tables with information_schema, extract the Order table incrementally by its timestamp
+    with a key-range loop, and compare the row count with the network API's count. Run it with
+    psycopg against a local server, and report which statements the projection refused.
+    ```
 
 ### Evidence
 
@@ -873,7 +984,7 @@ ROWS absent, writes refused.
   integer key on schema-described data above (character keys sort by their
   encoded bytes, SQL texts by code points); 88-level meanings are not columns.
 * Logical databases and logical relationships, GSAM, HSAM: not served (as for agents).
-* ODBC and BI tools beyond psql and pgJDBC are untested (see the clients table under Catalogs); Arrow Flight for extracts.
+* ODBC and BI tools beyond psql, pgJDBC, psycopg and psycopg2 are untested (see [ETL and BI tools](#etl-and-bi-tools)); Arrow Flight for extracts. Server-side cursors (`DECLARE`, `FETCH`), `COPY ... TO STDOUT`, set operations, `to_char` and the table privileges columns (`relacl`) are refused or absent.
 * The change stream is applied at startup (`apply`); a node that applies a live stream
   embeds `oliviadb_sql::server::Server` next to its applier.
 * Schema-described data: a scan walks the aggregate's entries from the fixed key prefix and

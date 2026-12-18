@@ -44,6 +44,10 @@ fn server(name: &str) -> String {
 
 /// The server, over TLS with this certificate (a PEM pair) when given.
 fn server_tls(name: &str, tls: Option<(String, String)>) -> String {
+    server_full(name, tls, SCHEMA)
+}
+
+fn server_full(name: &str, tls: Option<(String, String)>, schema: &'static str) -> String {
     let d = std::env::temp_dir().join(format!("oliviadb-migrate-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let tls_given = tls.is_some();
@@ -58,9 +62,10 @@ fn server_tls(name: &str, tls: Option<(String, String)>) -> String {
                 sha256: sha256(b"key-svc"),
                 identity: Identity { tenant: "t".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
                 attrs: HashMap::new(),
+                act_for: vec![],
             };
             let app = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![key] }, Arc::new(MemoryOnly))
-                .with_profiles(AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap())
+                .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
                 .with_native_data()
                 .unwrap();
             let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -376,6 +381,52 @@ fn a_concurrent_run_copies_every_node_once() {
     assert_eq!((h["value"]["status"].clone(), h["value"]["copied"].clone(), h["value"]["cursor"].clone()), (json!("done"), json!(60), json!("Account/A059")));
 }
 
+/// The parents of a page are walked at the same time (issue 295: one listing of children per parent
+/// made a backfill of one account per customer sequential): every child is copied once, the position
+/// recorded after a page is the last leaf of its last parent, and a restart from it finishes the rest.
+#[test]
+fn the_parents_of_a_page_are_walked_together_and_a_restart_goes_on_after_the_page() {
+    let url = server("parents");
+    let mut a = api(&url);
+    seed(&mut a, 12);
+    for i in 0..12 {
+        for e in 1..=3 {
+            a.call(
+                "POST",
+                &format!("/v1/aggregates/Account/A{i:03}/Entry/{e}"),
+                Some(&json!({"fields": {"amount": format!("{e}.10"), "amount_v2": "0.0000"}})),
+            )
+            .unwrap();
+        }
+    }
+    let text = "for Account/Entry set amount_v2 = amount where amount_v2 = default";
+    let step = parse_step("V003_parents", text).unwrap();
+    let mut sink = |_: &str| {};
+    let mut kill = |n: u64| if n == 1 { Err("killed".to_string()) } else { Ok(()) };
+    let mut r = Runner::new(&mut a, concurrent(5, 4), &mut sink);
+    r.after_checkpoint = Some(&mut kill);
+    assert!(r.run(std::slice::from_ref(&step)).is_err());
+    // The first page of parents (A000 to A004) is done and recorded as one position: the last leaf of the last parent.
+    let h = a.call("POST", "/v1/state/get", Some(&json!({"namespace": ["migrations"], "key": "V003_parents"}))).unwrap();
+    assert_eq!((h["value"]["cursor"].clone(), h["value"]["examined"].clone()), (json!("Account/A004/Entry/3"), json!(15)), "{h}");
+    for i in 0..5 {
+        let p = a.call("GET", &format!("/v1/aggregates/Account/A{i:03}/Entry?limit=10"), None).unwrap();
+        assert!(p["nodes"].as_array().unwrap().iter().all(|n| n["fields"]["amount_v2"] != "0.0000"), "A{i:03} of the first page is copied");
+    }
+    let mut sink = |_: &str| {};
+    let r = Runner::new(&mut a, concurrent(5, 4), &mut sink).run(&[step]).unwrap().remove(0);
+    assert_eq!(r.examined, 21, "the 7 parents after the recorded one, 3 entries each");
+    for i in 0..12 {
+        let p = a.call("GET", &format!("/v1/aggregates/Account/A{i:03}/Entry?limit=10"), None).unwrap();
+        for n in p["nodes"].as_array().unwrap() {
+            let e = n["path"].as_str().unwrap().rsplit('/').next().unwrap();
+            assert_eq!(n["fields"]["amount_v2"], format!("{e}.1000"), "{}", n["path"]);
+        }
+    }
+    let h = a.call("POST", "/v1/state/get", Some(&json!({"namespace": ["migrations"], "key": "V003_parents"}))).unwrap();
+    assert_eq!((h["value"]["status"].clone(), h["value"]["examined"].clone()), (json!("done"), json!(36)));
+}
+
 /// Threads and a writer that keeps changing the old field: the guard still holds, so after the
 /// last write every copied value equals the old field as it ended (nothing is overwritten with a
 /// stale value), and the record is the same as a sequential run's.
@@ -430,4 +481,61 @@ fn concurrency_needs_an_api_that_can_be_shared() {
     let mut a = api(&url);
     assert!(run(&mut a, STEP, concurrent(10, 0)).unwrap_err().contains("1 to 64"));
     assert!(run(&mut a, STEP, concurrent(10, 65)).unwrap_err().contains("1 to 64"));
+}
+
+const FILL_SCHEMA: &str = r#"schema crm version 1
+aggregate Customer {
+  key id: string(6)
+  1 name: string(20)
+  2 credit: int32 optional
+  3 tier: string(8) optional
+}
+profile app for service "svc" {
+  get Customer/{id}
+  list Customer limit 1000
+  insert Customer
+  update Customer/{id} fields(name, credit, tier)
+}
+"#;
+
+/// Issue #183: a fill step writes the value into the nodes that hold none and leaves every other node alone.
+/// The expected values follow from what is seeded: two nodes without a credit (one null, one omitted), one with 7,
+/// one with 0 (a value, not "none").
+#[test]
+fn a_fill_step_writes_only_where_the_field_holds_none() {
+    let url = server_full("fill", None, FILL_SCHEMA);
+    let mut a = api(&url);
+    for (id, f) in [
+        ("C1", json!({"name": "a"})),
+        ("C2", json!({"name": "b", "credit": null})),
+        ("C3", json!({"name": "c", "credit": 7})),
+        ("C4", json!({"name": "d", "credit": 0})),
+    ] {
+        a.call("POST", &format!("/v1/aggregates/Customer/{id}"), Some(&json!({"fields": f}))).unwrap();
+    }
+    let step = || parse_step("V001_fill_credit", "for Customer fill credit = 0").unwrap();
+    let mut sink = |_: &str| {};
+    // A dry run counts and writes nothing.
+    let r = Runner::new(&mut a, Options { dry_run: true, ..opts(10) }, &mut sink).run(&[step()]).unwrap().remove(0);
+    assert_eq!((r.examined, r.copied, r.skipped), (4, 2, 2));
+    assert_eq!(a.call("GET", "/v1/aggregates/Customer/C1", None).unwrap()["fields"]["credit"], Value::Null);
+    let r = Runner::new(&mut a, opts(10), &mut sink).run(&[step()]).unwrap().remove(0);
+    assert_eq!((r.status.as_str(), r.examined, r.copied, r.skipped), ("applied", 4, 2, 2));
+    let credit = |a: &mut HttpApi, id: &str| a.call("GET", &format!("/v1/aggregates/Customer/{id}"), None).unwrap()["fields"]["credit"].clone();
+    assert_eq!([credit(&mut a, "C1"), credit(&mut a, "C2"), credit(&mut a, "C3"), credit(&mut a, "C4")], [json!(0), json!(0), json!(7), json!(0)]);
+}
+
+#[test]
+fn a_fill_statement_is_checked_when_it_is_read() {
+    for (text, ok) in [
+        ("for Customer fill tier = \"basic\"", true),
+        ("for Customer/Order fill n = 3", true),
+        ("for Customer fill n = true", true),
+        ("for Customer fill n", false),
+        ("for Customer fill n = basic", false),
+        ("for Customer fill n = \"a\"b\"", false),
+        ("for Customer fill n.m = 1", false),
+    ] {
+        assert_eq!(parse_step("S", text).is_ok(), ok, "{text}");
+    }
 }

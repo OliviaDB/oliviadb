@@ -368,3 +368,21 @@ fn gnucobol_calls_need_no_argument_count() {
         let _ = std::fs::remove_dir_all(&d);
     }
 }
+
+/// IMS operational scenarios (OliviaDB/oliviadb#370) through the C ABI: the same scenarios as
+/// the engine's `ops_scenarios` tests and the Python and Java bindings, with the times printed
+/// (`cargo test --release -p oliviadb-dli-lib --test c_abi ops_scenarios -- --nocapture`).
+#[test]
+fn ops_scenarios() {
+    let d = tmp("ops");
+    let exe = executable(&d, "ops_scenarios");
+    if !compile("ops_scenarios.c", &exe) {
+        return;
+    }
+    let out = Command::new(&exe).arg(d.join("db")).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    println!("{text}");
+    assert!(out.status.success() && text.contains("ok") && !text.contains("FAIL"), "{text}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(text.matches("scenario ").count(), 6, "{text}");
+    let _ = std::fs::remove_dir_all(&d);
+}

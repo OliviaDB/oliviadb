@@ -213,6 +213,19 @@ The server configuration key `type_stats_interval_secs` (default 300; 0 turns it
 86400) sets how often it samples by itself. The pass reads one snapshot without blocking
 writers but costs time proportional to the tree; `scan_ms` reports it.
 
+## Index advice
+
+`GET /v1/admin/index-advice[?min_examined=N]` (admin) reports, from the reads since the server
+started, three lists: `missing` (query shapes that examined many records to return few, each with
+the action `use_lookup` when an index already serves the tested fields, else a suggested index
+declaration), `unused` (indexes no lookup read; a `unique` index is a constraint and is never
+listed) and `redundant` (an index whose fields another index of the same type begins with). A
+shape is a node type and the names of the fields a condition tested, never a value; conditions
+under `or` or `not` are not counted. The answer also carries `observed_since_ms`, `observed_ms`,
+`shapes_tracked`, `shapes_dropped` (shapes beyond the 1024 kept) and `min_examined`. The counters
+live in memory and start empty with the server. Native: `ADMIN_STATS` (0x0D) with `path`
+`index-advice`. MCP: `admin_index_advice`.
+
 **Metrics.** From the latest sample, never from a scan at scrape time, `/metrics` and the
 OpenTelemetry meter `oliviadb` carry these gauges: `oliviadb_type_records` and
 `oliviadb_type_bytes` (labels `tenant`, `aggregate`, `type`), `oliviadb_index_entries` and

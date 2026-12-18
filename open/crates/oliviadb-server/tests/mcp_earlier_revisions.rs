@@ -48,6 +48,7 @@ async fn start(name: &str, jwt: bool) -> (std::net::SocketAddr, std::path::PathB
         sha256: sha256(b"key-a"),
         identity: Identity { tenant: "acme".into(), principal: "agent-a".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: HashMap::new(),
+        act_for: vec![],
     };
     let jwt = jwt.then(|| JwtConfig {
         issuer: "https://issuer.test".into(),

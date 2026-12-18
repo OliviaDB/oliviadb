@@ -125,6 +125,17 @@ impl SqlConfig {
 
     /// The section of a configuration in `base` (its `psb` and `key_file` paths are relative to it).
     pub fn from_json_at(v: &serde_json::Value, base: &std::path::Path) -> Result<SqlConfig, String> {
+        for (name, o, valid) in [("sql", v, &["listen", "users", "key_file", "require_tls", "writes"][..])].into_iter().chain(
+            v["users"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|u| ("sql.users[]", u, &["name", "password", "psb", "tenant", "principal", "attrs", "profile"][..])),
+        ) {
+            if let Some(k) = o.as_object().and_then(|m| m.keys().find(|k| !valid.contains(&k.as_str()))) {
+                return Err(format!("{name}.{k}: unknown configuration key (valid: {})", valid.join(", ")));
+            }
+        }
         let listen = v["listen"].as_str().ok_or("sql.listen: an address is required")?.to_string();
         let mut users = HashMap::new();
         let mut dli = vec![];
@@ -857,7 +868,7 @@ impl NativeData {
             Opened::Fields(f, _) => f,
             Opened::Erased => return Ok(None),
         };
-        if !self.native.admits(v, ty, &fields) || !self.native.ancestors_visible(v, src, agg, st_ref, depth - 1).map_err(sqlstate)? {
+        if !self.native.admits(v, src, ty, &fields).map_err(sqlstate)? || !self.native.ancestors_visible(v, src, agg, st_ref, depth - 1).map_err(sqlstate)? {
             return Ok(None);
         }
         let field_types: HashMap<&str, &Type> = ty.node.all_fields().map(|f| (f.name.as_str(), &f.ty)).collect();
@@ -929,6 +940,7 @@ impl Data for NativeData {
                 }
                 v
             }
+            AsOf::TimestampParam(n) => return Err(format!("08P01:AS OF TIMESTAMP ${n} was not bound")),
             AsOf::Source(_) => return Err("0A000:AS OF SOURCE reads a replicated DL/I database as of its source system's time; native aggregates have none (AS OF VERSION or AS OF TIMESTAMP)".into()),
         };
         // A version whose moment has passed with no commit since is the newest state.
@@ -1064,10 +1076,25 @@ impl Data for NativeData {
             return Ok(());
         }
         // Through a lookup index, when equalities give every part of one that is synchronous.
-        if fixed.is_empty()
-            && !hint.reverse
-            && let Some((name, prefix)) = self.index_prefix(t, agg, &v, hint, true)
-        {
+        let through = if fixed.is_empty() && !hint.reverse { self.index_prefix(t, agg, &v, hint, true) } else { None };
+        if fixed.is_empty() && !hint.reverse {
+            // For the index advisor: the equalities were read through an index, or went over the whole type.
+            match &through {
+                Some((name, _)) => self.app.metrics.usage.read(name),
+                None => {
+                    let fields: Vec<(String, bool)> = hint
+                        .eq
+                        .iter()
+                        .filter_map(|(c, _)| match &t.columns[*c].src {
+                            ColSrc::Field(f) => Some((f.clone(), true)),
+                            _ => None,
+                        })
+                        .collect();
+                    self.app.metrics.usage.scan(&agg.name, t.seg, &fields, true, 0, 0);
+                }
+            }
+        }
+        if let Some((name, prefix)) = through {
             let empty_counters: Vec<Option<(Vec<u8>, u32)>> = vec![None; depth];
             let rows: Vec<Vec<Val>> = self.mem().state.native_read(|db, _| -> Result<Vec<Vec<Val>>, String> {
                 let mut src = crate::native::keys::Snap { db, txn: Txn::new(at) };
@@ -1484,7 +1511,7 @@ impl NativeData {
         if hint.eq.is_empty() || t.path.iter().any(|&s| agg.twin(s)) {
             return None;
         }
-        'ix: for ix in self.native.indexes.iter().filter(|i| i.agg == agg.name && i.ty == t.seg && !i.asynchronous) {
+        'ix: for ix in self.native.indexes.iter().filter(|i| i.agg == agg.name && i.ty == t.seg && !i.asynchronous && i.cond.is_none()) {
             let mut prefix = crate::native::index::ix_prefix(self.caller.identity.tenant.as_str(), &ix.name);
             for (src, part) in &ix.parts {
                 let col = t.columns.iter().position(|c| match (&c.src, src) {
@@ -1493,10 +1520,11 @@ impl NativeData {
                     _ => false,
                 });
                 let Some(text) = col.and_then(|c| hint.eq.iter().find(|(x, _)| *x == c)).map(|(_, x)| x) else { continue 'ix };
-                let ty = match src {
-                    IdxSrc::Key(i) => agg.types[ix.ty].key[*i].ty.clone(),
-                    IdxSrc::Field(_, t) => t.clone(),
-                };
+                if matches!(src, IdxSrc::Expr(..)) {
+                    // A statement's equality is on the column, not on the function of it.
+                    continue 'ix;
+                }
+                let ty = src.value_type(agg, ix.ty);
                 let kv = match ty {
                     Type::Ref { .. } => oliviadb_core::typedkey::KeyValue::Str(text.clone()),
                     ty => match oliviadb_schema::codec::key_from_text(&ty, &member_name(&ty, text)) {

@@ -38,12 +38,22 @@
 //! `cache_mb` (optional): one block cache of that many MiB for the trees of agent memory,
 //! agent state and native aggregates together; without it each tree has 64 MiB of its own.
 //!
+//! `memtable_mb` (optional): one memtable budget of that many MiB for every tree of the process
+//! (the trees of agent memory, state, native aggregates and DL/I databases share one node with
+//! `cache_mb`); a tree that holds at least an eighth of its own memtable size flushes early while
+//! the trees together hold more. Without it each tree flushes at its own size.
+//!
 //! `schema` (optional): a schema in the `.olv` language or its JSON form whose access
 //! profiles are enforced on data calls (`spec/schema.md` 6), each caller under the
 //! profile declared for its principal. `environment`: `production` (default) refuses
 //! profiles in observe mode and gives callers without a profile no data; `staging`
 //! honours observe mode and lets callers without a profile through, recording each call
 //! a profile would have refused in the audit log.
+//!
+//! `api_keys[].profile` (optional): the name of an access profile of `schema`. The key's
+//! principal is the profile's (`principal` may be left out) and, without `scopes`, its scopes
+//! are derived from the grants: `read` for a reading grant, `write` for a writing one; `admin`
+//! only when `scopes` says it. See `with_key_profiles`.
 //!
 //! `resp_listen` (optional): the address of the Redis-protocol facade over native
 //! aggregates (`crate::resp`, docs/facades.md), with the same TLS and credentials.
@@ -53,7 +63,8 @@
 //! plain text only on a loopback address unless `native_plaintext_remote` is true (the
 //! server then warns at start-up). `native_socket` (optional): a Unix socket path for it.
 //! `native_limits` (optional): `{"max_frame", "max_streams", "max_connections",
-//! "max_connections_per_address", "max_descriptors", "handshake_timeout_ms", "idle_timeout_ms"}`,
+//! "max_connections_per_address", "max_descriptors", "handshake_timeout_ms", "idle_timeout_ms",
+//! "credit_timeout_ms"}`,
 //! each optional (spec section 3's defaults; `max_connections_per_address` 256, 0 for none).
 //!
 //! `http_limits` (optional): `{"max_connections", "max_connections_per_address",
@@ -70,6 +81,11 @@
 //! in work before the process exits (`drain`: new requests get 503 `shutting-down`, retryable;
 //! a request that may write is waited for without limit).
 //!
+//! `shutdown_linger_ms` (optional, default 2000): after the requests in work are done, the longest
+//! the server goes on answering (503 `shutting-down`) requests that arrive on connections it still
+//! holds, so that a client that sent one just before the exit gets an answer, not a dropped
+//! connection; it exits earlier when every connection is closed or no request arrived for 0.3 s.
+//!
 //! `watch_limits` (optional): `{"max_per_principal", "max_total", "max_events", "max_targets",
 //! "idle_ms"}` and `stream_limits` (optional): `{"max_total", "max_per_principal"}`, each
 //! optional, defaults in spec/server-limits.md (watches 16 per principal, 1024 in all, the
@@ -82,6 +98,15 @@
 //! `type_stats_interval_secs` (optional, default 300, 0 turns it off): how often the server
 //! counts records and bytes per node type and index (a pass over the state tree) for
 //! `/metrics`, the OpenTelemetry meter and `GET /v1/admin/stats/types`; 10 to 86400.
+//!
+//! `pitr_archive` (optional): `{"baseline": DIR, "out": DIR, "interval_secs": N, "s3": {"url":
+//! "s3://BUCKET/PREFIX", "endpoint": URL, "region": R}}`: the server seals a recovery cut, ships
+//! the log of its three trees to `out` and (with `s3`) uploads it every `interval_secs` (10 to
+//! 86400, default 60), as `oliviadb pitr ship` and `--s3` do (`crate::pitr::spawn_archive`).
+//! `baseline` is the directory `POST /v1/admin/pitr/begin` made; `out` is new or an archive of
+//! that baseline, outside the data directory. `s3` credentials are read from `AWS_ACCESS_KEY_ID`
+//! and `AWS_SECRET_ACCESS_KEY` (`AWS_SESSION_TOKEN`). `/metrics` carries
+//! `oliviadb_pitr_archive_lag_seconds` and the other `oliviadb_pitr_archive_*` series.
 //!
 //! `memory_query` (optional): `{"scan_rows", "timeout_ms"}`, the limits every `memory_query`
 //! statement and `POST /v1/memory/query` run under: records a scan may read (default 100000,
@@ -106,6 +131,10 @@
 //!
 //! `proposals` (optional, default true): false switches the proposals routes off (404) and keeps
 //! the proposal tools out of MCP; stored proposals stay (docs/proposals.md).
+//!
+//! `audit_proposal_text` (optional, `"full"` default or `"redacted"`): `redacted` keeps the free
+//! text of proposals (reason, decision, error) out of the audit log and writes its length and
+//! SHA-256 instead, as SQL statement text is kept out (docs/proposals.md).
 //!
 //! `cdc_sinks` (optional): file sinks of the change stream (`crate::cdc`), each
 //! `{"tenant": T, "principal": P, "paths": [...], "file": F, "from": "start"|"now",
@@ -165,6 +194,10 @@ pub struct Config {
     /// How long a shutdown (SIGTERM, SIGINT) waits for the requests in work before it ends the
     /// ones that only read (`shutdown_grace_ms`, default 30 000; `drain`).
     pub shutdown_grace: std::time::Duration,
+    /// The longest a shutdown keeps answering (503 `shutting-down`) requests that arrive after
+    /// the requests in work are done, so that none is dropped unanswered (`shutdown_linger_ms`,
+    /// default 2 000; `drain::Drain::linger`).
+    pub shutdown_linger: std::time::Duration,
     /// Watches and event streams of the HTTP API (spec `server-limits.md`).
     pub watch_limits: oliviadb_mcp::WatchLimits,
     pub stream_limits: crate::StreamLimits,
@@ -173,6 +206,8 @@ pub struct Config {
     pub cross_txn: bool,
     /// How often per-type statistics are sampled (`type_stats_interval_secs`); zero is off.
     pub type_stats_interval: std::time::Duration,
+    /// The server's own archive schedule (`pitr_archive`).
+    pub pitr_archive: Option<crate::pitr::ArchivePlan>,
     /// How often open change streams look for new changes (`change_interval_ms`).
     pub change_interval: std::time::Duration,
     /// The server's data offered to MCP sessions (`mcp_data`, default true).
@@ -181,6 +216,8 @@ pub struct Config {
     pub mcp_data_off: Vec<(String, String)>,
     /// The proposals routes and tools (`proposals`, default true).
     pub proposals: bool,
+    /// `audit_proposal_text: "redacted"`: proposal free text is kept out of the audit log.
+    pub audit_proposal_redacted: bool,
     /// The limits of `memory_query` (`memory_query`).
     pub memory_query: oliviadb_sql::exec::Limits,
     pub dir: PathBuf,
@@ -198,6 +235,9 @@ pub struct Config {
     pub cdc_sinks: Vec<(crate::cdc::FileSink, std::time::Duration)>,
     /// One block cache for the trees, in bytes (`cache_mb`).
     pub cache_bytes: Option<usize>,
+    /// `memtable_mb`: one memtable budget for every tree of the process, in bytes; `None`:
+    /// no shared budget (each tree flushes at its own size).
+    pub memtable_bytes: Option<usize>,
     /// `recall_index_mb`: the agent memory's recall index budget (spec memory-index.md);
     /// `None`: the memory's default (256 MiB).
     pub recall_index_bytes: Option<usize>,
@@ -206,6 +246,10 @@ pub struct Config {
     pub upgrade_backup: Option<PathBuf>,
     /// `upgrade_without_backup`: raise it without a backup (dangerous: no way back).
     pub upgrade_without_backup: bool,
+    /// `upgrade_format` (or `--upgrade-format`): the operator asks for the memory directory's
+    /// format mark to be raised on this start. Without it a directory of an earlier version is
+    /// refused, untouched (issue 300).
+    pub upgrade_format: bool,
     /// DL/I databases served read only.
     pub dli: Option<crate::dli::DliConfig>,
     /// The `sql` section as written (the SQL projection; read by the server that serves it,
@@ -213,6 +257,8 @@ pub struct Config {
     pub sql: Option<Value>,
     /// The built-in models of the agent memory (`models`; `crate::models`).
     pub models: Option<crate::models::ModelsConfig>,
+    /// `memory_matching`: write-time matching and recall packing of the agent memory.
+    pub memory_matching: MemoryMatching,
 }
 
 /// The `api_keys` of a configuration: each key's SHA-256, identity and optional `id` and
@@ -238,10 +284,24 @@ pub fn parse_api_keys(v: &Value) -> Result<Vec<ApiKey>, String> {
                 tenant: k["tenant"].as_str().ok_or("api_keys[].tenant missing")?.into(),
                 principal: k["principal"].as_str().ok_or("api_keys[].principal missing")?.into(),
                 teams: strs(&k["teams"]),
-                profiles: strs(&k["profiles"]).iter().map(|p| profile(p)).collect::<Result<_, _>>()?,
+                // `scopes` is the name (issue 257); `profiles` stays as the deprecated alias.
+                profiles: {
+                    if !k["scopes"].is_null() && !k["profiles"].is_null() {
+                        return Err("api_keys[]: give `scopes` or its deprecated alias `profiles`, not both".into());
+                    }
+                    let list = if k["scopes"].is_null() { &k["profiles"] } else { &k["scopes"] };
+                    strs(list).iter().map(|p| profile(p)).collect::<Result<_, _>>()?
+                },
             },
             attrs: map(&k["attrs"]).into_iter().map(|(a, b)| (a.to_ascii_lowercase(), b)).collect(),
+            act_for: strs(&k["act_for"]),
         });
+        if let Some(k) = api_keys.last()
+            && !k.act_for.is_empty()
+            && k.id.is_none()
+        {
+            return Err("api_keys[].act_for needs an id: the audit log names the service".into());
+        }
     }
     // Key ids name keys in the audit log: one id, one key.
     let mut ids = std::collections::HashSet::new();
@@ -260,10 +320,75 @@ pub fn parse_api_keys(v: &Value) -> Result<Vec<ApiKey>, String> {
 pub fn load_api_keys(path: &Path) -> Result<Vec<ApiKey>, String> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    parse_api_keys(&v["api_keys"])
+    let schema = v["schema"].as_str().map(|p| if Path::new(p).is_absolute() { PathBuf::from(p) } else { path.parent().unwrap_or(Path::new(".")).join(p) });
+    parse_api_keys(&with_key_profiles(&v["api_keys"], schema.as_deref())?)
+}
+
+/// `api_keys[].profile` (issue 264): the key names its access profile of the schema. The key's
+/// `principal` is the profile's (it may be left out; one that disagrees is refused), and a key
+/// that gives no `scopes` gets the key scopes the profile's grants need: `read` for a grant
+/// that reads, `write` for one that writes or proposes. `admin` is never derived: it stays an
+/// explicit scope. A key that gives `scopes` keeps them. A profile the schema does not have,
+/// or a key that names one with no `schema` configured, is refused. Keys that name no profile
+/// are returned as they are.
+pub fn with_key_profiles(keys: &Value, schema: Option<&Path>) -> Result<Value, String> {
+    let Some(arr) = keys.as_array() else { return Ok(keys.clone()) };
+    if arr.iter().all(|k| k["profile"].is_null()) {
+        return Ok(keys.clone());
+    }
+    let Some(path) = schema else {
+        return Err("api_keys[].profile names an access profile, but the configuration has no \"schema\"".into());
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let sc = oliviadb_schema::load(&text).map_err(|d| oliviadb_schema::report(&path.display().to_string(), &d))?;
+    let mut out = arr.clone();
+    for k in out.iter_mut() {
+        let Some(name) = k["profile"].as_str().map(String::from) else {
+            if k["profile"].is_null() {
+                continue;
+            }
+            return Err("api_keys[].profile: the name of an access profile (a string)".into());
+        };
+        let p = sc.profiles.iter().find(|p| p.name == name).ok_or_else(|| format!("api_keys[].profile: the schema has no access profile {name:?}"))?;
+        match k["principal"].as_str() {
+            Some(x) if x != p.id => {
+                return Err(format!("api_keys[].profile {name:?} is for {:?}, but the key's principal is {x:?}", p.id));
+            }
+            _ => k["principal"] = Value::String(p.id.clone()),
+        }
+        if k["scopes"].is_null() && k["profiles"].is_null() {
+            let mut scopes = vec![];
+            if p.grants.iter().any(|g| !g.verb.writes()) {
+                scopes.push(Value::String("read".into()));
+            }
+            if p.grants.iter().any(|g| g.verb.writes() || g.propose) {
+                scopes.push(Value::String("write".into()));
+            }
+            k["scopes"] = Value::Array(scopes);
+        }
+    }
+    Ok(Value::Array(out))
 }
 
 impl Config {
+    /// The node every tree of the process shares: one block cache of `cache_mb` (built once,
+    /// not once per store) and one memtable budget of `memtable_mb`, so that a tree flushes
+    /// early when the trees together hold more than the budget (`Db` flushes a tree that holds at
+    /// least an eighth of its own size while the node is over budget). `None` when neither is
+    /// set: each tree then has a cache and a memtable limit of its own. The same node is
+    /// returned at every call.
+    pub fn process_node(&self) -> Option<std::sync::Arc<oliviadb_core::Node>> {
+        static NODE: std::sync::OnceLock<Option<std::sync::Arc<oliviadb_core::Node>>> = std::sync::OnceLock::new();
+        NODE.get_or_init(|| {
+            if self.cache_bytes.is_none() && self.memtable_bytes.is_none() {
+                return None;
+            }
+            let cache = self.cache_bytes.unwrap_or(oliviadb_core::Options::default().cache_bytes);
+            Some(oliviadb_core::Node::new(cache, 1024, self.memtable_bytes.unwrap_or(usize::MAX)))
+        })
+        .clone()
+    }
+
     /// The access profiles of the configured schema, if any.
     pub fn access_profiles(&self) -> Result<Option<crate::AccessProfiles>, String> {
         let Some(p) = &self.schema else { return Ok(None) };
@@ -281,10 +406,12 @@ pub fn load_profiles(p: &Path, staging: bool) -> Result<crate::AccessProfiles, S
 fn profile(s: &str) -> Result<Profile, String> {
     match s {
         "read" => Ok(Profile::Read),
-        "memory" => Ok(Profile::Memory),
+        // `write` is the name of the scope that permits writes (issue 257); `memory` is the
+        // deprecated alias.
+        "write" | "memory" => Ok(Profile::Memory),
         "admin" => Ok(Profile::Admin),
         "memory_audit" => Ok(Profile::MemoryAudit),
-        o => Err(format!("unknown profile {o}")),
+        o => Err(format!("unknown key scope {o} (read, write, admin, memory_audit)")),
     }
 }
 
@@ -307,13 +434,224 @@ fn map(v: &Value) -> std::collections::HashMap<String, String> {
     v.as_object().map(|o| o.iter().filter_map(|(k, x)| x.as_str().map(|s| (k.clone(), s.to_string()))).collect()).unwrap_or_default()
 }
 
+/// Refuse a key of an object that no setting reads: a misspelt limit would otherwise look applied
+/// while the server runs on its defaults (#377). `section` names the object (empty for the file's top
+/// level); a value that is not an object is left to the setting's own check.
+/// The `memory_matching` block (OliviaDB/oliviadb#424, #425; docs/agent-memory.md "Settings"):
+/// every member is optional and overrides the memory's default (`oliviadb_memory::Config`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MemoryMatching {
+    /// `match_threshold`: 0 to 1; 1 matches names as 0.5 did (case, spacing and punctuation only).
+    pub match_threshold: Option<f32>,
+    /// `dedupe_cos`: 0 to 1; a candidate of a recall pack more similar than this to a better one is dropped.
+    pub dedupe_cos: Option<f32>,
+    /// `identity_attrs`: attributes that tell two entities of one name apart.
+    pub identity_attrs: Option<Vec<String>>,
+    /// `attribute_aliases`: `{"employed_by": "employer"}`, added to the built-in table.
+    pub attribute_aliases: Vec<(String, String)>,
+    /// `split_large`: show an episode larger than the budget by its best-matching parts.
+    pub split_large: Option<bool>,
+}
+
+impl MemoryMatching {
+    fn parse(v: &Value) -> Result<MemoryMatching, String> {
+        if v.is_null() {
+            return Ok(MemoryMatching::default());
+        }
+        if !v.is_object() {
+            return Err("memory_matching: an object".into());
+        }
+        refuse_unknown(v, "memory_matching", &["match_threshold", "dedupe_cos", "identity_attrs", "attribute_aliases", "split_large"])?;
+        let unit = |k: &str| -> Result<Option<f32>, String> {
+            match &v[k] {
+                Value::Null => Ok(None),
+                x => x.as_f64().filter(|f| (0.0..=1.0).contains(f)).map(|f| Some(f as f32)).ok_or(format!("memory_matching.{k}: a number from 0 to 1")),
+            }
+        };
+        let identity_attrs = match &v["identity_attrs"] {
+            Value::Null => None,
+            Value::Array(a) => Some(
+                a.iter()
+                    .map(|x| x.as_str().filter(|s| !s.trim().is_empty()).map(String::from).ok_or("memory_matching.identity_attrs: a list of attribute names"))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            _ => return Err("memory_matching.identity_attrs: a list of attribute names".into()),
+        };
+        let attribute_aliases = match &v["attribute_aliases"] {
+            Value::Null => vec![],
+            Value::Object(o) => o
+                .iter()
+                .map(|(k, x)| {
+                    x.as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|t| (k.clone(), t.to_string()))
+                        .ok_or(format!("memory_matching.attribute_aliases.{k}: the attribute it means, a string"))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => return Err("memory_matching.attribute_aliases: an object {alias: attribute}".into()),
+        };
+        let split_large = match &v["split_large"] {
+            Value::Null => None,
+            Value::Bool(b) => Some(*b),
+            _ => return Err("memory_matching.split_large: true or false".into()),
+        };
+        Ok(MemoryMatching { match_threshold: unit("match_threshold")?, dedupe_cos: unit("dedupe_cos")?, identity_attrs, attribute_aliases, split_large })
+    }
+
+    /// Apply the members that are set.
+    pub fn apply(&self, mc: &mut oliviadb_memory::Config) {
+        if let Some(t) = self.match_threshold {
+            mc.match_threshold = t;
+        }
+        if let Some(t) = self.dedupe_cos {
+            mc.dedupe_cos = t;
+        }
+        if let Some(a) = &self.identity_attrs {
+            mc.identity_attrs = a.clone();
+        }
+        mc.attribute_aliases = self.attribute_aliases.clone();
+        if let Some(b) = self.split_large {
+            mc.split_large = b;
+        }
+    }
+}
+
+fn refuse_unknown(v: &Value, section: &str, valid: &[&str]) -> Result<(), String> {
+    if let Value::Object(o) = v
+        && let Some(k) = o.keys().find(|k| !valid.contains(&k.as_str()))
+    {
+        let name = if section.is_empty() { format!("{k:?}") } else { format!("{section}.{k}") };
+        return Err(format!("{name}: unknown configuration key (valid: {})", valid.join(", ")));
+    }
+    Ok(())
+}
+
+/// Every key of the configuration file and of each section that is an object (docs above).
+fn refuse_unknown_keys(v: &Value) -> Result<(), String> {
+    refuse_unknown(
+        v,
+        "",
+        &[
+            "listen",
+            "dir",
+            "tls",
+            "jwt",
+            "api_keys",
+            "audit_log",
+            "audit_fail",
+            "schema",
+            "environment",
+            "cache_mb",
+            "memtable_mb",
+            "recall_index_mb",
+            "upgrade_backup",
+            "upgrade_without_backup",
+            "upgrade_format",
+            "ephemeral",
+            "resp_listen",
+            "native_listen",
+            "native_socket",
+            "native_plaintext_remote",
+            "native_limits",
+            "http_limits",
+            "shutdown_grace_ms",
+            "shutdown_linger_ms",
+            "watch_limits",
+            "stream_limits",
+            "change_interval_ms",
+            "type_stats_interval_secs",
+            "pitr_archive",
+            "memory_query",
+            "txn_limits",
+            "cross_txn",
+            "mcp_data",
+            "proposals",
+            "audit_proposal_text",
+            "cdc_sinks",
+            "sql",
+            "dli",
+            "public_url",
+            "models",
+            "memory_matching",
+        ],
+    )?;
+    refuse_unknown(&v["tls"], "tls", &["cert", "key"])?;
+    refuse_unknown(
+        &v["jwt"],
+        "jwt",
+        &[
+            "issuer",
+            "audience",
+            "jwks_file",
+            "jwks_url",
+            "jwks_refresh_s",
+            "jwks_min_refresh_s",
+            "jwks_max_refresh_s",
+            "jwks_max_stale_s",
+            "jwks_ca_file",
+            "tenant_claim",
+            "default_tenant",
+            "teams_claim",
+            "attr_claims",
+            "memory_view_teams",
+        ],
+    )?;
+    for k in v["api_keys"].as_array().into_iter().flatten() {
+        refuse_unknown(
+            k,
+            "api_keys[]",
+            &["id", "sha256", "tenant", "principal", "profile", "scopes", "profiles", "teams", "attrs", "expires", "mcp_data", "act_for"],
+        )?;
+    }
+    for k in v["cdc_sinks"].as_array().into_iter().flatten() {
+        refuse_unknown(k, "cdc_sinks[]", &["tenant", "principal", "paths", "file", "from", "interval_ms"])?;
+    }
+    refuse_unknown(
+        &v["native_limits"],
+        "native_limits",
+        &["max_frame", "max_streams", "max_connections", "max_connections_per_address", "max_descriptors", "handshake_timeout_ms", "idle_timeout_ms"],
+    )?;
+    refuse_unknown(
+        &v["http_limits"],
+        "http_limits",
+        &[
+            "max_connections",
+            "max_connections_per_address",
+            "handshake_timeout_ms",
+            "header_timeout_ms",
+            "body_timeout_ms",
+            "idle_timeout_ms",
+            "requests_per_second_per_address",
+            "burst_per_address",
+            "requests_per_second_per_caller",
+            "burst_per_caller",
+            "max_blocking",
+            "blocking_wait_ms",
+        ],
+    )?;
+    refuse_unknown(&v["watch_limits"], "watch_limits", &["max_per_principal", "max_total", "max_events", "max_targets", "idle_ms"])?;
+    refuse_unknown(&v["stream_limits"], "stream_limits", &["max_total", "max_per_principal"])?;
+    refuse_unknown(&v["txn_limits"], "txn_limits", &["default_records", "max_records", "max_bytes"])?;
+    refuse_unknown(&v["dli"], "dli", &["store", "library", "databases", "runtime", "views", "randomizers", "programs"])?;
+    refuse_unknown(&v["dli"]["programs"], "dli.programs", &["unix", "lock_timeout_s", "record_prefetch_bytes", "pattern_bytes", "grants"])?;
+    Ok(())
+}
+
 impl Config {
     /// Read a configuration file; relative paths in it are relative to its directory.
     pub fn load(path: &Path) -> Result<Config, String> {
         let base = path.parent().unwrap_or(Path::new("."));
-        let rel = |p: &str| -> PathBuf { if Path::new(p).is_absolute() { PathBuf::from(p) } else { base.join(p) } };
         let v: Value = serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?)
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::from_value(base, v)
+    }
+
+    /// Parse the server part of an embedded configuration, resolving relative
+    /// paths against its original directory. The caller must first consume
+    /// its own settings; the server rejects unknown keys as in [Self::load].
+    pub fn from_value(base: &Path, v: Value) -> Result<Config, String> {
+        let rel = |p: &str| -> PathBuf { if Path::new(p).is_absolute() { PathBuf::from(p) } else { base.join(p) } };
+        refuse_unknown_keys(&v)?;
         let s = |k: &str| v[k].as_str().map(String::from);
         let tls = match &v["tls"] {
             Value::Object(t) => Some((
@@ -376,7 +714,7 @@ impl Config {
             }
             _ => None,
         };
-        let api_keys = parse_api_keys(&v["api_keys"])?;
+        let api_keys = parse_api_keys(&with_key_profiles(&v["api_keys"], s("schema").map(|p| rel(&p)).as_deref())?)?;
         let mut cdc_sinks = vec![];
         for s in v["cdc_sinks"].as_array().cloned().unwrap_or_default() {
             let (t, p) = (s["tenant"].as_str().unwrap_or(""), s["principal"].as_str().unwrap_or(""));
@@ -397,6 +735,10 @@ impl Config {
             Value::Null => None,
             c => Some(c.as_u64().filter(|&m| (1..=1 << 20).contains(&m)).ok_or("cache_mb: a number of MiB from 1")? as usize * (1 << 20)),
         };
+        let memtable_bytes = match &v["memtable_mb"] {
+            Value::Null => None,
+            c => Some(c.as_u64().filter(|&m| (1..=1 << 20).contains(&m)).ok_or("memtable_mb: a number of MiB from 1")? as usize * (1 << 20)),
+        };
         let recall_index_bytes = match &v["recall_index_mb"] {
             Value::Null => None,
             c => Some(c.as_u64().filter(|&m| (1..=1 << 20).contains(&m)).ok_or("recall_index_mb: a number of MiB from 1")? as usize * (1 << 20)),
@@ -405,6 +747,11 @@ impl Config {
             Value::Null => false,
             Value::Bool(b) => *b,
             _ => return Err("upgrade_without_backup: true or false".into()),
+        };
+        let upgrade_format = match &v["upgrade_format"] {
+            Value::Null => false,
+            Value::Bool(b) => *b,
+            _ => return Err("upgrade_format: true or false".into()),
         };
         if upgrade_without_backup && !v["upgrade_backup"].is_null() {
             return Err("upgrade_backup and upgrade_without_backup exclude each other".into());
@@ -441,6 +788,9 @@ impl Config {
             }
             if let Some(x) = n("idle_timeout_ms")? {
                 native_limits.idle_timeout = std::time::Duration::from_millis(x);
+            }
+            if let Some(x) = n("credit_timeout_ms")? {
+                native_limits.credit_timeout = std::time::Duration::from_millis(x);
             }
         }
         let pos = |o: &Value, sect: &str, k: &str| -> Result<Option<u64>, String> {
@@ -559,6 +909,35 @@ impl Config {
                     .ok_or("type_stats_interval_secs: 0 (off) or a whole number of seconds, 10 to 86400")?,
             ),
         };
+        let pitr_archive = match &v["pitr_archive"] {
+            Value::Null => None,
+            Value::Object(o) => {
+                if let Some(k) = o.keys().find(|k| !matches!(k.as_str(), "baseline" | "out" | "interval_secs" | "s3")) {
+                    return Err(format!("pitr_archive: unknown field {k}"));
+                }
+                let dir = |k: &str| o.get(k).and_then(Value::as_str).filter(|p| !p.is_empty()).map(rel).ok_or_else(|| format!("pitr_archive.{k}: a directory"));
+                let interval = match o.get("interval_secs") {
+                    None => 60,
+                    Some(x) => x.as_u64().filter(|n| (10..=86_400).contains(n)).ok_or("pitr_archive.interval_secs: a whole number of seconds, 10 to 86400")?,
+                };
+                let s3 = match o.get("s3") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Object(m)) => {
+                        if let Some(k) = m.keys().find(|k| !matches!(k.as_str(), "url" | "endpoint" | "region")) {
+                            return Err(format!("pitr_archive.s3: unknown field {k}"));
+                        }
+                        let t = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                        if !t("url").starts_with("s3://") {
+                            return Err("pitr_archive.s3.url: s3://BUCKET[/PREFIX]".into());
+                        }
+                        Some((t("url"), t("endpoint"), t("region")))
+                    }
+                    Some(_) => return Err("pitr_archive.s3: an object".into()),
+                };
+                Some(crate::pitr::ArchivePlan { baseline: dir("baseline")?, out: dir("out")?, interval: std::time::Duration::from_secs(interval), s3 })
+            }
+            _ => return Err("pitr_archive: an object".into()),
+        };
         let memory_query = {
             let m = &v["memory_query"];
             if let Value::Object(o) = m
@@ -612,6 +991,12 @@ impl Config {
             Value::Bool(b) => *b,
             _ => return Err("proposals: true or false".into()),
         };
+        let audit_proposal_redacted = match &v["audit_proposal_text"] {
+            Value::Null => false,
+            Value::String(t) if t == "full" => false,
+            Value::String(t) if t == "redacted" => true,
+            _ => return Err("audit_proposal_text: \"full\" or \"redacted\"".into()),
+        };
         let dli = match &v["dli"] {
             Value::Null => None,
             d => Some(crate::dli::DliConfig::from_json(d, &|p| rel(p))?),
@@ -623,6 +1008,7 @@ impl Config {
         };
         let c = Config {
             models: crate::models::ModelsConfig::parse(&v["models"], base)?,
+            memory_matching: MemoryMatching::parse(&v["memory_matching"])?,
             dli,
             sql,
             native_listen: s("native_listen"),
@@ -634,20 +1020,28 @@ impl Config {
                 Value::Null => 30_000,
                 x => x.as_u64().ok_or("shutdown_grace_ms: a number of milliseconds")?,
             }),
+            shutdown_linger: std::time::Duration::from_millis(match &v["shutdown_linger_ms"] {
+                Value::Null => 2_000,
+                x => x.as_u64().ok_or("shutdown_linger_ms: a number of milliseconds")?,
+            }),
             watch_limits,
             stream_limits,
             txn_limits,
             cross_txn,
             change_interval,
             type_stats_interval,
+            pitr_archive,
             mcp_data,
             mcp_data_off,
             proposals,
+            audit_proposal_redacted,
             memory_query,
             cache_bytes,
+            memtable_bytes,
             recall_index_bytes,
             upgrade_backup: s("upgrade_backup").map(|p| rel(&p)),
             upgrade_without_backup,
+            upgrade_format,
             cdc_sinks,
             public_url: match s("public_url") {
                 Some(u) if u.starts_with("https://") || u.starts_with("http://") => u.trim_end_matches('/').to_string(),
@@ -744,6 +1138,71 @@ fn refuse_unix_only(c: &Config, unix: bool) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// OliviaDB/oliviadb#424, #425: the `memory_matching` block reaches the memory's settings.
+    #[test]
+    fn memory_matching_block() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-matching-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let load = |text: &str| {
+            std::fs::write(&p, text).unwrap();
+            Config::load(&p)
+        };
+        let c = load(r#"{"dir": "x"}"#).unwrap();
+        let mut mc = oliviadb_memory::Config::new("/tmp/x", [0; 32]);
+        let defaults = (mc.match_threshold, mc.dedupe_cos, mc.split_large);
+        c.memory_matching.apply(&mut mc);
+        assert_eq!((mc.match_threshold, mc.dedupe_cos, mc.split_large), defaults);
+        let c = load(
+            r#"{"dir": "x", "memory_matching": {"match_threshold": 0.95, "dedupe_cos": 0.9, "identity_attrs": ["badge"],
+                "attribute_aliases": {"employed_by": "employer"}, "split_large": false}}"#,
+        )
+        .unwrap();
+        c.memory_matching.apply(&mut mc);
+        assert_eq!((mc.match_threshold, mc.dedupe_cos, mc.split_large), (0.95, 0.9, false));
+        assert_eq!(mc.identity_attrs, vec!["badge".to_string()]);
+        assert_eq!(mc.attribute_aliases, vec![("employed_by".to_string(), "employer".to_string())]);
+        for (bad, says) in [
+            (r#"{"match_threshold": 2}"#, "memory_matching.match_threshold: a number from 0 to 1"),
+            (r#"{"dedupe_cos": "high"}"#, "memory_matching.dedupe_cos: a number from 0 to 1"),
+            (r#"{"identity_attrs": "badge"}"#, "memory_matching.identity_attrs"),
+            (r#"{"attribute_aliases": {"a": 1}}"#, "memory_matching.attribute_aliases.a"),
+            (r#"{"split": true}"#, "split"),
+        ] {
+            let e = load(&format!(r#"{{"dir": "x", "memory_matching": {bad}}}"#)).err().expect("refused");
+            assert!(e.contains(says), "{e}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Issue 293: the `pitr_archive` block.
+    #[test]
+    fn pitr_archive_block() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-pitr-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let load = |text: &str| {
+            std::fs::write(&p, text).unwrap();
+            Config::load(&p)
+        };
+        assert!(load(r#"{"dir": "x"}"#).unwrap().pitr_archive.is_none());
+        let c = load(r#"{"dir": "x", "pitr_archive": {"baseline": "/b", "out": "arch", "s3": {"url": "s3://bk/pre", "endpoint": "http://h:9000"}}}"#).unwrap();
+        let plan = c.pitr_archive.unwrap();
+        assert_eq!((plan.interval.as_secs(), plan.baseline), (60, std::path::PathBuf::from("/b")));
+        assert_eq!(plan.out, d.join("arch"));
+        assert_eq!(plan.s3, Some(("s3://bk/pre".into(), "http://h:9000".into(), String::new())));
+        for (bad, says) in [
+            (r#"{"out": "a"}"#, "pitr_archive.baseline"),
+            (r#"{"baseline": "b", "out": "a", "interval_secs": 1}"#, "interval_secs"),
+            (r#"{"baseline": "b", "out": "a", "s3": {"url": "http://x"}}"#, "s3.url"),
+            (r#"{"baseline": "b", "out": "a", "bucket": "x"}"#, "unknown field bucket"),
+        ] {
+            let e = load(&format!(r#"{{"dir": "x", "pitr_archive": {bad}}}"#)).err().expect("refused");
+            assert!(e.contains(says), "{e}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn unix_only_settings_are_refused_without_unix() {
         let d = std::env::temp_dir().join(format!("oliviadb-config-unix-{}", std::process::id()));
@@ -808,6 +1267,12 @@ mod tests {
         assert_eq!(load(r#", "upgrade_without_backup": true"#).unwrap(), (None, true));
         assert_eq!(load(r#", "upgrade_backup": "/b/pre""#).unwrap(), (Some("/b/pre".into()), false));
         assert!(load(r#", "upgrade_without_backup": "yes""#).unwrap_err().contains("true or false"));
+        std::fs::write(&p, r#"{"dir": "x", "upgrade_format": true}"#).unwrap();
+        assert!(Config::load(&p).unwrap().upgrade_format);
+        std::fs::write(&p, r#"{"dir": "x"}"#).unwrap();
+        assert!(!Config::load(&p).unwrap().upgrade_format, "off unless asked for");
+        std::fs::write(&p, r#"{"dir": "x", "upgrade_format": "yes"}"#).unwrap();
+        assert!(Config::load(&p).err().expect("refused").contains("upgrade_format: true or false"));
         assert!(load(r#", "upgrade_backup": "/b", "upgrade_without_backup": true"#).unwrap_err().contains("exclude each other"));
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -825,6 +1290,29 @@ mod tests {
         assert_eq!(load(r#", "cache_mb": 512"#), Ok(Some(512 << 20)));
         assert!(load(r#", "cache_mb": 0"#).is_err());
         assert!(load(r#", "cache_mb": "big""#).is_err());
+        let lm = |extra: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x"{extra}}}"#)).unwrap();
+            Config::load(&p).map(|c| c.memtable_bytes)
+        };
+        assert_eq!(lm(""), Ok(None));
+        assert_eq!(lm(r#", "memtable_mb": 96"#), Ok(Some(96 << 20)));
+        assert!(lm(r#", "memtable_mb": 0"#).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// One node for the process (issue #205): the block cache of `cache_mb` is made once, not
+    /// once per store, and `memtable_mb` is the node's memtable budget. A static holds the
+    /// node, so this is the only test that calls `process_node`.
+    #[test]
+    fn one_process_node() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-node-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        std::fs::write(&p, r#"{"dir": "x", "cache_mb": 8, "memtable_mb": 24}"#).unwrap();
+        let c = Config::load(&p).unwrap();
+        let (a, b) = (c.process_node().expect("node"), c.process_node().expect("node"));
+        assert!(std::sync::Arc::ptr_eq(&a, &b), "memory and DL/I get the same node");
+        assert_eq!(a.mem_budget, 24 << 20);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -914,6 +1402,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// Issue 257: `scopes` names the key scopes; `profiles` is the deprecated alias; both is an error.
+    #[test]
+    fn key_scopes_name_and_alias() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-scopes-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let h = "00".repeat(32);
+        let load = |member: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x", "api_keys": [{{"sha256": "{h}", "tenant": "t", "principal": "p", {member}}}]}}"#)).unwrap();
+            Config::load(&p).map(|c| c.auth.api_keys[0].identity.profiles.clone())
+        };
+        let want = Ok(vec![oliviadb_mcp::Profile::Read, oliviadb_mcp::Profile::Memory]);
+        assert_eq!(load(r#""scopes": ["read", "memory"]"#), want);
+        assert_eq!(load(r#""profiles": ["read", "memory"]"#), want);
+        // Issue 257: `write` is the name of the scope that permits writes; `memory` is the deprecated alias.
+        assert_eq!(load(r#""scopes": ["read", "write"]"#), want);
+        assert!(load(r#""scopes": ["read", "nope"]"#).unwrap_err().contains("key scope"));
+        assert!(load(r#""scopes": ["read"], "profiles": ["read"]"#).unwrap_err().contains("not both"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Issue 264: a key names its access profile; principal and scopes follow from it.
+    #[test]
+    fn a_key_names_its_access_profile() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-keyprofile-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("s.olv"),
+            "schema s version 1\naggregate A {\n  key k: string(3)\n  1 f: string(2)\n}\nprofile rd for service \"reader\" {\n  get A/{k}\n}\nprofile rw for service \"worker\" {\n  get A/{k}\n  update A/{k} fields(f)\n}\n",
+        )
+        .unwrap();
+        let p = d.join("c.json");
+        let h = "00".repeat(32);
+        let load = |schema: &str, member: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x"{schema}, "api_keys": [{{"sha256": "{h}", "tenant": "t", {member}}}]}}"#)).unwrap();
+            Config::load(&p).map(|c| (c.auth.api_keys[0].identity.principal.clone(), c.auth.api_keys[0].identity.profiles.clone()))
+        };
+        use oliviadb_mcp::Profile::{Admin, Memory, Read};
+        let s = r#", "schema": "s.olv""#;
+        assert_eq!(load(s, r#""profile": "rd""#), Ok(("reader".into(), vec![Read])));
+        assert_eq!(load(s, r#""profile": "rw""#), Ok(("worker".into(), vec![Read, Memory])));
+        // Scopes given are kept, and admin only comes that way; the principal may be repeated.
+        assert_eq!(load(s, r#""profile": "rd", "principal": "reader", "scopes": ["read", "admin"]"#), Ok(("reader".into(), vec![Read, Admin])));
+        // Refused loudly: a disagreeing principal, an unknown profile, no schema.
+        assert!(load(s, r#""profile": "rd", "principal": "other""#).unwrap_err().contains("is for \"reader\""));
+        assert!(load(s, r#""profile": "nope""#).unwrap_err().contains("no access profile \"nope\""));
+        assert!(load("", r#""profile": "rd""#).unwrap_err().contains("no \"schema\""));
+        // Without `profile` nothing changes: a key still names its principal and scopes.
+        assert_eq!(load(s, r#""principal": "reader""#), Ok(("reader".into(), vec![])));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// `mcp_data`: on unless false; nothing but a boolean.
     #[test]
     fn mcp_data() {
@@ -933,6 +1473,14 @@ mod tests {
         };
         assert_eq!((load(""), load(r#", "proposals": false"#)), (Ok(true), Ok(false)));
         assert_eq!(load(r#", "proposals": 0"#), Err("proposals: true or false".into()));
+        let redacted = |extra: &str| {
+            let p = std::env::temp_dir().join(format!("oliviadb-cfg-redact-{}-{}.json", std::process::id(), extra.len()));
+            std::fs::write(&p, format!(r#"{{"listen": "127.0.0.1:1", "dir": "d"{extra}}}"#)).unwrap();
+            Config::load(&p).map(|c| c.audit_proposal_redacted)
+        };
+        assert_eq!(redacted(""), Ok(false));
+        assert_eq!(redacted(r#", "audit_proposal_text": "redacted""#), Ok(true));
+        assert!(redacted(r#", "audit_proposal_text": "x""#).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -982,6 +1530,50 @@ mod tests {
         assert!(crate::sql::SqlConfig::from_json_at(&both, &d).err().unwrap().contains("not both"));
         assert_eq!(load(""), Ok(None));
         assert_eq!(load(r#", "sql": "on""#), Err("sql: an object is required".into()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn embedded_configuration_resolves_relative_paths_and_refuses_unknown_keys() {
+        let base = Path::new("deployment");
+        let v = serde_json::json!({"dir": "store"});
+        assert_eq!(Config::from_value(base, v).unwrap().dir, base.join("store"));
+        let bad = serde_json::json!({"dir": "store", "http_limits": {"rate_per_caller": 4}});
+        assert!(Config::from_value(base, bad).err().unwrap().contains("http_limits.rate_per_caller"));
+        let extra = serde_json::json!({"dir": "store", "listn": "127.0.0.1:1"});
+        assert!(Config::from_value(base, extra).err().unwrap().contains("listn"));
+    }
+
+    /// A key no setting reads is refused at start, in the file and in every section, naming the key and
+    /// the valid ones (#377). The valid keys are the ones the module's documentation lists.
+    #[test]
+    fn an_unknown_key_is_refused_in_every_section() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-unknown-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let load = |text: &str| {
+            std::fs::write(&p, text).unwrap();
+            Config::load(&p).map(|_| ())
+        };
+        for (text, key) in [
+            (r#"{"dir": "x", "http_limits": {"rate_per_caller": 4}}"#, "http_limits.rate_per_caller"),
+            (r#"{"dir": "x", "listn": "127.0.0.1:1"}"#, "\"listn\""),
+            (r#"{"dir": "x", "native_limits": {"max_frames": 5000}}"#, "native_limits.max_frames"),
+            (r#"{"dir": "x", "watch_limits": {"max_per_user": 5}}"#, "watch_limits.max_per_user"),
+            (r#"{"dir": "x", "stream_limits": {"max": 5}}"#, "stream_limits.max"),
+            (r#"{"dir": "x", "txn_limits": {"max_record": 5}}"#, "txn_limits.max_record"),
+            (r#"{"dir": "x", "tls": {"cert": "a", "key": "b", "ca": "c"}}"#, "tls.ca"),
+            (r#"{"dir": "x", "api_keys": [{"sha256": "00", "tenant": "t", "principal": "p", "team": []}]}"#, "api_keys[].team"),
+            (r#"{"dir": "x", "cdc_sinks": [{"tenant": "t", "principal": "p", "file": "f", "interval": 5}]}"#, "cdc_sinks[].interval"),
+        ] {
+            let e = load(text).unwrap_err();
+            assert!(e.starts_with(&format!("{key}: unknown configuration key (valid: ")), "{text}: {e}");
+        }
+        // The message names the valid keys, so the right one can be found.
+        let e = load(r#"{"dir": "x", "http_limits": {"rate_per_caller": 4}}"#).unwrap_err();
+        assert!(e.contains("requests_per_second_per_caller") && e.contains("burst_per_caller"), "{e}");
+        // The keys the documentation lists load.
+        load(r#"{"dir": "x", "http_limits": {"requests_per_second_per_caller": 4, "burst_per_caller": 8}, "txn_limits": {"max_records": 32}}"#).unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -67,6 +67,7 @@ fn key(k: &str, principal: &str, attrs: &[(&str, &str)], profiles: Vec<Profile>)
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<HashMap<_, _>>(),
+        act_for: vec![],
     }
 }
 
@@ -388,4 +389,17 @@ fn kill_switch_and_maximum_refuse_to_start() {
     // A schema without cross profiles starts with the switch off.
     let plain = SCHEMA.replace("  txn scope cross max 3 records on (Customer)\n", "").replace("  txn scope cross\n", "");
     assert!(AccessProfiles::new(oliviadb_schema::load(&plain).unwrap(), false).unwrap().with_txn(TxnLimits::default(), false).is_ok());
+}
+
+/// A profile that says nothing about `txn scope` and writes two aggregates is `cross` (issue
+/// 264); with `cross_txn` off it stays one aggregate and the server starts, where an explicit
+/// `txn scope cross` keeps it from starting.
+#[test]
+fn an_inferred_cross_scope_yields_to_the_kill_switch() {
+    let plain = SCHEMA.replace("  txn scope cross max 3 records on (Customer)\n", "").replace("  txn scope cross\n", "");
+    let ap = |cross| AccessProfiles::new(oliviadb_schema::load(&plain).unwrap(), false).unwrap().with_txn(TxnLimits::default(), cross).unwrap();
+    // `loader` inserts Customer and Merchant, `teller` writes one aggregate.
+    assert!(ap(true).guard("loader").profile.cross_aggregate);
+    assert!(!ap(true).guard("teller").profile.cross_aggregate);
+    assert!(!ap(false).guard("loader").profile.cross_aggregate);
 }

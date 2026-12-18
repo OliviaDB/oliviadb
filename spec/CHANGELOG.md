@@ -6,9 +6,57 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
+### Added
+
+- Native protocol route `0x15 FIND` (`GET /v1/find/{type}`), JSON answer. Refs OliviaDB/oliviadb#114.
+- OpenAPI: `shape=v2` (or `Accept: application/vnd.oliviadb.v2+json`) on listings, `batchGet`, `lookup`, `find` and memory `facts/list` answers the collection as `items`; the old shape carries `Deprecation: true`; `POST /v1/aggregates:batch-get`, `/v1/admin/aggregates:erase` and `/v1/admin/subjects:erase` are aliases. Refs OliviaDB/oliviadb#259.
+- OpenAPI: `GET /v1/openapi/schema.json` (`openapi_schema`): the document of the deployed schema as the caller's profile sees it, with typed `fields` (`<Type>Fields`, `<Type>Node`) and the operations of each granted node type's path. Refs OliviaDB/oliviadb#313.
+- OpenAPI: `GET /v1/find/{type}` (tool-less route `aggregate_find`): ask a native node type by the value of its fields (`by`, `key`) and let the server choose a synchronous index whose leading parts are those fields; 422 `no-index` when there is none. Refs OliviaDB/oliviadb#114.
+- `native-protocol.md` 3, 4 and 4.12: CAUGHT_UP (`0x19`, HELLO option `change_caught_up=1`, capability `watch.caught-up`): a CHANGES stream says once that it has delivered every change up to the head fixed at its open, so a client can read a bounded backlog without guessing the end from silence. Refs OliviaDB/oliviadb#354.
+- OpenAPI: `POST /v1/admin/memory/aliases` (tool `memory_add_alias`): make `alias` another name of the entity `entity`; an alias that already names another entity is refused.
+- OpenAPI: `lexical` of `POST /v1/state/search` (tool `state_search`): a text query is ranked by BM25 alone; the answer's `score_scale` is then `bm25`. Refs OliviaDB/oliviadb#429.
+- OpenAPI: `POST /v1/state/get_many` (tool `state_get_many`): up to 100 keys of one namespace in one call, `items` with one entry per key in the order asked (the document or null); `server-limits.md` lists the bound. Refs OliviaDB/oliviadb#430.
+
+### Changed
+
+- `schema.md` 6.2: a service profile with no `txn scope` line whose direct writes name several aggregates is `txn scope cross`; `txn scope aggregate` keeps one aggregate. Refs OliviaDB/oliviadb#264.
+- OpenAPI: key scope `write` (`memory` stays an alias), state `revision` and `expected_revision`, `memory_read` `before_count` and `after_count`, `as_of` as an RFC 3339 time on exports and DL/I reads. Brought here from the copy in oliviadb, where it was edited first. Refs OliviaDB/oliviadb#257, Refs OliviaDB/oliviadb#264.
+- `native-protocol.md`: sections 4.3 (swarm claims) and 4.4 (batch get) stand in order after 4.2; the numbers and text are unchanged. Refs OliviaDB/oliviadb#264.
+- OpenAPI: `POST /v1/txn` declares 410 (an `unchanged` operation names a version older than the history kept); a read of a node declares the `ETag` header and the writes to a node the `If-Match` and `If-None-Match: *` request headers (412 `precondition-failed` when they do not hold, checked inside the write's transaction); an unknown member of a node write or a transaction operation is 422. Refs OliviaDB/oliviadb#259.
+- `schema.md` 6.6 and the schema JSON Schema: `ref ... on erase keep|cascade` erases the nodes that refer to an erased data subject; `on erase seal` is not part of the language; `on_erase` in the canonical form only for `cascade`. Refs OliviaDB/oliviadb#331.
+- OpenAPI `memory_recall` answer: `overhead_tokens`, the tokens of the pack no item carries (the pinned prefix, the `## Memory` header, the notice about unchecked text); the items' `tokens` plus it equal `tokens`. Refs OliviaDB/oliviadb#284.
+- `native-protocol.md` 4.10 and the OpenAPI document: a version in an answer is always a decimal string (it was a number below 2^53: a transaction made only of `check` operations answered `"version": 0`, which a client generated from the document, typed string, could not read). The document types the versions of change records, vector search, index lookups, proposals and bulk export as strings, and `read` is an operation of `POST /v1/txn` of every server. Refs OliviaDB/oliviadb#313.
+- `path-keys.md` composite keys: twins under a key whose first part is `desc` are placed before the older twins (newest first); other keys place them after. Refs OliviaDB/oliviadb#378.
+- `schema.md` 3: an ordered index may have an optional part; a node without a value for it has no entry in the index (a `unique` index lets any number of nodes be without one). A vector index part stays required. Refs OliviaDB/oliviadb#217
+- `schema.md` defaults: a keyed child type that says neither `unique` nor `duplicate` is unique, as a root is (it had duplicates, a repeated key made a twin). A schema that relied on the old default writes `duplicate`; a plan from the old kind to the new is refused as any change of twin kind. Refs OliviaDB/oliviadb#247
+
+### Added
+
+- `operational-utilities.md` and OpenAPI: `GET /v1/admin/index-advice` (native `ADMIN_STATS` with path `index-advice`): the indexes the workload is missing, unused indexes and redundant ones, from the reads since the server started.
+- OpenAPI and `memory_recall`: `thread_only` keeps only the episodes of `thread` in the pack (facts and digests carry no thread and are left out); it needs `thread`.
+- `dli-programs.md` 3.9 and `native-protocol.md` 3: compact DL/I call frames (`0x47`-`0x4A`, HELLO option `dli_compact=1`): a call's mask and areas, and an answer's, are sent as the bytes that differ from the last call of the program on the PCB; old clients and servers keep the frames of 3.2 and 3.6. Refs OliviaDB/oliviadb#202
+- `native-protocol.md` 4.11 and 4.12, OpenAPI: conditions on a write (`where`, `after`, operands that are fields or arithmetic, named conditions), `if_version` and `scope: aggregate` (also on `unchanged`), `returning`, `op_index` and `reason` in refusals, the problem type `condition-failed`; `GET /v1/capabilities` and the `features` and limits of READY. Refs OliviaDB/oliviadb#321, OliviaDB/oliviadb#250, OliviaDB/oliviadb#320, OliviaDB/oliviadb#326
+- `schema.md` 3, 4.9a and `native-protocol.md` 4.1a: a full-text index, `index NAME text on TYPE(fields) language en|none`, and `POST /v1/text-search/{index}` (BM25, phrases, prefixes, `where`, hybrid ranking with a vector index by reciprocal rank fusion). Refs OliviaDB/oliviadb#220.
+- `native-protocol.md` 4.1 vector search: `where`, a condition object as in 4.6, applied inside the nearest-neighbour search together with `filter` and the rows rules; the answer has `examined` and `matched` counts when a condition is given. OpenAPI `where`. Refs OliviaDB/oliviadb#221.
+- `native-protocol.md` 3 and 4: `STARTED` (0x18), the first frame of a CHANGES stream, carries the position the stream starts after, fixed before the server acknowledges the request; HELLO option `change_started=1`; the `started` event of the HTTP event stream. A write made after STARTED is delivered, one made before it is not (from `now`). Refs OliviaDB/oliviadb#379.
+- `schema.md` 3: a `unique` index is maintained in the writing transaction whatever its `mode` (an `async unique` index is no longer unchecked). Refs OliviaDB/oliviadb#219
+- `schema.md` 3, 4.5, 7: a partial index, `index NAME on PATH(...) where FIELD (= | != | in | is present)`: a node has an entry only when the condition is true; the IR member `where`; the plan rebuilds an index whose condition changes. Refs OliviaDB/oliviadb#217
+- `native-protocol.md` 4.8: `as_of` takes an RFC 3339 time as well as a version (the newest version of its millisecond); the version layout; `not-yet-visible` is retryable and a different problem type from `precondition-failed`; `batchGet` answers `version` as the other answers do. Refs OliviaDB/oliviadb#325, OliviaDB/oliviadb#312
+- `native-protocol.md` 4.6: `from` (inclusive) on a listing. Refs OliviaDB/oliviadb#324
+- `native-protocol.md` 4.6 and 4.7: `order=desc` on a listing, `group_by` with `count=true` or `aggregate` (`groups` in the answer). Refs OliviaDB/oliviadb#324
+- `native-protocol.md` 4.6: `where` takes `and`, `or` and `not` over nested condition objects and several comparisons of one field, in a listing, an index lookup and `check`; three-valued truth for absent fields; limits in `server-limits.md` 13. Refs OliviaDB/oliviadb#367
+
 ## [0.5.5] - 2026-12-16
 
 ### Added
+- Native protocol (`native-protocol.md` 3): flow control of change streams. `CREDIT` (0x23) and the `credit` parameter of CHANGES: the server sends at most as many CHANGE frames as the client has granted, keeps only the position of a paused stream, and ends one that stays paused too long with a resumable ERROR 503 `stream-paused` carrying the position; a stream's slot is free only after the server's END or ERROR. Refs OliviaDB/oliviadb#310, OliviaDB/oliviadb#333.
+- Move and copy of a subtree (`native-protocol.md` 4.9, `oliviadb-api.openapi.json`): the operations
+  `move` and `copy` of a transaction, with `to` and `position`. Refs OliviaDB/oliviadb#241.
+- Tree reads (`native-protocol.md` 4.8, `oliviadb-api.openapi.json`): `depth` with `tree` (also in
+  BATCH_GET), `ancestors` (the path from the root to a node's parent, root first) and
+  `descendants` (the nodes below a node, in all and by type). Refs OliviaDB/oliviadb#240.
 
 - `COMPATIBILITY.md`: the rule for C ABI 20 (`oliviadb_replace_records`, `oliviadb_export_records`). Refs OliviaDB/oliviadb#366
 

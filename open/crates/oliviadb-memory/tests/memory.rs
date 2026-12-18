@@ -343,3 +343,22 @@ fn subject_erasure_reaches_agent_state() {
     drop(m);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Issue 284: a repeated retraction answers the first one's timestamp and writes nothing, for
+/// an episode (it used to answer the episode's write time) and for a fact (it wrote again).
+#[test]
+fn a_repeated_retract_answers_the_first_and_writes_nothing() {
+    let d = dir("retract-twice");
+    let m = open_at(&d, Arc::new(ManualClock::new(1_700_000_000_000)));
+    let r = m.remember(&rem("r1", "t", "Judy lives in Rome.", &["Judy"], &[("Judy", "location", "Rome")])).unwrap();
+    let Decision::New(cid) = r.decisions[0].clone() else { panic!() };
+    let v = Viewer { tenant: "acme".into(), principal: "agent-a".into(), teams: vec![] };
+    let e1 = m.retract_episode(&v, r.episode, "wrong", false).unwrap();
+    assert!(e1 > r.wts, "the retraction is a later write than the episode");
+    let e2 = m.retract_episode(&v, r.episode, "wrong", false).unwrap();
+    assert_eq!(e1, e2);
+    let c1 = m.retract(&v, cid, "wrong", false).unwrap();
+    let c2 = m.retract(&v, cid, "wrong", false).unwrap();
+    assert_eq!(c1, c2);
+    assert!(c1 > e1);
+}

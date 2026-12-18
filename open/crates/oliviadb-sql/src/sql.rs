@@ -194,6 +194,8 @@ pub enum AsOf {
     Version(u64),
     Source(u64),
     Timestamp(String),
+    /// `AS OF TIMESTAMP $n`: the text of parameter n, bound when the statement runs.
+    TimestampParam(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -402,6 +404,37 @@ impl Parser {
                     }
                 }
                 self.kw("local");
+                // SET [SESSION | LOCAL] TIME ZONE { value | LOCAL | DEFAULT } is an alias for SET
+                // timezone TO value, and SET NAMES value for SET client_encoding TO value
+                // (PostgreSQL 16 documentation, SET, "Description").
+                if self.peek_kw("time") && matches!(self.t.get(self.i + 1), Some(Tok::Ident(w)) if w == "zone") {
+                    self.i += 2;
+                    let v = match self.peek().cloned() {
+                        Some(Tok::Str(s)) | Some(Tok::Ident(s)) | Some(Tok::Num(s)) => s,
+                        _ => return Err(self.syntax()),
+                    };
+                    self.i += 1;
+                    self.op(";");
+                    if !self.at_end() {
+                        return Err(self.syntax());
+                    }
+                    let v = if v.eq_ignore_ascii_case("default") || v.eq_ignore_ascii_case("local") { None } else { Some(v) };
+                    return Ok(Stmt::Set("timezone".into(), v));
+                }
+                if self.peek_kw("names") {
+                    self.i += 1;
+                    let v = match self.peek().cloned() {
+                        Some(Tok::Str(s)) | Some(Tok::Ident(s)) => s,
+                        _ => return Err(self.syntax()),
+                    };
+                    self.i += 1;
+                    self.op(";");
+                    if !self.at_end() {
+                        return Err(self.syntax());
+                    }
+                    let v = if v.eq_ignore_ascii_case("default") { None } else { Some(v) };
+                    return Ok(Stmt::Set("client_encoding".into(), v));
+                }
                 if self.peek_kw("transaction") {
                     let rest = self.rest_words();
                     if rest.contains("read write") && !self.writes {
@@ -438,6 +471,20 @@ impl Parser {
             }
             "show" => {
                 self.i += 1;
+                // SHOW TRANSACTION ISOLATION LEVEL (what pgJDBC's getTransactionIsolation sends)
+                // and SHOW TIME ZONE name the parameters transaction_isolation and TimeZone; the
+                // SHOW page of the PostgreSQL 16 documentation lists only SHOW name and SHOW ALL.
+                if self.kw("transaction") {
+                    self.expect_kw("isolation")?;
+                    self.expect_kw("level")?;
+                    self.op(";");
+                    return Ok(Stmt::Show("transaction_isolation".into()));
+                }
+                if self.kw("time") {
+                    self.expect_kw("zone")?;
+                    self.op(";");
+                    return Ok(Stmt::Show("timezone".into()));
+                }
                 let mut name = self.ident()?;
                 while self.op(".") {
                     name = format!("{name}.{}", self.ident()?);
@@ -642,8 +689,27 @@ impl Parser {
         }
         let mut from = vec![];
         if self.kw("from") {
+            // A left-deep group of joins in parentheses, `(((a JOIN b ON ..) JOIN c ON ..) LEFT JOIN d ON ..)`
+            // (ODBC's psqlodbc writes its column query so): the same joins in a row. Each `)` closes
+            // after the ON of a join (PostgreSQL 16 documentation, "Joined Tables", 7.2.1.1).
+            let mut groups = 0;
+            while matches!(self.t.get(self.i), Some(Tok::Op(o)) if o == "(")
+                && match self.t.get(self.i + 1) {
+                    Some(Tok::Op(o)) => o == "(",
+                    Some(Tok::Ident(w)) => !["select", "values", "with"].contains(&w.as_str()),
+                    Some(Tok::QIdent(_)) => true,
+                    _ => false,
+                }
+            {
+                self.i += 1;
+                groups += 1;
+            }
             from.push(self.table_ref(None)?);
             loop {
+                if groups > 0 && self.op(")") {
+                    groups -= 1;
+                    continue;
+                }
                 if self.op(",") {
                     from.push(self.table_ref(Some((JoinKind::Cross, None)))?);
                     continue;
@@ -676,6 +742,9 @@ impl Parser {
                     fi.join = Some((kind, Some(self.expr()?)));
                 }
                 from.push(fi);
+            }
+            if groups > 0 {
+                return Err(self.syntax());
             }
         }
         let where_ = if self.kw("where") { Some(self.expr()?) } else { None };
@@ -740,19 +809,23 @@ impl Parser {
         if self.peek_kw("as") && self.peek_kw_at(1, "of") {
             self.i += 2;
             as_of = Some(if self.kw("version") {
-                AsOf::Version(self.number()?)
+                AsOf::Version(self.as_of_number("version")?)
             } else if self.kw("source") {
-                AsOf::Source(self.number()?)
+                AsOf::Source(self.as_of_number("source time")?)
             } else if self.kw("timestamp") {
                 match self.peek().cloned() {
                     Some(Tok::Str(s)) => {
                         self.i += 1;
                         AsOf::Timestamp(s)
                     }
+                    Some(Tok::Param(n)) => {
+                        self.i += 1;
+                        AsOf::TimestampParam(n)
+                    }
                     _ => return Err(self.syntax()),
                 }
             } else {
-                return Err("42601:AS OF takes VERSION n, SOURCE n or TIMESTAMP 'text'".into());
+                return Err("42601:AS OF takes VERSION n, SOURCE n or TIMESTAMP 'text' or $n".into());
             });
         }
         if self.kw("for") {
@@ -762,6 +835,19 @@ impl Parser {
             return Err("0A000:UNION, INTERSECT and EXCEPT are not supported".into());
         }
         Ok(Select { distinct, items, from, where_, group_by, having, order, nulls, limit, offset, as_of })
+    }
+
+    /// The number of `AS OF VERSION` / `AS OF SOURCE`: one that does not fit in 64 bits is out of
+    /// range (22023, as a version still to come is), not a syntax error (issue 422).
+    fn as_of_number(&mut self, what: &str) -> Result<u64, String> {
+        if let Some(Tok::Num(n)) = self.peek()
+            && !n.is_empty()
+            && n.bytes().all(|c| c.is_ascii_digit())
+            && n.parse::<u64>().is_err()
+        {
+            return Err(format!("22023:{what} {n} is out of range (a 64-bit number)"));
+        }
+        self.number()
     }
 
     fn number(&mut self) -> Result<u64, String> {
@@ -860,7 +946,8 @@ impl Parser {
     pub fn expr(&mut self) -> Result<Expr, String> {
         let mut l = self.and()?;
         while self.kw("or") {
-            l = Expr::Bin("or".into(), Box::new(l), Box::new(self.and()?));
+            let r = self.and()?;
+            l = fold_or(l, r);
         }
         Ok(l)
     }
@@ -996,13 +1083,37 @@ impl Parser {
                 "+"
             } else if self.op("-") {
                 "-"
-            } else if self.op("||") {
+            } else if self.op("||") || self.qualified_op(&["||"]) {
                 "||"
             } else {
                 return Ok(l);
             };
             l = Expr::Bin(o.into(), Box::new(l), Box::new(self.mul()?));
         }
+    }
+
+    /// `OPERATOR(pg_catalog.||)`: the operator of `ops` in its qualified form (pgJDBC writes
+    /// concatenation so). Consumed when the operator is one of `ops`; else nothing is.
+    fn qualified_op(&mut self, ops: &[&str]) -> bool {
+        if !(self.peek_kw("operator") && matches!(self.t.get(self.i + 1), Some(Tok::Op(o)) if o == "(")) {
+            return false;
+        }
+        let mut j = self.i + 2;
+        let mut text = String::new();
+        while let Some(t) = self.t.get(j) {
+            match t {
+                Tok::Op(o) if o == ")" => break,
+                Tok::Op(o) if o == "." => text.clear(),
+                Tok::Op(o) => text.push_str(o),
+                _ => text.clear(),
+            }
+            j += 1;
+        }
+        if self.t.get(j).is_some() && ops.contains(&text.as_str()) {
+            self.i = j + 1;
+            return true;
+        }
+        false
     }
 
     fn mul(&mut self) -> Result<Expr, String> {
@@ -1134,6 +1245,22 @@ impl Parser {
                     self.expect_op(")")?;
                     Ok(Expr::Cast(Box::new(e), ty))
                 }
+                // ARRAY[a, b, ...]: the array in its text form (PostgreSQL 16 documentation, 4.2.12
+                // "Array Constructors"); one dimension.
+                "array" if matches!(self.peek(), Some(Tok::Op(o)) if o == "[") => {
+                    self.i += 1;
+                    let mut items = vec![];
+                    if !self.op("]") {
+                        loop {
+                            items.push(self.expr()?);
+                            if self.op("]") {
+                                break;
+                            }
+                            self.expect_op(",")?;
+                        }
+                    }
+                    Ok(Expr::Func("array_lit".into(), items, false, false))
+                }
                 "array" if matches!(self.peek(), Some(Tok::Op(o)) if o == "(") && self.peek_kw_at(1, "select") => {
                     self.i += 1;
                     let q = self.select()?;
@@ -1153,7 +1280,7 @@ impl Parser {
                 }
                 // Typed literals: DATE '...', TIMESTAMP '...'.
                 "date" | "timestamp" | "timestamptz" | "numeric" | "decimal" | "integer" | "int" | "bigint" | "smallint" | "float8" | "bool" | "boolean"
-                | "text" | "varchar"
+                | "text" | "varchar" | "interval"
                     if matches!(self.peek(), Some(Tok::Str(_))) || (w == "timestamp" && (self.peek_kw("with") || self.peek_kw("without"))) =>
                 {
                     let w = if w == "timestamp" && (self.peek_kw("with") || self.peek_kw("without")) {
@@ -1164,6 +1291,17 @@ impl Parser {
                     };
                     let Some(Tok::Str(s)) = self.peek().cloned() else { return Err(self.syntax()) };
                     self.i += 1;
+                    // `INTERVAL '3' DAY`: the field the number is in (PostgreSQL 16 documentation,
+                    // 8.5.4 "Interval Input").
+                    let mut s = s;
+                    if w == "interval" {
+                        for f in ["year", "month", "day", "hour", "minute", "second"] {
+                            if self.kw(f) {
+                                s = format!("{s} {f}");
+                                break;
+                            }
+                        }
+                    }
                     Ok(Expr::Cast(Box::new(Expr::Lit(Val::Text(s))), w))
                 }
                 _ => self.name_rest(w),
@@ -1190,6 +1328,22 @@ impl Parser {
             let src = self.expr()?;
             self.expect_op(")")?;
             return Ok(Expr::Func("extract".into(), vec![Expr::Lit(Val::Text(field)), src], false, false));
+        }
+        // SUBSTRING(x FROM start [FOR count]) (PostgreSQL 16, 9.4 String Functions and Operators).
+        if (w == "substring" || w == "substr") && matches!(self.peek(), Some(Tok::Op(o)) if o == "(") {
+            let save = self.i;
+            self.i += 1;
+            let x = self.expr()?;
+            if self.kw("from") {
+                let from = self.expr()?;
+                let mut args = vec![x, from];
+                if self.kw("for") {
+                    args.push(self.expr()?);
+                }
+                self.expect_op(")")?;
+                return Ok(Expr::Func("substring".into(), args, false, false));
+            }
+            self.i = save;
         }
         if self.op("(") {
             let mut args = vec![];
@@ -1312,6 +1466,38 @@ pub fn parse_writes(q: &str, writes: bool) -> Result<Stmt, String> {
     p.statement()
 }
 
+/// `a OR b` where both sides test one column for equality with a value that is a literal or
+/// a parameter (or one side is already such a list): `col IN (v1, v2, ...)`, which has the
+/// same result (PostgreSQL 16 documentation, 9.25.1 `IN`: "equivalent to
+/// `expression = value1 OR expression = value2 OR ...`"), so a statement on a key reads by
+/// one lookup per value.
+fn fold_or(l: Expr, r: Expr) -> Expr {
+    fn simple(e: &Expr) -> bool {
+        matches!(e, Expr::Lit(_) | Expr::Param(_))
+    }
+    let eq = |e: &Expr| match e {
+        Expr::Bin(o, a, b) if o == "=" && matches!(**a, Expr::Col(..)) && simple(b) => Some(((**a).clone(), (**b).clone())),
+        _ => None,
+    };
+    if let Some((rc, rv)) = eq(&r) {
+        match &l {
+            Expr::In(c, list, false) if **c == rc && list.iter().all(simple) => {
+                let mut list = list.clone();
+                list.push(rv);
+                return Expr::In(c.clone(), list, false);
+            }
+            _ => {
+                if let Some((lc, lv)) = eq(&l)
+                    && lc == rc
+                {
+                    return Expr::In(Box::new(lc), vec![lv, rv], false);
+                }
+            }
+        }
+    }
+    Expr::Bin("or".into(), Box::new(l), Box::new(r))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1326,7 +1512,28 @@ mod tests {
         assert!(parse("insert into t values (1)").unwrap_err().starts_with("25006:"));
         assert!(parse("SELECT * FROM t FOR UPDATE").unwrap_err().starts_with("25006:"));
         assert_eq!(parse("SET extra_float_digits = 3").unwrap(), Stmt::Set("extra_float_digits".into(), Some("3".into())));
+        // pgJDBC sends SHOW TRANSACTION ISOLATION LEVEL; psycopg and ODBC drivers SET TIME ZONE / NAMES.
+        assert_eq!(parse("SHOW TRANSACTION ISOLATION LEVEL").unwrap(), Stmt::Show("transaction_isolation".into()));
+        assert_eq!(parse("show time zone").unwrap(), Stmt::Show("timezone".into()));
+        assert_eq!(parse("SET TIME ZONE 'UTC'").unwrap(), Stmt::Set("timezone".into(), Some("UTC".into())));
+        assert_eq!(parse("SET SESSION TIME ZONE LOCAL;").unwrap(), Stmt::Set("timezone".into(), None));
+        assert_eq!(parse("SET NAMES 'UTF8'").unwrap(), Stmt::Set("client_encoding".into(), Some("UTF8".into())));
+        assert!(parse("SET TIME ZONE").is_err());
         assert_eq!(split("SET a = 1; SELECT ';' ; "), vec!["SET a = 1", " SELECT ';' "]);
+    }
+
+    /// psqlodbc's column query puts the joins of its FROM in parentheses (left-deep groups); they
+    /// are the same joins in a row, and a group that is not closed is a syntax error.
+    #[test]
+    fn parses_parenthesized_join_groups() {
+        let Stmt::Select(s) = parse("SELECT 1 FROM (((a x INNER JOIN b y ON y.i operator(pg_catalog.=) x.i) INNER JOIN c z ON z.i = y.i) LEFT OUTER JOIN d w ON w.i = z.i) WHERE x.i > 0").unwrap() else { panic!() };
+        assert_eq!(s.from.len(), 4);
+        assert_eq!(s.from[3].join.as_ref().unwrap().0, JoinKind::Left);
+        assert!(s.where_.is_some());
+        assert!(parse("SELECT 1 FROM ((a x JOIN b y ON y.i = x.i)").is_err());
+        // A derived table in parentheses is not a group.
+        let Stmt::Select(d) = parse("SELECT 1 FROM (SELECT 1 AS i) t").unwrap() else { panic!() };
+        assert!(d.from[0].sub.is_some());
     }
 
     /// Writes parse only for a source that takes them; refused otherwise exactly as before.
@@ -1342,5 +1549,13 @@ mod tests {
         assert!(parse_writes("INSERT INTO t VALUES (1) RETURNING a", true).unwrap_err().starts_with("0A000:"));
         assert!(parse_writes("INSERT INTO t SELECT 1", true).unwrap_err().starts_with("0A000:"));
         assert_eq!(parse_writes("BEGIN READ WRITE", true).unwrap(), Stmt::Begin);
+    }
+
+    #[test]
+    fn an_as_of_version_beyond_64_bits_is_out_of_range_not_a_syntax_error() {
+        // Issue 422: the same class as a version still to come (22023).
+        let e = parse("SELECT a FROM t.t AS OF VERSION 99999999999999999999999").unwrap_err();
+        assert!(e.starts_with("22023:"), "{e}");
+        assert!(parse("SELECT a FROM t.t AS OF VERSION x").unwrap_err().starts_with("42601:"));
     }
 }

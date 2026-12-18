@@ -250,6 +250,7 @@ fn build_app_with(dir: &Path, seed: bool, own_store: bool) -> Arc<App> {
         sha256: sha256(label.as_bytes()),
         identity: Identity { tenant: "t".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+        act_for: vec![],
     };
     let all = vec![Profile::Read, Profile::Memory, Profile::Admin];
     let auth = AuthConfig {

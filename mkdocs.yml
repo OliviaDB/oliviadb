@@ -37,6 +37,16 @@ theme:
       primary: custom
       accent: custom
       toggle: {icon: material/weather-sunny, name: Light mode}
+# Canonical links and sitemap entries name /latest/, not the version being built, so the
+# versions of a page do not compete in search. mike's `canonical_version` option: "the
+# canonical version to use for the documentation, useful for telling search engines what
+# pages to prefer (e.g. latest ...)", in the mike 2.2.0 README, section "Configuration"
+# (https://github.com/jimporter/mike#configuration); it applies when mike builds
+# (MIKE_DOCS_VERSION set), which `mike deploy` does.
+plugins:
+  - search
+  - mike:
+      canonical_version: latest
 extra_css:
   - assets/extra.css
 extra_javascript:
@@ -64,9 +74,12 @@ markdown_extensions:
   - pymdownx.snippets: {base_path: ["."], check_paths: true}
 nav:
   - Home: index.md
-  - Features: features.md
+  - Features:
+      - Features and switches: features.md
+      - A tour of OliviaDB: tour.md
   - Get started:
       - get-started.md
+      - Your first write (5 minutes): first-write.md
       - 1. Run the server: run.md
       - 2. Connect: connect.md
       - 3. Databases and tenants: databases.md
@@ -76,9 +89,11 @@ nav:
   - Guides:
       - A banking application: guide-bank.md
       - 'Designing aggregates: pitfalls': design-pitfalls.md
+      - One record in several hierarchies: multiple-hierarchies.md
       - Migrate from a relational database: guide-relational.md
       - Migrate from the mainframe:
           - Runbook overview: guide-mainframe.md
+          - If you know IMS (DBD, PSB): ims-mapping.md
           - 1. Assess: mainframe/assess.md
           - 2. Prepare the target: mainframe/target.md
           - 3. Import the definitions: mainframe/definitions.md
@@ -91,25 +106,39 @@ nav:
           - Troubleshooting: mainframe/troubleshooting.md
   - Concepts:
       - How OliviaDB stores data: concepts.md
+      - Identity and access: identity-access.md
+      - Consistency and transaction scope: consistency-transactions.md
+      - Glossary, one name per concept: glossary.md
+      - Storing trees: storing-trees.md
       - Platforms and languages: platforms.md
       - Protocols: protocols.md
       - Limits: limits.md
       - Compared with other databases: compare.md
   - Build:
-      - Client libraries: sdks.md
-      - Typed clients: typed-clients.md
-      - Code-first schemas: code-first.md
-      - Testing: testing.md
-      - Queries: queries.md
-      - Indexes: indexes.md
-      - Data migrations: migrations.md
-      - Spring Boot: spring.md
-      - Network API: network-api.md
-      - HTTP API by example: http-examples.md
-      - SQL projection: sql.md
+      - Clients and typed code:
+          - Client libraries: sdks.md
+          - Typed clients: typed-clients.md
+          - Spring Boot: spring.md
+          - Code-first schemas: code-first.md
+          - SDK parity by language: sdk-parity.md
+          - Moving to the 0.6 typed API: migration-0.6.md
+          - Embedded aggregates (plan): embedded-aggregates.md
+          - Testing: testing.md
+      - Reading and writing data:
+          - Queries: queries.md
+          - Indexes: indexes.md
+          - Conditions on a write: write-conditions.md
+          - Moving a subtree: moving-a-subtree.md
+          - Ordered siblings (threads, outlines): ordered-siblings.md
+          - Data migrations: migrations.md
+      - APIs and integrations:
+          - Network API: network-api.md
+          - HTTP API by example: http-examples.md
+          - SQL projection: sql.md
+          - Kafka: kafka.md
+          - Protocol facades: facades.md
       - Layouts and copybooks: layouts.md
       - Storage layout and data set groups: storage-layout.md
-      - Protocol facades: facades.md
       - Editor support: editors.md
   - AI agents:
       - Overview: ai-agents.md
@@ -118,7 +147,10 @@ nav:
       - "Runbook: AI in the core": guide-ai-core.md
       - "Runbook: Build with a coding agent": guide-coding-agent.md
       - Agent memory: agent-memory.md
-      - Framework adapters: framework-adapters.md
+      - Framework adapters:
+          - Overview: framework-adapters.md
+          - "LangGraph: checkpointer and store": framework-adapters/langgraph.md
+          - "LangChain: vector store and chat history": framework-adapters/langchain.md
       - Agent data access: agent-data.md
       - Proposals: proposals.md
       - MCP server: mcp.md
@@ -127,6 +159,7 @@ nav:
       - Overview: legacy.md
       - "Start: a COBOL DL/I program": dli-quickstart.md
       - Status code coverage: dli-coverage.md
+      - Compatibility matrix: dli-compat-matrix.md
       - Conformance mutation score: conformance-mutation.md
       - Semantic catalog from COBOL: semantic-catalog.md
       - Embedding the DL/I layer: integration.md
@@ -138,7 +171,9 @@ nav:
       - Licensing: licensing.md
       - The container image: docker.md
       - Operations: operations.md
-      - Upgrading to 0.5.0: upgrade-0.5.md
+      - Upgrading:
+          - Upgrading to 0.6.0: upgrade-0.6.md
+          - Upgrading to 0.5.x: upgrade-0.5.md
       - Observability and profiling: observability.md
       - "High availability (Enterprise)": ha.md
   - Runbooks:
@@ -154,6 +189,7 @@ nav:
   - Reference:
       - Schema language: schema-language.md
       - Aggregate vector search: vector-search.md
+      - Full-text search: full-text-search.md
       - Schema specification: spec/schema.md
       - Native protocol: spec/native-protocol.md
       - DL/I programs: spec/dli-programs.md
@@ -170,6 +206,9 @@ nav:
   - Evidence:
       - Evidence against PostgreSQL: performance.md
       - Lab notes: benchmarks.md
+      - "Benchmarks: trees against PostgreSQL": benchmarks-trees.md
+      - "Benchmarks: memory deduplication": benchmarks-dedup.md
+      - "Benchmarks: LongMemEval-V2": benchmarks-longmemeval-v2.md
       - End-to-end answer accuracy: e2e-eval.md
       - "Built-in models: evaluation": models-evaluation.md
       - Memory cost of many trees: memory-model.md

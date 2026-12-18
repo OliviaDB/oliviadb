@@ -30,6 +30,39 @@ impl V<'_> {
         !matches!(t, Type::Ref { .. })
     }
 
+    /// Whether erasing a data subject can reach aggregate `name`: it declares a subject, or a
+    /// field of it refers with `on erase cascade` to an aggregate that is reached.
+    fn reached_by_erasure(&self, name: &str) -> bool {
+        fn refs(n: &NodeType, from: &str, out: &mut Vec<(String, String)>) {
+            for f in n.all_fields() {
+                if let Type::Ref { target, on_erase: OnErase::Cascade, .. } = &f.ty {
+                    let t = if target.starts_with("../") { from } else { target.split('/').next().unwrap_or("") };
+                    out.push((from.to_string(), t.to_string()));
+                }
+            }
+            for c in &n.children {
+                refs(c, from, out);
+            }
+        }
+        let mut edges = vec![];
+        for g in &self.sc.aggregates {
+            refs(&g.root, &g.name, &mut edges);
+        }
+        let mut reached: HashSet<String> = self.sc.aggregates.iter().filter(|g| g.subject.is_some()).map(|g| g.name.clone()).collect();
+        loop {
+            let before = reached.len();
+            for (from, to) in &edges {
+                if reached.contains(to) {
+                    reached.insert(from.clone());
+                }
+            }
+            if reached.len() == before {
+                break;
+            }
+        }
+        reached.contains(name)
+    }
+
     /// A type path or a relative one (`../X`) from `from`, resolved.
     fn resolve_target(&self, from: &str, target: &str) -> bool {
         let mut base: Vec<&str> = from.split('/').collect();
@@ -94,6 +127,9 @@ impl V<'_> {
             if !Self::key_type_ok(&k.ty) {
                 self.bad(&at, format!("{}: key part {} cannot be a ref", n.name, k.name));
             }
+            if k.auto && (!matches!(k.ty, Type::Int { bits: 64, .. }) || n.key.last().map(|l| &l.name) != Some(&k.name) || n.key_format != 2) {
+                self.bad(&at, format!("{}: key part {}: `auto per_parent` is for the last part of a typed key and an int64 or uint64 part", n.name, k.name));
+            }
             if matches!(k.ty, Type::String { len: 0, .. } | Type::Bytes(0)) {
                 self.bad(&at, format!("{}.{}: a fixed width of 0 holds nothing", n.name, k.name));
             }
@@ -107,6 +143,9 @@ impl V<'_> {
         }
         for f in n.all_fields() {
             let fat = format!("field/{path}/{}", f.name);
+            if f.auto_time && (!matches!(f.ty, Type::Timestamp) || f.optional || f.backfill.is_some()) {
+                self.bad(&fat, format!("{}.{}: `auto commit_time` is for a required timestamp field", n.name, f.name));
+            }
             if f.number == 0 {
                 self.bad(&fat, format!("{}.{}: field numbers start at 1", n.name, f.name));
             }
@@ -116,10 +155,17 @@ impl V<'_> {
             if !fnames.insert(f.name.as_str()) {
                 self.bad(&fat, format!("{}: two fields named {}", n.name, f.name));
             }
-            if let Type::Ref { target, .. } = &f.ty
-                && !self.resolve_target(path, target)
-            {
-                self.bad(&fat, format!("{}.{}: ref {target} names no node type", n.name, f.name));
+            if let Type::Ref { target, on_erase, .. } = &f.ty {
+                if !self.resolve_target(path, target) {
+                    self.bad(&fat, format!("{}.{}: ref {target} names no node type", n.name, f.name));
+                } else if *on_erase == OnErase::Cascade {
+                    // The aggregate the reference ends in: the one of the node for a relative
+                    // path, else the first step of the path.
+                    let target_agg = if target.starts_with("../") { path.split('/').next().unwrap_or("") } else { target.split('/').next().unwrap_or("") };
+                    if !self.reached_by_erasure(target_agg) {
+                        self.bad(&fat, format!("{}.{}: on erase cascade needs a target aggregate that declares a subject, or is itself erased by an `on erase cascade` reference ({target_agg} is neither)", n.name, f.name));
+                    }
+                }
             }
             if f.optional && f.backfill.is_some() {
                 self.bad(
@@ -191,6 +237,16 @@ impl V<'_> {
             if !self.resolve_target(path, &r.target) {
                 self.bad(&at, format!("{}: ref {} -> {} names no node type", n.name, r.name, r.target));
             }
+        }
+        // A `ref` statement (a relationship without a field) in an aggregate with typed keys
+        // is a native aggregate, and the server answers every request of it with 501
+        // (`codec::unservable`): refused here, not found out at run time (issue 258).
+        if !n.refs.is_empty()
+            && let Some(a) = self.sc.aggregates.iter().find(|a| a.name == agg)
+            && a.ims.is_none()
+            && a.root.key_format == 2
+        {
+            self.bad(&at, format!("{}: ref statements (relationships without a field) are not served natively; declare a ref field", n.name));
         }
         if let Some(t) = &n.tier
             && duration_ms(&t.after).is_none()
@@ -278,6 +334,9 @@ impl V<'_> {
             if i.unique || !i.asynchronous || i.ims.is_some() || i.parts.iter().any(|p| p.desc) {
                 self.bad(&at, "vector indexes are asynchronous and do not support unique, desc or ims");
             }
+            if i.cond.is_some() {
+                self.bad(&at, "a vector index has no where condition");
+            }
             if v.embedder.as_ref().is_some_and(|e| e.is_empty()) {
                 self.bad(&at, "vector index embedder id cannot be empty");
             }
@@ -290,7 +349,8 @@ impl V<'_> {
                     self.bad(&at, format!("{}: indexed twice", p.field));
                 }
                 match n.field(&p.field) {
-                    Some(f) if f.optional => self.bad(&at, format!("{}: optional; an index part must be required (spec/schema.md 3)", f.name)),
+                    // A vector index embeds the text: an absent one has none (spec/schema.md 3).
+                    Some(f) if f.optional => self.bad(&at, format!("{}: optional; a vector index part must be required (spec/schema.md 3)", f.name)),
                     Some(f) if matches!(f.ty, Type::String { .. } | Type::Text) => {
                         if f.pii.is_some() && !v.pii.contains(&f.name) {
                             self.bad(&at, format!("{}: personal data; add pii to this index part to allow embedding", f.name));
@@ -307,6 +367,43 @@ impl V<'_> {
             }
             return;
         }
+        if let Some(t) = &i.text {
+            if i.name.is_empty() || i.name.contains('\0') || i.name.len() > 128 {
+                self.bad(&at, "text index names must be 1–128 bytes without NUL");
+            }
+            if i.unique || !i.asynchronous || i.ims.is_some() || i.parts.iter().any(|p| p.desc || p.func.is_some()) || i.cond.is_some() {
+                self.bad(&at, "text indexes are asynchronous and do not support unique, desc, functions, where or ims");
+            }
+            if !matches!(t.language.as_str(), "en" | "none") {
+                self.bad(&at, format!("text index language {:?}: en or none", t.language));
+            }
+            if i.parts.len() > 8 {
+                self.bad(&at, "a text index supports at most 8 fields");
+            }
+            let mut fields = HashSet::new();
+            for p in &i.parts {
+                if !fields.insert(&p.field) {
+                    self.bad(&at, format!("{}: indexed twice", p.field));
+                }
+                match n.field(&p.field) {
+                    Some(f) if matches!(f.ty, Type::String { .. } | Type::Text) => {
+                        if f.pii.is_some() && !t.pii.contains(&f.name) {
+                            self.bad(&at, format!("{}: personal data; add pii to this index part to allow indexing", f.name));
+                        }
+                    }
+                    _ => self.bad(&at, format!("{}: a text index needs a text or string field of {}", p.field, i.on)),
+                }
+            }
+            for p in &t.pii {
+                if !fields.contains(p) {
+                    self.bad(&at, format!("{p}: invalid text index pii opt-in"));
+                }
+            }
+            return;
+        }
+        if let Some(c) = &i.cond {
+            self.index_cond(&at, i, n, c);
+        }
         // An indexed field is a field of the indexed type or of a type under it (the
         // source of an imported secondary index).
         let mut sub = vec![];
@@ -315,8 +412,66 @@ impl V<'_> {
             if !sub.iter().any(|(_, t)| t.has_name(&p.field)) {
                 self.bad(&at, format!("index {}: {} is not a field of {} or of a type under it", i.name, p.field, i.on));
             }
-            if sub.iter().any(|(_, t)| t.field(&p.field).is_some_and(|f| f.optional)) {
-                self.bad(&at, format!("index {}: {} is optional; an index part must be required (spec/schema.md 3)", i.name, p.field));
+            // An optional part is allowed: a node without a value for it has no entry in the
+            // index (spec/schema.md 3), so a unique index lets any number of them be absent.
+            if let Some(f) = &p.func {
+                // An expression part takes a field or key part of the indexed type itself
+                // (spec/schema.md 3), of a type the function accepts.
+                let ty = n.key.iter().find(|k| k.name == p.field).map(|k| &k.ty).or_else(|| n.field(&p.field).map(|x| &x.ty));
+                match ty {
+                    None => self.bad(&at, format!("index {}: {}: not a field or key part of {}", i.name, crate::expr::part_text(&p.field, f), i.on)),
+                    Some(ty) => {
+                        if let Err(e) = f.result_type(ty) {
+                            self.bad(&at, format!("index {}: {}: {e}", i.name, crate::expr::part_text(&p.field, f)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The condition of a partial index (`spec/schema.md` 3): a field or key part of the
+    /// indexed type, values of a type whose text form is the value's.
+    fn index_cond(&mut self, at: &str, i: &Index, n: &NodeType, c: &IndexCond) {
+        let ty = match (n.key.iter().find(|k| k.name == c.field), n.field(&c.field)) {
+            (Some(k), _) => Some(&k.ty),
+            (None, Some(f)) => Some(&f.ty),
+            _ => None,
+        };
+        let Some(ty) = ty else {
+            self.bad(at, format!("index {}: where {}: not a field or key part of {}", i.name, c.field, i.on));
+            return;
+        };
+        if c.op == IndexOp::Present {
+            return;
+        }
+        let first = c.values.first();
+        if first.is_none() || (c.op != IndexOp::In && c.values.len() != 1) {
+            self.bad(
+                at,
+                format!("index {}: where {}: the operator takes {}", i.name, c.field, if c.op == IndexOp::In { "one or more values" } else { "one value" }),
+            );
+            return;
+        }
+        for v in &c.values {
+            let ok = match ty {
+                Type::Bool => v == "true" || v == "false",
+                Type::Int { .. } => v.parse::<i128>().is_ok(),
+                Type::Enum(vs) => vs.iter().any(|m| m.name == *v),
+                Type::String { .. } | Type::Date | Type::Timestamp | Type::Ref { .. } => true,
+                _ => {
+                    self.bad(
+                        at,
+                        format!(
+                            "index {}: where {}: a condition on a text, bytes, decimal or floating-point field is not supported; use `is present`",
+                            i.name, c.field
+                        ),
+                    );
+                    return;
+                }
+            };
+            if !ok {
+                self.bad(at, format!("index {}: where {}: {v:?} is not a value of the field's type", i.name, c.field));
             }
         }
     }
@@ -384,6 +539,11 @@ impl V<'_> {
                 self.bad(&pat, format!("profile {}: {} {}: fields({}) and except name {x}, which contradict", p.name, g.verb.word(), g.path, f.join(", ")));
             }
         }
+        if let Some(d) = &p.idempotency
+            && crate::ir::duration_ms(d).is_none_or(|m| m == 0)
+        {
+            self.bad(&pat, format!("profile {}: idempotency keep {d}: a duration above zero", p.name));
+        }
         if p.kind == PrincipalKind::Program && (p.txn_max_records.is_some() || !p.txn_on.is_empty()) {
             self.bad(&pat, format!("profile {}: a program's transaction is its DL/I sync point; txn scope cross takes no max or on here", p.name));
         }
@@ -434,6 +594,20 @@ impl V<'_> {
                 self.bad(&at, format!("profile {}: rows on {}, which names no node type", p.name, r.on));
                 continue;
             };
+            if let Some(f) = &r.via {
+                match n.field(f).map(|x| &x.ty) {
+                    Some(Type::Ref { target, .. }) => {
+                        let t = target.split('/').next().unwrap_or("");
+                        if !p.rows.iter().any(|o| o.on == *target || o.on.split('/').next() == Some(t)) {
+                            self.bad(
+                                &at,
+                                format!("profile {}: rows on {} via {f}: the profile has no rows rule on {t}, so every node of {t} is visible and the rule would do nothing; write the rule of {t} the records follow", p.name, r.on),
+                            );
+                        }
+                    }
+                    _ => self.bad(&at, format!("profile {}: rows on {} via {f}: {f} is not a ref field of {}", p.name, r.on, n.name)),
+                }
+            }
             if let Some(c) = &r.cond {
                 // Imported agent PSBs name the fields of the segments' layouts
                 // (copybooks), which their own compilation checks.
@@ -464,8 +638,8 @@ impl V<'_> {
         match g.verb {
             Verb::Lookup => {
                 let ix = self.sc.index(&g.path).ok_or_else(|| format!("no index {}", g.path))?;
-                if ix.vector.is_some() {
-                    return Err(format!("{} is a vector index; grant search on its aggregate instead", ix.name));
+                if ix.vector.is_some() || ix.text.is_some() {
+                    return Err(format!("{} is a vector or text index; grant search on its aggregate instead", ix.name));
                 }
                 let t = g.target.as_deref().unwrap_or("");
                 if ix.on.split('/').next() != Some(t) {
@@ -547,8 +721,24 @@ pub fn validate(sc: &Schema) -> Vec<Problem> {
     for i in &sc.indexes {
         v.index(i);
     }
-    for p in &sc.profiles {
+    for (i, p) in sc.profiles.iter().enumerate() {
         v.profile(p);
+        // The first profile of a principal wins at run time and the later one's grants answer 403, so
+        // a second profile for the same service, agent or program can never take effect (issue 258).
+        if !p.id.is_empty()
+            && let Some(first) = sc.profiles[..i].iter().find(|q| q.kind == p.kind && q.id == p.id)
+        {
+            v.bad(
+                format!("profile/{}", p.name),
+                format!(
+                    "profile {}: the {} {:?} already has profile {}; a principal has one profile, so merge the grants",
+                    p.name,
+                    p.kind.word(),
+                    p.id,
+                    first.name
+                ),
+            );
+        }
     }
     v.out
 }

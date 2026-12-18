@@ -149,7 +149,7 @@ impl Tool {
     }
 }
 
-static TOOLS: [Tool; 20] = [
+static TOOLS: [Tool; 22] = [
     Tool {
         name: "aggregate_read",
         profile: Profile::Read,
@@ -180,6 +180,18 @@ static TOOLS: [Tool; 20] = [
         method: "GET",
         route: "/v1/lookup/",
         path_arg: Some("index"),
+        body: false,
+        dli: false,
+        suffix: "",
+        who: None,
+        definition: OnceLock::new(),
+    },
+    Tool {
+        name: "aggregate_find",
+        profile: Profile::Read,
+        method: "GET",
+        route: "/v1/find/",
+        path_arg: Some("type"),
         body: false,
         dli: false,
         suffix: "",
@@ -343,6 +355,18 @@ static TOOLS: [Tool; 20] = [
         definition: OnceLock::new(),
     },
     Tool {
+        name: "admin_index_advice",
+        profile: Profile::Admin,
+        method: "GET",
+        route: crate::indexadvice::PATH,
+        path_arg: None,
+        body: false,
+        dli: false,
+        suffix: "",
+        who: None,
+        definition: OnceLock::new(),
+    },
+    Tool {
         name: "admin_bulk_export",
         profile: Profile::Admin,
         method: "GET",
@@ -403,9 +427,12 @@ fn definition(t: &Tool) -> Value {
             json!({"path": s("Agg[/key[/Type/key...]][/Type], keys percent-encoded"), "as_of": int("read as of a version (the profile must allow it)"),
                    "limit": int("listing: at most this many nodes (1 to 1000, default 100; within the grant's limit)"), "after": s("listing: after this key"),
                    "prefix": s("listing: the first key parts equal to these"), "to": s("listing: through these first key parts"),
+                   "from": s("listing: from these first key parts (inclusive; the lower end of a descending listing)"),
                    "tree": flag("the node with its subtree as the profile grants it"), "each": int("with tree: at most this many children in each listing"),
-                   "where": json!({"type": ["object", "string"], "description": "listing: a filter on fields the profile shows, {field: value} or {field: {eq|ne|gt|ge|lt|le: value}}, all must hold; with it `limit` is how many nodes are examined and `next` continues after the last"}),
+                   "where": json!({"type": ["object", "string"], "description": "listing: a filter on fields the profile shows, {field: value}, {field: {eq|ne|gt|ge|lt|le: value, ...}}, {and|or: [filters]} or {not: filter}; the members of an object all hold; with it `limit` is how many nodes are examined and `next` continues after the last"}),
                    "count": flag("listing: answer {count, next, scanned, version} for the nodes examined (at most limit) instead of the nodes; add the counts of the pages until next is null"),
+                   "order": s("listing: asc (key order, the default) or desc (reverse key order)"),
+                   "group_by": s("listing: with count or aggregate, FIELD[,FIELD] (at most four): the counts and aggregates per distinct value of the fields, as groups [{key, count, aggregate}] in the answer"),
                    "aggregate": s("listing: sum:FIELD, min:FIELD or max:FIELD of a field the profile shows, over the nodes examined (at most limit, matching where) that have a value; answer {count, next, scanned, version, aggregate: {op, field, value, values}}, value null for no value; combine the pages until next is null")}),
             vec!["path"],
         ),
@@ -426,6 +453,16 @@ fn definition(t: &Tool) -> Value {
                    "count": flag("answer {count, next, scanned, version} for at most limit hits (entries the caller may see; scanned equals count) instead of the results")}),
             vec!["index"],
         ),
+        "aggregate_find" => (
+            "Find nodes by a field",
+            "Ask a native node type by the value of its fields and let the server choose the index (a synchronous index of the type whose leading parts are those fields; 422 no-index when there is none, never a scan). The answer is the lookup's, `index` names the index used: GET /v1/find/{type}.",
+            json!({"type": s("the node type's path, as the schema writes it (Customer, Customer/Account)"), "by": s("the field(s) the type is asked by, separated by commas"),
+                   "key": s("the value(s) of the fields in by, separated by commas, each percent-encoded"), "limit": int("at most this many results"),
+                   "from": s("the index parts after those of key, from these (inclusive), comma-separated"), "to": s("the index parts after those of key, through these (inclusive)"),
+                   "prefix": s("instead of from/to: the next part is a string that starts with this"), "after": s("continue behind the next of an earlier answer"),
+                   "count": flag("answer {count, next, scanned, version} for at most limit hits instead of the results")}),
+            vec!["type", "by", "key"],
+        ),
         "aggregate_search" => (
             "Search aggregates",
             "Rank the text of a native aggregate that you may read (search <aggregate> ... budget n tokens): POST /v1/search/{aggregate}.",
@@ -434,9 +471,9 @@ fn definition(t: &Tool) -> Value {
         ),
         "aggregate_vector_search" => (
             "Find nearest aggregate records",
-            "Find nearest records of a vector index by text or vector (cosine), subject to search and get grants. Filters match ordinary visible fields.",
+            "Find nearest records of a vector index by text or vector (cosine), subject to search and get grants. Filters match ordinary visible fields; where takes conditions (eq, ne, gt, ge, lt, le, and, or, not) applied inside the search.",
             json!({"index": s("the vector index name"), "query": s("text to embed, instead of vector"), "vector": {"type": "array", "items": {"type": "number"}},
-                   "filter": {"type": "object"}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}, "budget": {"type": "integer", "minimum": 1},
+                   "filter": {"type": "object"}, "where": {"type": "object"}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}, "budget": {"type": "integer", "minimum": 1},
                    "min_version": int("wait for this native write's version"), "wait_ms": {"type": "integer", "minimum": 0, "maximum": 5000},
                    "rerank": flag("use the configured reranker for a text query"), "exact": flag("scan for exact neighbors"),
                    "ef_search": {"type": "integer", "minimum": 1, "maximum": 4096}}),
@@ -445,9 +482,10 @@ fn definition(t: &Tool) -> Value {
         "aggregate_txn" => (
             "Write aggregates",
             "Several writes to native aggregates as one serializable transaction (all or none), within what your profile may write and its txn scope: POST /v1/txn.",
-            json!({"ops": {"type": "array", "items": {"type": "object", "properties": {"op": {"enum": ["insert", "update", "put", "delete", "unchanged", "check"]}, "path": {"type": "string"},
+            json!({"ops": {"type": "array", "items": {"type": "object", "properties": {"op": {"enum": ["insert", "update", "put", "delete", "move", "copy", "unchanged", "check"]}, "path": {"type": "string"}, "to": {"type": "string"},
                    "fields": {"type": "object"}, "add": {"type": "object"}, "if_exists": {"type": "boolean"}, "position": {}, "since": {"type": ["integer", "string"]},
-                   "as": {"type": ["string", "object"]}, "where": {"type": "object"}}, "required": ["op", "path"]}}}),
+                   "as": {"type": ["string", "object"]}, "where": {"type": ["object", "array"]}, "after": {"type": ["object", "array"]},
+                   "if_version": {"type": ["integer", "string"]}, "scope": {"enum": ["node", "aggregate"]}, "returning": {"type": ["boolean", "array"]}}, "required": ["op", "path"]}}}),
             vec!["ops"],
         ),
         "proposal_submit" => (
@@ -541,20 +579,102 @@ fn definition(t: &Tool) -> Value {
             vec!["path"],
         ),
     };
+    describe_props(t.name, &mut props);
     if t.profile != Profile::Admin && t.who.is_none() {
-        props["profile"] = if matches!(t.name, "aggregate_read" | "dli_read") {
+        let diag = if matches!(t.name, "aggregate_read" | "dli_read") {
             json!({"enum": ["stats", "explain"], "description": "Admin-only diagnostic mode"})
         } else {
             json!({"enum": ["stats"], "description": "Admin-only request statistics"})
         };
+        // `explain` is the name (issue 257); `profile` is the deprecated alias.
+        props["explain"] = if matches!(t.name, "aggregate_read" | "dli_read") {
+            json!({"enum": ["plan", "stats"], "description": "Admin-only query plan (plan) or request statistics (stats)"})
+        } else {
+            json!({"enum": ["stats"], "description": "Admin-only request statistics"})
+        };
+        props["profile"] = diag;
     }
     let write = matches!(
         t.name,
         "admin_reorg_start" | "admin_bulk_load_batch" | "aggregate_txn" | "proposal_submit" | "proposal_withdraw" | "proposal_approve" | "proposal_reject"
     );
+    // A proposal changes nothing until it is approved and a reorganization keeps the data: neither
+    // is destructive (issue 417), but both write, so they are not read-only.
+    let destructive = write && !matches!(t.name, "proposal_submit" | "admin_reorg_start");
     json!({"name": t.name, "title": title, "description": description,
            "inputSchema": {"type": "object", "properties": props, "required": required, "additionalProperties": false},
-           "annotations": {"readOnlyHint": !write, "destructiveHint": write, "idempotentHint": !write, "openWorldHint": false}})
+           "annotations": {"readOnlyHint": !write, "destructiveHint": destructive, "idempotentHint": !write, "openWorldHint": false}})
+}
+
+/// Descriptions of the parameters the table in `definition` gives only a type (an agent reads
+/// nothing but this schema, issue 416), including the properties of the items of `ops`.
+fn describe_props(tool: &str, props: &mut Value) {
+    let ops_items: &[(&str, &str)] = &[
+        (
+            "op",
+            "the operation: insert, update, put, delete, move, copy (the last two and put, unchanged and check where the route accepts them), unchanged (the record must still be at `since`) or check (a precondition on field values)",
+        ),
+        ("path", "the record or node, Agg/key[/Type/key...]"),
+        ("to", "move and copy: the target path"),
+        ("fields", "the field values: {field: value}; a field the profile does not grant is refused"),
+        ("add", "update: {field: number}, added to the stored number in the same transaction"),
+        ("if_exists", "delete: true to succeed when the node is already gone"),
+        ("position", "insert and move: where among the twins, as a key (before this key) or an index; the default is key order"),
+        ("since", "unchanged and update: the version the caller read; the write is refused when the record changed after it"),
+        ("as", "put, copy and move: the new key (a string) or a map of key parts to their new values"),
+        ("where", "check: a condition on field values, {field: value} or {field: {eq|ne|gt|ge|lt|le: value}}"),
+        ("after", "update and put: conditions on the node as the operation leaves it, in the form of `where`; the transaction fails when one does not hold"),
+        ("if_version", "the version the node must still have (a decimal string); the write is refused when it changed"),
+        ("returning", "update and put: true, or an array of field names, to get their values after the operation"),
+        ("scope", "with if_version: aggregate guards the node and everything below it"),
+    ];
+    let named: &[(&str, &str)] = match tool {
+        "aggregate_search" => &[("budget", "answer within about this many tokens"), ("limit", "at most this many results (1 to 100)")],
+        "aggregate_vector_search" => &[
+            ("vector", "the query vector, instead of query: numbers, as many as the index's dimensions"),
+            ("filter", "match only records whose visible fields equal these values: {field: value}"),
+            ("where", "conditions applied inside the nearest-neighbour search (eq, ne, gt, ge, lt, le, and, or, not)"),
+            ("limit", "at most this many neighbours (1 to 100)"),
+            ("budget", "answer within about this many tokens"),
+            ("wait_ms", "wait up to this long (at most 5000) for min_version to be applied"),
+            ("ef_search", "the HNSW search breadth (1 to 4096); larger is slower and more exact"),
+        ],
+        "admin_bulk_export" => &[("kind", "aggregate (native data) or dli (a DBD/PSB database)")],
+        "admin_bulk_load_status" | "admin_bulk_load_batch" => &[("kind", "aggregate (native data) or dli (a DBD/PSB database)")],
+        _ => &[],
+    };
+    let Some(map) = props.as_object_mut() else { return };
+    for (n, d) in named {
+        if let Some(p) = map.get_mut(*n).and_then(Value::as_object_mut) {
+            p.entry("description").or_insert_with(|| json!(d));
+        }
+    }
+    let item_props = match tool {
+        "aggregate_txn" | "proposal_submit" => map.get_mut("ops").and_then(|o| o.pointer_mut("/items/properties")),
+        "admin_bulk_load_batch" => {
+            if let Some(r) = map.get_mut("records").and_then(Value::as_object_mut) {
+                r.entry("description").or_insert_with(|| json!("the records to insert: path (exact path) and fields, 1 to 256 of them"));
+            }
+            map.get_mut("records").and_then(|o| o.pointer_mut("/items/properties"))
+        }
+        _ => None,
+    };
+    if let Some(ip) = item_props.and_then(Value::as_object_mut) {
+        for (n, d) in ops_items.iter().chain([("fields", "the field values: {field: value}")].iter().filter(|_| tool == "admin_bulk_load_batch")) {
+            if let Some(p) = ip.get_mut(*n).and_then(Value::as_object_mut) {
+                p.entry("description").or_insert_with(|| json!(d));
+            }
+        }
+    }
+    if tool == "aggregate_txn" || tool == "proposal_submit" {
+        if let Some(o) = map.get_mut("ops").and_then(Value::as_object_mut) {
+            o.entry("description").or_insert_with(|| json!("the writes, applied together or not at all"));
+        }
+        // `position` has no fixed type: a key or an index.
+        if let Some(p) = map.get_mut("ops").and_then(|o| o.pointer_mut("/items/properties/position")).and_then(Value::as_object_mut) {
+            p.entry("type").or_insert_with(|| json!(["string", "integer"]));
+        }
+    }
 }
 
 impl DataTools {
@@ -567,7 +687,7 @@ impl DataTools {
     }
 
     fn served(&self, t: &Tool) -> bool {
-        if t.route == crate::typestats::PATH {
+        if t.route == crate::typestats::PATH || t.route == crate::indexadvice::PATH {
             return self.caller.identity.profiles.contains(&Profile::Admin) && self.app.native.is_some();
         }
         if t.route == crate::reorg::PATH {
@@ -597,7 +717,16 @@ impl DataTools {
         let Some(who) = t.who else {
             // Under access profiles a caller whose profile grants nothing (or who has none)
             // is not offered tools every call of which would be refused.
-            return self.app.access.as_ref().is_none_or(|ap| !ap.guard(&self.caller.identity.principal).profile.grants.is_empty());
+            return self.app.access.as_ref().is_none_or(|ap| {
+                let grants = &ap.guard(&self.caller.identity.principal).profile.grants;
+                // aggregate_txn writes: a profile with only get, list or propose grants (propose
+                // grants are not writes) can never succeed with it (issue 417).
+                if t.name == "aggregate_txn" {
+                    use oliviadb_schema::ir::Verb;
+                    return grants.iter().any(|g| !g.propose && matches!(g.verb, Verb::Insert | Verb::Update | Verb::Delete));
+                }
+                !grants.is_empty()
+            });
         };
         if !self.app.proposals {
             return false;
@@ -634,10 +763,14 @@ impl DataTools {
             }
             path.push_str(t.suffix);
         }
-        let rest = a.iter().filter(|(k, _)| Some(k.as_str()) != t.path_arg && k.as_str() != "profile");
+        let rest = a.iter().filter(|(k, _)| Some(k.as_str()) != t.path_arg && k.as_str() != "profile" && k.as_str() != "explain");
         let mut q = BTreeMap::new();
-        if let Some(mode) = a.get("profile") {
-            q.insert("profile".into(), mode.as_str().ok_or_else(|| bad("profile: a string".into()))?.into());
+        if a.contains_key("profile") && a.contains_key("explain") {
+            return Err(bad("give `explain` or its deprecated alias `profile`, not both".into()));
+        }
+        if let Some((name, mode)) = a.get("explain").map(|m| ("explain", m)).or_else(|| a.get("profile").map(|m| ("profile", m))) {
+            let m: String = mode.as_str().ok_or_else(|| bad(format!("{name}: a string")))?.into();
+            q.insert("profile".into(), if name == "explain" && m == "plan" { "explain".into() } else { m });
         }
         let mut body = vec![];
         if t.body {
@@ -662,6 +795,12 @@ impl DataTools {
         }
         if t.route == crate::typestats::PATH {
             let result = crate::typestats::handle(&self.app, &self.caller, t.method, &q);
+            let status = result.as_ref().map_or_else(|p| p.status, |(status, _)| *status);
+            crate::audit(&self.app, Some(&self.caller), t.method, t.route, status, None);
+            return result.map(|(_, v)| HostReply::Json(v));
+        }
+        if t.route == crate::indexadvice::PATH {
+            let result = crate::indexadvice::handle(&self.app, &self.caller, t.method, &q);
             let status = result.as_ref().map_or_else(|p| p.status, |(status, _)| *status);
             crate::audit(&self.app, Some(&self.caller), t.method, t.route, status, None);
             return result.map(|(_, v)| HostReply::Json(v));
@@ -703,6 +842,11 @@ impl HostTools for DataTools {
 
     fn has_tool(&self, name: &str) -> bool {
         self.tool(name).is_some()
+    }
+
+    fn describe_error(&self, msg: &str) -> Option<(String, Value)> {
+        let p = crate::Problem::from_tool(msg.to_string());
+        Some((format!("{} {}: {}", p.status, p.kind, p.detail), p.json()))
     }
 
     fn call(&self, name: &str, args: &Value) -> Option<Result<Value, (String, Value)>> {
@@ -881,7 +1025,17 @@ pub fn post_parsed(app: &Arc<App>, caller: &Caller, headers: &hyper::HeaderMap, 
         };
         if let Some(n) = named {
             match h("mcp-name").map(decode_header) {
-                None => return mismatch("Mcp-Name header missing".into()),
+                // Say what the header must hold: the body's value, which the caller already wrote.
+                None => {
+                    let what = if method == "resources/read" {
+                        "resource uri"
+                    } else if method == "prompts/get" {
+                        "prompt name"
+                    } else {
+                        "tool name"
+                    };
+                    return mismatch(format!("Mcp-Name header missing: for {method} it must be the {what} of the body, '{n}'"));
+                }
                 Some(None) => return mismatch("Mcp-Name header is not valid Base64".into()),
                 Some(Some(v)) if v != n => return mismatch(format!("Mcp-Name header value '{v}' does not match body value '{n}'")),
                 _ => {}
@@ -941,5 +1095,123 @@ mod tests {
         assert!(!origin_ok(&headers, Some("http://db.example")));
         headers.append(hyper::header::ORIGIN, origin);
         assert!(!origin_ok(&headers, trusted.as_deref()));
+    }
+
+    fn missing_descriptions(schema: &Value, at: &str, out: &mut Vec<String>) {
+        if let Some(props) = schema["properties"].as_object() {
+            for (k, v) in props {
+                let here = format!("{at}.{k}");
+                if v["description"].as_str().is_none_or(str::is_empty) {
+                    out.push(here.clone());
+                }
+                missing_descriptions(&v["items"], &format!("{here}[]"), out);
+            }
+        }
+    }
+
+    #[test]
+    fn every_parameter_of_every_tool_has_a_description() {
+        let mut missing = Vec::new();
+        for t in TOOLS.iter() {
+            missing_descriptions(&t.definition()["inputSchema"], t.name, &mut missing);
+        }
+        for (_, t) in oliviadb_mcp::Server::tool_catalogue() {
+            missing_descriptions(&t["inputSchema"], t["name"].as_str().unwrap(), &mut missing);
+        }
+        assert!(missing.is_empty(), "parameters without a description: {missing:?}");
+        for name in ["aggregate_txn", "proposal_submit"] {
+            let t = TOOLS.iter().find(|t| t.name == name).unwrap();
+            assert!(t.definition().pointer("/inputSchema/properties/ops/items/properties/position/type").is_some(), "{name}: position has no type");
+        }
+    }
+
+    // ---- the tool table of docs/mcp.md, generated from the code ----
+
+    const TABLE_BEGIN: &str = "<!-- tool-table:begin (generated by the test mcp::tests::tool_table_in_docs; OLIVIADB_BLESS_DOCS=1 rewrites it) -->";
+    const TABLE_END: &str = "<!-- tool-table:end -->";
+
+    fn arg_names(schema: &Value) -> String {
+        let required: Vec<&str> = schema["required"].as_array().map(|r| r.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        let Some(props) = schema["properties"].as_object() else { return String::new() };
+        let mut out = Vec::new();
+        for (k, v) in props {
+            let star = if required.contains(&k.as_str()) { "*" } else { "" };
+            let items = &v["items"];
+            if v["type"] == "array" && items["properties"].is_object() {
+                out.push(format!("`{k}{star}`[`{}`]", arg_names(items).replace('`', "")));
+            } else {
+                out.push(format!("`{k}{star}`"));
+            }
+        }
+        out.join(", ")
+    }
+
+    fn hints(a: &Value) -> &'static str {
+        match (a["readOnlyHint"].as_bool().unwrap_or(false), a["destructiveHint"].as_bool().unwrap_or(false), a["idempotentHint"].as_bool().unwrap_or(false)) {
+            (true, _, true) => "read-only, idempotent",
+            (true, _, false) => "read-only",
+            (false, true, true) => "destructive, idempotent",
+            (false, true, false) => "destructive",
+            (false, false, true) => "not destructive, idempotent",
+            (false, false, false) => "not destructive",
+        }
+    }
+
+    pub(super) fn tool_table() -> String {
+        let mut rows: Vec<(String, String, String, String)> = Vec::new();
+        let mut add = |profile: Profile, t: &Value| {
+            let p = match profile {
+                Profile::Read => "read",
+                Profile::Memory => "write",
+                Profile::Admin => "admin",
+                Profile::MemoryAudit => "memory_audit",
+            };
+            rows.push((t["name"].as_str().unwrap().to_string(), p.to_string(), arg_names(&t["inputSchema"]), hints(&t["annotations"]).to_string()));
+        };
+        for (p, t) in oliviadb_mcp::Server::tool_catalogue() {
+            add(p, &t);
+        }
+        for t in TOOLS.iter() {
+            add(t.profile, t.definition());
+        }
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.dedup_by(|a, b| a.0 == b.0);
+        let mut out = format!(
+            "{TABLE_BEGIN}\n\n{} tools in all (an asterisk marks a required argument):\n\n| tool | profile | arguments | annotations |\n|---|---|---|---|\n",
+            rows.len()
+        );
+        for (n, p, a, h) in &rows {
+            out.push_str(&format!("| `{n}` | {p} | {a} | {h} |\n"));
+        }
+        out.push_str(&format!("\n{TABLE_END}"));
+        out
+    }
+
+    #[test]
+    fn proposal_submit_and_reorg_are_not_destructive() {
+        // Issue 417: with destructiveHint true, hosts ask for confirmation on every call.
+        for name in ["proposal_submit", "admin_reorg_start"] {
+            let t = TOOLS.iter().find(|t| t.name == name).unwrap();
+            assert_eq!(t.definition()["annotations"]["destructiveHint"], false, "{name}");
+            assert_eq!(t.definition()["annotations"]["readOnlyHint"], false, "{name}");
+        }
+        let txn = TOOLS.iter().find(|t| t.name == "aggregate_txn").unwrap();
+        assert_eq!(txn.definition()["annotations"]["destructiveHint"], true);
+    }
+
+    #[test]
+    fn tool_table_in_docs() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/mcp.md");
+        let doc = std::fs::read_to_string(path).unwrap();
+        let (b, e) = (doc.find("<!-- tool-table:begin").expect("tool-table:begin marker in docs/mcp.md"), doc.find(TABLE_END).expect("tool-table:end marker"));
+        let want = tool_table();
+        let have = &doc[b..e + TABLE_END.len()];
+        if have != want {
+            if std::env::var("OLIVIADB_BLESS_DOCS").is_ok() {
+                std::fs::write(path, format!("{}{}{}", &doc[..b], want, &doc[e + TABLE_END.len()..])).unwrap();
+            } else {
+                panic!("the tool table in docs/mcp.md differs from the tools in the code; run this test with OLIVIADB_BLESS_DOCS=1 to rewrite it");
+            }
+        }
     }
 }

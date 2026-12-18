@@ -5,7 +5,7 @@ What it does: you describe your records as classes in your own language, mark th
 children, and the client writes the [`.olv` schema](schema-language.md) from them, the way
 Hibernate's `ddl-auto` writes tables. The `.olv` file stays the source of truth: it is what you
 check, plan, review and deploy, and `oliviadb codegen` turns it back into classes. The four
-languages emit the same text for the same model.
+languages emit the same text for the same model, with one difference in enums (below).
 
 <figure class="olv-diagram" markdown>
 
@@ -177,7 +177,7 @@ client's tests compare the emitted text with it, check it with `oliviadb schema 
 | aggregate | `@Aggregate` | `#[olv(aggregate)]` | `aggregate(name, {...})` | `@olv.aggregate()` |
 | child, twins | `@Child(parent=..., unique / duplicate / ordered)` | `#[olv(child, parent = T, unique)]` | `child(name, {unique, duplicate, ordered})` | `@olv.child(Parent, unique=True)` |
 | key part | `@Key(type, desc)` | `#[olv(key, ty, desc)]` | `k(name, type, {desc})` | `olv.key(type, desc=)` |
-| field | `@Field(number, type, pii, label, description)` | `#[olv(field = N, ty, pii, label)]` | `f(N, type, {pii, label})` | `olv.field(N, type, pii=, label=)` |
+| field | `@Field(number, type, pii, label, description, optional)` | `#[olv(field = N, ty, pii, label, optional)]` | `f(N, type, {pii, label, optional})` | `olv.field(N, type, pii=, label=, optional=)` |
 | index | `@Index(name, fields, unique, async)` | `Index::new::<T>(name, &[..])` | `{name, on, fields}` | `olv.Index(name, cls, [..])` |
 | profile | `@Profile(name, service, settings, grants)` | `Profile::new(name).line(..)` | `{name, service, grants}` | `olv.Profile(name, grants=[..])` |
 
@@ -193,6 +193,15 @@ schema; the plan is `oliviadb schema plan`, so it needs the `oliviadb` command o
 | Rust (cargo) | a small binary calling `oliviadb::schema::cli::run(&schema, &args)`: `cargo run --bin olv -- emit --out schema.olv` | add `--plan schema/deployed.olv`; or `oliviadb::schema::build::emit` in a `build.rs` whose build-dependencies hold the crate with the types |
 | TypeScript (npm) | `"schema": "oliviadb-schema schema.ts --out schema.olv"` in `package.json`, `npm run schema`; the project needs `"type": "module"` in its `package.json` (the client is an ES module package, as is the schema file) | add `--plan schema/deployed.olv` |
 | Python | `python -m oliviadb.schema app.models --out schema.olv`, or the entry point `oliviadb-schema` | add `--plan schema/deployed.olv` |
+
+The Java goal reads compiled classes: on a project that was not compiled it stops with a message
+that names the class, and `mvn compile oliviadb:schema` works (inside a build the goal is bound
+to `process-classes`, after compilation).
+
+**Enums.** A Python enum has values, and the emitted type lists them (`open = "O"`). A
+Java enum has only its constants, so a Java field of an enum type with no `type` in `@Field` is
+emitted with each constant name as its stored text (`enum { open = "open", closed = "closed" }`).
+To store other texts, as the example above does, give the type: `@Field(number = 3, type = "enum { open = \"O\", closed = \"C\" }")`.
 
 The exit code is the plan's: 0 accepted, 2 a breaking change refused, 3 the tool failed. Keep
 the deployed file under version control (it is what the next plan compares against) and raise
@@ -262,3 +271,14 @@ environment that has real data; the call is not a migration tool.
   ([changing a schema](schema-language.md#changing-a-schema)).
 * The check of the model happens in `oliviadb schema check`; the emit step reports only what it
   cannot write (a missing type, a child without its parent).
+
+## Optional fields
+
+A field that may have no value is declared `optional`, in every language: the option `optional`
+of the mark (`@Field(optional = true)`, `#[olv(field = N, optional)]`, `f(N, type, { optional: true })`,
+`olv.field(N, optional=True)`), or the language's own type for "maybe absent", from which the type
+of the field is inferred where it can be: `java.util.Optional<T>` (also `OptionalInt`, `OptionalLong`,
+`OptionalDouble`), `Option<T>`, `Optional[T]` and `T | None`. TypeScript has no inference and only
+the option. The emitted text is `1 nick: string(20) optional`. A key part cannot be optional and is
+refused. Without the declaration the field is emitted as required, and planning it against a schema
+that says `optional` is refused as `optional -> required`.

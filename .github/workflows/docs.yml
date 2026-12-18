@@ -67,3 +67,16 @@ jobs:
             git -C "$RUNNER_TEMP/pages" commit -q -m "Pages: custom domain docs.olivia-db.com"
             git -C "$RUNNER_TEMP/pages" push -q origin HEAD:gh-pages
           fi
+          # robots.txt and llms.txt (docs-root/) live at the root of the published branch, where
+          # crawlers look for them; mike only writes version directories, so they stay across
+          # releases, and this step puts them back if they are missing or differ (issue #433).
+          git -C "$RUNNER_TEMP/pages" fetch -q origin gh-pages
+          git -C "$RUNNER_TEMP/pages" checkout -q --detach FETCH_HEAD
+          # Every file of docs-root/ goes there, including the search engine ownership file
+          # (google*.html): removing it loses the site's verification.
+          cp docs-root/* "$RUNNER_TEMP/pages/"
+          (cd docs-root && git -C "$RUNNER_TEMP/pages" add -- *)
+          if ! git -C "$RUNNER_TEMP/pages" diff --cached --quiet; then
+            git -C "$RUNNER_TEMP/pages" commit -q -m "Pages: root files (robots.txt, llms.txt, site verification)"
+            git -C "$RUNNER_TEMP/pages" push -q origin HEAD:gh-pages
+          fi

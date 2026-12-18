@@ -181,7 +181,7 @@ and the facts it took from it, so that the next run can recall them.
 language models.
 
 **An access rule.** Usually on the collection or the key. OliviaDB's memory keys carry the
-`read` or `memory` profile, and a search ranks only the records the caller may read
+`read` or `write` scope, and a search ranks only the records the caller may read
 ([agent memory](agent-memory.md)).
 
 **Where it is the better choice.**
@@ -339,14 +339,14 @@ cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "schema": "bank.olv",
  "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
-               "principal": "shop-app", "profiles": ["read", "memory"]}],
+               "principal": "shop-app", "scopes": ["read", "write"]}],
  "sql": {"listen": "127.0.0.1:5433",
          "users": [{"name": "reports", "password": "$(oliviadb-sql-server --scram < reports-password)",
                     "tenant": "shop", "principal": "reports"}]}}
 EOF2
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
-until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 until pg_isready -q -h 127.0.0.1 -p 5433; do sleep 0.2; done
 put() {
   curl -fsS --cacert server.pem -H "authorization: Token $(cat api-key)" \

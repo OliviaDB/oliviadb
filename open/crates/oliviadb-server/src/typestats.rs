@@ -7,6 +7,7 @@
 
 use crate::native::stats::{Counts, Name, Scan};
 use crate::{App, Caller, Problem};
+use oliviadb_core::sync::MutexExt;
 use oliviadb_mcp::Profile;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -26,7 +27,7 @@ pub(crate) struct History(Mutex<VecDeque<Arc<Sample>>>);
 
 impl History {
     pub(crate) fn latest(&self) -> Option<Arc<Sample>> {
-        self.0.lock().unwrap().back().cloned()
+        self.0.lock_ok().back().cloned()
     }
 }
 
@@ -40,7 +41,7 @@ pub(crate) fn refresh(app: &App) -> Result<Arc<Sample>, Problem> {
     let t = std::time::Instant::now();
     let scan = n.type_scan()?;
     let sample = Arc::new(Sample { at_ms: now_ms(), scan_ms: t.elapsed().as_millis() as u64, scan });
-    let mut h = app.metrics.type_stats.0.lock().unwrap();
+    let mut h = app.metrics.type_stats.0.lock_ok();
     if h.len() == KEEP {
         h.pop_front();
     }
@@ -82,7 +83,7 @@ fn row(name: &Name, c: &Counts, first: Option<&Counts>, hours: f64, labels: [&st
 }
 
 fn report(h: &History) -> Option<Value> {
-    let q = h.0.lock().unwrap();
+    let q = h.0.lock_ok();
     let (last, first) = (q.back()?, q.front()?);
     let hours = (last.at_ms - first.at_ms) as f64 / 3_600_000.0;
     let cmp = !Arc::ptr_eq(last, first);

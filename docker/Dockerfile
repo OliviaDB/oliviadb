@@ -15,7 +15,7 @@
 # and an SBOM attestation (release.yml).
 
 # rust:1.100-trixie, pinned by digest (Dependabot keeps tag and digest current).
-FROM rust:1.100-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5 AS build
+FROM rust:1.100-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS build
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -29,14 +29,26 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 ARG OLIVIADB_REVISION=unknown
 ARG OLIVIADB_VERSION=dev
 ARG OLIVIADB_SOURCE=https://github.com/OliviaDB/oliviadb
+# Artifact Hub (docs/docker.md, "Artifact Hub"): the build date (RFC 3339) and the raw Markdown
+# readme of the commit built; the release passes both.
+ARG OLIVIADB_CREATED=1970-01-01T00:00:00Z
+ARG OLIVIADB_README_URL=https://raw.githubusercontent.com/OliviaDB/oliviadb/main/README.md
 LABEL org.opencontainers.image.title="OliviaDB" \
       org.opencontainers.image.description="OliviaDB server: network API, agent memory, SQL projection" \
+      org.opencontainers.image.created="${OLIVIADB_CREATED}" \
+      org.opencontainers.image.url="https://olivia-db.com" \
+      org.opencontainers.image.documentation="https://olivia-db.com/docs/" \
+      org.opencontainers.image.vendor="OliviaDB" \
+      io.artifacthub.package.readme-url="${OLIVIADB_README_URL}" \
+      io.artifacthub.package.category="database" \
+      io.artifacthub.package.license="Apache-2.0" \
+      io.artifacthub.package.keywords="database,agent-memory,ai-agents,mcp,postgresql-wire,change-data-capture" \
+      io.artifacthub.package.maintainers="[{\"name\":\"The OliviaDB Authors\",\"email\":\"releases@olivia-db.com\"}]" \
       org.opencontainers.image.source="${OLIVIADB_SOURCE}" \
       org.opencontainers.image.revision="${OLIVIADB_REVISION}" \
       org.opencontainers.image.version="${OLIVIADB_VERSION}" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.base.name="docker.io/library/debian:trixie-slim" \
-      io.modelcontextprotocol.server.name="io.github.OliviaDB/oliviadb"
+      org.opencontainers.image.base.name="docker.io/library/debian:trixie-slim"
 # Only Debian main packages: certificates, openssl (the self-signed certificate at first
 # start), tini (signals and zombies). No curl: the health check is `oliviadb-server --health`.
 # docker/packages.txt lists what the image may hold; tools/docker-test.sh checks it, and that
@@ -50,6 +62,7 @@ RUN apt-get update \
  && printf '%s\n' "${OLIVIADB_REVISION}" > /etc/oliviadb-revision
 COPY --from=build /out/ /usr/local/bin/
 COPY docker/entrypoint.sh /usr/local/bin/oliviadb-entrypoint
+COPY docker/seccomp-default.json /usr/share/oliviadb/seccomp-default.json
 COPY LICENSE LICENSE.md NOTICE THIRD_PARTY.md /usr/share/doc/oliviadb/
 USER 10001:10001
 WORKDIR /data

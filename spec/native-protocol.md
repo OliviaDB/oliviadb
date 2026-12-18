@@ -109,7 +109,7 @@ not apply here.
 
 | opcode | direction | body |
 |---|---|---|
-| `0x01 HELLO` | client → server, stream 1, first frame | `versions: u16 count, u16*`; `options: varint count, (str, str)*` (`compression` = `lz4` or `none`, `client` = name and version) |
+| `0x01 HELLO` | client → server, stream 1, first frame | `versions: u16 count, u16*`; `options: varint count, (str, str)*` (`compression` = `lz4` or `none`, `client` = name and version, `change_started` = `1`: the client understands STARTED, below; `change_caught_up` = `1`: the client understands CAUGHT_UP, section 4) |
 | `0x02 READY` | server → client | `version: u16`; `server: str`; `max_frame: u32`; `options` as in HELLO, the chosen ones |
 | `0x03 AUTH` | client → server | `scheme: str` (`token` or `bearer`); `credential: lp` |
 | `0x04 AUTH_OK` | server → client | `tenant: str`; `principal: str` |
@@ -121,10 +121,14 @@ not apply here.
 | `0x15 CHANGE` | server → client | one change record on the stream of a CHANGES request (section 4) |
 | `0x16 END` | server → client | the stream ends: the last frame of a CHANGES stream after CANCEL, or of an empty result |
 | `0x17 UNDESCRIBE` | server → client | `id: varint`: the descriptor is dropped (section 5); a later use of the type comes with a new DESCRIBE and a new id |
+| `0x18 STARTED` | server → client | `position: str`: the first frame of the stream of a CHANGES request, sent when the server has fixed the stream's start (section 4, CHANGES); only when HELLO offered `change_started=1` (READY repeats it) |
+| `0x19 CAUGHT_UP` | server → client | `position: str`: on the stream of a CHANGES request, once: the stream has delivered every change up to the head fixed when it opened (section 4, "A bounded read of the backlog"); only when HELLO offered `change_caught_up=1` (READY repeats it) |
 | `0x20 CANCEL` | client → server | `stream: u32`: stops a request in flight or a change stream; answered with END on that stream |
 | `0x21 PING` / `0x22 PONG` | both | `data: lp`, echoed |
+| `0x23 CREDIT` | client → server | `n: varint`, on the stream of a CHANGES request that was opened with `credit`: the server may send `n` more CHANGE frames (section 3, "Flow control of change streams") |
 | `0x30`-`0x3F` | both | DL/I programs through the server: DLI_SCHEDULE, DLI_SCHEDULED, DLI_CALL, DLI_RESULT, DLI_END, DLI_OUTCOME, DLI_DONE, DLI_LIBRARY, DLI_MEMBERS, DLI_LAYOUT, DLI_LAYOUT_NUMBER, DLI_CALL_AHEAD, DLI_RESULTS, DLI_SETTLE, DLI_WATCH, DLI_TAKE_BACK (`dli-programs.md`, section 3; draft); HELLO's option `dli_read_ahead` asks for GN/GNP read-ahead, READY's gives the most the server runs (`dli-programs.md` 3.6) |
 | `0x41`–`0x42` | client → server / server → client | DLI_CALL_GROUP / DLI_GROUP_RESULT, an ordered group of database calls; HELLO and READY option `dli_call_group=1` (`dli-programs.md` 3.7) |
+| `0x47`–`0x4A` | both | DLI_CALL_C, DLI_RESULT_C, DLI_CALL_AHEAD_C, DLI_RESULTS_C: DL/I calls and their answers as the bytes that differ from the last call of the program on the PCB; HELLO and READY option `dli_compact=1` (`dli-programs.md` 3.9) |
 | `0x43`–`0x44` | client → server / server → client | DLI_CALL_GROUP_SYNC / DLI_GROUP_SYNC_RESULT, an ordered group closed by a commit point; option `dli_call_group=2` (`dli-programs.md` 3.7) |
 | `0x45`–`0x46` | client → server / server → client | DLI_CALL_READS / DLI_READS_RESULT, independent retrievals through distinct database PCBs in one request; option `dli_call_reads=1` (`dli-programs.md` 3.8) |
 
@@ -136,7 +140,8 @@ first message, because the server knows one kind of credential.
 
 **Authentication** takes exactly what the HTTP `Authorization` header takes: `token`/`bearer`
 followed by an API key, or `bearer` followed by a JWT. They give the same principals,
-profiles and tenant. There is no new kind of secret. One connection is one caller.
+profiles and tenant. There is no new kind of secret. One connection is one caller, except
+that a service may make single requests for an end user (section 4, "On behalf of").
 
 **Cancelling** happens on the same connection. PostgreSQL needs a second connection and a
 key for this (section 54.2.8). Here the stream id names the request.
@@ -170,6 +175,37 @@ blocking worker, including change-stream polls, share the HTTP blocking pool
 ends the request or poll with ERROR 503 (`busy`, `retryable: true`) without running that
 work. A change-stream client can resume at the last position it received.
 
+**Flow control of change streams.** Requests are limited by `max_streams`; the CHANGE frames of a
+stream are limited by credit, as HTTP/2's WINDOW_UPDATE (RFC 9113, 5.2) and Reactive Streams'
+`request(n)` do for their data:
+
+* A CHANGES request with the parameter `credit=N` (a number of frames, 0 to 4 294 967 295) is
+  **credit-controlled**: the server sends at most `N` CHANGE frames, then stops sending for that
+  stream. The client grants more with `CREDIT` (`stream` of the header, `n: varint`) as it
+  consumes frames; credit adds up and never goes beyond 4 294 967 295. Without `credit` the
+  stream is as before: frames are pushed as they are found and TCP's back-pressure is the only
+  limit (a slow reader of the connection also slows every other stream of it).
+* A frame is one CHANGE record, so a record's descriptor frames (DESCRIBE) are not counted.
+* **A paused stream costs no buffer.** With no credit the server does not read the change log
+  for that stream: it keeps the stream's position only, and reads from there when credit comes.
+  It never holds more than one batch of records for a stream (at most `limit`, and at most the
+  credit that is left).
+* **A stream that stays paused** for `credit_timeout_ms` (the server's `native_limits`, default
+  60 000; 0 is refused) is ended with ERROR 503, problem type `stream-paused`, `retryable: true`
+  and a member `position`: the position after the last CHANGE frame it sent, to pass as `from` of
+  the next CHANGES request. Nothing is dropped silently: the client either gets every record after
+  its position, or an error that names where to resume.
+* A CREDIT for a stream that has ended, or that was not opened with `credit`, is ignored (the end of
+  a stream and a CREDIT for it cross on the wire). A CREDIT on stream 0 is P06; one whose body is not exactly one varint is P01; both close the connection.
+* **A stream's slot is the server's**: the stream id, and the place it takes against `max_streams`
+  (P09), is free again only when the server has sent END or ERROR on it, not when the client
+  decides to stop reading or sends CANCEL. A client that opens a stream under an id before it has
+  seen the END of the earlier one on that id, or that counts a cancelled stream as free, finds
+  P09 (`more than max_streams streams in flight`) under load; it counts a stream as in flight until
+  END or ERROR arrives.
+* Over HTTP (server-sent events) the same pause is TCP's: the server reads the change log only as
+  fast as the connection takes the events, and keeps no queue for a client that does not read.
+
 ## 4. Requests: the HTTP routes, one to one
 
 A REQUEST names a route of the network API. `path` and `params` are the route's path
@@ -181,14 +217,14 @@ byte for byte.
 
 | route | HTTP twin | answer |
 |---|---|---|
-| `0x01 GET` | `GET /v1/aggregates/{path}` (a node; `tree=true`, `each=N`, `as_of`; a listing: `limit`, `after`, `prefix`, `to`, `where`; `count`, `aggregate`: JSON, sections 4.6 and 4.7) | ROWS |
+| `0x01 GET` | `GET /v1/aggregates/{path}` (a node; `tree=true`, `each=N`, `as_of`; a listing: `limit`, `after`, `from`, `prefix`, `to`, `where`, `order`, `group_by`; `count`, `aggregate`: JSON, sections 4.6 and 4.7) | ROWS |
 | `0x02 LOOKUP` | `GET /v1/lookup/{index}` (`key`, `from`, `to`, `prefix`, `after`, `limit`; `count`: JSON, section 4.5) | ROWS (section 6.1) |
 | `0x03 SEARCH` | `POST /v1/search/{aggregate}` | ROWS (section 6.1) |
 | `0x04 TXN` | `POST /v1/txn` | JSON (the commit's version and results) |
 | `0x05 WRITE` | `POST`/`PUT`/`PATCH`/`DELETE /v1/aggregates/{path}` (`params` `method`) | JSON |
 | `0x07 DLI` | `GET /v1/dli/{path}` (DL/I databases, read only: a segment; `tree=true`; a listing: `limit`, `after`; section 6.4) | ROWS |
 | `0x08 PROPOSAL` | `/v1/proposals[/{id}[/approve|reject|withdraw]]`: `path` is what follows `/v1/proposals` (empty, `{id}` or `{id}/action`), `params` `method` (`GET` default, or `POST`) and the listing's `status`, `limit`, `after` (`spec/schema.md` 6.3) | JSON |
-| `0x06 CHANGES` | `GET /v1/changes` (`path`: the paths, separated by spaces, which paths never contain unencoded; `from`; `limit`), as with `text/event-stream` | CHANGE frames until CANCEL, then END; each CHANGE body is one record in binary form (section 6.2), its descriptors sent on the stream before it |
+| `0x06 CHANGES` | `GET /v1/changes` (`path`: the paths, separated by spaces, which paths never contain unencoded; `from`; `limit`; `credit`, section 3), as with `text/event-stream` | STARTED, then CHANGE frames until CANCEL, then END; each CHANGE body is one record in binary form (section 6.2), its descriptors sent on the stream before it |
 | `0x09 VECTOR_SEARCH` | `POST /v1/vector-search/{index}` (section 4.1) | JSON |
 | `0x0A LAYOUT_GET` | `GET /v1/layouts/{id}`: `path` is the layout id (one segment, not empty); `params` empty (section 4.2) | JSON |
 | `0x0B ADMIN_LAYOUTS` | `GET /v1/admin/layouts` (empty `path`) or `GET /v1/admin/layouts/{id}` (`path` is one layout id); `params` empty (section 4.2) | JSON |
@@ -200,6 +236,20 @@ byte for byte.
 | `0x12 BATCH_GET` | `POST /v1/aggregates:batchGet` (empty `path`; section 4.4) | JSON |
 | `0x13 ADMIN_REORG` | `/v1/admin/reorg` (empty `path`; `params` `method`: `GET` default or `POST`; optional `id` on GET) | JSON |
 | `0x14 ADMIN_BULK` | `export` or `load` as `path`; `params` `method` (`GET`, or `POST` for `load`) and the HTTP parameters of `/v1/admin/bulk/{export,load}`; body is the JSON batch of a `POST` | JSON |
+| `0x15 FIND` | `GET /v1/find/{type}` (`path` is the node type's path; `params` `by`, `key` and those of LOOKUP; the answer is the HTTP route's JSON: `index`, the index the server chose, and the entries of LOOKUP) | JSON |
+
+**On behalf of.** A connection authenticated with an API key that has `act_for` may send
+the parameter `on-behalf-of` in a REQUEST's `params`: the end user's token, `bearer <jwt>` or
+the bare token, as the HTTP header `OliviaDB-On-Behalf-Of` carries it. The server takes the
+parameter out of `params`, validates the token as an `Authorization` token, and refuses the
+request, before the operation, with 401 (the token does not validate) or 403 (the key has no
+`act_for`, the user's principal is not in it, or the user is of another tenant). Otherwise the
+request is the end user's: the profile of the user's principal, the user's attributes
+(`$user.*` in `rows` rules) and the user's tenant apply, and the audit line names the user's
+principal and the service key. The rate limit of the request is the service's. An answer that
+opens a stream (CHANGES, a read in row form) keeps the identity it opened with. The service
+key's own validity is checked again as for any connection; the end user's token is verified
+when the request starts.
 
 **An answer to a write that does not fit a frame.** A TXN or WRITE whose success answer is
 longer than `max_frame` is not an error: the transaction has committed, and ERROR 413 would
@@ -224,6 +274,7 @@ index. `params` must be empty. `body` is a UTF-8 JSON object:
 |---|---|
 | `query` or `vector` | exactly one: nonblank query text, embedded with the index's model, or a numeric array with the model's dimensions, finite float32 values and nonzero norm |
 | `filter` | optional object of non-indexed value-field names of the indexed type and their decoded JSON scalar values; all must equal (JSON representations as read), with current field access checked |
+| `where` | optional condition object, as in section 4.6 (`eq`, `ne`, `gt`, `ge`, `lt`, `le` over fields; `and`, `or`, `not`), applied inside the search to a candidate after the rows rules and with `filter`: only a node for which it is true is a result. A field the caller's profile does not show as stored is refused (403), as in a listing |
 | `limit` | most results, 1–100, default 10 |
 | `budget` | optional whole-result token budget, within the search grant and server limit; without it the lower applicable cap applies |
 | `min_version` | unsigned native write version (a JSON integer or decimal string); wait for the index to have applied at least this version |
@@ -234,13 +285,13 @@ index. `params` must be empty. `body` is a UTF-8 JSON object:
 
 The result is a JSON frame even on a connection using ROWS for other reads:
 `{"results":[...],"version":...,"applied_through":...,"tokens":...,"search_method":...}`.
+When `filter` or `where` is given the answer also has `examined` (candidates read and tested) and `matched` (those that passed), so a caller can tell a selective condition from an empty index.
 `search_method` is `"hnsw"` if the result used graph candidates or `"exact"` if it used a scan.
 `"complete":false` is added when a filter kept fewer than `limit` of the graph's candidates, however
 wide the server searched, and the tenant is too large for the exact fallback scan (the server's
 `OLIVIADB_VECTOR_FALLBACK_ROWS`): the matches found are returned and `exact: true` scans for the rest. A result is a
 native node (`path`, `type`, `key`, `fields`, `layout`) plus `distance`. Versions follow
-the native JSON version convention: a decimal string above the exact JSON integer
-range. `version` identifies the snapshot for rights, filtering and the returned records;
+the native JSON version convention: a decimal string (section 4.10). `version` identifies the snapshot for rights, filtering and the returned records;
 `applied_through` is the last fully applied data version, which can be earlier.
 
 Large eligible sets can use an approximate HNSW candidate search by default. It can miss
@@ -265,6 +316,21 @@ In the native SQL projection, standalone `SELECT vector_search(index, json_text)
 returns the same response as a text value (not a table); it is unavailable in a
 transaction or as-of query. `cosine_distance(json_vector_text, json_vector_text)`
 computes distance between two explicit vectors without consulting an index.
+
+### 4.1a Text search
+
+`POST /v1/text-search/{index}` (a text index of `schema.md` 4.9a), a JSON body with `query`
+(1–2048 bytes), optional `filter` and `where` (as in 4.1), `limit` (1–100, default 10), `budget`
+and `vector_index`. `query` has plain words (any may match, ranked), `"quoted phrases"` (the words
+next to each other, in order, within one field) and `word*` prefixes. Ranking is BM25 with
+k1 = 1.2, b = 0.75 and idf = ln(1 + (N - n + 0.5) / (n + 0.5)); a caller with row rules gets N, n
+and the average length over the records it may read. A query without a searchable word is 422.
+Every indexed field must be visible and unmasked for the caller, else 403.
+
+With `vector_index` (a vector index on the same type) the answer fuses the two rankings by
+reciprocal rank fusion, score = sum of 1 / (60 + rank) over the lists a node is in, to depth 100
+each; a node has `text_rank` and/or `vector_rank`, and `search_method` is `"bm25+vector"`.
+The answer is `{"results":[node + "score"],"version","applied_through","tokens","search_method"}`.
 
 ### 4.2 Layout and operator routes
 
@@ -292,6 +358,60 @@ HTTP; they are not the memory subject erasure that a second administrator confir
 answer to a read longer than `max_frame` is ERROR 413 (`frame-too-large`); the client reads
 that answer over HTTP or raises `max_frame`. For a write see section 4 ("An answer to a
 write that does not fit a frame").
+
+### 4.3 Swarm task claims
+
+`SWARM` is the HTTP route `POST /v1/swarm/{action}` with the action as `path`: `claim`,
+`heartbeat` or `release` (another `path` is P04). `params` must be empty and `body` is the
+JSON object of the MCP tool of the same name (`swarm_claim`, `swarm_heartbeat`,
+`swarm_release`): `task`; `epoch` for heartbeat and release; `lease_ms`; `visibility`
+(`team`, the default, or `tenant`) and `team` (which of the caller's teams, when it has several).
+It needs the `memory` profile, and the answer, the audit record and the refusals are the HTTP
+route's. A claim is visible to the claimant's team, or to the whole tenant only when
+`visibility` is `tenant`; the same task name in another scope is another claim. Byte `0x10`
+is a core extension (`PROFILE_HOT`) and is not assigned here.
+
+### 4.4 Batch get
+
+`BATCH_GET` is the HTTP route `POST /v1/aggregates:batchGet`: several nodes of native aggregates
+read in **one snapshot**, for the case that a page of records each name another record (the
+`ref` fields of a listing) and one request per target would cost one round trip each. `path`
+and `params` must be empty (another `path` is P04). `body` is a UTF-8 JSON object:
+
+| member | meaning |
+|---|---|
+| `paths` | required: 1 to 100 node paths, the path of a single read (`Customer/C-1`, `Customer/C-1/Account/A-1`); a listing path is an error of its item (422). With `tree`, 1 to 10 |
+| `tree` | boolean, default false: each node with its subtree as `GET /v1/aggregates/{path}?tree=true` answers it |
+| `each` | with `tree` only: at most this many children in each listing, as the single read's `each` |
+| `as_of` | a version (a number, or a decimal string above 2^53 - 1), or a time (RFC 3339 text, section 4.10): every path is read at that version. Without it, at the newest version the node serves |
+
+Any other member, an empty or longer `paths`, or a `paths` that is not an array of strings, is 422
+for the whole call. The answer is the JSON object
+
+```
+{"version": V, "results": [ {"path": P, "status": 200, "node": N}
+                           | {"path": P, "status": S, "error": PROBLEM}, ... ]}
+```
+
+with one item per path, **in the order asked** (a path asked twice is answered twice). `V` is the
+version of the snapshot, the same for every item; no write that committed after it shows in any
+item, and no item shows a version of a node older than another item's. A `node` is the object the
+single read `GET /v1/aggregates/{path}` answers (with `tree`, the tree). A path that cannot be read
+fails **alone**: its `status` is the status the single read would answer (403 not granted or a
+read as of a time the profile does not allow, 404 missing or hidden by a row rule or an erased
+subject, 422 invalid, 429 over the quota) and `error` the problem document of that answer
+(`application/problem+json` members, including `retryable`); the other items are answered. The
+rights of the caller's profile, its row rules, masks, `pii masked` and token rules apply to each
+path as to a single read, so a batch shows nothing a single read would not. Every path counts as
+one call against the profile's `quota`. The route needs the `read` profile (scope
+`oliviadb.read`) and writes nothing, so a client may send it again after any failure. An answer
+that did not arrive is repeated, not resolved. The MCP tool of the same name is
+`aggregate_batch_get` (arguments: the members above), and its result is this answer.
+
+Loading what a listing's `ref` fields point to takes two calls and the listing's own `version`:
+the listing, then a batch of the distinct targets with that version as `as_of` where the profile
+allows it, or without it where it does not (the two reads are then at two versions, and the
+second may show a newer target than the page).
 
 ### 4.5 Index ranges and counts
 
@@ -340,13 +460,31 @@ for `count=true` alike.
 
 A listing (`GET /v1/aggregates/{path}` ending with a type) takes two more parameters.
 
-**`where`** is a JSON object, percent-encoded as a query parameter: each member is a field of
-the listed type and either a value (equal) or an object of `eq`, `ne`, `gt`, `ge`, `lt`, `le` with
-values; every condition must hold (a range is `{"amount": {"ge": "1.00", "lt": "5.00"}}`). Values
+**`where`** is a JSON object, percent-encoded as a query parameter. A member is
+
+* a field of the listed type with a value (equal) or an object of `eq`, `ne`, `gt`, `ge`, `lt`,
+  `le` with values (several comparisons of one field are allowed: a range is
+  `{"amount": {"ge": "1.00", "lt": "5.00"}}`); or
+* `and` or `or` with a non-empty array of condition objects, or `not` with one condition object
+  (`{"or": [{"status": "open"}, {"status": "frozen"}]}`, `{"not": {"kind": "fee", "amount": {"lt": "1.00"}}}`).
+
+The members of one object all hold (an implicit `and`), and condition objects nest. A field of
+the type that is itself named `and`, `or` or `not` is that field, not the operator. Values
 are compared as `check` of a transaction compares them (`docs/network-api.md`): numbers,
 decimals, strings, dates and timestamps by order, everything else by equality only (422
-for an order). The conditions are on the node as stored (a field the writer's layout lacked has the
-layout's default), and a node without a value of the field does not match.
+for an order). A value that is not valid for its field, an order the type has none of, a field
+the type lacks, and a malformed `and`, `or` or `not` are 422 whether or not a node is examined (a
+branch of an `or` is checked even if no node reaches it).
+
+Truth is three-valued as in SQL (PostgreSQL, "Logical Operators"): a comparison of an absent
+(null) field with a value is unknown, and `not` and the other operators keep unknown, so a node
+matches only where the whole condition is true. `eq null` and `ne null` ask whether the value is
+absent and are never unknown. So `not (status = "open")` does not match a node without a status.
+The conditions are on the node as stored (a field the writer's layout lacked has the layout's
+default).
+
+A `where` has at most 8 levels of `and`, `or` and `not` inside one another and at most 64
+conditions and operators in all (`server-limits.md`, section 13); more is 422.
 
 * **What is bounded.** With `where`, `limit` (1 to 1000, within the grant's limit, default 100)
   is the number of nodes **examined**, in key order from `after`, not the number returned. The
@@ -362,7 +500,22 @@ layout's default), and a node without a value of the field does not match.
   422 with the member `field`. Rows rules apply first: a node the profile hides is neither
   returned nor counted, and an ancestor the caller cannot see makes the listing 404 as without
   a filter.
-* **`where` is the listing's only filter**: not with `tree=true` or on a node (422).
+* **`order=desc`** lists in reverse key order (`order=asc`, the default, is key order): the newest
+  postings of an account are `?order=desc&limit=20`. `after` is the `next` of an earlier answer and
+  continues behind the last node returned, `where`, `count`, `aggregate` and `group_by` work as in
+  key order (the `limit` nodes examined are the last ones), and each node with children is one
+  entry, as ascending. It is for a listing, not a node or `tree=true` (422); another value is 422.
+  The cost is that of the page, not of the listing: the server finds each entry backwards from the end.
+* **`from`** is the inclusive lower end of a listing: the first key parts (as for `prefix` and `to`)
+  of the first node returned, ascending, and the parts below which a descending listing stops. It
+  combines with `after` (the later start wins), `to`, `order`, `where`, `count` and `aggregate`; a
+  `from` after the last node gives an empty listing.
+* **`where` is the listing's only filter**: not with `tree=true` or on a node (422). An index
+  lookup (section 4.5) takes the same `where`, over the indexed node: the hits are the entries
+  whose node matches, `limit` counts hits, and `next` continues.
+* **`check`** of a transaction takes the same condition object as its `where`: a failed
+  precondition is 412 and names, when the condition is only comparisons joined by `and`, the first
+  that failed (`field`, `op`, `expected`), else the whole condition (`where`).
 
 **`count=true`** answers `{"count", "scanned", "next", "version"}` instead of nodes: of the
 `limit` nodes examined (with `where`, those matching it; without, those the caller may see),
@@ -418,15 +571,224 @@ listing apply to it as to the list itself, and the answer is JSON on the native 
   profile shows (4.6).
 * `aggregate` is not with `tree=true` or on a node (422). It may be given with `count=true`; the
   answer is the same.
+* **`group_by=FIELD[,FIELD]`** (at most four fields; with or without `aggregate` or `count=true`)
+  counts, and aggregates, the nodes per distinct value of the fields, as SQL's `GROUP BY` does
+  (PostgreSQL, "GROUP BY and HAVING Clauses"). The answer is the same object with `groups`:
+  `[{"key": {"kind": "fee"}, "count": 3, "aggregate": {...}}, ...]`, one entry per distinct value
+  in the order of the values (those of a type without an order in the order of their text), an
+  absent value one group of its own, last (`"key": {"kind": null}`). A group's `aggregate` has the
+  members of the request's, over the group's nodes; the answer's `count` and `aggregate` are
+  those of all of them. The groups are those of the page's nodes: the groups of a longer listing
+  are merged by key over the pages, adding counts and sums. A field is grouped by only if the
+  profile shows it as it is stored (403 as in `where`); a field the type lacks, a field named
+  twice and more than four fields are 422. `group_by` is not with `tree=true` or on a node (422).
 
 The plan of an aggregate is the listing page (`profile check` shows `key_range_aggregate`, `limit`
 nodes visited): no node beyond the page is read.
 
 The same parameter is an argument of the MCP tool `aggregate_read`.
 
-Not provided: sorting by anything but the key (an index gives another order), aggregates over an
-index range, `avg`, grouping, and a count or an aggregate of more than one page in one request. Each
+Not provided: sorting by anything but the key and its reverse (an index gives another order), aggregates over an
+index range, `avg`, grouping with several aggregates, and a count or an aggregate of more than one page in one request. Each
 is open (`sdk-dsl.md` 7).
+
+### 4.8 Tree reads: depth, ancestors, descendants
+
+Three parameters of `GET /v1/aggregates/{path}` on a node (a path ending with a key). They are
+read-only, answered at one snapshot (`as_of` as for any read), and give the caller what its
+profile gives a plain read of the same nodes: the same grants, row rules and masks.
+
+**`depth=N`** with `tree=true` (also a member of BATCH_GET, 4.4): the subtree is read down to `N`
+levels below the node, 0 to 1000. `depth=0` is the node alone and `depth=1` its children. A
+node `N` levels below the start shows no `children` member, whether it has children or not; a
+client that must know reads `descendants` (below) of that node. Without `depth` the whole
+subtree is read, as before. `depth` is 400 without `tree=true`. It combines with `each` and with
+the 1000-node limit, whose `next` members are as described there; in the row form (ROWS) the
+nodes at the limit have no granted listings. The cost is that of the nodes shown: a read walks
+the keys of the subtree range down to the limit and skips the deeper ones with one seek per
+listing.
+
+**`ancestors=true`** answers `{"ancestors": [...], "path": P, "version": V}`. `ancestors` is the
+nodes on the path from the aggregate's root to the parent of the node, **root first**, the node
+itself not included (a root has `[]`). Each member is a node as a plain read shows it (`path`,
+`type`, `key`, `fields`, `layout`). An ancestor the profile has no `get` grant for is given by
+`path`, `type` and `key` only, with no `fields` and no `layout`: they are the parts of the
+node's own path. An ancestor a row rule hides makes the read 404, as a read of the node does.
+The cost is one point read per ancestor, so the depth of the node. The answer is JSON on the
+native protocol too (no ROWS).
+
+**`descendants=true`** answers `{"count": N, "by_type": {TYPE: n, ...}, "complete": B, "path": P,
+"version": V}`: the nodes below the node that the caller may see, in all and by node type name
+(a name that occurs at two levels is one member). A child listing the profile grants no `list`
+for, and a node a row rule hides, are not counted, nor anything below them: the number is that of
+`tree=true` with no limit. The server reads the keys of the subtree in one pass and the values
+only of node types a row rule applies to, so the cost grows with the size of the subtree and is
+bounded: at most 1 000 000 nodes are examined, and `complete` is false when the subtree has more
+(the counts are then those of the nodes examined, in key order). A count is not a DL/I call;
+the nearest DL/I reading is a loop of GNP calls under the node. The answer is JSON on the native protocol too.
+
+`ancestors` and `descendants` are refused with 422 on a listing, with each other and with
+`tree`, `each`, `depth`, `count`, `aggregate`, `where`, `after`, `prefix` and `to`.
+
+### 4.9 Move and copy of a subtree
+
+`move` and `copy` are operations of a transaction (`POST /v1/txn`, and the same request over the
+native protocol and the MCP tool `aggregate_txn`), with the members of the operations of the
+OpenAPI document: `op`, `path` (the node), `to` (its new path) and, for a twin, `position`
+(`first`, `last`, `{"before": key~ordinal}` or `{"after": key~ordinal}`, as for an insert).
+
+* The node at `to` is the node at `path` with every node below it. Both are of the **same node
+  type** (422 otherwise); `to` is inside the subtree of `path` or is `path` itself (422); its parent
+  exists (404) and it does not (409). A `to` that ends with the name of a twin type places the node
+  by `position`.
+* The whole operation is part of the transaction that holds it. The subtree is **at one place**
+  in every snapshot: at `path` before the transaction's version, at `to` from it (`move`), or at
+  both (`copy`). The server writes every key of the subtree under the new path (a path key is its
+  parent's key followed by its component, `path-keys.md`) and, for a `move`, deletes the old ones,
+  with the synchronous index entries and the listing index entries of each node; values are
+  copied as stored. Nothing outside the subtree is written, and no sibling is renumbered.
+* A unique index that holds the value of a copied node refuses the copy (409, naming the
+  index and the existing node), as an insert would; nothing is written.
+* Rights: a `move` needs `delete` of every node type of the subtree and `insert` of the
+  destination's; a `copy` needs `get` and `insert`. A subtree a `rows` rule of the profile
+  hides in part is refused (403).
+* Refused, by name (422, or 409 where noted): a data-subject aggregate; a subtree with a node
+  that has a `ref` value (a reference is a position; relocating it would point it elsewhere);
+  a `move` of a node that another node refers to (409); more than 10 000 nodes (413
+  `txn-too-large`, before anything is written).
+* The result of the operation is `{"op", "path", "to", "nodes"}`. The change stream shows the
+  deletes and inserts of the nodes at the version of the transaction.
+* Cost: one read and one write per node of the subtree (and one delete per node for a `move`),
+  plus the index entries that hold the node's path; it does not depend on anything outside the
+  subtree. Records written are the aggregate records of `path` and `to`, counted against the
+  profile's `txn scope` and the server's `txn_limits.max_records`.
+
+### 4.10 `as_of` by version or by time
+
+`as_of` of a node, a listing, a tree and `batchGet` is a **version** (digits) or a **time**, an RFC 3339
+date-time (`2026-11-30T23:59:59Z`, any fraction up to nine digits, `Z` or an offset). A version is the
+commit time in milliseconds since 1970 shifted left by 16 bits, with a counter in the low 16 bits:
+`(ms << 16) | counter`. A time is read as the newest version of its millisecond, `(ms << 16) | 0xFFFF`
+(a fraction below a millisecond is dropped), so a read as of a time sees every commit up to and
+including that millisecond. The server converts; a client may do the same arithmetic.
+
+* **A time that has passed** with no commit since reads the newest state, which is the state at that
+  time; so does a version of such a time. The newest state is also the answer for a time inside the
+  last millisecond that was committed.
+* **A time still to come** is 412 with the problem type `not-yet-visible` and `retryable` true: asking
+  again once the time has passed succeeds. It is a different problem type from `precondition-failed`
+  (a failed `check`, `unchanged` or version condition), and a client maps the two to different
+  errors by the type, not by the status.
+* A time or version older than the history kept is 410; text that is neither a version nor a time
+  is 400 (as is a time before 1970).
+* A version in an answer (`version` of a node, a listing, a count, `batchGet`, a transaction, a change)
+  is always a decimal string, whatever its size (a transaction of checks alone writes nothing and
+  answers `"0"`); a request may send a version as a number or a decimal string. The OpenAPI document
+  types every version of an answer as a string.
+
+**Starting a change stream.** `from` is `start`, `now` (the default) or a position. The server
+resolves it **before** it acknowledges the request: STARTED carries the position the stream
+starts after (`now` becomes the position of the newest change at that moment; `start` and a
+position are repeated as they are, normalised). Every change committed after the server sent
+STARTED, by anyone, is delivered on the stream, and none committed before it is delivered when `from` was
+`now`: a client that sends a write after it has received STARTED therefore sees that write's
+change, and a client that wants the changes since a point reads the position first and opens the
+stream `from` it (the same position is the `position` of `GET /v1/changes?from=now` over HTTP). STARTED is
+the first frame of the stream, before any DESCRIBE or CHANGE; a request that fails (ERROR) has no
+STARTED. A server that was not offered `change_started=1` sends no STARTED (a client of an older version);
+the start is then resolved when the server first reads the log, as before, and a write made right after
+the request may fall before it.
+
+**A bounded read of the backlog.** A client that wants the changes up to now, and then to stop (a catch-up
+before it serves, a batch job), offers `change_caught_up=1` in HELLO. The server fixes the **head**, the
+position `from=now` would give, when it opens the stream, and sends CAUGHT_UP, once, as soon as the stream has
+delivered every change up to the head, or a read of the log finds nothing after its position. CAUGHT_UP comes
+after the CHANGE frames it covers and carries the position to resume from: a CHANGES request with
+`from` = that position receives exactly the changes after it. Changes committed after the head was fixed
+are delivered as before, before or after CAUGHT_UP, and do not postpone it. A stream whose `limit` or
+credit stopped the client early has no CAUGHT_UP: a client tells exhaustion from truncation by whether it
+received CAUGHT_UP. The server sends it once per stream; a consumer that needs another marker opens a
+new stream from the position. A server that was not offered `change_caught_up=1`, or that does not
+list `watch.caught-up` (4.12), sends none; a client that needs the marker checks the capability first and
+does not guess the end from a period of silence.
+
+Over HTTP, the event stream of `GET /v1/changes` (`Accept: text/event-stream`) begins with an event
+`started` whose data is `{"position": "..."}`, with the same meaning; a client that does not know the event
+type ignores it, as server-sent events require.
+
+### 4.11 Conditions on a write, version guards, `returning`, and where a refusal came from
+
+The operations `update`, `put` and `delete` of `POST /v1/txn` (and the body of a single `PATCH`, `PUT` or
+`DELETE` of a node) take members that state what must hold, so that a debit is one operation, with no read
+before it and no second operation after it.
+
+* **`where`**: conditions on the node as it is when the operation runs (after the earlier operations of the
+  transaction), for `update`, `put` and `delete`. A condition object as in 4.6 (a field with a value or with
+  comparisons, `and`, `or`, `not`), or an array of at most 16 of them, all of which must be true. An item of
+  the array may be `{"name": "open", "cond": {...}}`, to give the condition a name the refusal repeats; a field
+  of the type that is called `cond` is written inside such an item. An `update` or `delete` of a node that is
+  not there is 404 before any condition is looked at (a `delete` with `if_exists` deletes nothing); a `put`
+  that would create the node fails a `where`, because the condition is about a node that is not there (412).
+* **`after`**: the same, on the node as the operation leaves it (`update`, `put`): the values after `fields`
+  and `add` are applied, and before the node is written. `delete` has no `after` (422).
+* **Values in comparisons.** In `where` and `after` (not in a listing or a `check`) the value of a comparison
+  may be an operand: a literal; `{"field": "overdraft"}`, a field of the same node; `{"neg": X}`;
+  `{"plus": [X, Y, ...]}` (2 to 8); `{"minus": [X, Y]}`; `{"coalesce": [X, Y, ...]}` (2 to 8, the first that is
+  not absent). `neg`, `plus` and `minus` are for integer, decimal and float64 fields: integers and decimals are
+  exact (a decimal at the scale of the compared field; a literal with more fraction digits is 422; a result of
+  38 digits or more, or beyond 128 bits, is 422), float64 is binary floating point (a non-finite result is
+  422). Integers and floats do not mix. A field named in an operand must be one the profile shows (403
+  otherwise, as for the compared field). The truth of a comparison follows SQL's three-valued logic as in 4.6:
+  an absent operand makes the comparison unknown, which is not true, `not` of it is not true either, and
+  `coalesce` is how a rule gives an absent value a meaning (`balance >= -coalesce(overdraft, 0)` is
+  `{"balance": {"ge": {"neg": {"coalesce": [{"field": "overdraft"}, "0.00"]}}}}`). Operands of fields of other
+  nodes are not part of this version. At most 64 conditions and operands, 8 levels (server-limits.md 13).
+  A condition needs the `get` grant of the node, as `check` does.
+* **`if_version`** (`update`, `put`, `delete`): the node must not have changed since that version (a number or
+  a decimal string): the test of an `unchanged` operation, in the operation. A node that is not there now and
+  was not there then has not changed. `scope` is `"node"` (the default) or `"aggregate"`: with `aggregate` the
+  node **and everything below it** must be as it was, so a child changed, added or removed since is a change
+  (a delete of a parent whose child was posted after the caller read it is refused). `unchanged` takes the
+  same `scope`. The comparison is of the stored nodes of the subtree at that version and now, and a node a
+  concurrent transaction adds below it conflicts with a transaction that has passed the guard. A subtree of
+  more than 100 000 nodes is 413 `txn-too-large` (`scope: server`); a profile with a `rows` rule on a type of
+  the aggregate cannot use `scope: aggregate` (422: a change of a node the profile hides would show). A version
+  newer than the transaction reads is 412 `not-yet-visible`; one older than the history kept is 410
+  (`gone`): the caller's copy is stale either way, and a client may treat the two alike.
+* **`returning`** (`update`, `put`): `true`, or an array of field names. The answer's `values` holds the
+  fields after the operation (with the fields `add` added to, as before): for `true` every field the profile
+  shows unmasked; a field that is named and not shown is 403, an unknown one 422.
+* **Answers.** `results` has one element per operation, in the order of `ops`.
+
+**Refusals.** A failed `where` or `after` is 412 with the problem type `condition-failed` and the members
+`path`, `phase` (`where` or `after`), `condition` (its place in the list; 0 for a single object),
+`condition_name` (when it has one), and, when the failed condition is a plain conjunction, `field`, `op` (the
+comparison) and `expected` (the literal; absent when the value is computed). A failed `if_version` is 412
+`precondition-failed` with `path`, `reason: "changed"`, `since` and, for the aggregate, `scope: "aggregate"`;
+this is the lost update, a different problem type from a condition that does not hold, so a client can retry
+the one and refuse the other. A malformed condition is 422 with `condition` too.
+
+**One mutation per key.** Two mutating operations (`insert`, `update`, `put`, `delete`, `move`, `copy`) that name the same key once their `$name` parts are replaced, when at least one of them has a `$name`, are refused before the second runs: 422, `reason: "alias"`, `alias_of` the place of the first. A plain repeat of a path, with no `$name` in either, is the caller's own and stays allowed.
+
+**Where a refusal came from.** Every problem of one operation of a transaction (a single write is operation 0)
+has `op_index`, the place of the operation in `ops`; it is not the member `op` of a failed `check` (that is
+the comparison). Problems that said only a status say why in a stable word, `reason`: 404 `node-missing` (the
+node), `parent-missing` (its parent); 409 `exists`, `unique-index` (with `index` and `existing`),
+`referenced` (a `restrict` rule; with `target`, `existing`, `field`); 412 `changed`; 422 `alias`. A client branches on
+`type` and `reason`, never on `detail`. All of them are in the problem body of the native ERROR frame as well.
+
+### 4.12 Capabilities
+
+A client learns what the server does before it uses an option an older server would ignore or refuse.
+`GET /v1/capabilities` answers `{"features": [...], "limits": {...}}`, and the READY frame's options hold the
+same: `features` (the names, comma separated) and `txn_max_records`, `txn_max_bytes`. `limits` has
+`txn_max_records`, `txn_max_bytes` (what one transaction may write: 413 `txn-too-large` over them) and
+`txn_default_records`. Names of this version: `txn.conditions` (`where`, `after`, operands, 4.11),
+`txn.aggregate-version` (`scope: aggregate`), `txn.returning`, `errors.provenance`
+(`op_index`, `reason`), `versions.string` (4.10), `watch.start-ack` (STARTED, section 3), `watch.caught-up` (CAUGHT_UP, section 4), `list.from`,
+`list.desc` (4.6), `asof.time` (4.10), `limits`. A name that is not in the list is not offered; a client of
+a newer version ignores names it does not know. Not offered yet: idempotency of a transaction, a guard that
+names a field of another node.
 
 ## 5. Type descriptors
 
@@ -562,60 +924,6 @@ and no text. Estimated size for the dossier above:
 204 nodes × (a component of about 16 bytes, 65 bytes of data, 5 of framing) ≈ 17.5 KB,
 against 65.9 KB of JSON and 28.5 to 29.3 KB of PostgreSQL DataRow text.
 
-
-### 4.3 Swarm task claims
-
-`SWARM` is the HTTP route `POST /v1/swarm/{action}` with the action as `path`: `claim`,
-`heartbeat` or `release` (another `path` is P04). `params` must be empty and `body` is the
-JSON object of the MCP tool of the same name (`swarm_claim`, `swarm_heartbeat`,
-`swarm_release`): `task`; `epoch` for heartbeat and release; `lease_ms`; `visibility`
-(`team`, the default, or `tenant`) and `team` (which of the caller's teams, when it has several).
-It needs the `memory` profile, and the answer, the audit record and the refusals are the HTTP
-route's. A claim is visible to the claimant's team, or to the whole tenant only when
-`visibility` is `tenant`; the same task name in another scope is another claim. Byte `0x10`
-is a core extension (`PROFILE_HOT`) and is not assigned here.
-
-### 4.4 Batch get
-
-`BATCH_GET` is the HTTP route `POST /v1/aggregates:batchGet`: several nodes of native aggregates
-read in **one snapshot**, for the case that a page of records each name another record (the
-`ref` fields of a listing) and one request per target would cost one round trip each. `path`
-and `params` must be empty (another `path` is P04). `body` is a UTF-8 JSON object:
-
-| member | meaning |
-|---|---|
-| `paths` | required: 1 to 100 node paths, the path of a single read (`Customer/C-1`, `Customer/C-1/Account/A-1`); a listing path is an error of its item (422). With `tree`, 1 to 10 |
-| `tree` | boolean, default false: each node with its subtree as `GET /v1/aggregates/{path}?tree=true` answers it |
-| `each` | with `tree` only: at most this many children in each listing, as the single read's `each` |
-| `as_of` | a version (a number, or a decimal string above 2^53 - 1): every path is read at that version. Without it, at the newest version the node serves |
-
-Any other member, an empty or longer `paths`, or a `paths` that is not an array of strings, is 422
-for the whole call. The answer is the JSON object
-
-```
-{"version": V, "results": [ {"path": P, "status": 200, "node": N}
-                           | {"path": P, "status": S, "error": PROBLEM}, ... ]}
-```
-
-with one item per path, **in the order asked** (a path asked twice is answered twice). `V` is the
-version of the snapshot, the same for every item; no write that committed after it shows in any
-item, and no item shows a version of a node older than another item's. A `node` is the object the
-single read `GET /v1/aggregates/{path}` answers (with `tree`, the tree). A path that cannot be read
-fails **alone**: its `status` is the status the single read would answer (403 not granted or a
-read as of a time the profile does not allow, 404 missing or hidden by a row rule or an erased
-subject, 422 invalid, 429 over the quota) and `error` the problem document of that answer
-(`application/problem+json` members, including `retryable`); the other items are answered. The
-rights of the caller's profile, its row rules, masks, `pii masked` and token rules apply to each
-path as to a single read, so a batch shows nothing a single read would not. Every path counts as
-one call against the profile's `quota`. The route needs the `read` profile (scope
-`oliviadb.read`) and writes nothing, so a client may send it again after any failure. An answer
-that did not arrive is repeated, not resolved. The MCP tool of the same name is
-`aggregate_batch_get` (arguments: the members above), and its result is this answer.
-
-Loading what a listing's `ref` fields point to takes two calls and the listing's own `version`:
-the listing, then a batch of the distinct targets with that version as `as_of` where the profile
-allows it, or without it where it does not (the two reads are then at two versions, and the
-second may show a newer target than the page).
 
 ### 6.1 Lookups and searches
 

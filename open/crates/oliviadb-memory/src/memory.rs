@@ -171,12 +171,35 @@ pub struct Config {
     pub rerank_mix: RerankMix,
     /// Candidates whose vectors are more similar than this to a better one are dropped.
     pub dedupe_cos: f32,
+    /// Write-time entity matching (`crate::names`): a new name joins an existing entity of the
+    /// tenant when exactly one entity's name matches it with at least this score (case,
+    /// spacing, punctuation, marks, a title, a company form or "Family, Given" 0.98 or 1.0;
+    /// a nickname 0.95; an initial 0.90; two letters swapped 0.88). 1.0: only names equal after
+    /// folding case, marks, spacing and punctuation join; a number above 1.0: only the exact alias
+    /// (as in 0.5, which folded case, spacing and punctuation). Default 0.85.
+    pub match_threshold: f32,
+    /// An episode too large for the budget is shown as its parts that best match the query
+    /// (`[N of M parts]`, `memory_expand` reads it whole) instead of being left out
+    /// (OliviaDB/oliviadb#425). `false`: such an episode is not shown, as in 0.5. Default true.
+    pub split_large: bool,
+    /// Attributes that identify one entity (a person's date of birth, an employee number): a
+    /// claim whose value differs from the one recorded for the entity found by name is about
+    /// another entity of the same name. Names are compared as `canonical_attr` spells them.
+    pub identity_attrs: Vec<String>,
+    /// Further names of attributes, `(alias, attribute)`, both as `canonical_attr` spells them
+    /// (`employed_by` -> `employer`), added to the built-in table: a claim, a read or a filter
+    /// naming the alias means the attribute. Changing the table does not move claims already
+    /// written under an alias' name.
+    pub attribute_aliases: Vec<(String, String)>,
     /// Mark an episode whose facts were superseded since (`[outdated: superseded by ...]` in the
     /// pack, `superseded_by` on the item). Default true; false gives the pack as before.
     pub mark_outdated: bool,
     /// One block cache of this many bytes for the durable, session and agent-state trees
     /// together (`Memory::open`); `None`: each tree its own (64 MiB).
     pub cache_bytes: Option<usize>,
+    /// The process's node (block cache, open files, memtable budget) shared with other
+    /// stores, e.g. the DL/I stores of the same server; wins over `cache_bytes`.
+    pub node: Option<Arc<oliviadb_core::node::Node>>,
     /// How many bytes of process memory the recall index may hold (its caches; the trees'
     /// block cache and memtables have their own bounds). Default 256 MiB.
     pub index_budget_bytes: usize,
@@ -247,8 +270,13 @@ impl Config {
             rerank_top: 80,
             rerank_mix: RerankMix::Fuse,
             dedupe_cos: 0.97,
+            match_threshold: 0.85,
+            split_large: true,
+            identity_attrs: ["date_of_birth", "birth_date", "birthdate", "employee_id", "national_id", "passport_number", "tax_id"].map(String::from).to_vec(),
+            attribute_aliases: vec![],
             mark_outdated: true,
             cache_bytes: None,
+            node: None,
             index_budget_bytes: 256 << 20,
             allow_format_upgrade: false,
         }
@@ -278,6 +306,11 @@ struct Index {
     aliases: HashMap<(String, [u8; 32]), String>,
     /// (tenant, entity id) → display name.
     names: HashMap<(String, String), String>,
+    /// (tenant, name key of `names::block_keys`) → entity ids filed under it.
+    name_keys: HashMap<(String, String), Vec<String>>,
+    /// (tenant, entity id) → what tells the entity from another of the same name (identity
+    /// attribute values and the qualifier a text gave), folded.
+    ident: HashMap<(String, String), Vec<(String, String)>>,
     restricted: HashMap<(String, String), u64>,
     /// (tenant, entity id) → operational attributes (row predicates).
     entity_attrs: HashMap<(String, String), Vec<(String, String)>>,
@@ -290,6 +323,8 @@ impl Index {
         Index {
             aliases: HashMap::new(),
             names: HashMap::new(),
+            name_keys: HashMap::new(),
+            ident: HashMap::new(),
             restricted: HashMap::new(),
             entity_attrs: HashMap::new(),
             stats: HashMap::new(),
@@ -335,6 +370,9 @@ pub struct Memory {
     /// another's ranking.
     weights: RwLock<HashMap<(String, String), Weights>>,
     group: crate::gsync::GroupSync,
+    /// Durable writes committed or about to commit and not yet synced: a reader does not see
+    /// them until a sync covers them (`StateStore`'s read gate, issue 297).
+    gate_reads: crate::state::ReadGate,
     /// How far the clock is moved forward (see `now`).
     clock_lead: AtomicU64,
     /// Agent state (namespaced documents) next to memory.
@@ -406,14 +444,17 @@ impl Memory {
         crate::format::open(&cfg.dir, cfg.allow_format_upgrade).map_err(MemError::Invalid)?;
         let vfs = OsVfs::arc();
         let d = cfg.dir.to_string_lossy().to_string();
-        let node = cfg.cache_bytes.map(|n| oliviadb_core::node::Node::new(n, 1024, usize::MAX));
+        let node = cfg.node.clone().or_else(|| cfg.cache_bytes.map(|n| oliviadb_core::node::Node::new(n, 1024, usize::MAX)));
         let opts = Options { sync: false, node: node.clone(), ..Options::point_reads() };
-        let durable = Db::open(vfs.clone(), &format!("{d}/durable"), opts.clone(), cfg.clock.clone())?;
+        // The trees whose commits are synced keep zero-filled space ahead of their logs, so a
+        // sync persists the data alone, not also the file length (core `Options::log_prealloc`).
+        let synced = Options { log_prealloc: oliviadb_core::db::LOG_PREALLOC, ..opts.clone() };
+        let durable = Db::open(vfs.clone(), &format!("{d}/durable"), synced.clone(), cfg.clock.clone())?;
         let session = Db::open(vfs.clone(), &format!("{d}/session"), opts.clone(), cfg.clock.clone())?;
         // With a shared cache the agent-state tree is opened here too, on the same node
         // (as `StateStore::open` would: no replication gate).
         let state = match node {
-            Some(_) => Some(Db::open(vfs, &format!("{d}/state"), opts, cfg.clock.clone())?),
+            Some(_) => Some(Db::open(vfs, &format!("{d}/state"), synced, cfg.clock.clone())?),
             None => None,
         };
         Memory::open_with_state(cfg, durable, session, state)
@@ -470,6 +511,7 @@ impl Memory {
             scratch: Mutex::new(HashMap::new()),
             weights: RwLock::new(HashMap::new()),
             group: Default::default(),
+            gate_reads: Default::default(),
             clock_lead: AtomicU64::new(lead),
             state,
             pending_packs: Mutex::new(vec![]),
@@ -512,7 +554,23 @@ impl Memory {
     /// Whether a durable record recorded at `ts` by `author` may be seen by `reader`:
     /// others see it once the standby holds it.
     fn replicated_ok(&self, class: Durability, ts: u64, author: &str, reader: &str) -> bool {
-        class != Durability::Durable || author == reader || self.cfg.gate.as_ref().is_none_or(|g| ts <= g.visible_ts())
+        class != Durability::Durable || (ts <= self.durable_readable() && (author == reader || self.cfg.gate.as_ref().is_none_or(|g| ts <= g.visible_ts())))
+    }
+
+    /// The newest durable-tree version a reader may see: everything while no durable write is in
+    /// flight, else the newest of the oldest floor of a write in flight and what a finished sync
+    /// covers (every version up to it is durable). Readers do not wait; a writer reads its write
+    /// after the acknowledgement, which follows its sync (issue 297, as `StateStore::readable`).
+    fn durable_readable(&self) -> u64 {
+        let cap = self.gate_reads.cap();
+        if cap == u64::MAX { u64::MAX } else { cap.max(self.group.synced()) }
+    }
+
+    /// `admit`, and registration of the write in the read gate: keep the ticket until the write is
+    /// durable (or has failed).
+    fn admit_write(&self) -> Result<crate::state::Ticket<'_>> {
+        self.admit()?;
+        Ok(self.gate_reads.begin(self.durable_pub.appended()))
     }
 
     fn new_id(&self) -> u64 {
@@ -587,7 +645,12 @@ impl Memory {
                                 let e: EntityRec = uj(&v)?;
                                 self.see_id(e.id);
                                 if let Ok(n) = self.keys.open(&e.name, e.eid.as_bytes()) {
-                                    idx.names.insert((tenant.clone(), e.eid.clone()), String::from_utf8_lossy(&n).to_string());
+                                    let n = String::from_utf8_lossy(&n).to_string();
+                                    Self::file_name(&mut idx, &tenant, &e.eid, &n);
+                                    idx.names.insert((tenant.clone(), e.eid.clone()), n);
+                                }
+                                if !e.ident.is_empty() {
+                                    idx.ident.insert((tenant.clone(), e.eid.clone()), e.ident.clone());
                                 }
                                 idx.entity_attrs.insert((tenant.clone(), e.eid.clone()), e.attrs.clone());
                                 if let Some(r) = e.restricted_until {
@@ -885,19 +948,152 @@ impl Memory {
         let eid = format!("e{}", hex(&crate::crypto::random::<8>()));
         let id = self.new_id();
         let sealed = self.keys.seal(&[Self::subject_kek(tenant, &eid)], name.as_bytes(), eid.as_bytes())?;
-        let rec = EntityRec { id, eid: eid.clone(), name: sealed, restricted_until: None, legal_hold: None, attrs: vec![] };
+        let rec = EntityRec { id, eid: eid.clone(), name: sealed, restricted_until: None, legal_hold: None, attrs: vec![], ident: vec![] };
         let mut t = Txn::latest();
         t.put(&key(&[tenant.as_bytes(), b"E", eid.as_bytes()]), &j(&rec));
         t.put(&key(&[tenant.as_bytes(), b"A", &a, eid.as_bytes()]), b"");
         t.commit(db)?;
         idx.aliases.insert((tenant.into(), a), eid.clone());
+        Self::file_name(idx, tenant, &eid, name);
         idx.names.insert((tenant.into(), eid.clone()), name.to_string());
         Ok(eid)
     }
 
+    /// `canonical_attr` and `Config::attribute_aliases`.
+    pub fn canon_attr(&self, a: &str) -> String {
+        let c = canonical_attr(a);
+        match self.cfg.attribute_aliases.iter().find(|(x, _)| canonical_attr(x) == c) {
+            Some((_, to)) => canonical_attr(to),
+            None => c,
+        }
+    }
+
+    fn file_name(idx: &mut Index, tenant: &str, eid: &str, name: &str) {
+        for k in crate::names::block_keys(name) {
+            let v = idx.name_keys.entry((tenant.into(), k)).or_default();
+            if !v.iter().any(|e| e == eid) {
+                v.push(eid.into());
+            }
+        }
+    }
+
+    /// The entity a write names (OliviaDB/oliviadb#424). Exactly the name's alias when there is
+    /// one; else the one entity of the tenant whose name matches by `names::name_match` with
+    /// at least `Config::match_threshold` (the new form becomes an alias of it; two or more
+    /// candidates, or none, make a new entity). `ident` says who the entity is beyond its name
+    /// (identity attribute values, a qualifier of the text): an entity that has a different
+    /// value of one of them is another entity of the same name, reached under the name and
+    /// `ident` from now on; the first entity keeps the bare name.
+    fn entity_for_write(&self, db: &mut Db, idx: &mut Index, tenant: &str, name: &str, ident: &[(String, String)]) -> Result<String> {
+        let t = tenant.to_string();
+        let qalias = |me: &Self| -> Result<[u8; 32]> {
+            let mut s = format!("q\u{0}{}", normalize(name));
+            for (k, v) in ident {
+                s.push_str(&format!("\u{0}{k}={v}"));
+            }
+            Ok(crate::crypto::hmac(&me.tenant_key(tenant)?, s.as_bytes()))
+        };
+        if !ident.is_empty()
+            && let Some(e) = idx.aliases.get(&(t.clone(), qalias(self)?))
+        {
+            return Ok(e.clone());
+        }
+        let a = self.alias(tenant, name)?;
+        let mut found = idx.aliases.get(&(t.clone(), a)).cloned();
+        let mut fuzzy = false;
+        if found.is_none() && self.cfg.match_threshold <= 1.0 {
+            let mut cands: Vec<String> = vec![];
+            for k in crate::names::lookup_keys(name) {
+                for e in idx.name_keys.get(&(t.clone(), k)).into_iter().flatten() {
+                    if !cands.contains(e) {
+                        cands.push(e.clone());
+                    }
+                }
+            }
+            cands.retain(|e| idx.names.get(&(t.clone(), e.clone())).is_some_and(|n| crate::names::name_match(name, n) >= self.cfg.match_threshold));
+            if cands.len() == 1 {
+                found = cands.pop();
+                fuzzy = true;
+            }
+        }
+        let Some(eid) = found else { return self.entity(db, idx, tenant, name).and_then(|e| self.note_ident(db, idx, tenant, &e, ident).map(|_| e)) };
+        let known = idx.ident.get(&(t.clone(), eid.clone())).cloned().unwrap_or_default();
+        if ident.iter().any(|(k, v)| known.iter().any(|(k0, v0)| k0 == k && v0 != v)) {
+            // Another entity of the same name: filed under the name and what tells it apart.
+            let other = if fuzzy { self.entity(db, idx, tenant, name)? } else { self.entity_unaliased(db, idx, tenant, name)? };
+            let q = qalias(self)?;
+            let mut tx = Txn::latest();
+            tx.put(&key(&[tenant.as_bytes(), b"A", &q, other.as_bytes()]), b"");
+            tx.commit(db)?;
+            idx.aliases.insert((t, q), other.clone());
+            self.note_ident(db, idx, tenant, &other, ident)?;
+            return Ok(other);
+        }
+        if fuzzy {
+            let mut tx = Txn::latest();
+            tx.put(&key(&[tenant.as_bytes(), b"A", &a, eid.as_bytes()]), b"");
+            tx.commit(db)?;
+            idx.aliases.insert((t, a), eid.clone());
+            Self::file_name(idx, tenant, &eid, name);
+        }
+        self.note_ident(db, idx, tenant, &eid, ident)?;
+        Ok(eid)
+    }
+
+    /// A new entity named `name` that does not take the bare name's alias (it is another
+    /// entity's); it is reached through its qualified alias.
+    fn entity_unaliased(&self, db: &mut Db, idx: &mut Index, tenant: &str, name: &str) -> Result<String> {
+        let eid = format!("e{}", hex(&crate::crypto::random::<8>()));
+        let id = self.new_id();
+        let sealed = self.keys.seal(&[Self::subject_kek(tenant, &eid)], name.as_bytes(), eid.as_bytes())?;
+        let rec = EntityRec { id, eid: eid.clone(), name: sealed, restricted_until: None, legal_hold: None, attrs: vec![], ident: vec![] };
+        let mut t = Txn::latest();
+        t.put(&key(&[tenant.as_bytes(), b"E", eid.as_bytes()]), &j(&rec));
+        t.commit(db)?;
+        idx.names.insert((tenant.into(), eid.clone()), name.to_string());
+        Ok(eid)
+    }
+
+    /// Record the identity values of an entity that it does not have yet.
+    fn note_ident(&self, db: &mut Db, idx: &mut Index, tenant: &str, eid: &str, ident: &[(String, String)]) -> Result<()> {
+        let k = (tenant.to_string(), eid.to_string());
+        let mut cur = idx.ident.get(&k).cloned().unwrap_or_default();
+        let before = cur.len();
+        for (a, v) in ident {
+            if !cur.iter().any(|(a0, _)| a0 == a) {
+                cur.push((a.clone(), v.clone()));
+            }
+        }
+        if cur.len() == before {
+            return Ok(());
+        }
+        let ek = key(&[tenant.as_bytes(), b"E", eid.as_bytes()]);
+        let mut rec: EntityRec = uj(&db.get(&ek, u64::MAX)?.ok_or_else(|| MemError::NotFound(eid.into()))?)?;
+        rec.ident = cur.clone();
+        let mut tx = Txn::latest();
+        tx.put(&ek, &j(&rec));
+        tx.commit(db)?;
+        idx.ident.insert(k, cur);
+        Ok(())
+    }
+
+    /// What a claim says about who its entity is: the qualifier the episode text gives after
+    /// the name, and the value of an identity attribute.
+    fn identity_of(&self, text: &str, entity: &str, attr: &str, value: &str) -> Vec<(String, String)> {
+        let mut v = vec![];
+        if let Some(q) = crate::names::qualifier_in(text, entity) {
+            v.push(("~qualifier".to_string(), q));
+        }
+        let ca = self.canon_attr(attr);
+        if self.cfg.identity_attrs.iter().any(|x| canonical_attr(x) == ca) {
+            v.push((ca, normalize(value)));
+        }
+        v
+    }
+
     /// Add another name for an entity (e.g. "my manager Bob").
     pub fn add_alias(&self, tenant: &str, entity: &str, alias: &str) -> Result<()> {
-        self.admit()?;
+        let _writing = self.admit_write()?;
         let r = self.add_alias_inner(tenant, entity, alias);
         self.durable_sync()?;
         r
@@ -908,16 +1104,22 @@ impl Memory {
         let mut db = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
         let eid = self.entity(&mut db, &mut idx, tenant, entity)?;
         let a = self.alias(tenant, alias)?;
+        if let Some(other) = idx.aliases.get(&(tenant.to_string(), a))
+            && other != &eid
+        {
+            return Err(MemError::Invalid(format!("{alias:?} already names another entity of this tenant; two entities are not merged by a name")));
+        }
         let mut t = Txn::latest();
         t.put(&key(&[tenant.as_bytes(), b"A", &a, eid.as_bytes()]), b"");
         t.commit(&mut db)?;
-        idx.aliases.insert((tenant.into(), a), eid);
+        idx.aliases.insert((tenant.into(), a), eid.clone());
+        Self::file_name(&mut idx, tenant, &eid, alias);
         Ok(())
     }
 
     /// Set operational attributes of an entity (what row predicates test).
     pub fn set_entity_attrs(&self, tenant: &str, entity: &str, attrs: &[(&str, &str)]) -> Result<()> {
-        self.admit()?;
+        let _writing = self.admit_write()?;
         let r = self.set_entity_attrs_inner(tenant, entity, attrs);
         self.durable_sync()?;
         r
@@ -952,7 +1154,7 @@ impl Memory {
     /// the write are one compare-and-set on the attribute's version), read-your-writes
     /// (the returned `wts`).
     pub fn remember(&self, r: &Remember) -> Result<RememberResult> {
-        self.admit()?;
+        let _writing = self.admit_write()?;
         // A step is idempotent per principal: another principal's step of the same id is
         // another step, and learns nothing of the first (its episode, its decisions).
         let ikey = key(&[r.tenant.as_bytes(), b"IP", r.principal.as_bytes(), r.step_id.as_bytes()]);
@@ -1019,9 +1221,23 @@ impl Memory {
             self.durable_sync()?;
             return Ok(res);
         }
+        // Who each claimed entity is beyond its name (the claims of the call and its text).
+        let mut idents: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        for c in &r.claims {
+            let v = idents.entry(normalize(&c.entity)).or_default();
+            for x in self.identity_of(&r.text, &c.entity, &c.attr, &c.value) {
+                if !v.contains(&x) {
+                    v.push(x);
+                }
+            }
+        }
+        for v in idents.values_mut() {
+            v.sort();
+        }
+        let none: Vec<(String, String)> = vec![];
         let mut eids = vec![];
         for n in &r.entities {
-            let e = self.entity(&mut ddb, &mut idx, &r.tenant, n)?;
+            let e = self.entity_for_write(&mut ddb, &mut idx, &r.tenant, n, idents.get(&normalize(n)).unwrap_or(&none))?;
             if !eids.contains(&e) {
                 eids.push(e);
             }
@@ -1056,6 +1272,7 @@ impl Memory {
             retracted: None,
             risk: self.cfg.guard.as_ref().map_or(0.0, |g| g.risk(&r.text)),
             mentions: mentioned.clone(),
+            retracted_ts: None,
         };
         let ekey = key(&[r.tenant.as_bytes(), b"T", r.principal.as_bytes(), r.thread.as_bytes(), &be(at), &be(id)]);
         let mut batch = Batch::default();
@@ -1105,11 +1322,11 @@ impl Memory {
                 decisions.push(Decision::Rejected(format!("{}.{}: {why}", c.entity, c.attr)));
                 continue;
             }
-            let eid = self.entity(&mut ddb, &mut idx, &r.tenant, &c.entity)?;
+            let eid = self.entity_for_write(&mut ddb, &mut idx, &r.tenant, &c.entity, idents.get(&normalize(&c.entity)).unwrap_or(&none))?;
             let input = ClaimWrite {
                 tenant: &r.tenant,
                 eid: &eid,
-                attr: &canonical_attr(&c.attr),
+                attr: &self.canon_attr(&c.attr),
                 value: &c.value,
                 valid_from: c.valid_from.unwrap_or(at),
                 source: SourceKind::Agent,
@@ -1228,16 +1445,16 @@ impl Memory {
         expected_version: Option<u64>,
         visibility: Visibility,
     ) -> Result<(Decision, u64)> {
-        self.admit()?;
+        let _writing = self.admit_write()?;
         // The guard before any lock (a model-backed guard answers in its own time).
         let risk = self.fact_risk(entity, attr, value);
         let mut idx = crate::lockorder::write(&self.idx, crate::lockorder::INDEX);
         let mut ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
-        let eid = self.entity(&mut ddb, &mut idx, tenant, entity)?;
+        let eid = self.entity_for_write(&mut ddb, &mut idx, tenant, entity, &self.identity_of("", entity, attr, value))?;
         let input = ClaimWrite {
             tenant,
             eid: &eid,
-            attr: &canonical_attr(attr),
+            attr: &self.canon_attr(attr),
             value,
             valid_from: self.now(),
             source,
@@ -1283,7 +1500,7 @@ impl Memory {
     /// The cardinality the tenant declared for an attribute (`One` when none).
     pub fn cardinality(&self, tenant: &str, attr: &str) -> Result<Cardinality> {
         let db = crate::lockorder::read(&self.durable, crate::lockorder::DURABLE);
-        Ok(if db.get(&Self::nkey(tenant, &canonical_attr(attr)), u64::MAX)?.is_some_and(|v| v == b"many") { Cardinality::Many } else { Cardinality::One })
+        Ok(if db.get(&Self::nkey(tenant, &self.canon_attr(attr)), u64::MAX)?.is_some_and(|v| v == b"many") { Cardinality::Many } else { Cardinality::One })
     }
 
     /// Declare an attribute's cardinality for the tenant (the attribute name is canonicalised as
@@ -1293,8 +1510,8 @@ impl Memory {
     /// declaration is permanent (retract values one by one instead). Returns the cardinality
     /// that holds after the call.
     pub fn declare_cardinality(&self, tenant: &str, attr: &str, c: Cardinality) -> Result<Cardinality> {
-        self.admit()?;
-        let attr = canonical_attr(attr);
+        let _writing = self.admit_write()?;
+        let attr = self.canon_attr(attr);
         if attr.is_empty() || attr.len() > CLAIM_MAX_NAME {
             return Err(MemError::Invalid(format!("attribute must be 1 to {CLAIM_MAX_NAME} bytes")));
         }
@@ -1333,7 +1550,7 @@ impl Memory {
         drop(idx);
         let db = crate::lockorder::read(&self.durable, crate::lockorder::DURABLE);
         Ok(db
-            .get(&Self::hkey(tenant, &eid, &canonical_attr(attr), &scope_of(vis, author)), u64::MAX)?
+            .get(&Self::hkey(tenant, &eid, &self.canon_attr(attr), &scope_of(vis, author)), u64::MAX)?
             .map(|v| u64::from_be_bytes(v.try_into().unwrap_or([0; 8])))
             .unwrap_or(0))
     }
@@ -1479,6 +1696,7 @@ impl Memory {
                 visibility: w.visibility.clone(),
                 inferred: w.inferred,
                 risk: w.risk,
+                retracted_ts: None,
             };
             let k = key(&[w.tenant.as_bytes(), b"C", w.eid.as_bytes(), w.attr.as_bytes(), &be(id)]);
             b.plain.insert(id, w.value.to_string());
@@ -1569,7 +1787,7 @@ impl Memory {
     // ---- core memory and policies -----------------------------------------------
 
     pub fn set_core(&self, tenant: &str, principal: &str, text: &str) -> Result<u64> {
-        self.admit()?;
+        let _writing = self.admit_write()?;
         let s = self.keys.seal(&[format!("p:{tenant}:{principal}")], text.as_bytes(), principal.as_bytes())?;
         let mut t = Txn::latest();
         t.put(&key(&[tenant.as_bytes(), b"K", principal.as_bytes()]), &j(&s));
@@ -1579,7 +1797,7 @@ impl Memory {
     }
 
     pub fn set_policy(&self, tenant: &str, name: &str, text: &str) -> Result<u64> {
-        self.admit()?;
+        let _writing = self.admit_write()?;
         let mut t = Txn::latest();
         t.put(&key(&[tenant.as_bytes(), b"P", name.as_bytes()]), text.as_bytes());
         let ts = t.commit(&mut crate::lockorder::write(&self.durable, crate::lockorder::DURABLE))?;
@@ -1856,8 +2074,15 @@ impl Memory {
             n
         };
         let nd = |id: u64| -> Arc<Node> { get(id).expect("indexed document") };
-        let keep =
-            |id: u64| get(id).is_some_and(|n| self.visible(&tr, &n, q, &restricted, row_ok, now) && (n.kind != Kind::Claim || policy.sees_attr(&n.attr)));
+        let only_thread: Option<&str> =
+            if opts.thread_only { Some(q.thread.as_deref().ok_or_else(|| MemError::Invalid("thread_only needs a thread".into()))?) } else { None };
+        let keep = |id: u64| {
+            get(id).is_some_and(|n| {
+                self.visible(&tr, &n, q, &restricted, row_ok, now)
+                    && (n.kind != Kind::Claim || policy.sees_attr(&n.attr))
+                    && only_thread.is_none_or(|th| n.kind == Kind::Episode && n.thread == th)
+            })
+        };
         // Search ranks only what the policy shows: masked attributes are not searchable by
         // value, the masked class searches the masked index.
         let keep_search = |id: u64| keep(id) && get(id).is_some_and(|n| n.kind != Kind::Claim || policy.mask_of(&n.attr).is_none());
@@ -2268,10 +2493,29 @@ impl Memory {
                         _ => fc <= budget / 8,
                     };
                     let (text, cost) = if whole || summary.len() >= full.len() { (full.clone(), fc) } else { (summary.clone(), tk.count(&summary) + 6) };
+                    // Too large for what is left: its best-matching parts, when they are worth the room.
+                    // The pack's notice (no injection guard) and heading are counted in the budget too.
+                    let reserve = if self.cfg.guard.is_none() && items.is_empty() { tk.count(UNCHECKED_NOTICE) + 8 } else { 0 };
+                    let share = if items.is_empty() { budget.saturating_sub(reserve) } else { budget / 2 };
+                    let mut is_part = false;
+                    let (text, cost) = if cost > budget && self.cfg.split_large && n.risk < 0.5 && share >= SPLIT_MIN_TOKENS {
+                        let fixed = tk.count(&format!("{head}{PART_MARK}{note}")) + 6;
+                        match relevant_parts(&body, &q.query, share.saturating_sub(fixed), tk) {
+                            Some((part, shown, total)) => {
+                                let t = format!("{head}[{shown} of {total} parts; memory_expand reads all] {part}{note}");
+                                let c = tk.count(&t) + 6;
+                                is_part = true;
+                                (t, c)
+                            }
+                            None => (text, cost),
+                        }
+                    } else {
+                        (text, cost)
+                    };
                     if cost <= budget {
                         budget -= cost;
                         used.insert(*id);
-                        if text != full {
+                        if text != full && !is_part {
                             let extra = tk.count(&full) + 6 - cost;
                             let gain = cosine(&qv, &self.vector(&tr, &idx, *id).unwrap_or_else(|| qv.clone())).max(0.01) * sc.exp();
                             expansions.push((gain / extra as f32, *id, full, extra));
@@ -2766,7 +3010,7 @@ impl Memory {
     /// an episode (earlier versions compressed old episodes to a summary; `cool_after_ms` is
     /// kept for the signature and has no effect, `cooled_episodes` of the report is always 0).
     pub fn consolidate(&self, tenant: &str, cool_after_ms: u64) -> Result<ConsolidateReport> {
-        self.admit()?;
+        let _writing = self.admit_write()?;
         let r = self.consolidate_inner(tenant, cool_after_ms);
         self.durable_sync()?;
         r
@@ -2838,7 +3082,7 @@ impl Memory {
     /// claim the caller can see (a private claim of another principal stays out of reach).
     /// Anyone else gets the answer a missing claim gets, so a claim id is no capability.
     pub fn retract(&self, v: &Viewer, claim: u64, reason: &str, curator: bool) -> Result<u64> {
-        self.admit()?;
+        let _writing = self.admit_write()?;
         let r = self.retract_inner(v, claim, reason, curator);
         self.durable_sync()?;
         r
@@ -2862,11 +3106,18 @@ impl Memory {
             })
             .ok_or_else(|| MemError::NotFound(format!("claim {claim}")))?;
         let mut c: ClaimRec = uj(&db.get(&n.key, u64::MAX)?.ok_or_else(|| MemError::NotFound(format!("claim {claim}")))?)?;
+        // A repeated retraction is the first one's answer and writes nothing (issue 284).
+        if matches!(c.status, ClaimStatus::Retracted(_)) {
+            return Ok(c.retracted_ts.unwrap_or(n.recorded_ts));
+        }
         c.status = ClaimStatus::Retracted(reason.to_string());
         let mut w = IndexWrite::default();
         self.index_claim(&mut w, &idx, &db, tenant, &n.key, &c, false, None)?;
-        let rec = (n.key.clone(), Some(j(&c)));
-        self.commit_indexed(&mut db, &mut idx, w, |_| vec![rec])
+        let key = n.key.clone();
+        self.commit_indexed(&mut db, &mut idx, w, |ts| {
+            c.retracted_ts = Some(ts);
+            vec![(key, Some(j(&c)))]
+        })
     }
 
     /// Retract one of your episodes: it is kept for audit (the log is never rewritten) and
@@ -2874,7 +3125,7 @@ impl Memory {
     /// fact. The episode's author may retract it; a curator (the admin profile) may retract one it
     /// can see (never another principal's private one); anything else answers as a missing episode.
     pub fn retract_episode(&self, v: &Viewer, episode: u64, reason: &str, curator: bool) -> Result<u64> {
-        self.admit()?;
+        let _writing = self.admit_write()?;
         let mut idx = crate::lockorder::write(&self.idx, crate::lockorder::INDEX);
         let mut ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
         let mut sdb = crate::lockorder::write(&self.session, crate::lockorder::SESSION);
@@ -2897,16 +3148,20 @@ impl Memory {
         let (durable, n) = durable.filter(|(_, n)| allowed(n)).ok_or_else(missing)?;
         // A second retraction (a client that retries after a timeout) is the same answer as
         // the first: the episode is retracted, as asked.
-        if matches!(n.status, ClaimStatus::Retracted(_)) {
-            return Ok(n.recorded_ts);
-        }
         let (db, class): (&mut Db, Durability) = if durable { (&mut ddb, Durability::Durable) } else { (&mut sdb, Durability::Session) };
         let mut e: EpisodeRec = uj(&db.get(&n.key, u64::MAX)?.ok_or_else(missing)?)?;
+        if matches!(n.status, ClaimStatus::Retracted(_)) {
+            // The first retraction's timestamp, not the episode's write time (issue 284).
+            return Ok(e.retracted_ts.unwrap_or(n.recorded_ts));
+        }
         e.retracted = Some(reason.to_string());
         let mut w = IndexWrite::default();
         self.index_episode(&mut w, db, tenant, class, &n.key, &e, false, None)?;
-        let rec = (n.key.clone(), Some(j(&e)));
-        let ts = self.commit_indexed(db, &mut idx, w, |_| vec![rec]);
+        let key = n.key.clone();
+        let ts = self.commit_indexed(db, &mut idx, w, |ts| {
+            e.retracted_ts = Some(ts);
+            vec![(key, Some(j(&e)))]
+        });
         drop((idx, ddb, sdb));
         if durable {
             self.durable_sync()?;
@@ -2916,7 +3171,7 @@ impl Memory {
 
     /// Put an entity under legal hold: erasure becomes restriction until `until`.
     pub fn legal_hold(&self, tenant: &str, entity: &str, reason: &str, until: u64) -> Result<()> {
-        self.admit()?;
+        let _writing = self.admit_write()?;
         let r = self.legal_hold_inner(tenant, entity, reason, until);
         self.durable_sync()?;
         r
@@ -2942,7 +3197,7 @@ impl Memory {
     /// claims, aliases and mention entries, report what else needs review. Under legal
     /// hold the subject is restricted instead (hidden from agents) until the hold ends.
     pub fn erase_subject(&self, tenant: &str, entity: &str) -> Result<EraseReport> {
-        self.admit()?;
+        let _writing = self.admit_write()?;
         let held = self.subject_held(tenant, entity);
         let r = self.erase_subject_inner(tenant, entity);
         self.durable_sync()?;
@@ -3070,6 +3325,10 @@ impl Memory {
         let erased: HashSet<String> = erased_eps.iter().map(|id| format!("episode:{id}")).collect();
         idx.aliases.retain(|_, v| v != &eid);
         idx.names.remove(&(tenant.to_string(), eid.clone()));
+        idx.ident.remove(&(tenant.to_string(), eid.clone()));
+        for v in idx.name_keys.values_mut() {
+            v.retain(|e| e != &eid);
+        }
         let docs = self.tenant_docs(&Trees { d: Tree::Held(&ddb), s: Tree::Held(&sdb), tenant }, &idx);
         drop(idx);
         for (id, n) in docs.iter() {
@@ -3172,7 +3431,7 @@ impl Memory {
         let now = self.now();
         let restricted: HashSet<String> = idx.restricted.iter().filter(|((t, _), u)| t == &v.tenant && **u > now).map(|((_, e), _)| e.clone()).collect();
         let mut out = vec![];
-        let want = attr.map(canonical_attr);
+        let want = attr.map(|a| self.canon_attr(a));
         let mut heads: BTreeMap<String, Vec<u64>> = BTreeMap::new();
         {
             let pre = key(&[v.tenant.as_bytes(), b"C", eid.as_bytes()]);
@@ -3326,7 +3585,7 @@ impl Memory {
                 f.since.is_none_or(|s| t >= s) && f.until.is_none_or(|u| t <= u)
             })
             .filter(|(_, n)| f.thread.as_ref().is_none_or(|t| n.kind == Kind::Episode && &n.thread == t))
-            .filter(|(_, n)| f.attr.as_ref().is_none_or(|a| n.kind == Kind::Claim && n.attr == canonical_attr(a)))
+            .filter(|(_, n)| f.attr.as_ref().is_none_or(|a| n.kind == Kind::Claim && n.attr == self.canon_attr(a)))
             .filter(|(_, n)| n.entities.iter().all(|e| row_ok(&v.tenant, e)) && (n.kind != Kind::Claim || policy.sees_attr(&n.attr)))
             .filter(|(_, n)| !n.entities.iter().any(|e| idx.restricted.get(&(v.tenant.clone(), e.clone())).is_some_and(|u| *u > now)))
             .filter(|(_, n)| {
@@ -3642,6 +3901,18 @@ impl Memory {
             .max(crate::lockorder::read(&self.session, crate::lockorder::SESSION).last_ts())
     }
 
+    /// What the event streams' notifier watches: the latest transaction time a reader may see.
+    /// It is [`Memory::last_ts`] with the durable tree held back to the read gate
+    /// ([`Memory::durable_readable`]): a write that has appended and is not yet synced is
+    /// invisible to a reader, so it must not move the mark. If it did, the streams would look
+    /// once, see nothing, and not look again when the sync makes the write visible.
+    pub fn change_ts(&self) -> u64 {
+        crate::lockorder::read(&self.durable, crate::lockorder::DURABLE)
+            .last_ts()
+            .min(self.durable_readable())
+            .max(crate::lockorder::read(&self.session, crate::lockorder::SESSION).last_ts())
+    }
+
     /// Node count (diagnostics).
     /// Documents in the index (claims and episodes, every tenant).
     pub fn len(&self) -> usize {
@@ -3796,6 +4067,7 @@ impl Default for ClaimRec {
             visibility: Visibility::Tenant,
             inferred: false,
             risk: 0.0,
+            retracted_ts: None,
         }
     }
 }
@@ -3890,6 +4162,67 @@ fn relevant_sentence(s: &str, query: &str, max: usize) -> String {
         out.push('…');
     }
     out
+}
+
+/// The room below which a part of a large episode is not worth showing (tokens).
+const SPLIT_MIN_TOKENS: usize = 80;
+/// The longest marker `relevant_parts` text gets in front of it (for the room it needs).
+const PART_MARK: &str = "[999 of 999 parts; memory_expand reads all] ";
+
+/// The parts of a large text that best match `query`, in reading order, within `max` tokens:
+/// the text is cut at line ends (else at spaces) into pieces of about `max`/2 tokens, each
+/// scored by how many distinct terms of the query it holds (the earlier on ties), the best
+/// taken while they fit, joined by `…`. Answers the text, how many pieces are shown and how many
+/// there are. `None` when not even one piece fits.
+fn relevant_parts(s: &str, query: &str, max: usize, tk: &dyn crate::text::TokenCounter) -> Option<(String, usize, usize)> {
+    if max < 16 {
+        return None;
+    }
+    let target = (max * 2).clamp(300, 1800);
+    let mut pieces: Vec<&str> = vec![];
+    let mut rest = s;
+    while !rest.is_empty() {
+        if rest.len() <= target {
+            pieces.push(rest);
+            break;
+        }
+        let mut cut = target;
+        while !rest.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let at = rest[..cut].rfind('\n').filter(|i| *i > cut / 2).or_else(|| rest[..cut].rfind(' ').filter(|i| *i > cut / 2)).map_or(cut, |i| i + 1);
+        pieces.push(&rest[..at]);
+        rest = &rest[at..];
+    }
+    let qt: HashSet<String> = crate::text::terms(query).into_iter().collect();
+    let mut scored: Vec<(usize, usize)> =
+        pieces.iter().enumerate().map(|(i, p)| (crate::text::terms(p).into_iter().filter(|t| qt.contains(t)).collect::<HashSet<_>>().len(), i)).collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let (mut left, mut chosen) = (max, vec![]);
+    for (_, i) in scored {
+        let c = tk.count(pieces[i]) + 1;
+        if c <= left {
+            left -= c;
+            chosen.push(i);
+        } else if chosen.is_empty() {
+            // The best piece alone is too long (a long line): its first characters that fit.
+            let mut n = 0;
+            for (at, ch) in pieces[i].char_indices() {
+                let e = at + ch.len_utf8();
+                if tk.count(&pieces[i][..e]) + 1 > left {
+                    break;
+                }
+                n = e;
+            }
+            if n == 0 {
+                return None;
+            }
+            return Some((format!("{}…", pieces[i][..n].trim_end()), 1, pieces.len()));
+        }
+    }
+    chosen.sort_unstable();
+    let text = chosen.iter().map(|i| pieces[*i].trim()).collect::<Vec<_>>().join(" … ");
+    Some((text, chosen.len(), pieces.len()))
 }
 
 fn first_sentence(s: &str, max: usize) -> String {

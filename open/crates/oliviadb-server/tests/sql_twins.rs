@@ -21,10 +21,10 @@ use std::sync::Arc;
 const SCHEMA: &str = r#"schema ledger version 1
 aggregate Customer {
   key id: string(4)
-  child Entry [posted: timestamp desc, seq: int32] {
+  child Entry [posted: timestamp desc, seq: int32] duplicate {
     1 memo: string(10)
   }
-  child Note [n: int32] {
+  child Note [n: int32] duplicate {
     1 text: string(10)
   }
 }
@@ -116,10 +116,10 @@ fn a_key_part_named_seq_does_not_hide_the_occurrence_column() {
         ),
         col(&["customer_id", "posted", "seq", "entry_seq"])
     );
-    // The twins are told apart: occurrence numbers 1 and 2 in insertion order.
+    // The twins are told apart: occurrence numbers 1 and 2 in listing order, which under a `desc` key is newest first (#378).
     assert_eq!(
         rows(&mut s, "SELECT seq, entry_seq, memo FROM customer.entry ORDER BY entry_seq"),
-        [vec![Some("0".into()), Some("1".into()), Some("first".into())], vec![Some("0".into()), Some("2".into()), Some("second".into())]]
+        [vec![Some("0".into()), Some("1".into()), Some("second".into())], vec![Some("0".into()), Some("2".into()), Some("first".into())]]
     );
     // `SELECT seq` is the key part, once.
     assert_eq!(rows(&mut s, "SELECT seq FROM customer.entry ORDER BY entry_seq"), col(&["0", "0"]));

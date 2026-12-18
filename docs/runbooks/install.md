@@ -49,7 +49,7 @@ with the `oliviadb-operate` skill, including how it must check its own work.
       --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
       --cap-drop ALL --security-opt no-new-privileges \
       -e OLIVIADB_NATIVE=1 -e OLIVIADB_DEMO=0 \
-      -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.5
+      -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
     ```
 
     What each part does: `-p` publishes the HTTPS and native ports; `--read-only` with
@@ -57,7 +57,7 @@ with the `oliviadb-operate` skill, including how it must check its own work.
     `no-new-privileges` remove privileges the server does not need; `OLIVIADB_NATIVE=1` turns the
     native protocol on; `OLIVIADB_DEMO=0` keeps the demo bank out; `-v oliviadb-data:/data` is the
     volume that holds the data, the certificate and the generated keys. Every variable:
-    [the container image](../docker.md#every-variable). Pin the full version (`0.5.5`) in
+    [the container image](../docker.md#every-variable). Pin the full version (`0.6.0`) in
     production: the tag `0.4` moves.
 
     For several keys, OAuth, an audit log or limits you need your own configuration file;
@@ -67,8 +67,8 @@ with the `oliviadb-operate` skill, including how it must check its own work.
 === "Binary"
 
     ```sh
-    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.5.5/oliviadb-v0.5.5-x86_64-unknown-linux-gnu.tar.gz
-    tar -xzf oliviadb-v0.5.5-x86_64-unknown-linux-gnu.tar.gz
+    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.0/oliviadb-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf oliviadb-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
     ```
 
     Verify the archive against `SHA256SUMS` and its signature first ([Run the
@@ -80,7 +80,7 @@ runs), or `docker logs oliviadb` shows `listening on` (the container does).
 
 !!! agent "Ask your agent"
     ```text
-    Using the oliviadb-operate skill, install OliviaDB 0.5.5 on this machine as a container with the hardened run
+    Using the oliviadb-operate skill, install OliviaDB 0.6.0 on this machine as a container with the hardened run
     line (read-only root, tmpfs /tmp, --cap-drop ALL, no-new-privileges, OLIVIADB_NATIVE=1, OLIVIADB_DEMO=0, a named
     volume for /data), or from the verified release archive if there is no container runtime. Pin the full version.
     Verify: docker logs shows "listening on", or oliviadb-server --hash-key test prints 64 hex digits.
@@ -113,9 +113,9 @@ cat > config.json <<EOF
  "environment": "production", "audit_log": "audit.log",
  "api_keys": [
   {"id": "app-1", "sha256": "$(oliviadb-server --hash-key "$(cat app-key)")", "tenant": "acme",
-   "principal": "app", "profiles": ["read", "memory"]},
+   "principal": "app", "scopes": ["read", "write"]},
   {"id": "ops-1", "sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")", "tenant": "acme",
-   "principal": "ops", "profiles": ["read", "admin"], "expires": "2027-12-31T00:00:00Z"}]}
+   "principal": "ops", "scopes": ["read", "admin"], "expires": "2027-12-31T00:00:00Z"}]}
 EOF
 ```
 

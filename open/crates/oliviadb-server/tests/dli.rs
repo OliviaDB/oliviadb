@@ -182,6 +182,7 @@ fn app(dir: &Path, dli: Dli) -> Arc<App> {
         sha256: sha256(k),
         identity: Identity { tenant: "t".into(), principal: p.into(), teams: vec![], profiles: vec![Profile::Read] },
         attrs: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+        act_for: vec![],
     };
     let keys = vec![key(b"k-full", "full", &[]), key(b"k-teller", "teller", &[("branch", "N")]), key(b"k-none", "nobody", &[])];
     let mut a = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: keys }, Arc::new(MemoryOnly));
@@ -235,6 +236,7 @@ fn layout(seg: &str, fields: &[(&str, &str)]) -> String {
             ty: oliviadb_schema::canon::parse_type_text(t).unwrap(),
             optional: false,
             backfill: None,
+            auto_time: false,
             pii: None,
             label: None,
             description: None,

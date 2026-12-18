@@ -8,7 +8,7 @@
 //!   in `act.sub` and the user it acts for in `sub`: the principal is the agent, the
 //!   user's claims fill row predicates. Without `act`, the principal is `client_id`,
 //!   `azp` or `sub`.
-//! * Scopes to profiles: `oliviadb.read`, `oliviadb.memory`, `oliviadb.admin` (`scope` string or `scp`
+//! * Scopes to profiles: `oliviadb.read`, `oliviadb.write` (`oliviadb.memory`, the deprecated alias), `oliviadb.admin` (`scope` string or `scp`
 //!   list).
 //! * The issuer's keys come from a file (`jwks_file`, read again each second) or from the
 //!   issuer's URL (`jwks_url`, [`RemoteJwks`]): fetched in the background, again when the
@@ -22,6 +22,7 @@
 //!   (`expires`, RFC 3339): from then on it is refused (spec server-limits.md 10). Two keys
 //!   of one identity, the old one with an expiry, are a rotation with an overlap.
 
+use oliviadb_core::sync::MutexExt;
 use oliviadb_mcp::{Identity, Profile};
 use oliviadb_memory::crypto::unb64url;
 use serde_json::Value;
@@ -165,7 +166,7 @@ impl RemoteJwks {
     }
 
     pub fn status(&self) -> JwksStatus {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_ok();
         JwksStatus {
             fetches: st.fetches,
             failures: st.failures,
@@ -194,7 +195,7 @@ impl RemoteJwks {
         let now = std::time::Instant::now();
         let want = self.wanted.load(SeqCst);
         {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_ok();
             let due = st.next_due.is_none_or(|d| now >= d);
             let asked = want == 2 || (want == 1 && st.last_attempt.is_none_or(|t| now.duration_since(t) >= self.min_refresh));
             if !due && !asked {
@@ -203,7 +204,7 @@ impl RemoteJwks {
         }
         self.wanted.store(0, SeqCst);
         let got = self.fetch();
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_ok();
         st.last_attempt = Some(std::time::Instant::now());
         match got {
             Ok((keys, fresh)) => {
@@ -237,7 +238,7 @@ impl RemoteJwks {
 
     fn fetch(&self) -> Result<(Value, Option<std::time::Duration>), String> {
         let tls = if self.url.starts_with("https://") {
-            let mut t = self.tls.lock().unwrap();
+            let mut t = self.tls.lock_ok();
             if t.is_none() {
                 *t = Some(crate::models_external::client_tls(self.ca_file.as_deref())?);
             }
@@ -260,7 +261,7 @@ impl RemoteJwks {
     /// The set in use, or why there is none.
     fn keys(self: &std::sync::Arc<Self>) -> Result<Value, Unauthorized> {
         self.start();
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_ok();
         if st.last_attempt.is_none() {
             let (g, _) = self.changed.wait_timeout_while(st, std::time::Duration::from_secs(5), |s| s.last_attempt.is_none()).unwrap();
             st = g;
@@ -287,6 +288,10 @@ pub struct ApiKey {
     pub sha256: [u8; 32],
     pub identity: Identity,
     pub attrs: HashMap<String, String>,
+    /// The principals (the `for service` names of the schema's profiles) this key may send
+    /// requests on behalf of, with the end user's token in `OliviaDB-On-Behalf-Of`
+    /// ([`AuthConfig::act_for`]). Empty: the key cannot act for anyone. A key that lists any has an `id`.
+    pub act_for: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -338,7 +343,7 @@ pub fn profiles_of(scopes: &[&str]) -> Vec<Profile> {
     for s in scopes {
         let p = match *s {
             "oliviadb.read" => Profile::Read,
-            "oliviadb.memory" => Profile::Memory,
+            "oliviadb.write" | "oliviadb.memory" => Profile::Memory,
             "oliviadb.admin" => Profile::Admin,
             "oliviadb.memory_audit" => Profile::MemoryAudit,
             _ => continue,
@@ -408,6 +413,53 @@ impl AuthConfig {
     }
 }
 
+/// Why a request on behalf of a principal was refused: 401 (the end user's token does not
+/// validate) or 403 (the service has no grant for it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActRefused {
+    pub status: u16,
+    pub why: String,
+}
+
+impl AuthConfig {
+    /// The caller a request is for when `service` (authenticated by an API key) sends the end
+    /// user's token `on_behalf` (the value of `OliviaDB-On-Behalf-Of`, `Bearer <jwt>` or the
+    /// bare token). The token is verified in full, as `Authorization` would be; the end user's
+    /// principal must be in the key's `act_for` and in the key's tenant. The identity, the
+    /// attributes (`$user.*`) and the user are the end user's; `key_id` stays the service's
+    /// key, so the audit line names both. `keys` are the keys in force.
+    pub fn act_for(&self, keys: &[ApiKey], service: &Caller, on_behalf: &str) -> Result<Caller, ActRefused> {
+        let refused = |status, why: String| ActRefused { status, why };
+        let key = service.key_id.as_ref().and_then(|id| keys.iter().find(|k| k.id.as_ref() == Some(id)));
+        let Some(key) = key.filter(|k| !k.act_for.is_empty()) else {
+            return Err(refused(403, "OliviaDB-On-Behalf-Of is accepted from an API key with act_for".into()));
+        };
+        let t = on_behalf.trim();
+        let t = match t.split_once(' ') {
+            Some((s, c)) if s.eq_ignore_ascii_case("bearer") => c.trim(),
+            _ => t,
+        };
+        let j = self.jwt.as_ref().ok_or_else(|| refused(401, "end-user tokens are not accepted by this server (no jwt configuration)".into()))?;
+        if t.split('.').count() != 3 {
+            return Err(refused(401, "OliviaDB-On-Behalf-Of is not a token".into()));
+        }
+        let mut c = j.validate(t).map_err(|e| refused(401, format!("OliviaDB-On-Behalf-Of: {}", e.0)))?;
+        if c.identity.tenant != service.identity.tenant {
+            return Err(refused(403, "the end user's token is of another tenant than the service key".into()));
+        }
+        if !key.act_for.contains(&c.identity.principal) {
+            return Err(refused(403, format!("key {} may not act for principal {}", key.id.as_deref().unwrap_or(""), c.identity.principal)));
+        }
+        // The audit log names the person: the token's `sub` (an end user's token names no `act`).
+        if c.user.is_none() {
+            c.user = t.split('.').nth(1).and_then(|p| b64json(p).ok()).and_then(|cl| cl["sub"].as_str().map(String::from));
+        }
+        c.method = "on-behalf-of";
+        c.key_id = service.key_id.clone();
+        Ok(c)
+    }
+}
+
 fn b64json(s: &str) -> Result<Value, Unauthorized> {
     let b = unb64url(s).ok_or_else(|| Unauthorized("token is not base64url".into()))?;
     serde_json::from_slice(&b).map_err(|_| Unauthorized("token part is not JSON".into()))
@@ -424,7 +476,7 @@ impl JwtConfig {
             return r.keys();
         }
         let Some(f) = &self.jwks_file else { return Ok(self.jwks.clone()) };
-        let mut c = self.jwks_cache.0.lock().unwrap();
+        let mut c = self.jwks_cache.0.lock_ok();
         let due = c.as_ref().is_none_or(|(_, at)| at.elapsed() >= JWKS_REREAD);
         if due {
             let old = c.as_ref().map_or_else(|| self.jwks.clone(), |(v, _)| v.clone());

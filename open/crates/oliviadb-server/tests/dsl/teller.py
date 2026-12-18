@@ -5,6 +5,8 @@ requests and hand-worked expectations as teller.rs."""
 from __future__ import annotations
 
 import os
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from typing import Any
 
@@ -43,35 +45,47 @@ a = p.nodes[0]
 assert (a.number, a.currency, str(a.balance), a.status) == ("A1", "EUR", "100.00", AccountStatus.OPEN), a
 
 
-# range Customer/{id}/Account/{n}/Txn by posted limit 100: newest first, equal keys in the order
-# inserted; pages of two.
+# range Customer/{id}/Account/{n}/Txn by posted limit 100: newest first, equal keys newest first (spec/path-keys.md)
+# too; pages of two.
 def amounts(pg: Page[Txn]) -> list[str]:
     return [str(t.amount) for t in pg.nodes]
 
 
 txns = Customer.key("C1").account("A1").txns()
 p1 = db.list(txns, limit=2)
-assert amounts(p1) == ["-12.00", "-4.50"]
+assert amounts(p1) == ["-12.00", "-3.00"]
 assert (p1.nodes[0].seq, p1.nodes[0].posted.isoformat(), p1.nodes[1].posted.isoformat()) == (
     1,
     "2026-12-01T09:30:00+00:00",
     "2026-11-30T08:00:00+00:00",
 )
 p2 = db.list(txns, limit=2, after=p1.next)
-assert (amounts(p2), p2.next) == (["-3.00"], None)
+assert (amounts(p2), p2.next) == (["-4.50"], None)
 everything = db.list(txns)
-assert amounts(everything) == ["-12.00", "-4.50", "-3.00"]
-assert (everything.nodes[1].merchant.text, everything.nodes[1].note) == ("M1", "flat white")
+assert amounts(everything) == ["-12.00", "-3.00", "-4.50"]
+assert (everything.nodes[1].merchant.text, everything.nodes[1].note) == ("M1", "espresso")
 # The two twins with key (T1, 1) are distinct nodes, each named by its ordinal.
 assert everything.nodes[1].ordinal and everything.nodes[1].ordinal != everything.nodes[2].ordinal
 # prefix: the first key part.
-assert amounts(db.list(txns, prefix=T1)) == ["-4.50", "-3.00"]
+assert amounts(db.list(txns, prefix=T1)) == ["-3.00", "-4.50"]
 # count (native-protocol.md 4.6): the nodes the profile shows. A count past the first page reads at
-# that page's version (as_of), which this profile (consistency strong) does not allow: 403.
+# that page's version (as_of), which this profile (consistency strong) does not allow (403 on the
+# wire); since 0.5.5 the client repeats such a page without as_of, so the count is the real one.
 assert db.count(txns) == 3
-assert status(lambda: db.count(txns, limit=2)) == 403
+assert db.count(txns, limit=2) == 3
+# The refusal itself stays tested: a raw read with as_of is 403 for this profile
+# (spec/schema.md: `as_of` reads only when the profile says `as_of allowed`).
+_raw = urllib.request.Request(
+    os.environ["OLIVIADB_URL"] + "/v1/aggregates/Customer/C1/Account/A1/Txn?count=true&limit=2&as_of=1",
+    headers={"Authorization": "Token " + os.environ["OLIVIADB_KEY"]},
+)
+try:
+    urllib.request.urlopen(_raw)
+    raise AssertionError("expected a refusal")
+except urllib.error.HTTPError as e:
+    assert e.code == 403, e.code
 # where: the nodes of a page that hold the value.
-assert amounts(db.list(txns, where=Txn.Where(merchant=Ref("M1")))) == ["-4.50", "-3.00"]
+assert amounts(db.list(txns, where=Txn.Where(merchant=Ref("M1")))) == ["-3.00", "-4.50"]
 assert db.count(txns, where=Txn.Where(merchant=Ref("M2"))) == 1
 # A page of `limit` examined: the first examines the newest only (M2), has no match and goes on.
 first = db.list(txns, where=Txn.Where(merchant=Ref("M1")), limit=1)

@@ -20,6 +20,7 @@ pub fn lock_order_breaches() -> u64 {
 }
 pub mod memory;
 pub mod model;
+mod names;
 pub mod operational;
 pub mod policy;
 pub mod rindex;

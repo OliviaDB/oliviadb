@@ -506,6 +506,53 @@ result. The reply budget is the one of section 3.7 (`16 + sum(32 + mask size + I
 floor(max_frame/2)`). A connection loss is as in section 3.4: the retrievals changed no data, but
 the positions of the PCBs are unknown to the client, and the program ends abnormally as there.
 
+### 3.9 Compact call frames
+
+A call frame of section 3.2 carries the PCB's mask (about a hundred bytes for a database PCB
+with its key feedback area), the I/O area and every SSA whole, and the answer carries the
+mask and the I/O area whole again, while from one call to the next a program changes a few
+bytes of them: a key, a status. The frames below send the difference. The client asks with
+`dli_compact=1` in HELLO; READY echoes it if the server supports it. Without it in READY the
+client uses the frames of 3.2 and 3.6, and a server that did not echo it refuses these frames
+(P02). Old clients never ask, so they and old servers keep working with each other.
+
+Each end keeps, for each scheduled program and PCB (the I/O PCB is 0), a *shadow*: the mask and
+the areas, by index, as they were after the last compact exchange of that program on that PCB,
+and none before the first. A shadow is changed only when a compact answer is delivered (an ERROR
+answer changes nothing), by the rules below; it is lost with the connection and with the
+program's end (DLI_END with `how` 0 or 1). The shadow is a protocol state, not a copy of the
+program's storage: a program may change its buffers between calls however it likes, the
+difference is taken against the shadow.
+
+A *delta* of a byte string `new` against `old` (empty when there is no shadow) is: `length: varint`
+(of `new`), `runs: varint count, (gap: varint, bytes: lp)*`. Run *k* covers the bytes of `new` that
+start `gap` bytes after the end of run *k-1* (after offset 0 for the first), and holds those bytes;
+every byte of `new` outside a run equals the byte of `old` at the same offset (a byte past the end
+of `old` is always in a run). A sender may join runs; a receiver takes any runs that stay inside
+`length`, and refuses (400) a run that does not, and a length over the frame limit.
+
+| opcode | direction | body |
+|---|---|---|
+| `0x47 DLI_CALL_C` | client to server | `program: varint`; `pcb: varint`; `function: 4 bytes`; `seq: varint`; `mask: delta` against the shadow's mask; `areas: varint count, delta*` (area *i* against the shadow's area *i*) |
+| `0x48 DLI_RESULT_C` | server to client | `rc: varint` (the zigzag of DLI_RESULT's `rc`: `(rc << 1) ^ (rc >> 31)` on 32 bits); `abend: lp`; `used: varint`; `mask: delta` against the request's mask; `areas: varint count, (index: varint, delta)*` (each against the request's area of that index); then `updates` and `error` exactly as in DLI_RESULT |
+| `0x49 DLI_CALL_AHEAD_C` | client to server | the fields of DLI_CALL_C, then those DLI_CALL_AHEAD has after its areas (`served`, `ahead`, an optional pattern) unchanged |
+| `0x4A DLI_RESULTS_C` | server to client | as DLI_RESULTS, with each result in the compact form: the first against the request, each result run ahead against the result before it; what follows the results (the byte of a REPL that kept its read-ahead) unchanged |
+
+The server expands a compact request to the call of the same fields as DLI_CALL (or
+DLI_CALL_AHEAD) and runs it exactly as that call runs; the answer is that call's, in the compact
+form. After a delivered answer both ends set the shadow of (program, PCB) to: the mask of the
+answer (of the first result, for DLI_RESULTS_C), and each area as the answer wrote it, else as
+the request had it. The program number and the PCB number are varints (a number past 2^32 or
+2^16 is 400); the function code is as the program has it (3.2). The other frames (groups, reads,
+layouts, end) are as before and do not touch shadows.
+
+For a GU on a database PCB whose mask is under 128 bytes, the same call repeated is 14 bytes of
+body when nothing differs (1 program, 1 PCB, 4 function, 1 seq, the mask's length and a zero,
+the area count, the length and a zero for each of two areas), against about the mask, the I/O
+area and the SSA whole; its answer, when the call returns what it returned before, is the
+return code, abend, used (1 byte each), the mask's length and a zero, the area count, one area (index,
+length, a zero), and 2 bytes for updates and error.
+
 ## 4. Server configuration
 
 The `dli` section of the server (`docs/network-api.md`, "DL/I databases") gains:
@@ -559,6 +606,12 @@ then visited in another order than IMS visits them, the data are the same.
 * The read-only view during writes: a reader sees a unit of work whole or not at all.
 * Call-site layouts (section 3.5), in process and in client mode with the same outcome: the
   number, the version headers of the writes, the source text by its digest, the refusals.
+* Compact call frames (section 3.9): not offered unless HELLO asks, and refused without it; a
+  call's answer expanded equals the answer of the same call of section 3.2 (the return code,
+  mask, areas, updates, error), for DLI_CALL_C and DLI_CALL_AHEAD_C; a repeated call is the bytes
+  the layout gives (counted), and a call that changes one SSA byte is one run of one byte; a run
+  past its field, a length past the frame limit and a truncated body are 400; the same program
+  run with and without the option reads and writes the same, in fewer bytes.
 * Independent reads (section 3.8): the results equal those of the same calls issued one by one
   in member order, statuses and positions included (a member that returns GE or GB does not stop
   the others; a later GN on each PCB continues from its position); refusals before anything runs

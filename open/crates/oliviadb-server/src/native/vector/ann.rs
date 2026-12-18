@@ -4,6 +4,7 @@
 //! again, then apply subsequent committed operations in the maintenance worker.
 
 use super::hnsw::{Breadth, Candidate, Graph, Params, SMALL, Vector};
+use oliviadb_core::sync::RwLockExt;
 
 /// The first breadth of an adaptive search.
 const ADAPTIVE_MIN: usize = 128;
@@ -67,7 +68,7 @@ impl Ann {
 
     // Called only by the single maintenance worker. None means synchronized.
     pub fn resume_at(&self, checkpoint: &[u8], visible: u64, gc: u64) -> Option<(u64, Vec<u8>)> {
-        let mut c = self.cache.write().unwrap();
+        let mut c = self.cache.write_ok();
         if c.checkpoint == checkpoint && !c.rebuild {
             match &c.resume {
                 None => return None,
@@ -80,7 +81,7 @@ impl Ann {
     }
 
     pub fn hydrate(&self, prefix: &[u8], dims: usize, ops: &Ops, more: bool) -> Result<(), Problem> {
-        let mut c = self.cache.write().unwrap();
+        let mut c = self.cache.write_ok();
         self.apply(&mut c, prefix, dims, ops)?;
         if c.over_limit || !more {
             c.resume = None;
@@ -91,7 +92,7 @@ impl Ann {
     }
 
     pub fn committed(&self, prefix: &[u8], dims: usize, ops: &Ops, checkpoint: Vec<u8>, clear: bool) -> Result<(), Problem> {
-        let mut c = self.cache.write().unwrap();
+        let mut c = self.cache.write_ok();
         if clear {
             *c = Cache::default();
         } else if let Err(e) = self.apply(&mut c, prefix, dims, ops) {

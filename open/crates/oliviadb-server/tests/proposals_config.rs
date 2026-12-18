@@ -168,3 +168,22 @@ fn proposals_false_in_the_file_hides_the_tools_and_refuses_the_routes() {
     assert!(call.get("error").is_some(), "a hidden tool is not callable: {call}");
     assert_eq!(c["fields"]["region"], "EU");
 }
+
+/// Issue 417: a profile whose only write grants are `propose` grants is not offered
+/// `aggregate_txn`, which every call of would refuse.
+#[test]
+fn a_propose_only_agent_is_not_offered_aggregate_txn() {
+    let d = tmp("txn");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    write_config(&d, port, "");
+    let _p = start(&d, port);
+    let all = |key: &str| -> Vec<String> {
+        let r = rpc(port, key, "tools/list", json!({}));
+        r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    };
+    let adv = all("k-advisor");
+    let loader = all("k-loader");
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(!adv.iter().any(|n| n == "aggregate_txn"), "{adv:?}");
+    assert!(loader.iter().any(|n| n == "aggregate_txn"), "{loader:?}");
+}

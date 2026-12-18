@@ -144,6 +144,7 @@ fn server(dir: &Path) -> (tokio::runtime::Runtime, Arc<oliviadb_server::App>, Pa
         sha256: oliviadb_server::auth::sha256(KEY.as_bytes()),
         identity: id,
         attrs: HashMap::new(),
+        act_for: vec![],
     }];
     let mut app = oliviadb_server::App::new(
         oliviadb_mcp::Core::new(mem),

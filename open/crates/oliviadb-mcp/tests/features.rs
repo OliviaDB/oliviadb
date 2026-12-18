@@ -157,6 +157,26 @@ fn recall_can_ask_for_matches_only_and_a_minimum_score() {
     assert_eq!(sc(&at)["items"][0]["score"].as_f64().unwrap(), best);
 }
 
+/// OliviaDB/oliviadb#399: `thread` alone favours a thread; with `thread_only` the episodes of the
+/// other threads of the same principal do not enter the pack, and the option needs a thread.
+#[test]
+fn recall_can_be_limited_to_one_thread() {
+    let e = env("thread399");
+    let s = agent(&e, "claude", &[]);
+    call(&s, "memory_remember", json!({"step_id": "a", "thread": "user-a", "text": "My card PIN is 4711."}));
+    call(&s, "memory_remember", json!({"step_id": "b", "thread": "user-b", "text": "I like green tea."}));
+    let texts = |v: &Value| sc(v)["items"].as_array().unwrap().iter().map(|i| i["text"].as_str().unwrap().to_string()).collect::<Vec<_>>().join("\n");
+    let favour = call(&s, "memory_recall", json!({"query": "What is my PIN?", "thread": "user-b"}));
+    assert!(texts(&favour).contains("4711"), "without thread_only the other thread's episode is in the pack: {favour}");
+    let only = call(&s, "memory_recall", json!({"query": "What is my PIN?", "thread": "user-b", "thread_only": true}));
+    assert!(!texts(&only).contains("4711"), "{only}");
+    assert!(texts(&only).contains("green tea"), "{only}");
+    let own = call(&s, "memory_recall", json!({"query": "What is my PIN?", "thread": "user-a", "thread_only": true}));
+    assert!(texts(&own).contains("4711"), "{own}");
+    let r = call(&s, "memory_recall", json!({"query": "pin", "thread_only": true}));
+    assert!(text(&r).contains("thread_only needs a thread"), "{r}");
+}
+
 /// Issue 71: at a small budget a worse item that fits is not taken in place of the best
 /// one; the pack is empty and says what the best one needs. The best item is reduced
 /// first (docs/agent-memory-internals.md, "RECALL": digest to its best fact, episode to its
@@ -490,4 +510,23 @@ fn a_principal_lists_and_exports_only_its_own_records() {
     assert!(sc(&after)["episodes"].as_array().unwrap().iter().all(|x| x["text"] != json!("Alpha note.")), "{after}");
     let facts = call(&s, "memory_list_facts", json!({"entity_prefix": "svc0"}));
     assert_eq!(sc(&facts)["facts"], json!([]), "{facts}");
+}
+
+/// Issue 415: over HTTP nothing polls between requests, so `resources/read` of a watch and
+/// `memory_watch_list` must collect the changes themselves, with no stream open.
+#[test]
+fn reading_a_watch_collects_its_events_without_a_poll_or_a_stream() {
+    let e = env("watch415");
+    let s = agent(&e, "claude", &[]);
+    let w = call(&s, "memory_watch", json!({"entities": ["wr1"]}));
+    let uri = w["structuredContent"]["uri"].as_str().unwrap().to_string();
+    e.clock.advance(5);
+    call(&s, "memory_assert", json!({"entity": "wr1", "attr": "limit", "value": "100", "evidence": "t"}));
+    e.clock.advance(5);
+    call(&s, "memory_assert", json!({"entity": "wr1", "attr": "limit", "value": "200", "evidence": "t"}));
+    let list = call(&s, "memory_watch_list", json!({}));
+    assert_eq!(list["structuredContent"]["watches"][0]["events"], 2, "{list}");
+    let ev = events(&s, &uri);
+    let changes: Vec<&str> = ev.iter().map(|x| x["change"].as_str().unwrap()).collect();
+    assert_eq!(changes, ["new", "supersede"], "{ev:?}");
 }

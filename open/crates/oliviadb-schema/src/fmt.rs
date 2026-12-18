@@ -53,19 +53,28 @@ fn ty(t: &Type) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        Type::Ref { target, on_delete } => format!("ref {} on delete {}", path(target), on_delete.word()),
+        Type::Ref { target, on_delete, on_erase } => {
+            let mut s = format!("ref {} on delete {}", path(target), on_delete.word());
+            if *on_erase != OnErase::Keep {
+                s.push_str(&format!(" on erase {}", on_erase.word()));
+            }
+            s
+        }
         _ => unreachable!(),
     }
 }
 
 fn key_part(k: &KeyPart) -> String {
-    format!("{}: {}{}", n(&k.name), ty(&k.ty), if k.desc { " desc" } else { "" })
+    format!("{}: {}{}{}", n(&k.name), ty(&k.ty), if k.desc { " desc" } else { "" }, if k.auto { " auto per_parent" } else { "" })
 }
 
 fn field(f: &Field) -> String {
     let mut s = format!("{} {}: {}", f.number, n(&f.name), ty(&f.ty));
     if f.optional {
         s.push_str(" optional");
+    }
+    if f.auto_time {
+        s.push_str(" auto commit_time");
     }
     if let Some(b) = &f.backfill {
         s.push_str(&format!(" backfill {}", q(b)));
@@ -266,6 +275,9 @@ fn profile(out: &mut String, p: &Profile) {
         ts.push_str(&format!(" on ({})", p.txn_on.iter().map(|a| n(a)).collect::<Vec<_>>().join(", ")));
     }
     line(out, 1, &ts);
+    if let Some(d) = &p.idempotency {
+        line(out, 1, &format!("idempotency keep {d}"));
+    }
     if let Some(x) = &p.purpose {
         line(out, 1, &format!("purpose {}", q(x)));
     }
@@ -274,6 +286,7 @@ fn profile(out: &mut String, p: &Profile) {
     }
     for r in &p.rows {
         match &r.cond {
+            None if r.via.is_some() => line(out, 1, &format!("rows {} via {}", path(&r.on), n(r.via.as_deref().unwrap_or("")))),
             None => line(out, 1, &format!("rows {} all", path(&r.on))),
             Some(c) => {
                 let v = |x: &String| if x.starts_with("$user.") { x.clone() } else { q(x) };
@@ -327,6 +340,12 @@ pub fn format(sc: &Schema) -> String {
         out.push('\n');
     }
     for i in &sc.indexes {
+        if let Some(t) = &i.text {
+            let fields =
+                i.parts.iter().map(|p| format!("{}{}", n(&p.field), if t.pii.contains(&p.field) { " pii" } else { "" })).collect::<Vec<_>>().join(", ");
+            line(&mut out, 0, &format!("index {} text on {}({fields}) language {}", n(&i.name), path(&i.on), t.language));
+            continue;
+        }
         if let Some(v) = &i.vector {
             let fields =
                 i.parts.iter().map(|p| format!("{}{}", n(&p.field), if v.pii.contains(&p.field) { " pii" } else { "" })).collect::<Vec<_>>().join(", ");
@@ -338,8 +357,27 @@ pub fn format(sc: &Schema) -> String {
             "index {} on {}({})",
             n(&i.name),
             path(&i.on),
-            i.parts.iter().map(|p| format!("{}{}", n(&p.field), if p.desc { " desc" } else { "" })).collect::<Vec<_>>().join(", ")
+            i.parts
+                .iter()
+                .map(|p| {
+                    let f = match &p.func {
+                        None => n(&p.field).to_string(),
+                        Some(g) => crate::expr::part_text(&n(&p.field), g),
+                    };
+                    format!("{f}{}", if p.desc { " desc" } else { "" })
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
         );
+        if let Some(c) = &i.cond {
+            let lit = |x: &String| if x == "true" || x == "false" || x.parse::<i64>().is_ok() { x.clone() } else { q(x) };
+            s.push_str(&match c.op {
+                IndexOp::Present => format!(" where {} is present", n(&c.field)),
+                IndexOp::Eq => format!(" where {} = {}", n(&c.field), lit(&c.values[0])),
+                IndexOp::Ne => format!(" where {} != {}", n(&c.field), lit(&c.values[0])),
+                IndexOp::In => format!(" where {} in ({})", n(&c.field), c.values.iter().map(lit).collect::<Vec<_>>().join(", ")),
+            });
+        }
         if i.unique {
             s.push_str(" unique");
         }

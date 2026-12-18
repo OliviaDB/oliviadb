@@ -15,7 +15,7 @@ use crate::dbd::{Access, Dbd, Field, InsertRule, LParent, MsdbRel, NullVal, Rmna
 use crate::psb::{PcbDef, PcbKind, Psb, Senfld, Senseg};
 use oliviadb_core::json::Json;
 use oliviadb_schema::ir::{
-    self, Aggregate, Grant, Index, IndexPart, KeyPart, NodeType, OnDelete, Partition, Placement, PrincipalKind, Profile, Twins, Type, Verb,
+    self, Aggregate, Grant, Index, IndexCond, IndexOp, IndexPart, KeyPart, NodeType, OnDelete, Partition, Placement, PrincipalKind, Profile, Twins, Type, Verb,
 };
 use std::collections::BTreeMap;
 
@@ -143,6 +143,7 @@ fn node(d: &Dbd, si: usize, other: SegPath) -> NodeType {
             ty: field_type(f.ftype, f.len),
             optional: false,
             backfill: None,
+            auto_time: false,
             pii: None,
             label: None,
             description: None,
@@ -150,7 +151,7 @@ fn node(d: &Dbd, si: usize, other: SegPath) -> NodeType {
         });
     }
     if let Some(f) = sg.seq_field() {
-        n.key = vec![KeyPart { name: f.name.clone(), ty: Type::Bytes(f.len as u32), desc: false }];
+        n.key = vec![KeyPart { name: f.name.clone(), ty: Type::Bytes(f.len as u32), desc: false, auto: false }];
         n.twins = if f.seq == Some(true) { Twins::Unique } else { Twins::Duplicate };
     }
     let mut im = Obj::new();
@@ -282,15 +283,62 @@ pub fn from_dbd(d: &Dbd, other: SegPath) -> (Aggregate, Vec<Index>) {
             idx.push(Index {
                 name: x.name.clone(),
                 on: seg_path(d, si),
-                parts: x.srch.iter().map(|f| IndexPart { field: f.clone(), desc: false }).collect(),
+                parts: x.srch.iter().map(|f| IndexPart { field: f.clone(), desc: false, func: None }).collect(),
                 unique: false,
                 asynchronous: false,
                 vector: None,
+                text: None,
                 ims: Some(ims),
+                cond: nullval_condition(d, si, x),
             });
         }
     }
     (agg, idx)
+}
+
+/// The partial-index condition that NULLVAL stands for, when the schema language can say it.
+///
+/// A source segment whose search fields all hold the NULLVAL character is not indexed (System
+/// Utilities, SC19-4228-02, XDFLD statement, NULLVAL=; Database Administration, SC19-4214-02,
+/// "Sparse indexing"). With one search field of TYPE=C in the indexed segment itself, "not all
+/// bytes are the character" is `where FIELD != "cc...c"` (the field's length in that character).
+/// Not mapped, and left to the `ims` member the DL/I engine reads: several search fields (the
+/// manual suppresses only when all are null, which a single `where` cannot say), a field of
+/// another type or segment, a raw byte value (`NULLVAL=ZERO`, `X'..'`), a character outside
+/// ASCII (the store converts it to the database's character set).
+pub fn nullval_condition(d: &Dbd, si: usize, x: &Xdfld) -> Option<IndexCond> {
+    let NullVal::Char(c) = x.nullval? else { return None };
+    if !c.is_ascii() || x.srch.len() != 1 || d.segments[si].name != x.source {
+        return None;
+    }
+    let f = d.segments[si].fields.iter().find(|f| f.name == x.srch[0])?;
+    if f.ftype != b'C' || f.len == 0 {
+        return None;
+    }
+    Some(IndexCond { field: f.name.clone(), op: IndexOp::Ne, values: vec![String::from(c as char).repeat(f.len)] })
+}
+
+/// Refuses what a native index cannot do for an index that came from a DBD: an index
+/// maintenance exit routine (XDFLD `EXTRTN=`, Exit Routines, SC19-4217-02, "Secondary Index
+/// Database Maintenance exit routine") runs only in the DL/I engine, which the host registers
+/// it with; a native index would keep the entries the routine suppresses, so the index is not
+/// built. A NULLVAL the schema language cannot say (see `nullval_condition`) is refused the
+/// same way, as it would index the segments NULLVAL suppresses.
+pub fn native_index_refusal(ix: &Index) -> Result<(), String> {
+    let Some(im) = ix.ims.as_ref() else { return Ok(()) };
+    if let Some(e) = gs(im, "extrtn") {
+        return Err(format!(
+            "index {}: XDFLD EXTRTN={e}: an index maintenance exit routine runs only in the DL/I engine; a native index cannot apply it",
+            ix.name
+        ));
+    }
+    if get(im, "nullval").is_some() && ix.cond.is_none() {
+        return Err(format!(
+            "index {}: XDFLD NULLVAL is not expressible as a where condition (one search field of TYPE=C in the indexed segment, a character value); a native index would index the segments it suppresses",
+            ix.name
+        ));
+    }
+    Ok(())
 }
 
 // ---- reading the ims members back ------------------------------------------------------

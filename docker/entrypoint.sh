@@ -111,11 +111,20 @@ fi
 if [ -n "${OLIVIADB_CACHE_MB:-}" ]; then
   SCHEMA="$SCHEMA, \"cache_mb\": $OLIVIADB_CACHE_MB"
 fi
+# One memtable budget in MiB for every tree (OLIVIADB_MEMTABLE_MB); else each tree flushes at its own size.
+if [ -n "${OLIVIADB_MEMTABLE_MB:-}" ]; then
+  SCHEMA="$SCHEMA, \"memtable_mb\": $OLIVIADB_MEMTABLE_MB"
+fi
 # OLIVIADB_HTTP_LIMITS=off: no request-rate limits on the HTTP listener (the defaults, 1 000 requests
 # a second from one address, would answer 429 to a load generator or a benchmark behind Docker's one gateway
 # address); only for measuring or when a gateway in front of the server limits instead.
 if [ "${OLIVIADB_HTTP_LIMITS:-}" = off ]; then
   SCHEMA="$SCHEMA, \"http_limits\": {\"requests_per_second_per_address\": 0, \"requests_per_second_per_caller\": 0}"
+fi
+# OLIVIADB_UPGRADE_FORMAT=1: the first start on a volume of an earlier version may take the
+# pre-upgrade backup and raise its format mark (a start does not do that unasked, issue 300).
+if [ "${OLIVIADB_UPGRADE_FORMAT:-0}" = 1 ]; then
+  SCHEMA="$SCHEMA, \"upgrade_format\": true"
 fi
 # The agent memory's recall index budget (OLIVIADB_RECALL_INDEX_MB); else 256 MiB.
 if [ -n "${OLIVIADB_RECALL_INDEX_MB:-}" ]; then
@@ -240,7 +249,7 @@ fi
 cat > "$D/server.json" <<JSON
 {"listen": "0.0.0.0:8443", "dir": "state"$SCHEMA,
  "tls": {"cert": "tls/server.pem", "key": "tls/server.key"},
- "api_keys": [{"sha256": "$DIGEST", "tenant": "${OLIVIADB_TENANT:-demo}", "principal": "${OLIVIADB_PRINCIPAL:-operator}", "profiles": ["read", "memory"]}$ADMIN]}
+ "api_keys": [{"sha256": "$DIGEST", "tenant": "${OLIVIADB_TENANT:-demo}", "principal": "${OLIVIADB_PRINCIPAL:-operator}", "profiles": ["read", "write"]}$ADMIN]}
 JSON
 # In read-only mode SQL runs beside the network API (tini, PID 1, reaps both).
 if [ "$SQL" = 1 ] && [ "$SQLW" = 0 ]; then
@@ -249,6 +258,55 @@ if [ "$SQL" = 1 ] && [ "$SQLW" = 0 ]; then
  "tls": {"cert": "tls/server.pem", "key": "tls/server.key"},
  "users": [{"name": "${OLIVIADB_SQL_USER:-oliviadb}", "password": "$VERIFIER", "psb": "$PSB"}]}
 JSON
-  oliviadb-sql-server --config "$D/sql.json" &
+  SQLUP=1
 fi
-exec oliviadb-server --config "$D/server.json"
+if [ -z "${SQLUP:-}" ]; then
+  exec oliviadb-server --config "$D/server.json"
+fi
+# Both run, and neither may die unnoticed (issue 289): the SQL server used to be started and
+# forgotten, so that when it died nothing was logged, nothing restarted it, and the container only
+# turned unhealthy. Now whichever ends first ends the container, with its reason in the log, and
+# the orchestrator restarts it as one unit. SIGTERM and SIGINT go to both (the server drains).
+# Each program runs in a subshell that leaves its exit status in a file (a plain `kill -0` cannot
+# tell a finished child from a running one before it is waited for, and `wait -n` is not POSIX).
+supervised() { # name, command...
+  n=$1
+  shift
+  rm -f "$D/.exit-$n"
+  (
+    "$@" &
+    P=$!
+    SIG=0
+    trap 'SIG=1; kill -TERM "$P" 2>/dev/null || true' TERM INT
+    RC=0
+    wait "$P" || RC=$?
+    if [ "$SIG" = 1 ]; then
+      RC=0
+      wait "$P" 2>/dev/null || RC=$?
+    fi
+    echo "$RC" > "$D/.exit-$n"
+  ) &
+}
+supervised sql oliviadb-sql-server --config "$D/sql.json"
+SQLW=$!
+supervised srv oliviadb-server --config "$D/server.json"
+SRVW=$!
+STOPPING=0
+trap 'STOPPING=1; kill -TERM "$SRVW" "$SQLW" 2>/dev/null || true' TERM INT
+while [ ! -e "$D/.exit-srv" ]; do
+  if [ "$STOPPING" = 0 ] && [ -e "$D/.exit-sql" ]; then
+    echo "oliviadb-entrypoint: oliviadb-sql-server exited (status $(cat "$D/.exit-sql")) while oliviadb-server runs: stopping oliviadb-server, so that the container restarts as one unit" >&2
+    kill -TERM "$SRVW" 2>/dev/null || true
+    while [ ! -e "$D/.exit-srv" ]; do
+      sleep 1 &
+      wait $! || true
+    done
+    exit 1
+  fi
+  sleep 1 &
+  wait $! || true
+done
+RC=$(cat "$D/.exit-srv")
+kill -TERM "$SQLW" 2>/dev/null || true
+wait "$SQLW" 2>/dev/null || true
+exit "$RC"

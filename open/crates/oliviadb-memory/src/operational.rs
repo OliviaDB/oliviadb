@@ -203,6 +203,8 @@ pub struct ChangeRecord {
     #[serde(rename = "type")]
     pub ty: String,
     pub op: ChangeOp,
+    /// A decimal string in JSON, as every version of the API (the OpenAPI document types it so).
+    #[serde(serialize_with = "version_text")]
     pub version: u64,
     pub source_time: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -217,6 +219,10 @@ pub struct ChangeRecord {
     /// listing path, without the node's fields.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub occurrence_unknown: bool,
+}
+
+fn version_text<S: serde::Serializer>(v: &u64, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_str(v)
 }
 
 /// A change-stream position: the changes up to the `n`-th (counted from 0) of those

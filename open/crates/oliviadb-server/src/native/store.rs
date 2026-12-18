@@ -11,6 +11,13 @@ use oliviadb_memory::state::StateStore;
 pub trait Transaction: Src {
     fn read_ts(&self) -> u64;
     fn get_at(&mut self, key: &[u8], version: u64) -> Result<Option<Option<Vec<u8>>>, Problem>;
+    /// The entries of `[start, end)` as of `version`: `Some(None)` when there are more than `limit`,
+    /// `None` when the version is older than the versions kept. A store that cannot read a range
+    /// at an earlier version refuses, so that a guard over a subtree never passes unchecked.
+    #[allow(clippy::type_complexity)]
+    fn scan_at(&mut self, _start: &[u8], _end: Option<&[u8]>, _version: u64, _limit: usize) -> Result<Option<Option<super::keys::Kvs>>, Problem> {
+        Err(Problem::new(501, "not-implemented", "this store cannot read a range as of an earlier version (scope aggregate)"))
+    }
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), Problem>;
     fn delete(&mut self, key: &[u8]) -> Result<(), Problem>;
     fn write_bytes(&self) -> usize;
@@ -40,6 +47,9 @@ impl Transaction for OTx<'_> {
     }
     fn get_at(&mut self, key: &[u8], version: u64) -> Result<Option<Option<Vec<u8>>>, Problem> {
         Ok(OTx::get_at(self, key, version)?)
+    }
+    fn scan_at(&mut self, start: &[u8], end: Option<&[u8]>, version: u64, limit: usize) -> Result<Option<Option<super::keys::Kvs>>, Problem> {
+        Ok(OTx::scan_at(self, start, end, version, limit)?)
     }
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), Problem> {
         OTx::put(self, key, value);

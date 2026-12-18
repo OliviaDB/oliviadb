@@ -1025,6 +1025,7 @@ impl Engine {
             self.settle_ahead(s, None);
         }
         let max = max.min(MAX_READ_AHEAD);
+        let full_budget = budget;
         if max == 0 || pcb_no == 0 || pcb_no >= s.masks.len() || s.observing.is_some() || !s.revoker {
             return vec![];
         }
@@ -1078,6 +1079,10 @@ impl Engine {
         let mut took = vec![];
         let mut funcs: Vec<Vec<u8>> = vec![];
         let mut bytes = 0usize;
+        // The run ended on the pattern's byte cap (`pattern_bytes`) while the frame had room and
+        // the pattern had steps left.
+        let pattern_cap = if pattern.is_some() { self.pattern_bytes } else { usize::MAX };
+        let mut cut_by_pattern_cap = false;
         s.prog.as_mut().unwrap().speculate(&sys, true);
         while out.len() < max && bytes < budget {
             // A pattern's next step is the call to run (its own I/O area length and SSAs).
@@ -1132,8 +1137,25 @@ impl Engine {
             if last {
                 break;
             }
+            if pattern.is_some() && bytes >= budget && budget == pattern_cap && out.len() < max {
+                cut_by_pattern_cap = true;
+            }
         }
         let p = s.prog.as_mut().unwrap();
+        if let Some(pat) = pattern.filter(|_| cut_by_pattern_cap && !out.is_empty()) {
+            // The pattern's own byte cap ended a run that had steps left: what it carries is
+            // less than the ordinary read-ahead of the same call would, and answering it costs
+            // the program a second request for the rest (OliviaDB/oliviadb#288). It is taken
+            // back as a call that was not given; the caller runs the ordinary read-ahead.
+            p.read_ahead_restore(&sys, &marks[0].0);
+            s.masks[pcb_no] = marks[0].1.clone();
+            p.speculate(&sys, false);
+            drop(sys);
+            self.changed.notify_all();
+            let first = &pat.steps[0].call;
+            let io = vec![0u8; first.io_len as usize];
+            return self.read_ahead_with(s, &first.func, pcb_no, &io, &first.ssas, max, full_budget, no_wait, None);
+        }
         let end = p.read_ahead_mark(&sys, pcb_no - 1);
         p.speculate(&sys, false);
         if !out.is_empty() {

@@ -30,6 +30,11 @@ pub enum SqlType {
     Timestamp,
     /// double precision
     Float8,
+    /// interval (months, days, microseconds), shown as `IntervalStyle` postgres
+    Interval,
+    /// int2vector: the text form is the numbers separated by blanks (`1 2`); `pg_index.indkey`
+    /// and `indoption` (PostgreSQL 17, 53.27 "pg_index"). ODBC drivers read it by its type.
+    Int2Vector,
 }
 
 impl SqlType {
@@ -38,10 +43,12 @@ impl SqlType {
             SqlType::Bool => 16,
             SqlType::Bytea => 17,
             SqlType::Int2 => 21,
+            SqlType::Int2Vector => 22,
             SqlType::Float8 => 701,
             SqlType::Date => 1082,
             SqlType::Timestamptz => 1184,
             SqlType::Timestamp => 1114,
+            SqlType::Interval => 1186,
             SqlType::Int8 => 20,
             SqlType::Int4 => 23,
             SqlType::Text => 25,
@@ -67,6 +74,7 @@ impl SqlType {
             SqlType::Int2 => 2,
             SqlType::Int4 | SqlType::Date => 4,
             SqlType::Int8 | SqlType::Float8 | SqlType::Timestamptz | SqlType::Timestamp => 8,
+            SqlType::Interval => 16,
             _ => -1,
         }
     }
@@ -75,10 +83,12 @@ impl SqlType {
         match self {
             SqlType::Bool => "bool",
             SqlType::Int2 => "int2",
+            SqlType::Int2Vector => "int2vector",
             SqlType::Float8 => "float8",
             SqlType::Date => "date",
             SqlType::Timestamptz => "timestamptz",
             SqlType::Timestamp => "timestamp",
+            SqlType::Interval => "interval",
             SqlType::Int4 => "int4",
             SqlType::Int8 => "int8",
             SqlType::Numeric(..) => "numeric",
@@ -95,10 +105,12 @@ impl SqlType {
         match self {
             SqlType::Bool => "boolean".into(),
             SqlType::Int2 => "smallint".into(),
+            SqlType::Int2Vector => "int2vector".into(),
             SqlType::Float8 => "double precision".into(),
             SqlType::Date => "date".into(),
             SqlType::Timestamptz => "timestamp with time zone".into(),
             SqlType::Timestamp => "timestamp without time zone".into(),
+            SqlType::Interval => "interval".into(),
             SqlType::Int4 => "integer".into(),
             SqlType::Int8 => "bigint".into(),
             SqlType::Numeric(p, s) if p > 0 => format!("numeric({p},{s})"),
@@ -116,10 +128,12 @@ impl SqlType {
         match self {
             SqlType::Bool => "boolean",
             SqlType::Int2 => "smallint",
+            SqlType::Int2Vector => "int2vector",
             SqlType::Float8 => "double precision",
             SqlType::Date => "date",
             SqlType::Timestamptz => "timestamp with time zone",
             SqlType::Timestamp => "timestamp without time zone",
+            SqlType::Interval => "interval",
             SqlType::Int4 => "integer",
             SqlType::Int8 => "bigint",
             SqlType::Numeric(..) => "numeric",
@@ -497,7 +511,28 @@ impl Val {
             SqlType::Date => (date_days(&self.as_text().unwrap_or_default()).ok_or("not a date")? as i32).to_be_bytes().to_vec(),
             // Microseconds since 2000-01-01 00:00:00 UTC (PostgreSQL timestamptz_send).
             SqlType::Timestamptz | SqlType::Timestamp => timestamp_micros(&self.as_text().unwrap_or_default()).ok_or("not a timestamp")?.to_be_bytes().to_vec(),
+            // Time, days, months (PostgreSQL interval_send).
+            SqlType::Interval => crate::interval::Interval::parse(&self.as_text().unwrap_or_default())?.to_binary(),
             SqlType::Int4 => (self.as_dec().and_then(Dec::to_i64).ok_or("not an integer")? as i32).to_be_bytes().to_vec(),
+            // int2vectorsend is array_send: dimensions, flags, element type 21, then length and
+            // value of each element; the lower bound of an int2vector is 0.
+            SqlType::Int2Vector => {
+                let text = self.as_text().unwrap_or_default();
+                let nums = text.split_whitespace().map(|w| w.parse::<i16>().map_err(|_| "not an int2vector")).collect::<Result<Vec<_>, _>>()?;
+                let mut b = vec![];
+                b.extend((if nums.is_empty() { 0i32 } else { 1 }).to_be_bytes());
+                b.extend(0i32.to_be_bytes());
+                b.extend(21i32.to_be_bytes());
+                if !nums.is_empty() {
+                    b.extend((nums.len() as i32).to_be_bytes());
+                    b.extend(0i32.to_be_bytes());
+                }
+                for n in nums {
+                    b.extend(2i32.to_be_bytes());
+                    b.extend(n.to_be_bytes());
+                }
+                b
+            }
             SqlType::Int8 => self.as_dec().and_then(Dec::to_i64).ok_or("not an integer")?.to_be_bytes().to_vec(),
             SqlType::Numeric(..) => numeric_binary(self.as_dec().ok_or("not a number")?),
             SqlType::Bytea => match self {
@@ -663,6 +698,46 @@ fn numeric_from_binary(b: &[u8]) -> Result<Dec, String> {
     })
 }
 
+/// A one-dimension array in PostgreSQL's binary form (array_recv: dimension count, a flag, the
+/// element type, then per dimension its length and lower bound, then each element with its
+/// byte length, -1 for NULL; PostgreSQL 16 documentation, 55.2 "Message Data Types" says the
+/// binary formats are those of the type's send function) as its text form `{a,b}`.
+fn array_from_binary(b: &[u8]) -> Result<String, String> {
+    let int = |at: usize| -> Result<i32, String> {
+        b.get(at..at + 4).map(|x| i32::from_be_bytes(x.try_into().unwrap())).ok_or_else(|| "22P03:the array parameter is cut short".to_string())
+    };
+    let ndim = int(0)?;
+    let elem = int(8)? as u32;
+    if ndim == 0 {
+        return Ok("{}".into());
+    }
+    if ndim != 1 {
+        return Err("0A000:arrays of more than one dimension are not supported as parameters".into());
+    }
+    let n = int(12)?;
+    let mut at = 20;
+    let mut items = Vec::new();
+    for _ in 0..n.max(0) {
+        let len = int(at)?;
+        at += 4;
+        if len < 0 {
+            items.push("NULL".to_string());
+            continue;
+        }
+        let len = len as usize;
+        let raw = b.get(at..at + len).ok_or("22P03:the array parameter is cut short")?;
+        at += len;
+        let v = param_binary(elem, raw)?;
+        let t = v.as_text().unwrap_or_default();
+        items.push(if t.is_empty() || t.eq_ignore_ascii_case("null") || t.chars().any(|c| matches!(c, ',' | '{' | '}' | '"' | '\\') || c.is_whitespace()) {
+            format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\""))
+        } else {
+            t
+        });
+    }
+    Ok(format!("{{{}}}", items.join(",")))
+}
+
 /// A parameter of the extended protocol in binary format, by the type the client gave.
 pub fn param_binary(oid: u32, b: &[u8]) -> Result<Val, String> {
     Ok(match (oid, b.len()) {
@@ -692,6 +767,9 @@ pub fn param_binary(oid: u32, b: &[u8]) -> Result<Val, String> {
         (1700, n) if n >= 8 => Val::Num(numeric_from_binary(b)?),
         (25 | 1043 | 1042 | 0, _) => Val::Text(String::from_utf8(b.to_vec()).map_err(|_| "parameter is not UTF-8")?),
         (17, _) => Val::Bytes(b.to_vec()),
+        // The array types of the types above (_bool, _int2, _int4, _text, _bpchar, _varchar,
+        // _int8, _float4, _float8, _numeric): PostgreSQL's array_recv layout.
+        (1000 | 1005 | 1007 | 1009 | 1014 | 1015 | 1016 | 1021 | 1022 | 1231, _) => Val::Text(array_from_binary(b)?),
         _ => return Err(format!("binary parameters of type {oid} are not supported")),
     })
 }
@@ -699,6 +777,31 @@ pub fn param_binary(oid: u32, b: &[u8]) -> Result<Val, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An `_varchar` parameter as pgJDBC's `setArray` sends it: the layout of array_recv.
+    #[test]
+    fn binary_array_parameters() {
+        let mut b = vec![];
+        for x in [1i32, 0, 1043, 3, 1] {
+            b.extend(x.to_be_bytes());
+        }
+        for e in ["Z000005", "a b", ""] {
+            b.extend((e.len() as i32).to_be_bytes());
+            b.extend(e.as_bytes());
+        }
+        assert_eq!(param_binary(1015, &b).unwrap().as_text().unwrap(), "{Z000005,\"a b\",\"\"}");
+        let mut c = vec![];
+        for x in [1i32, 1, 20, 2, 1] {
+            c.extend(x.to_be_bytes());
+        }
+        c.extend(8i32.to_be_bytes());
+        c.extend(7i64.to_be_bytes());
+        c.extend((-1i32).to_be_bytes());
+        assert_eq!(param_binary(1016, &c).unwrap().as_text().unwrap(), "{7,NULL}");
+        let empty: Vec<u8> = [0i32, 0, 25].iter().flat_map(|x| x.to_be_bytes()).collect();
+        assert_eq!(param_binary(1009, &empty).unwrap().as_text().unwrap(), "{}");
+        assert!(param_binary(1015, &b[..10]).is_err());
+    }
 
     #[test]
     fn decimals() {

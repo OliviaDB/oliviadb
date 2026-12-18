@@ -4,7 +4,8 @@
 The network API is OliviaDB's HTTPS interface: one address that takes everything an application
 does with OliviaDB, as JSON. Your records (the aggregates of your schema), agent memory and agent
 state, the change stream, read access to DL/I databases and the operator's reports are all
-routes under `/v1/`.
+routes under `/v1/`. The [glossary](glossary.md) says which name means what (`version`, `since`,
+`after`, `as_of` and the others).
 
 It is not the first way in. Services use the **native client** of their language (typed code
 over the binary protocol, [typed clients](typed-clients.md)); AI agents use the **MCP server**
@@ -78,11 +79,7 @@ It prints three answers (your versions and layout id differ):
 * `/healthz` needs no key: it answers as soon as the server is up.
 * In `/v1/aggregates/Shelf/first`, `Shelf` is the aggregate type of the schema and `first` the
   record's key. A child is addressed below its parent: `Shelf/first/Book/9780000000017`.
-* `POST` creates the record (201; 409 when it exists), `GET` reads it, `PATCH` changes fields, `PUT` is an insert when the node does not exist (201; every required field must be in the body) and an
-  update when it does (200; each under its own grant, as `put` in `POST /v1/txn`). The update **merges**, as `PATCH`
-  does: fields the body leaves out keep their values (an optional field is cleared by sending `null`, not by leaving
-  it out), and only the fields in the body are checked against the `update` grant. The same body can therefore be 422
-  (a required field missing) when the node does not exist and 200 when it does,
+* `POST` creates the record (201; 409 when it exists), `GET` reads it, `PATCH` changes fields, `PUT` writes the whole node: an insert when the node does not exist (201) and a **replacement** when it does (200). The body is the node's value, checked as on create: a required field it leaves out is refused (422), an optional field it leaves out is cleared, and the same body gives the same node whether or not one existed before. Each half is under its own grant, as `put` in `POST /v1/txn`; the `update` grant must cover every field the replacement changes or clears (a field sent with the value it already has is no change). `PATCH` is the merge: only the fields in the body change, and `null` clears an optional field. A field the type does not have, or a key field (a key is the path and no update changes it), is refused with 422 and `field`, as on create. `"merge": true` on a `put` operation gives the merge (an insert when the node is absent), as `HSET` of the [Redis facade](facades.md) does.
   `DELETE` removes it with everything below it.
 * The answer names the record (`path`, `key`), its `fields`, the `layout` the fields were
   decoded with, and the `version` it was read at (a transaction time; pass it as `?as_of=` to
@@ -189,6 +186,26 @@ under agent PSBs. Contract: [`spec/oliviadb-api.openapi.json`](spec/oliviadb-api
 the MCP tools' arguments and responses their structured results (a test fails when the file is
 stale).
 
+**One document per schema.** `/v1/openapi.json` is the same for every server, so a generated client sees
+`fields` as a free-form object. `GET /v1/openapi/schema.json` (with your key) is that document plus, for each
+node type your profile may `get`, the schemas `<Type>Fields` (the fields your profile shows, typed as the API
+carries them: decimals, dates and bytes as strings, enum members by name, a 64-bit integer as a number or a
+decimal string; an `optional` field may be `null`) and `<Type>Node`, and the operations of the type's path
+(`GET`, and `POST` or `PATCH` when the profile grants insert or update) with them. A `.` stands for the `/`
+of a type path in a name (`Shelf.BookFields`). A type, field or operation your profile does not grant is
+not in it, so two profiles get two documents.
+
+Without a running server, `oliviadb codegen FILE --lang openapi --profile NAME --out DIR` writes the typed part for
+one profile of a schema file as `DIR/openapi.json`: the same `<Type>Fields` and `<Type>Node` schemas and the
+`GET`, `POST` and `PATCH` operations of each type path, built by the same code, as a standalone document (the
+generic operations of `/v1/openapi.json` are not in it). `--profile` is required.
+
+<!-- test: http/00d-network-openapi-schema.sh -->
+```sh
+curl -fsS "$OLIVIADB_URL/v1/openapi/schema.json" -H "Authorization: Token $OLIVIADB_KEY" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "price" in d["components"]["schemas"]["Shelf.BookFields"]["properties"], d'
+```
+
 **Generated clients.** The document passes `openapi-generator validate` and generates clients
 (Go, TypeScript, Python and Java were tried with openapi-generator 7) without errors. The `{path}`
 of `/v1/aggregates/{path}` has slashes (`Customer/B0001/Account/1`); a generated client
@@ -196,9 +213,7 @@ percent-encodes the whole value (`Customer%2FB0001%2FAccount%2F1`), and the serv
 as well as the plain form (a key part that has a slash of its own is encoded first, `a%2Fb`, and
 then with the whole value, as `a%252Fb`). `POST /v1/txn` has typed operations (`TxnOp`, one schema
 per `op`, discriminated by `op`) and results (`TxnResult`: `op`, `path`, `deleted`, `values` of an
-`add`, `value` of a `read`). Versions are decimal strings in answers (an integer up to 2^53 - 1
-would be a number: no real version is that small, they are the commit time in milliseconds
-shifted left by 16 bits). The document is the same for every database: it carries no domain
+`add`, `value` of a `read`). Versions are always decimal strings in answers, whatever their size (a check-only transaction answers `"0"`); a request may send one as a number or a string. The document is the same for every database: it carries no domain
 types; a client that wants them is generated from the schema (`oliviadb generate`, [typed
 clients](typed-clients.md)).
 
@@ -215,12 +230,12 @@ attributes).
 
 ## Routes
 
-**Writing needs the `memory` scope.** Every write, of agent memory and of native aggregates
+**Writing needs the `write` scope.** Every write, of agent memory and of native aggregates
 alike (`POST`, `PATCH`, `PUT`, `DELETE` of `/v1/aggregates/...`, `POST /v1/txn`, the same
-operations over the native protocol), needs a key or token with the `memory` scope
-(profile `Memory`, scope `oliviadb.memory`) *and* an access profile that grants the
-operation: without the scope the answer is `403 forbidden: writes need the memory scope
-(oliviadb.memory)`, even for a service profile with `insert` grants. The name is historical; the scope
+operations over the native protocol), needs a key or token with the `write` scope
+(profile `Memory`, scope `oliviadb.write`) *and* an access profile that grants the
+operation: without the scope the answer is `403 forbidden: writes need the write scope
+(oliviadb.write)` (the text goes on: give the API key the `write` scope, or the token the oliviadb.write scope), even for a service profile with `insert` grants. The name is historical; the scope
 is not limited to agent memory. A key with only `read` reads.
 
 | route | tool / meaning | profile (scope) |
@@ -239,13 +254,13 @@ is not limited to agent memory. A key with only `read` reads.
 | `GET /v1/data/catalog`, `POST /v1/data/recall` | layer-1 catalog and search | read |
 | `POST /v1/watches`, `GET /v1/watches/{id}`, `GET /v1/watches/{id}/events` | watches; events as SSE (`id:` position, resume with `Last-Event-ID`) | memory / read |
 | `GET /v1/changes?path=&from=&limit=` | the change stream (CDC) of layer 1, of native aggregates or of agent memory (`path=MEMORY`) under the paths: a JSON batch, or SSE with `Accept: text/event-stream` (`id:` position, resume with `Last-Event-ID`); see "Change stream" | read |
-| `GET /v1/aggregates/<path>` | native aggregates (every route of the native aggregates, `/v1/dli`, `/v1/path`, `/v1/data/catalog`, `/v1/admin/stats`, `/v1/admin/check` and `/v1/admin/hot` refuses an unknown query parameter the same way, writes take none; `traceparent` and `profile` are read everywhere they apply; the Mem0-compatible routes follow their own API; a query parameter the route does not take, such as a misspelled `limt` or `offset`, is refused with 400 `invalid-request` naming it, member `parameter`): a node, a listing (`limit`, `after`, `prefix`), `?as_of=`, `?tree=true`; see "Native aggregates" | read |
+| `GET /v1/aggregates/<path>` | native aggregates (every route of the native aggregates, `/v1/dli`, `/v1/path`, `/v1/data/catalog`, `/v1/admin/stats`, `/v1/admin/check` and `/v1/admin/hot` refuses an unknown query parameter the same way, writes take none, and so do the memory and state routes (`POST /v1/memory/recall?bogus=1`, `POST /v1/state/get?bogus=1`: 400); `traceparent` and `profile` are read everywhere they apply; the Mem0-compatible routes follow their own API; a query parameter the route does not take, such as a misspelled `limt` or `offset`, is refused with 400 `invalid-request` naming it, member `parameter`): a node, a listing (`limit`, `after`, `prefix`), `?as_of=`, `?tree=true`; see "Native aggregates" | read |
 | `POST`, `PUT`, `PATCH`, `DELETE /v1/aggregates/<path>`, `POST /v1/txn` | native aggregates: insert, update, delete, several writes as one transaction | memory |
-| `POST /v1/aggregates:batchGet` | native aggregates: up to 100 nodes in one snapshot, one item per path with its own status (`aggregate_batch_get`; native route `BATCH_GET`); see "Several nodes at once" below | read |
-| `GET /v1/lookup/<index>`, `POST /v1/search/<aggregate>` | native aggregates: entry through a declared index; ranked text within a token budget | read |
+| `POST /v1/aggregates:batchGet` (also `:batch-get`) | native aggregates: up to 100 nodes in one snapshot, one item per path with its own status (`aggregate_batch_get`; native route `BATCH_GET`); see "Several nodes at once" below | read |
+| `GET /v1/find/<type>` (native route `FIND`, MCP tool `aggregate_find`), `GET /v1/lookup/<index>`, `POST /v1/search/<aggregate>` | native aggregates: entry through a declared index; ranked text within a token budget | read |
 | `POST /v1/vector-search/<index>` | [native aggregates: nearest neighbors through a vector index](vector-search.md) | read |
 | `GET /v1/layouts/<id>` | a layout of the registry by the id a node answer names: its numbered fields with their types (typed clients read older versions by it) | read |
-| `POST /v1/admin/aggregates/erase` | native aggregates: erase a data subject (crypto-shredding); needs the confirmation of a second admin principal (202, then repeat with `request_state`) | admin |
+| `POST /v1/admin/aggregates/erase` (also `/v1/admin/aggregates:erase`; the memory erase is `/v1/admin/subjects/erase` or `:erase`) | native aggregates: erase a data subject (crypto-shredding); needs the confirmation of a second admin principal (202, then repeat with `request_state`) | admin |
 | `GET /v1/dli/<path>` | DL/I databases, read only: a segment (`DBD/SEG/key/...`), `?tree=true`, a listing (`limit`, `after`); see "DL/I databases" | read |
 | `POST /mcp` | MCP over HTTP (Streamable HTTP, revision 2026-07-28; `docs/mcp.md`) | as the tool called |
 | `POST /v1/admin/reload` | read `api_keys` of the configuration file again without a restart (what `SIGHUP` does): `{"api_keys": N, "added": [ids], "removed": [ids]}`; 422 when the file does not load (the keys stay), 409 when the server was not started from a file; one audit line, by key id ([operations](operations.md#rotate-keys-and-certificates)) | admin |
@@ -253,6 +268,7 @@ is not limited to agent memory. A key with only `read` reads.
 | `GET /console` | the read-only web console's page and script (no data; `docs/docker.md`) | unauthenticated |
 | `GET /metrics` | request counters by route and status, requests in flight (Prometheus text format) | admin |
 | `GET /healthz`, `/readyz`, `/v1/openapi.json` | unauthenticated | – |
+| `GET /v1/openapi/schema.json` | the OpenAPI document of the deployed schema as your profile sees it (see "One document per schema") | read |
 
 Integers above 2^53 - 1 (transaction times such as `wts`, fact ids, cursors) are sent as
 decimal strings in results: a client whose numbers are doubles (JavaScript) would round
@@ -266,6 +282,12 @@ High availability (`docs/ha-internals.md`, "Network API on the nodes"): each nod
 listens; only the primary serves, the other answers 503 (retryable, naming the primary).
 The clients take every node's URL (`OliviaDbClient(["https://a:8443", "https://b:8443"], ...)`,
 `baseUrl: [..]`, `OliviaDbClient.builder(List.of(..))`) and follow the primary by themselves.
+
+One rule for a request that is refused: **400** when it cannot be read (the body is not JSON or not
+UTF-8, a query parameter the route does not take, a malformed header), **422** when it is read and
+a value or a member is refused (out of range, wrong type, a member of the body the route does not
+know: `unknown member \"postion\"`, with the problem member `member`). A body member that is not
+listed for the operation is never ignored.
 
 Errors: `application/problem+json` (RFC 9457) with `retryable`; 401 unauthenticated, 403
 tool not granted or confirmation missing, 404 not found or not visible (the same), 409
@@ -310,6 +332,14 @@ REMEMBER (`/v1/memory/remember`), idempotent per `step_id`: its 504 is `retryabl
 since the same step sent again replays the first call's result (once its writes are
 confirmed) instead of writing the episode twice.
 
+### The shape of a collection
+
+Listings, `batchGet`, `lookup`, `find` and the memory `facts/list` name their collection `nodes`,
+`results` and `facts`. `?shape=v2` (or `Accept: application/vnd.oliviadb.v2+json`) answers the same
+data under one member, `items`, with `next` where the route pages; a lookup's `root` is `node`. The
+default is the old shape, with a `Deprecation: true` header. `shape` is accepted on those routes only;
+any value but `v1` and `v2` is 422. See [moving to 0.6](migration-0.6.md).
+
 ## Authentication
 
 * OAuth 2.1 bearer JWTs: RS256, PS256, ES256, EdDSA against the issuer's JWKS (a file, or its
@@ -318,17 +348,177 @@ confirmed) instead of writing the episode twice.
   `aud` (this server's resource indicator, RFC 8707), `exp`, `nbf` (60 s leeway); `alg:
   none` and critical headers refused. Token exchange (RFC 8693): `act.sub` is the agent
   (principal), `sub` the user; configured claims become user attributes for row
-  predicates; scopes `oliviadb.read`, `oliviadb.memory`, `oliviadb.admin` become profiles; tenant from a
+  predicates; scopes `oliviadb.read`, `oliviadb.write`, `oliviadb.admin` become profiles; tenant from a
   configured claim.
 * API keys (development, Mem0-style clients): `Authorization: Bearer <key>` or `Token
   <key>`, configured as SHA-256 digests (`oliviadb-server --hash-key`) with a fixed identity,
   compared in constant time.
+* A service acts for its end users on one connection: [on behalf of](#on-behalf-of-an-end-user).
 * TLS 1.3 only (rustls); plain HTTP is refused unless the listener is on loopback.
 * A credential that does not authenticate is answered (401) after a back-off per client
   address: 100 ms, doubling per further failure up to 5 s, forgotten after 10 minutes
   without one (shared with the native protocol's listener).
 * Audit: one JSON line per request (identity, user, method, route, status,
   `traceparent`, which is echoed).
+
+### On behalf of an end user
+
+A service with many end users (a teller front end, an API gateway) does not need one client and
+one connection per user. It authenticates once with its own API key and sends the end user's
+token with each request in the header `OliviaDB-On-Behalf-Of` (the native protocol: the request
+parameter `on-behalf-of`). The request is then the user's: the profile named by the user's
+principal, the user's attributes (`rows Customer where branch = $user.branch`) and tenant apply,
+not the service's.
+
+The service key must allow it, with `act_for`, the principals it may act for (the `for service`
+names of the profiles). A key that lists any has an `id`:
+
+```json
+"api_keys": [{"id": "teller-gateway", "sha256": "...", "tenant": "acme", "principal": "gateway",
+              "scopes": ["read", "write"], "act_for": ["teller"]}]
+```
+
+```text
+GET /v1/aggregates/Customer/C1
+Authorization: Token <service key>
+OliviaDB-On-Behalf-Of: Bearer <end user's JWT>
+```
+
+* The token is verified as an `Authorization` token is (signature, `iss`, `aud`, `exp`). A token
+  that does not validate is a 401. A key without `act_for`, a user whose principal is not in the
+  list, or a user of another tenant than the key is a 403. Only an API key can act for others.
+* The rate limit is the service's (one quota for all the users it acts for). The audit line has
+  the user's `principal` and `user` (the token's `sub`) and the service's `key` id, `auth` is
+  `on-behalf-of`; the `txn` audit entry has the key too.
+* A change stream or watch opened on behalf of a user keeps that identity; the service key and the
+  user's token are checked again as the stream goes on, so a revoked key or an expired token ends it
+  with a 401. On the native protocol a stream keeps the identity it opened with and the token is
+  verified when its request starts.
+* Without the header the request is the service's own, under the service's profile.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, let my gateway key act for the teller profile: add act_for to
+    its API key, and send each teller's token in OliviaDB-On-Behalf-Of, so that the
+    `rows ... where branch = $user.branch` rule of the teller profile applies per request.
+    ```
+
+The behaviour is tested by `open/crates/oliviadb-server/tests/on_behalf_of.rs` (a service key,
+two tellers of different branches, the refusals and the audit line).
+
+**Try it.** One gateway key acts for two tellers of different branches. The examples run in CI, in
+order, as the group `guide-actfor`; the signing key stands in for your identity provider's, and the
+server listens on plain HTTP on a local port, for a trial only.
+
+<!-- test: guide-actfor/bank.olv -->
+```text
+schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 branch: string(4)
+  2 name: string(40)
+}
+
+profile loader for service "loader" {
+  insert Customer
+  get Customer/{id}
+}
+
+profile teller for service "teller" {
+  rows Customer where branch = $user.branch
+  get Customer/{id}
+}
+```
+
+<!-- test: guide-actfor/00-server.sh -->
+```sh
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out idp.key 2>/dev/null
+openssl pkey -in idp.key -pubout -outform DER -out idp.pub.der 2>/dev/null
+python3 - <<'PY'
+import base64, json
+
+def tlv(buf, pos):
+    pos += 1
+    n = buf[pos]; pos += 1
+    if n & 0x80:
+        k = n & 0x7f
+        n = int.from_bytes(buf[pos:pos + k], "big"); pos += k
+    return buf[pos:pos + n], pos + n
+
+spki, _ = tlv(open("idp.pub.der", "rb").read(), 0)
+_, pos = tlv(spki, 0)
+bits, _ = tlv(spki, pos)
+rsa, _ = tlv(bits[1:], 0)
+n, pos = tlv(rsa, 0)
+e, _ = tlv(rsa, pos)
+b64u = lambda b: base64.urlsafe_b64encode(b.lstrip(b"\x00")).rstrip(b"=").decode()
+json.dump({"keys": [{"kty": "RSA", "kid": "k1", "alg": "RS256", "n": b64u(n), "e": b64u(e)}]}, open("jwks.json", "w"))
+PY
+h() { oliviadb-server --hash-key "$1"; }
+cat > config.json <<EOF2
+{"listen": "127.0.0.1:8080", "dir": "data", "schema": "bank.olv", "audit_log": "audit.jsonl",
+ "jwt": {"issuer": "https://idp.example", "audience": "http://127.0.0.1:8080", "jwks_file": "jwks.json",
+         "attr_claims": {"branch": "branch"}},
+ "api_keys": [
+  {"sha256": "$(h loader-key)", "tenant": "acme", "principal": "loader", "scopes": ["read", "write"]},
+  {"id": "teller-gateway", "sha256": "$(h gateway-key)", "tenant": "acme", "principal": "gateway",
+   "scopes": ["read", "write"], "act_for": ["teller"]},
+  {"id": "plain", "sha256": "$(h plain-key)", "tenant": "acme", "principal": "plain",
+   "scopes": ["read", "write"]}]}
+EOF2
+cat > bank.env <<'EOF2'
+OLIVIADB_URL=http://127.0.0.1:8080
+# token BRANCH: a signed token of a teller of that branch, as your identity provider issues it.
+token() {
+  python3 - "$1" <<'PY'
+import base64, json, subprocess, sys, time
+b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+claims = {"iss": "https://idp.example", "aud": "http://127.0.0.1:8080", "sub": "user-" + sys.argv[1],
+          "azp": "teller", "branch": sys.argv[1], "oliviadb_tenant": "acme", "scope": "oliviadb.read",
+          "exp": int(time.time()) + 600}
+head = b64u(json.dumps({"alg": "RS256", "typ": "JWT", "kid": "k1"}).encode())
+body = head + "." + b64u(json.dumps(claims).encode())
+sig = subprocess.check_output(["openssl", "dgst", "-sha256", "-sign", "idp.key", "-binary"], input=body.encode())
+print(body + "." + b64u(sig))
+PY
+}
+EOF2
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+for i in $(seq 150); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+curl -fsS http://127.0.0.1:8080/readyz >/dev/null
+LOADER_KEY=loader-key
+for c in "C1 NRTH Ada" "C2 STH Bo"; do
+  set -- $c
+  curl -fsS -X POST "http://127.0.0.1:8080/v1/aggregates/Customer/$1" -H "Authorization: Token $LOADER_KEY" \
+    -H 'content-type: application/json' -d "{\"fields\": {\"branch\": \"$2\", \"name\": \"$3\"}}" >/dev/null
+done
+```
+
+<!-- test: guide-actfor/10-on-behalf-of.sh -->
+```sh
+. ./bank.env
+north=$(token NRTH); south=$(token STH)
+get() { curl -sS -o /dev/null -w '%{http_code}' "$OLIVIADB_URL/v1/aggregates/Customer/$1" -H "Authorization: Token $2" "${@:3}"; }
+# The gateway acts for each teller: the teller's branch decides what the request sees.
+test "$(get C1 gateway-key -H "OliviaDB-On-Behalf-Of: Bearer $north")" = 200
+test "$(get C2 gateway-key -H "OliviaDB-On-Behalf-Of: Bearer $north")" = 404
+test "$(get C2 gateway-key -H "OliviaDB-On-Behalf-Of: Bearer $south")" = 200
+# Without the header the request is the gateway's own, under its own principal: no profile for it.
+test "$(get C1 gateway-key)" != 200
+# A key without act_for may not act for anyone: 403.
+test "$(get C1 plain-key -H "OliviaDB-On-Behalf-Of: Bearer $north")" = 403
+# A token that does not validate: 401.
+test "$(get C1 gateway-key -H "OliviaDB-On-Behalf-Of: Bearer ${north}x")" = 401
+# The audit line has the user and the service's key id; `auth` is on-behalf-of.
+grep -q '"auth":"on-behalf-of"' audit.jsonl
+grep -q '"key":"teller-gateway"' audit.jsonl
+grep -q '"user":"user-NRTH"' audit.jsonl
+```
+
+Stop the server with `kill $(cat oliviadb.pid)`.
+
 
 ## Change stream (CDC)
 
@@ -339,6 +529,18 @@ source applied, as the caller sees it. **`limit`** is the size of one batch: 1 t
 100. A value outside that range, or not a number, is refused with 422 naming the maximum; a
 batch is never silently cut below what was asked. A batch shorter than `limit` means the
 stream is caught up; a full one means ask again from its `position`.
+
+**Start acknowledgement.** An SSE stream opens with `event: started` and `data: {"position": ...}`
+(no `id:`): the position the stream starts after, with `now` resolved to the newest change. A write
+sent after `started` is on the stream; one committed before it is not (from `now`). On the native
+protocol the same is the STARTED frame, sent when HELLO offered `change_started=1` and READY repeated it.
+
+**Reading the backlog and stopping.** On the native protocol, HELLO with `change_caught_up=1` (the server
+lists `watch.caught-up` in `GET /v1/capabilities`) makes a CHANGES stream send one CAUGHT_UP frame, with the
+position to resume from, once it has delivered every change up to the newest change at the time the stream
+opened. A client that wants a bounded read of the backlog closes the stream at CAUGHT_UP; changes made after
+the stream opened do not postpone it, and a stream that ended on `limit` or credit has none (spec
+`native-protocol.md` 4, "A bounded read of the backlog"). Over HTTP a batch shorter than `limit` is the same signal.
 
 For a native aggregate, pass a path prefix or use `*` in a key position, for example
 `Customer/*` or `Customer/*/Account`. The recursive grant pattern `Customer/**` is not a
@@ -453,7 +655,10 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   `?tree=true` adds its subtree (`children` by type, each listing the profile must grant;
   1000 nodes below the requested node (the node itself is not counted), a tree over that is cut and its cut listings named in `next`); `&each=N` (1 to 1000) keeps the first N children of every listing in
   the subtree, in key order (a customer with its accounts and each account's newest 100
-  transactions is one request: `?tree=true&each=100`). A listing that `each` cut is not left
+  transactions is one request: `?tree=true&each=100`); `&depth=N` (0 to 1000) stops N levels below the node (a node at
+  the limit shows no `children`); `?ancestors=true` on a node answers `{"ancestors": [...], "path", "version"}`, the path from the
+  root to its parent, root first; `?descendants=true` answers `{"count", "by_type", "complete", "path", "version"}`, the nodes below it that the profile may see
+  (`docs/http-examples.md`). A listing that `each` cut is not left
   to a guess: the node carries `"next": {"<listing path>": "<next>"}`, one member per cut
   listing (`"Customer/C9/Note": "~06"`), and no `next` member when nothing was cut. Each value
   is the `next` a plain listing of that type would give after the same last child: pass it as
@@ -485,7 +690,7 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   limit), `after` (the `next` of the previous page, or the key of any node of the listing), `prefix` (the first key parts), `to`
   (through these first key parts: the listing ends before the first node whose first key
   parts sort after them in listing order, so `after` and `to` together read a key range, a
-  week of transactions for instance). `?as_of=<version>` reads as of a version when the profile says `as_of allowed`. A version is the commit time in milliseconds since 1970 shifted left by 16 bits, with a counter in the low bits (`(ms << 16) | 0xFFFF` is the newest version at or before the millisecond `ms`): a version whose time has passed with no commit since is answered with the newest state (the state at that time), and only a version of a time still to come is 412 `not-yet-visible`; a version older than the history kept is 410.
+  week of transactions for instance). `?as_of=<version>` reads as of a version when the profile says `as_of allowed`. A version is the commit time in milliseconds since 1970 shifted left by 16 bits, with a counter in the low bits (`(ms << 16) | 0xFFFF` is the newest version at or before the millisecond `ms`): a version whose time has passed with no commit since is answered with the newest state (the state at that time), and only a version of a time still to come is 412 `not-yet-visible`; a version older than the history kept is 410. **`as_of` also takes an RFC 3339 time** (`as_of=2026-11-30T23:59:59Z`, with an offset or `Z`; the same in `batchGet`'s `as_of`, in a listing and in SQL `AS OF TIMESTAMP`, which also takes a parameter `$1`): the server converts it to the newest version of its millisecond, so "as of 23:59:59" is what a reader saw then, and a time that has passed with no commit since is the newest state. A time still to come is 412 `not-yet-visible` with `retryable: true`, a problem type of its own (not `precondition-failed`): ask again once it has passed. Text that is neither digits nor a time is 400. The `version` of a `batchGet` answer is a string, as in every other answer.
   **`next` is the text of the last key shown**, in the form the path uses for that level
   (key parts separated by commas, percent-encoded; `~<ordinal>` for an ordered twin, such as
   `~04`; `<key>~<ordinal>` for a twin with a key), and `null` when the listing ended. It is a
@@ -565,12 +770,30 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   and decimals exactly, a decimal with more fraction digits than the field's scale and a
   sum beyond its precision refused with 422); `DELETE` deletes the node and its
   subtree. `POST /v1/txn` with `{"ops": [{"op", "path", "fields"}...]}` runs several as one
-  transaction, all or none. Besides `insert`, `update` and `delete` it takes `put` (an
-  update when the node exists, an insert when not, each under its own grant), `delete`
+  transaction, all or none. Besides `insert`, `update` and `delete` it takes `put` (a
+  replacement when the node exists, an insert when not, each under its own grant), `delete`
   with `"if_exists": true` (a missing node deletes nothing) and `unchanged` with `"since":
   <version>` (a precondition needing `get`: 412 `precondition-failed` when the node's
   stored value differs from its value at that version, 410 when the version is older
-  than the history kept). An `update` with `add` answers the new values of the fields it added to (`"values": {"next_seq": 7}`,
+  than the history kept; a transaction that names a version older than the history kept is
+  declared 410 in the OpenAPI document). A member a write body does not take (`postion`, `feilds`) is
+  refused by name with 422 and writes nothing, on `POST/PUT/PATCH /v1/aggregates/...`, in the
+  operations of `POST /v1/txn` and on every state and memory route (`unknown argument ...`),
+  never ignored.
+
+  **Conditional writes** (RFC 9110 8.8.3 and 13.1). A read of one node, with no query
+  parameters, carries an `ETag`: a validator of the node as that caller reads it (its
+  fields, masked as the profile says), not of the read `version`, which moves with every
+  commit anywhere. A write to a node takes `If-Match` with that tag (strong tags only) or `*`,
+  and `If-None-Match: *`. `If-Match` holds only while the node exists and is still that
+  representation, `If-None-Match: *` only while it does not exist; otherwise the answer is 412
+  `precondition-failed` and nothing is written. The check runs inside the write's
+  transaction, so a concurrent change cannot slip between check and write; `If-None-Match:
+  *` on `POST` is an idempotent create. A caller that conditions a write on a node needs the
+  node's `get` grant (403 without it). `If-Match: 1`, a weak tag, or both headers together
+  are 422. The conditions apply to the node routes, not to the operations of `POST /v1/txn`
+  (use `unchanged` and `check` there).
+  An `update` with `add` answers the new values of the fields it added to (`"values": {"next_seq": 7}`,
   the ones the caller's profile shows unmasked), and `"as"` names them for the operations after it in
   the same transaction: `{"op": "update", "path": "Account/A-1", "add": {"next_seq": 1}, "as": "s"}`
   (one added field; with several, `"as": {"s": "next_seq"}`) and then `{"op": "insert", "path":
@@ -580,6 +803,17 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   is written `%24`). A sum that does not fit the field's type (a decimal over its precision, an
   integer over its width) is a 422, not a 400, and nothing is
   written.
+  The last key part of a type declared `auto per_parent` is assigned by the server when the path
+  of an `insert` ends with `+` (`Account/A-1/Posting/+`, `Entry/A-1,+`; schema-language.md,
+  "Keys and times the server assigns"): the answer's `path` has the value; a refused transaction
+  takes none, and a field declared `auto commit_time` is written with the server's time, one value
+  for the whole transaction (422 when the request gives it).
+  `"idempotency_key"` in the body of `POST /v1/txn` (1 to 255 characters; the profile must say
+  `idempotency keep <duration>`, else 422) makes a repeat of the request within that time answer the
+  stored `results` with `"replayed": true` and write nothing; the first answer has `"replayed": false`;
+  the same key with another request is 409 `idempotency-conflict` (schema-language.md, "Idempotency
+  keys"). The key may also be the header `Idempotency-Key` (native protocol: the request parameter
+  `idempotency-key`); a replay's `version` is the one the request committed at.
   A server-assigned sequence for child keys, with no read and no `unchanged` precondition: the
   transaction is retried by the server on a conflict, so postings to one hot account all
   commit and take distinct numbers (`open/crates/oliviadb-server/tests/native_txn.rs`: 8 threads
@@ -601,12 +835,18 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   nine digits, `Z` or an offset, so `2026-12-15T16:03:06+01:00` is `15:03:06Z`; a bound
   `...05Z` is before a stored `...05.311754Z`), and a value that is not a date or a timestamp
   is 422 (also in the `where` of a listing), a boolean, an enum member,
-  bytes and a reference only with `eq` and `ne` (422 otherwise). All fields of one `where`
-  must hold. A transaction of `check` operations alone writes nothing: it answers `"version": 0`. A check reads the node as the transaction sees it, after the operations before
+  bytes and a reference only with `eq` and `ne` (422 otherwise). All members of one `where`
+  must hold; several comparisons of one field (`{"amount": {"ge": "1.00", "lt": "5.00"}}`),
+  `and`, `or` (arrays of condition objects) and `not` work as in the `where` of a listing
+  ([queries](queries.md)); a failed `or` or `not` is 412 with the member `where`, the whole condition. A transaction of `check` operations alone writes nothing: it answers `"version": 0`. A check reads the node as the transaction sees it, after the operations before
   it, needs the `get` grant, refuses a field the profile masks or does not show (403: the
   answer would tell its value), and answers 404 for a node that is missing or that rows hide.
   It needs no `since` version, so no read before it. Writes of the same transaction after it
   are not applied when it fails.
+  `update`, `put` and `delete` also take `where`, `after`, `if_version` with `scope` and (update, put)
+  `returning`: conditions and a version guard stated in the operation itself, refused as 412
+  `condition-failed` with the operation and the condition named (`op_index`, `condition`); see
+  [Conditions on a write](write-conditions.md). `GET /v1/capabilities` lists what the server supports.
   Every write is an optimistic transaction (`oliviadb_core::otx`):
   serializable, retried on a conflict, pessimistic after three; a lock not granted in 5 s
   is 503 (retryable). Under `txn scope aggregate` (the default) a transaction writes one
@@ -682,6 +922,166 @@ change stream, decoding by the writer's layout after a schema change),
 and `kyc_agent` profiles: everything above at once),
 `oliviadb-enterprise/crates/oliviadb-ha/tests/e2e_native.rs` (a pair: the standby refuses, failover,
 the same change stream on the other node).
+
+## Try the write and read features of 0.6
+
+A server and a small ledger to run the requests of this page that the first example does not
+reach: keys and times the server assigns, an idempotency key, a read as of an instant, the start
+of a change stream, and the `v2` shape of a collection. The examples run in CI, in order, as the
+group `guide-ledger`; they use plain HTTP on a local port, for a trial only.
+
+<!-- test: guide-ledger/ledger.olv -->
+```text
+schema ledger version 1
+
+aggregate Account {
+  key number: string(20)
+  1 owner: string(40)
+  2 balance: decimal(18,2)
+
+  child Posting [seq: int64 auto per_parent] unique {
+    1 posted: timestamp auto commit_time
+    2 amount: decimal(18,2)
+  }
+}
+
+profile app for service "app" {
+  consistency strong, as_of allowed
+  get    Account/{number}/**
+  list   Account limit 100
+  list   Account/{number}/Posting
+  insert Account
+  insert Account/{number}/Posting
+  update Account/{number} fields(balance)
+  idempotency keep 7d
+  watch  Account/**
+}
+```
+
+<!-- test: guide-ledger/00-server.sh -->
+```sh
+(umask 077; openssl rand -hex 24 > api-key)
+cat > config.json <<EOF
+{"listen": "127.0.0.1:8080", "dir": "data", "schema": "ledger.olv",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
+               "tenant": "demo", "principal": "app", "scopes": ["read", "write"]}]}
+EOF
+cat > ledger.env <<'EOF'
+OLIVIADB_URL=http://127.0.0.1:8080
+KEY="Authorization: Token $(cat api-key)"
+JSON='content-type: application/json'
+EOF
+oliviadb-server --config config.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+for i in $(seq 150); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && exit 0; sleep 0.2; done
+echo "the server did not start: see server.log" >&2; exit 1
+```
+
+**Server-assigned keys and times.** `+` as the last key part of an `insert` takes the next
+number of that parent; `posted` is written by the server, one value for the transaction.
+
+<!-- test: guide-ledger/10-auto.sh -->
+```sh
+. ./ledger.env
+curl -fsS "$OLIVIADB_URL/v1/txn" -H "$KEY" -H "$JSON" \
+  -d '{"ops": [{"op": "insert", "path": "Account/A-1", "fields": {"owner": "Ann", "balance": "0.00"}},
+               {"op": "insert", "path": "Account/A-1/Posting/+", "fields": {"amount": "5.00"}},
+               {"op": "insert", "path": "Account/A-1/Posting/+", "fields": {"amount": "7.00"}}]}' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert [r["path"] for r in d["results"]] == ["Account/A-1", "Account/A-1/Posting/1", "Account/A-1/Posting/2"], d'
+curl -fsS "$OLIVIADB_URL/v1/aggregates/Account/A-1/Posting" -H "$KEY" \
+  | python3 -c 'import json,sys; n=json.load(sys.stdin)["nodes"]; assert [x["key"]["seq"] for x in n] == [1, 2] and n[0]["fields"]["posted"] == n[1]["fields"]["posted"], n'
+# Giving the server's own time is refused: 422.
+test "$(curl -sS -o /dev/null -w '%{http_code}' "$OLIVIADB_URL/v1/txn" -H "$KEY" -H "$JSON" \
+  -d '{"ops": [{"op": "insert", "path": "Account/A-1/Posting/+", "fields": {"amount": "1.00", "posted": "2020-01-01T00:00:00Z"}}]}')" = 422
+```
+
+**Idempotency key.** The same request with the same key writes nothing the second time and
+answers the stored results; another request under the key is 409.
+
+<!-- test: guide-ledger/20-idempotency.sh -->
+```sh
+. ./ledger.env
+post() {
+  curl -sS -w '\n%{http_code}\n' "$OLIVIADB_URL/v1/txn" -H "$KEY" -H "$JSON" -H 'Idempotency-Key: post-1' \
+    -d "{\"ops\": [{\"op\": \"insert\", \"path\": \"Account/A-1/Posting/+\", \"fields\": {\"amount\": \"$1\"}}]}"
+}
+post 1.00 | python3 -c 'import json,sys; b,c=sys.stdin.read().rsplit("\n",2)[:2]; d=json.loads(b); assert c == "200" and d["replayed"] is False and d["results"][0]["path"].endswith("/Posting/3"), (b, c)'
+post 1.00 | python3 -c 'import json,sys; b,c=sys.stdin.read().rsplit("\n",2)[:2]; d=json.loads(b); assert c == "200" and d["replayed"] is True and d["results"][0]["path"].endswith("/Posting/3"), (b, c)'
+post 2.00 | python3 -c 'import json,sys; b,c=sys.stdin.read().rsplit("\n",2)[:2]; d=json.loads(b); assert c == "409" and d["type"].endswith("/idempotency-conflict"), (b, c)'
+curl -fsS "$OLIVIADB_URL/v1/aggregates/Account/A-1/Posting?count=true" -H "$KEY" \
+  | python3 -c 'import json,sys; assert json.load(sys.stdin)["count"] == 3'
+```
+
+**Read as of an instant.** `as_of` takes a version, or an RFC 3339 time: the state at that time.
+
+<!-- test: guide-ledger/30-as-of.sh -->
+```sh
+. ./ledger.env
+sleep 1
+then=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+sleep 2
+curl -fsS "$OLIVIADB_URL/v1/txn" -H "$KEY" -H "$JSON" \
+  -d '{"ops": [{"op": "update", "path": "Account/A-1", "fields": {"balance": "12.00"}}]}' >/dev/null
+curl -fsS "$OLIVIADB_URL/v1/aggregates/Account/A-1?as_of=$then" -H "$KEY" \
+  | python3 -c 'import json,sys; assert json.load(sys.stdin)["fields"]["balance"] == "0.00"'
+curl -fsS "$OLIVIADB_URL/v1/aggregates/Account/A-1" -H "$KEY" \
+  | python3 -c 'import json,sys; assert json.load(sys.stdin)["fields"]["balance"] == "12.00"'
+```
+
+**Start of a change stream.** The stream opens with `event: started`; a change committed after
+it is on the stream, one before it (`from=now`) is not.
+
+<!-- test: guide-ledger/40-started.sh -->
+```sh
+. ./ledger.env
+curl -sS -N -m 4 "$OLIVIADB_URL/v1/changes?path=Account&from=now" -H "$KEY" -H 'Accept: text/event-stream' > sse.txt || true &
+sleep 1.5
+curl -fsS "$OLIVIADB_URL/v1/txn" -H "$KEY" -H "$JSON" \
+  -d '{"ops": [{"op": "update", "path": "Account/A-1", "fields": {"balance": "13.00"}}]}' >/dev/null
+wait
+test "$(head -1 sse.txt)" = "event: started"
+grep -q '^data: {"position":' sse.txt
+grep -q '"balance":"13.00"' sse.txt
+test "$(grep -c '^event: change' sse.txt)" = 1
+```
+
+**The `v2` shape.** The same listing under `items`, with `next`; the default shape carries
+`Deprecation: true`.
+
+<!-- test: guide-ledger/50-shape.sh -->
+```sh
+. ./ledger.env
+curl -fsS "$OLIVIADB_URL/v1/aggregates/Account/A-1/Posting?shape=v2&limit=1" -H "$KEY" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d["items"]) == 1 and d["next"] == "1" and "nodes" not in d, d'
+curl -fsS -D - -o /dev/null "$OLIVIADB_URL/v1/aggregates/Account/A-1/Posting" -H "$KEY" | grep -qi '^deprecation: true'
+```
+
+**A conditional write.** A read of one node carries an `ETag`; a write that sends it back in `If-Match`
+holds only while the node is as it was read, and `If-None-Match: *` creates a node only while it is absent
+(412 `precondition-failed` otherwise, nothing written).
+
+<!-- test: guide-ledger/55-etag.sh -->
+```sh
+. ./ledger.env
+code() { curl -sS -o /dev/null -w '%{http_code}' "$@"; }
+tag=$(curl -fsS -D - -o /dev/null "$OLIVIADB_URL/v1/aggregates/Account/A-1" -H "$KEY" | tr -d '\r' | sed -n 's/^[Ee][Tt]ag: //p')
+test -n "$tag"
+# The tag still holds: the write goes through, and the node has another tag after it.
+test "$(code -X PATCH "$OLIVIADB_URL/v1/aggregates/Account/A-1" -H "$KEY" -H "$JSON" -H "If-Match: $tag" \
+  -d '{"fields": {"balance": "14.00"}}')" = 200
+# The same tag again is stale: 412, and the balance stays.
+test "$(code -X PATCH "$OLIVIADB_URL/v1/aggregates/Account/A-1" -H "$KEY" -H "$JSON" -H "If-Match: $tag" \
+  -d '{"fields": {"balance": "15.00"}}')" = 412
+curl -fsS "$OLIVIADB_URL/v1/aggregates/Account/A-1" -H "$KEY" \
+  | python3 -c 'import json,sys; assert json.load(sys.stdin)["fields"]["balance"] == "14.00"'
+# If-None-Match: * on a create: a repeat is refused (412), the node is as the first call made it.
+create() {
+  code -X POST "$OLIVIADB_URL/v1/aggregates/Account/A-2" -H "$KEY" -H "$JSON" -H 'If-None-Match: *' \
+    -d '{"fields": {"owner": "Bo", "balance": "0.00"}}'
+}
+test "$(create)" = 201
+test "$(create)" = 412
+```
 
 ## DL/I databases
 

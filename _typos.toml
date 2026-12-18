@@ -3,7 +3,7 @@
 # as the DL/I manuals, the PostgreSQL catalog or third-party APIs spell them, and short
 # identifiers of this code.
 [files]
-extend-exclude = ["spec/oliviadb-api.openapi.json", "bench/published/", "Cargo.lock", "THIRD_PARTY.md", "open/crates/oliviadb-core/src/cp037.rs"]
+extend-exclude = ["spec/oliviadb-api.openapi.json", "bench/published/", "Cargo.lock", "THIRD_PARTY.md", "open/crates/oliviadb-core/src/cp037.rs", "docker/seccomp-default.json", "open/crates/oliviadb-server/tests/fixtures/archived/"]
 
 [default]
 extend-ignore-re = [
@@ -12,10 +12,17 @@ extend-ignore-re = [
 ]
 
 [default.extend-words]
+# LangChain async method names: aadd_texts, aadd_messages (docs/framework-adapters/langchain.md)
+aadd = "aadd"
 # EDN, the data format of Elle's histories (tools/elle)
 edn = "edn"
 EDN = "EDN"
+# deliberately misspelled members of request bodies, in the tests that prove they are refused by name
+postion = "postion"
+feilds = "feilds"
 # DL/I status codes, call and macro names, PCB fields; STAT statistics labels
+# a DBD field name in the sparse index test
+SIZ = "SIZ"
 RLSE = "RLSE"
 rlse = "rlse"
 FND = "FND"

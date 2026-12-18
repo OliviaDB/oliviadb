@@ -72,6 +72,7 @@ engine psb ! engine accessor or building block that hands out Rust types (Arc, &
 engine put_dataset -> oliviadb_dataset_write_v
 engine put_dataset_fixed -> oliviadb_dataset_write
 engine record_snap ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
+engine replace_text ! operator path behind `oliviadb load --replace` (whole-store swap from a text extract in one commit); C hosts write through programs, not whole-store swaps
 engine replica_lag ! replication reads of the enterprise tools (Rust types: Lag, AppliedChange); not exposed to C hosts
 engine require_extension ! extension hooks of the enterprise library (trait objects); the C ABI reports and sets them through oliviadb_extensions, oliviadb_define_partitions and oliviadb_set_haldb_control
 engine schedule_psb ! takes an already parsed Psb (Arc); the C ABI schedules by PSB name (oliviadb_schedule)
@@ -192,3 +193,4 @@ java oliviadb_set_lock_level ! not wrapped yet (gap)
 java oliviadb_set_resolver ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 java oliviadb_set_unavailable ! not wrapped yet (gap)
 java oliviadb_to_ebcdic ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
+engine pitr_trees ! engine accessor or building block that hands out Rust types (PitrTrees over &mut Db); used by the online baseline of oliviadb pitr begin --server, not a library entry point for C hosts

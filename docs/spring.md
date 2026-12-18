@@ -118,7 +118,7 @@ cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data", "schema": "shop.olv",
  "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
-               "principal": "app", "profiles": ["read", "memory"]}]}
+               "principal": "app", "scopes": ["read", "write"]}]}
 EOF2
 oliviadb-server --config config.json > server.log 2>&1 &
 echo $! > oliviadb.pid
@@ -246,7 +246,8 @@ describes parts and the stock of each part:
 ### 4. The code
 
 A repository of customers: `findById`, `aggregate`, `existsById`, `findAll` and `insert` come
-from `AggregateRepository`; updates go through the template with the generated patch.
+from `AggregateTemplateRepository` (`AggregateRepository` up to 0.5, still there as a deprecated
+subclass; the Spring Data one is `com.oliviadb.data.aggregate.AggregateRepository`); updates go through the template with the generated patch.
 
 <!-- test: guide-spring/src/main/java/com/example/shop/Customers.java -->
 ```java
@@ -255,14 +256,14 @@ package com.example.shop;
 import com.oliviadb.gen.shop.app.Customer;
 import com.oliviadb.gen.shop.app.CustomerColl;
 import com.oliviadb.gen.shop.app.CustomerPath;
-import com.oliviadb.spring.client.AggregateRepository;
+import com.oliviadb.spring.client.AggregateTemplateRepository;
 import com.oliviadb.spring.client.AggregateTemplate;
 import java.math.BigDecimal;
 import org.springframework.stereotype.Repository;
 
 /** Customers of the shop schema: find, list and insert come from AggregateRepository. */
 @Repository
-public class Customers extends AggregateRepository<Customer, Customer.New, String, CustomerPath, CustomerColl> {
+public class Customers extends AggregateTemplateRepository<Customer, Customer.New, String, CustomerPath, CustomerColl> {
     public Customers(AggregateTemplate<?> t) {
         super(t, Customer::key, Customer.all());
     }
@@ -567,6 +568,17 @@ Stop the server with `kill $(cat oliviadb.pid)`.
   of one transaction may see different versions. There is no read-your-writes and no snapshot for
   the transaction. Where the method must act on what it read, put the condition in the commit:
   `unchangedSince` (below) or a `check` of the transaction.
+* **Read your writes.** Three cases, one rule each:
+    * *Inside the transaction*: a read does not see the transaction's own uncommitted writes
+      (above). Read first, then write, or keep the values you wrote in a variable.
+    * *After `@Transactional` returned*: the commit is done, and a read of a profile with
+      `consistency strong` (the default) sees it, on whichever method or thread asks.
+    * *A profile with `consistency follower`*: a read may be served by a follower that has not
+      applied the commit yet. The Java template does not send `min_version`, so it cannot wait
+      for the commit's version. A service that reads its own writes uses a profile with
+      `consistency strong` for those reads (a second template, or one profile for the service);
+      keep `follower` for listings and reports that may be a little old. See
+      [Consistency and transaction scope](consistency-transactions.md#consistency-how-current-a-read-is).
 * **Optimistic checks.** `AggregateTemplate.unchangedSince(path, version)` makes the commit
   depend on a node being as it was at `version` (from `getVersioned`).
 * **Exceptions.** A refusal of the server is the same Spring exception at a commit, in a
@@ -597,18 +609,82 @@ interfaces for typed aggregate roots (`ListCrudRepository` and `ListPagingAndSor
 
 * **Generated repositories (`--spring`).** Pass `--spring` to `oliviadb codegen --lang java` to
   emit `<Aggregate>Repository` interfaces and a `<Schema>Repositories` `@Configuration` class
-  registering an `AggregateMapping` bean for each root aggregate whose profile grants full CRUD
-  (`get`, `list`, `insert`, `update` of insert fields, and `delete`):
+  registering an `AggregateMapping` bean for each root aggregate whose profile grants `get` and
+  `list`. Full CRUD (`insert`, `update` of insert fields, and `delete` besides) gives
+  `AggregateMapping.of`; a profile without `delete` or `update` gives `AggregateMapping.appendOnly`
+  (reads and `save` of a new entity); one without `insert` gives `AggregateMapping.readOnly`. The writes
+  a repository lacks throw `UnsupportedOperationException` that names the missing grant, instead of a
+  403 from the server:
 
   ```sh
   oliviadb codegen shop.olv --lang java --profile app --spring --out src/main/java
   ```
 
-  A root that gets no repository is named with the reason, one line each: `--spring: no repository
-  for Shelf: the profile has no `delete` grant on it`. The reasons are a key of more than one
-  part, a twin, a missing `get`, `list`, `insert`, `delete` or `update` grant, an `update` that
-  does not cover the fields of an insert, a variant that reads and writes differently, and an
-  insert field that is masked.
+  The command runs in CI as the group `guide-codegen`, on this schema and profile:
+
+  <!-- test: guide-codegen/shop.olv -->
+  ```text
+  schema shop version 1
+
+  aggregate Shelf {
+    key id: string(12)
+    1 label: string(40)
+  }
+
+  aggregate Item {
+    key sku: string(12)
+    1 name: string(40)
+    2 price: decimal(9,2)
+  }
+
+  aggregate Ledger {
+    key account: string(12), seq: int32
+    1 note: string(40)
+  }
+
+  profile app for service "app" {
+    get Item/{sku}
+    list Item limit 100
+    insert Item
+    update Item/{sku} fields(name, price)
+    delete Item/{sku}
+    get Shelf/{id}
+    list Shelf limit 100
+    insert Shelf
+    get Ledger/{account}
+    list Ledger limit 100
+  }
+  ```
+
+  <!-- test: guide-codegen/10-spring.sh -->
+  ```sh
+  oliviadb codegen shop.olv --lang java --profile app --spring --out src/main/java > spring.out 2>&1
+  d=src/main/java/com/oliviadb/gen/shop/app
+  # A repository for the root with full CRUD, one that only appends, none for the two-part key.
+  grep -q 'AggregateMapping.of(' $d/ShopRepositories.java
+  grep -q 'AggregateMapping.appendOnly(' $d/ShopRepositories.java
+  test -f $d/ItemRepository.java && test -f $d/ShelfRepository.java
+  test ! -f $d/LedgerRepository.java
+  # Each repository that is not the full one is named with its reason.
+  grep -q -- '--spring: the repository for Shelf is append-only: the profile has no `delete` grant' spring.out
+  grep -q -- '--spring: no repository for Ledger: its key has 2 parts' spring.out
+  ```
+
+  A repository that is not the full one is named with the reason, one line each: `--spring: the
+  repository for Shelf is append-only: the profile has no `delete` grant on it; ...`. A root that gets
+  none is named too: `--spring: no repository for Ledger: its key has 2 parts, ...`. The reasons for
+  none are a key of more than one part, a twin, and a missing `get` or `list` grant. A variant that
+  reads and writes differently, or an insert field that is masked, gives a read-only repository.
+
+* **Mappings register themselves.** With `oliviadb.client.db-class` set to the generated `Db` (for
+  example `BankNativeDb`), the `<Schema>Repositories` class in the same package is registered by
+  the auto-configuration of `spring-data-oliviadb`: no `@Import`, once even when it is also scanned
+  or imported. `oliviadb.client.aggregate-mappings=off` turns it off.
+* **`Fetch`: a root with its tree.** `findById(id)` reads the root and its child collections are
+  `Children` that say they were not read (`Children.isRead`). `findById(id, Fetch.tree())` reads the
+  root with its subtree in one trip, `Fetch.tree(50)` cuts each child collection at 50 (`isCut`,
+  `next`). The mapping needs the tree read (`withTree(Customer::key)`); without it the call throws
+  `UnsupportedOperationException` naming it, before anything is sent.
 
 * **Reads need no `as_of allowed`.** `count()`, `findAll()`, `streamAll()`, the pages of
   `findAll(Pageable)`, a `Window` and the derived queries (`findByIdStartingWith`,
@@ -676,7 +752,7 @@ Reference, Service Connections](https://docs.spring.io/spring-boot/reference/tes
 class ShopTest {
     @Container
     @ServiceConnection
-    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.5.5")
+    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.0")
             .withSchema(Path.of("src/main/resources/shop.olv"))
             .withKey("app", Map.of());
 }

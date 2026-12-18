@@ -153,6 +153,12 @@ its own direction: `[posted: timestamp desc, seq: int]` sorts newest first and, 
 timestamp, by `seq` ascending. Key parts are mandatory (no nulls). Optional key parts
 are open.
 
+Twins (nodes of one type with the same key under one parent, `duplicate`) follow the direction
+of the key: a new twin gets the ordinal after the older ones, except under a key whose **first
+part is `desc`**, where it gets the ordinal before them, so that a listing in key order is newest
+first throughout. A position stated by the request (`first`, `last`, before or after a twin)
+overrides this. Twins stored before the rule keep their ordinals.
+
 ## Test vectors
 
 (The test `oliviadb_core::typedkey::tests::spec_vectors`.)

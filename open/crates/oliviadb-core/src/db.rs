@@ -118,6 +118,11 @@ impl Default for Options {
     }
 }
 
+/// Zero-filled space the trees whose commits are synced keep ahead of the end of their write-ahead
+/// logs ([`Options::log_prealloc`]): a log sync then persists the data alone, not also a new file
+/// length. Used by the DL/I stores, agent memory (durable tree) and agent state.
+pub const LOG_PREALLOC: u64 = 4 << 20;
+
 /// The block size of stores read by key: 4 KiB. A point read of a small node pulls one block
 /// from the disk and keeps it in the cache; with the default 16 KiB the same cache holds a
 /// quarter of the distinct blocks, and a cyclic working set a little over the cache misses on
@@ -279,6 +284,10 @@ pub struct Db {
     manifest: Box<dyn VFile>,
     manifest_seq: u64,
     manifest_len: u64,
+    /// The size of the manifest as it was last written whole (a creation or a rotation): the
+    /// next rotation waits until the log of edits after it is as long again, so that a
+    /// snapshot larger than `manifest_rotate_bytes` is not rewritten by every edit.
+    manifest_base: u64,
     /// The next table id (background jobs take ids from it too).
     ids: Arc<AtomicU64>,
     log_number: u64,
@@ -329,6 +338,24 @@ fn wal_name(seq: u64) -> String {
 }
 fn manifest_name(seq: u64) -> String {
     format!("MANIFEST-{seq:08}")
+}
+
+/// The bytes of a log's tail after the valid records that are an incomplete record: up to the last
+/// non-zero byte (the zeros after it are preallocated space, `VFile::preallocate`).
+fn wal_tail_cut(f: &dyn VFile, valid: u64) -> Result<u64> {
+    let len = f.len()?;
+    let mut end = len;
+    let mut buf = vec![0u8; 1 << 16];
+    while end > valid {
+        let start = end.saturating_sub(buf.len() as u64).max(valid);
+        let n = (end - start) as usize;
+        f.read_at(start, &mut buf[..n])?;
+        if let Some(i) = buf[..n].iter().rposition(|b| *b != 0) {
+            return Ok(start + i as u64 + 1 - valid);
+        }
+        end = start;
+    }
+    Ok(0)
 }
 
 /// What opening a tree replayed from its logs ([`Db::recovery`]).
@@ -454,7 +481,9 @@ impl Db {
                 }
             }
             if valid < f.len()? {
-                recovery.bytes_cut += f.len()? - valid;
+                // Zero-filled space a preallocated log keeps ahead of its records ([`VFile::preallocate`])
+                // is not a cut record: only what follows the last non-zero byte counts.
+                recovery.bytes_cut += wal_tail_cut(f.as_ref(), valid)?;
                 f.truncate(valid)?;
                 f.sync()?;
             }
@@ -506,6 +535,7 @@ impl Db {
             manifest: mf,
             manifest_seq,
             manifest_len,
+            manifest_base: 0,
             ids: Arc::new(AtomicU64::new(next_id)),
             log_number,
             gc_watermark: wm,
@@ -575,6 +605,7 @@ impl Db {
             manifest: mf,
             manifest_seq: 1,
             manifest_len: buf.len() as u64,
+            manifest_base: buf.len() as u64,
             ids: Arc::new(AtomicU64::new(1)),
             log_number: 1,
             gc_watermark: 0,
@@ -611,6 +642,11 @@ impl Db {
             }
         }
         Ok(())
+    }
+
+    /// The directory of the store.
+    pub fn dir(&self) -> &str {
+        &self.dir
     }
 
     pub fn options(&self) -> &Options {
@@ -653,6 +689,54 @@ impl Db {
         }
         self.sync_log()?;
         Ok(())
+    }
+
+    /// A checkpoint of this tree taken while it runs, for the baseline of point-in-time
+    /// recovery (issue 293): `dest` (a new directory) receives a store that opens at the
+    /// returned version, the tree's newest at that moment. Under the caller's hold of the tree:
+    /// the memtable is flushed, WAL retention is switched on when `retain_marker` is given (its
+    /// text is the marker file; the tree must not retain already), the log is synced, and then
+    /// the live tables are hard-linked (they never
+    /// change), the manifest, the live logs and `CURRENT` copied (the manifest and the logs are
+    /// appended to, so they are never linked). Compaction that runs afterwards removes names in
+    /// the live directory only: the checkpoint keeps its own. Returns the sequence of the active
+    /// log, which is where an archive of the retained logs starts, and the version.
+    pub fn checkpoint(&mut self, dest: &str, retain_marker: Option<&str>) -> Result<(u64, u64)> {
+        if self.is_poisoned() {
+            return Err(Error::Poisoned);
+        }
+        if self.vfs.exists(dest) {
+            return Err(Error::Io(std::io::Error::other(format!("{dest}: the checkpoint directory exists"))));
+        }
+        self.flush()?;
+        if let Some(text) = retain_marker {
+            if self.retain_wal {
+                return Err(Error::Io(std::io::Error::other(format!("{}: WAL retention is already enabled", self.dir))));
+            }
+            let marker = join(&self.dir, WAL_RETENTION_MARKER);
+            let mut f = self.vfs.create(&marker)?;
+            f.append(text.as_bytes())?;
+            f.sync()?;
+            self.vfs.sync_dir(&self.dir)?;
+            self.retain_wal = true;
+        }
+        self.sync_log()?;
+        self.vfs.mkdir_all(dest)?;
+        for lv in &self.levels {
+            for (m, _) in lv {
+                let n = table_name(m.id);
+                self.vfs.link_or_copy(&join(&self.dir, &n), &join(dest, &n))?;
+            }
+        }
+        for seq in self.log_number.max(1)..=self.wal_seq {
+            let n = wal_name(seq);
+            crate::vfs::copy_file(self.vfs.as_ref(), &join(&self.dir, &n), &join(dest, &n))?;
+        }
+        let m = manifest_name(self.manifest_seq);
+        crate::vfs::copy_file(self.vfs.as_ref(), &join(&self.dir, &m), &join(dest, &m))?;
+        crate::vfs::copy_file(self.vfs.as_ref(), &join(&self.dir, "CURRENT"), &join(dest, "CURRENT"))?;
+        self.vfs.sync_dir(dest)?;
+        Ok((self.wal_seq, self.last_ts()))
     }
 
     /// A counter that changes whenever the visible contents or the table set change.
@@ -934,7 +1018,7 @@ impl Db {
         if self.is_poisoned() {
             return Err(Error::Poisoned);
         }
-        if self.manifest_len >= self.opts.manifest_rotate_bytes {
+        if self.manifest_len >= self.opts.manifest_rotate_bytes.max(self.manifest_base.saturating_mul(2)) {
             return self.rotate_manifest(edits);
         }
         let mut buf = vec![];
@@ -992,6 +1076,7 @@ impl Db {
                 self.manifest = f;
                 self.manifest_seq = seq;
                 self.manifest_len = buf.len() as u64;
+                self.manifest_base = buf.len() as u64;
                 let _ = self.vfs.remove(&join(&self.dir, &old));
                 Ok(())
             }

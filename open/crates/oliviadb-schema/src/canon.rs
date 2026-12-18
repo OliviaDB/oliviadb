@@ -77,9 +77,13 @@ pub fn type_json(t: &Type) -> Json {
                     .collect(),
             ),
         ),
-        Type::Ref { target, on_delete } => {
+        Type::Ref { target, on_delete, on_erase } => {
             put(&mut o, "ref", s(target));
             put(&mut o, "on_delete", s(on_delete.word()));
+            // Only when it is not the default, so that the hashes of existing schemas stay.
+            if *on_erase != OnErase::Keep {
+                put(&mut o, "on_erase", s(on_erase.word()));
+            }
         }
         _ => unreachable!(),
     }
@@ -91,6 +95,7 @@ fn key_json(k: &KeyPart) -> Json {
     put(&mut o, "name", s(&k.name));
     put(&mut o, "type", type_json(&k.ty));
     put_true(&mut o, "desc", k.desc);
+    put_true(&mut o, "auto", k.auto);
     Json::Obj(o)
 }
 
@@ -100,6 +105,7 @@ fn field_json(f: &Field) -> Json {
     put(&mut o, "name", s(&f.name));
     put(&mut o, "type", type_json(&f.ty));
     put_true(&mut o, "optional", f.optional);
+    put_true(&mut o, "auto_time", f.auto_time);
     if let Some(b) = &f.backfill {
         put(&mut o, "backfill", s(b));
     }
@@ -213,6 +219,12 @@ fn index_json(i: &Index) -> Json {
                     let mut x = Obj::new();
                     put(&mut x, "field", s(&p.field));
                     put_true(&mut x, "desc", p.desc);
+                    if let Some(f) = &p.func {
+                        put(&mut x, "func", s(f.name()));
+                        if let crate::ir::IdxFn::Prefix(n) = f {
+                            put(&mut x, "arg", Json::Int(*n as i64));
+                        }
+                    }
                     Json::Obj(x)
                 })
                 .collect(),
@@ -225,6 +237,30 @@ fn index_json(i: &Index) -> Json {
         put_str(&mut x, "embedder", &v.embedder);
         put_list(&mut x, "pii", &v.pii, |p| s(p));
         put(&mut o, "vector", Json::Obj(x));
+    }
+    if let Some(t) = &i.text {
+        let mut x = Obj::new();
+        put(&mut x, "language", s(&t.language));
+        put_list(&mut x, "pii", &t.pii, |p| s(p));
+        put(&mut o, "text", Json::Obj(x));
+    }
+    if let Some(c) = &i.cond {
+        let mut x = Obj::new();
+        put(&mut x, "field", s(&c.field));
+        put(
+            &mut x,
+            "op",
+            s(match c.op {
+                IndexOp::Eq => "eq",
+                IndexOp::Ne => "ne",
+                IndexOp::In => "in",
+                IndexOp::Present => "present",
+            }),
+        );
+        if c.op != IndexOp::Present {
+            put(&mut x, "values", strs(&c.values));
+        }
+        put(&mut o, "where", Json::Obj(x));
     }
     if let Some(x) = &i.ims {
         put(&mut o, "ims", x.clone());
@@ -285,11 +321,13 @@ fn profile_json(p: &Profile) -> Json {
         put(&mut o, "txn_max_records", Json::Int(m as i64));
     }
     put_list(&mut o, "txn_on", &p.txn_on, |a| s(a));
+    put_str(&mut o, "idempotency", &p.idempotency);
     put_str(&mut o, "purpose", &p.purpose);
     put_list(&mut o, "rows", &p.rows, |r| {
         let mut x = Obj::new();
         put(&mut x, "on", s(&r.on));
         match &r.cond {
+            None if r.via.is_some() => put_str(&mut x, "via", &r.via),
             None => put(&mut x, "all", Json::Bool(true)),
             Some(c) => {
                 put(&mut x, "field", s(&c.field));
@@ -507,7 +545,11 @@ fn type_from(v: &Json, at: &str) -> Res<Type> {
     } else {
         let target = r.str("ref")?;
         let w = r.str("on_delete")?;
-        Type::Ref { target, on_delete: OnDelete::from_word(&w).ok_or_else(|| format!("{at}.on_delete: {w:?}"))? }
+        let on_erase = match r.ostr("on_erase")? {
+            None => OnErase::Keep,
+            Some(e) => OnErase::from_word(&e).ok_or_else(|| format!("{at}.on_erase: {e:?}"))?,
+        };
+        Type::Ref { target, on_delete: OnDelete::from_word(&w).ok_or_else(|| format!("{at}.on_delete: {w:?}"))?, on_erase }
     };
     r.done()?;
     Ok(t)
@@ -520,7 +562,19 @@ fn field_from(v: &Json, at: &str) -> Res<Field> {
     let ty = type_from(r.req("type")?, &format!("{at}.type"))?;
     let optional = r.flag("optional")?;
     let backfill = r.ostr("backfill")?;
-    let f = Field { number, name, ty, optional, backfill, pii: r.ostr("pii")?, label: r.ostr("label")?, description: r.ostr("description")?, ims: r.ims() };
+    let auto_time = r.flag("auto_time")?;
+    let f = Field {
+        number,
+        name,
+        ty,
+        optional,
+        backfill,
+        auto_time,
+        pii: r.ostr("pii")?,
+        label: r.ostr("label")?,
+        description: r.ostr("description")?,
+        ims: r.ims(),
+    };
     r.done()?;
     Ok(f)
 }
@@ -538,7 +592,7 @@ fn node_from(v: &Json, at: &str) -> Res<NodeType> {
         let mut x = R::new(k, &format!("{at}.key[{i}]"))?;
         let name = x.str("name")?;
         let ty = type_from(x.req("type")?, &format!("{at}.key[{i}].type"))?;
-        n.key.push(KeyPart { name, ty, desc: x.flag("desc")? });
+        n.key.push(KeyPart { name, ty, desc: x.flag("desc")?, auto: x.flag("auto")? });
         x.done()?;
     }
     let tw = r.str("twins")?;
@@ -632,7 +686,16 @@ fn index_from(v: &Json, at: &str) -> Res<Index> {
     let mut parts = vec![];
     for (i, p) in r.list("parts")?.iter().enumerate() {
         let mut x = R::new(p, &format!("{at}.parts[{i}]"))?;
-        parts.push(IndexPart { field: x.str("field")?, desc: x.flag("desc")? });
+        let field = x.str("field")?;
+        let desc = x.flag("desc")?;
+        let func = match x.ostr("func")? {
+            None => None,
+            Some(f) => {
+                let arg = x.oint("arg")?.and_then(|a| u32::try_from(a).ok());
+                Some(crate::ir::IdxFn::from_name(&f, arg).map_err(|e| format!("{at}.parts[{i}].func: {e}"))?)
+            }
+        };
+        parts.push(IndexPart { field, desc, func });
         x.done()?;
     }
     let unique = r.flag("unique")?;
@@ -649,7 +712,34 @@ fn index_from(v: &Json, at: &str) -> Res<Index> {
     } else {
         None
     };
-    let i = Index { name, on, parts, unique, asynchronous, vector, ims: r.ims() };
+    let text = if let Some(v) = r.opt("text") {
+        let mut x = R::new(v, &format!("{at}.text"))?;
+        let t = TextIndex { language: x.str("language")?, pii: x.strs("pii")? };
+        x.done()?;
+        Some(t)
+    } else {
+        None
+    };
+    let cond = if let Some(v) = r.opt("where") {
+        let mut x = R::new(v, &format!("{at}.where"))?;
+        let field = x.str("field")?;
+        let op = match x.str("op")?.as_str() {
+            "eq" => IndexOp::Eq,
+            "ne" => IndexOp::Ne,
+            "in" => IndexOp::In,
+            "present" => IndexOp::Present,
+            o => return Err(format!("{at}.where.op: {o:?} (eq, ne, in or present)")),
+        };
+        let values = if op == IndexOp::Present { vec![] } else { x.strs("values")? };
+        if (op == IndexOp::Present) != values.is_empty() || (op != IndexOp::In && values.len() > 1) {
+            return Err(format!("{at}.where: the values do not fit the operator"));
+        }
+        x.done()?;
+        Some(IndexCond { field, op, values })
+    } else {
+        None
+    };
+    let i = Index { name, on, parts, unique, asynchronous, vector, text, ims: r.ims(), cond };
     r.done()?;
     Ok(i)
 }
@@ -698,11 +788,13 @@ fn profile_from(v: &Json, at: &str) -> Res<Profile> {
         return Err(format!("{at}: txn_max_records and txn_on need txn_scope cross"));
     }
     p.purpose = r.ostr("purpose")?;
+    p.idempotency = r.ostr("idempotency")?;
     for (i, x) in r.list("rows")?.iter().enumerate() {
         let rat = format!("{at}.rows[{i}]");
         let mut y = R::new(x, &rat)?;
         let on = y.str("on")?;
-        let cond = if y.flag("all")? {
+        let via = y.ostr("via")?;
+        let cond = if via.is_some() || y.flag("all")? {
             None
         } else {
             let field = y.str("field")?;
@@ -715,7 +807,7 @@ fn profile_from(v: &Json, at: &str) -> Res<Profile> {
             Some(RowCond { field, op, values: y.strs("values")? })
         };
         y.done()?;
-        p.rows.push(Rows { on, cond });
+        p.rows.push(Rows { on, cond, via });
     }
     for (i, x) in r.list("masks")?.iter().enumerate() {
         let mat = format!("{at}.masks[{i}]");

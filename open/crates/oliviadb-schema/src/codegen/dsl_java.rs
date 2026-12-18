@@ -118,7 +118,7 @@ fn camel(s: &str) -> String {
 
 /// A field's, a step's or a key part's name: camel case, with a trailing `_` when it is a keyword
 /// or a member name (`spec/sdk-dsl.md` 2).
-fn id(s: &str) -> String {
+pub(super) fn id(s: &str) -> String {
     let n = camel(s);
     if KEYWORDS.contains(&n.as_str()) || MEMBERS.contains(&n.as_str()) { format!("{n}_") } else { n }
 }
@@ -477,7 +477,7 @@ impl W<'_> {
             Type::Bool => "FieldType.BOOL".into(),
             Type::Float64 => "FieldType.FLOAT64".into(),
             Type::Enum(_) => format!("FieldType.enumOf({}.class)", self.enum_name(n, field)),
-            Type::Ref { target, on_delete } => format!("FieldType.ref({}, {})", q(target), q(on_delete.word())),
+            Type::Ref { target, on_delete, .. } => format!("FieldType.ref({}, {})", q(target), q(on_delete.word())),
         }
     }
 
@@ -595,6 +595,11 @@ impl W<'_> {
         if !writes {
             t.push_str(&format!("{ind}.readOnly()"));
         }
+        if let Some(fs) = &n.update {
+            // The fields the update grant lets change: `updateChecked` refuses any other (OliviaDB/oliviadb#339).
+            let names: Vec<String> = fs.iter().filter(|f| !f.masked).map(|f| q(&f.name)).collect();
+            t.push_str(&format!("{ind}.granted({})", names.join(", ")));
+        }
         for f in &n.fields {
             let shown_variant = n.variants.iter().find(|v| v.field == f.name).filter(|_| !f.masked);
             if let Some(v) = shown_variant {
@@ -674,8 +679,13 @@ impl W<'_> {
         b.push_str(&format!(
             "\n    /** Value equality ignores the server path. */\n    @Override\n    public boolean equals(Object other) {{\n        return other instanceof {name} that{same};\n    }}\n\n    @Override\n    public int hashCode() {{\n        return Objects.hash({hash});\n    }}\n"
         ));
+        let key_check = {
+            let keys: Vec<String> = Self::key_fields(&n).iter().map(|k| id(&k.name)).collect();
+            // A path with another key than the model's own would send a write to another node (OliviaDB/oliviadb#343).
+            if keys.is_empty() { String::new() } else { format!("path.requireKey({});\n        ", keys.join(", ")) }
+        };
         b.push_str(&format!(
-            "\n    /** The typed path of this node, as the answer named it.\n     * @throws IllegalStateException if the model has no server path\n     */\n    public {name}Path node() {{\n        if (path == null) {{\n            throw new IllegalStateException(\"{name} was not read from the server: no path\");\n        }}\n        return new {name}Path(path);\n    }}\n"
+            "\n    /** The typed path of this node, as the answer named it.\n     * @throws IllegalStateException if the model has no server path\n     */\n    public {name}Path node() {{\n        if (path == null) {{\n            throw new IllegalStateException(\"{name} was not read from the server: no path\");\n        }}\n        {key_check}return new {name}Path(path);\n    }}\n"
         ));
         if let Some(first) = &first_children {
             b.push_str(&format!(
@@ -1278,8 +1288,14 @@ impl W<'_> {
                 self.child_inserts(&n, "m", Some(format!("{}.key(m.{key_prop}())", n.name)), 0, &mut body);
                 if body.is_empty() { String::new() } else { format!("\n                .withChildren((t, m) -> {{\n{body}                }})") }
             };
+            let (mode, _) = spring_mode(&n);
+            let (factory, new_arg, children_line) = match mode {
+                SpringMode::Full => ("of", format!(",\n                        m -> new {}.New({})", n.name, new_args.join(", ")), children_line),
+                SpringMode::Append => ("appendOnly", format!(",\n                        m -> new {}.New({})", n.name, new_args.join(", ")), children_line),
+                SpringMode::Read => ("readOnly", String::new(), String::new()),
+            };
             beans.push_str(&format!(
-                "\n    @Bean\n    public AggregateMapping<{}, {id_ty}> {}Mapping() {{\n        return AggregateMapping.of(\n                        {}.class,\n                        {id_ty}.class,\n                        {},\n                        {}::{key_prop},\n                        {}::key,\n                        {}.all(),\n                        m -> new {}.New({})){range_line}{children_line}{idx_bindings};\n    }}\n",
+                "\n    @Bean\n    public AggregateMapping<{}, {id_ty}> {}Mapping() {{\n        return AggregateMapping.{factory}(\n                        {}.class,\n                        {id_ty}.class,\n                        {},\n                        {}::{key_prop},\n                        {}::key,\n                        {}.all(){new_arg}){range_line}{children_line}{idx_bindings};\n    }}\n",
                 n.name,
                 camel(&n.name),
                 n.name,
@@ -1287,8 +1303,6 @@ impl W<'_> {
                 n.name,
                 n.name,
                 n.name,
-                n.name,
-                new_args.join(", "),
             ));
         }
         if !beans.is_empty() {
@@ -1307,9 +1321,20 @@ impl W<'_> {
     }
 }
 
-/// Why `--spring` writes no repository for a root, or `None` when it writes one. The reasons
-/// are the conditions `spring_repositories` needs; a root the profile does not show at all is
-/// not in the model and has no line (OliviaDB/oliviadb#253).
+/// What kind of mapping `--spring` writes for a root.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SpringMode {
+    /// get, list, insert, update, delete: `AggregateMapping.of`.
+    Full,
+    /// get, list, insert: `AggregateMapping.appendOnly`; update and delete are refused by name.
+    Append,
+    /// get, list: `AggregateMapping.readOnly`; every write is refused by name.
+    Read,
+}
+
+/// Why `--spring` writes no repository for a root, or `None` when it writes one (of some mode,
+/// see `spring_mode`). The reasons are what no repository can do without: a root the profile
+/// does not show at all is not in the model and has no line (OliviaDB/oliviadb#253).
 fn spring_skip(n: &DNode) -> Option<String> {
     let why = if n.unkeyed {
         "it has no key".to_string()
@@ -1321,28 +1346,54 @@ fn spring_skip(n: &DNode) -> Option<String> {
         "the profile has no `get` grant on it".to_string()
     } else if !n.list {
         "the profile has no `list` grant on it".to_string()
-    } else if !n.insert {
-        "the profile has no `insert` grant on it".to_string()
-    } else if !n.delete {
-        "the profile has no `delete` grant on it".to_string()
-    } else if n.update.is_none() {
-        "the profile has no `update` grant on it".to_string()
-    } else if !n.can_put() {
-        "its `update` grant does not cover every field of an insert, so `save` cannot write the node".to_string()
-    } else if new_differs(n) {
-        "the insert and the reads give a variant different cases".to_string()
-    } else if !n.new_fields.iter().all(|nf| n.fields.iter().any(|rf| rf.name == nf.name && !rf.masked && rf.required == !nf.optional)) {
-        "a field of an insert is masked or not read back as it is written".to_string()
     } else {
         return None;
     };
     Some(why)
 }
 
-/// One line per root `--spring` writes no repository for, with the reason
-/// (OliviaDB/oliviadb#253).
+/// The mapping for a root that has a repository, and why it is not the full one (`None` for the
+/// full one). A profile that grants less than insert, update and delete still gets a repository
+/// whose writes it lacks are refused by name (Spring Data has the same split of `Repository` and
+/// `CrudRepository`), instead of no repository at all (OliviaDB/oliviadb#253).
+fn spring_mode(n: &DNode) -> (SpringMode, Option<String>) {
+    let insert_ok = if !n.insert {
+        Err("the profile has no `insert` grant on it".to_string())
+    } else if new_differs(n) {
+        Err("the insert and the reads give a variant different cases".to_string())
+    } else if !n.new_fields.iter().all(|nf| n.fields.iter().any(|rf| rf.name == nf.name && !rf.masked && rf.required == !nf.optional)) {
+        Err("a field of an insert is masked or not read back as it is written".to_string())
+    } else {
+        Ok(())
+    };
+    if let Err(why) = insert_ok {
+        return (SpringMode::Read, Some(why));
+    }
+    if !n.delete {
+        return (SpringMode::Append, Some("the profile has no `delete` grant on it".to_string()));
+    }
+    if n.update.is_none() {
+        return (SpringMode::Append, Some("the profile has no `update` grant on it".to_string()));
+    }
+    if !n.can_put() {
+        return (SpringMode::Append, Some("its `update` grant does not cover every field of an insert, so `save` cannot write over the node".to_string()));
+    }
+    (SpringMode::Full, None)
+}
+
+/// One line per root `--spring` writes no repository for, with the reason, and one per root
+/// whose repository is read-only or append-only, with the missing grant (OliviaDB/oliviadb#253).
 pub fn spring_notes(m: &Dsl) -> Vec<String> {
-    m.nodes.iter().filter(|n| n.parent.is_none()).filter_map(|n| spring_skip(n).map(|why| format!("--spring: no repository for {}: {why}", n.tpath))).collect()
+    let mut out = vec![];
+    for n in m.nodes.iter().filter(|n| n.parent.is_none()) {
+        if let Some(why) = spring_skip(n) {
+            out.push(format!("--spring: no repository for {}: {why}", n.tpath));
+        } else if let (mode, Some(why)) = spring_mode(n) {
+            let kind = if mode == SpringMode::Read { "read-only" } else { "append-only" };
+            out.push(format!("--spring: the repository for {} is {kind}: {why}; the writes it lacks are refused by name", n.tpath));
+        }
+    }
+    out
 }
 
 /// `List.of(a, b)`, one element per line at `ind` spaces when there are any.

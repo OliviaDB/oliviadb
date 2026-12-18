@@ -228,6 +228,7 @@ fn seg_def(dbd: &Dbd, i: usize) -> Result<SegDef, String> {
             ty: ty.clone(),
             optional: false,
             backfill: None,
+            auto_time: false,
             pii: None,
             label: None,
             description: None,
@@ -385,8 +386,16 @@ impl Dli {
     /// [`Dli::open`] with a block cache of `cache_bytes` for the stores (the configuration's
     /// `cache_mb`; else the engine's default).
     pub fn open_with(cfg: &DliConfig, cache_bytes: Option<usize>) -> Result<Dli, String> {
+        Dli::open_on(cfg, cache_bytes, None)
+    }
+
+    /// [`Dli::open_with`] on the process's node (one block cache and one memtable budget for
+    /// every tree of the server) when `node` is given; `cache_bytes` is then not used.
+    pub fn open_on(cfg: &DliConfig, cache_bytes: Option<usize>, node: Option<std::sync::Arc<oliviadb_core::Node>>) -> Result<Dli, String> {
         let store = cfg.store.to_str().ok_or("dli.store: not UTF-8")?;
-        let mut sys = System::open(OsVfs::arc(), store, oliviadb_dli::store_options(cache_bytes)).map_err(|e| format!("dli.store {store}: {e}"))?;
+        let mut so = oliviadb_dli::store_options(cache_bytes);
+        so.node = node;
+        let mut sys = System::open(OsVfs::arc(), store, so).map_err(|e| format!("dli.store {store}: {e}"))?;
         for (name, lib) in &cfg.randomizers {
             oliviadb_dli_serve::rmlib::register(&mut sys, name, lib).map_err(|e| format!("dli.randomizers.{name}: {e}"))?;
         }
@@ -617,7 +626,7 @@ impl Dli {
             parent = Some(i);
         }
         let at = if bulk {
-            let requested = q.get("as_of").map(|v| v.parse::<u64>().map_err(|_| inv("as_of: an unsigned version"))).transpose()?;
+            let requested = q.get("as_of").map(|v| crate::native::parse_as_of(v)).transpose()?;
             let at = requested.unwrap_or_else(|| self.src.version());
             self.bulk_cut(&req.dbd, at)?;
             at
@@ -956,6 +965,7 @@ fn encode_one(f: &FieldDef, v: &Json) -> Result<Vec<u8>, Problem> {
         ty: f.ty.clone(),
         optional: false,
         backfill: None,
+        auto_time: false,
         pii: None,
         label: None,
         description: None,

@@ -195,3 +195,34 @@ fn a_directory_of_a_higher_format_is_an_error_not_nothing_to_upgrade() {
     assert_eq!(level(&dir), Some(3), "the mark is untouched");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_directory_of_an_earlier_version_is_not_upgraded_by_a_start_unless_asked() {
+    // Issue 300: the server asks `require_asked` before it takes the backup and raises the mark.
+    for (tag, mark) in [("ask-l1", Some(LEVEL1)), ("ask-nomark", None)] {
+        let root = tmp(tag);
+        let dir = old_dir(&root, mark);
+        let before = std::fs::read(dir.join("memory/FORMAT")).ok();
+        let e = upgrade::require_asked(&dir, false).unwrap_err();
+        // The refusal names the way to do it on purpose: the offline command with the backup place, and the flag.
+        assert!(e.contains("oliviadb upgrade --server-dir"), "{e}");
+        assert!(e.contains(&upgrade::default_backup(&dir).display().to_string()), "{e}");
+        assert!(e.contains("--upgrade-format"), "{e}");
+        // Nothing was touched: no backup, the mark as it was.
+        assert!(!upgrade::default_backup(&dir).exists());
+        assert_eq!(std::fs::read(dir.join("memory/FORMAT")).ok(), before);
+        assert_eq!(level(&dir), mark.map(|_| 1));
+        // Asked for: through.
+        upgrade::require_asked(&dir, true).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    // A new directory and one already at this level need no asking.
+    let root = tmp("ask-nothing");
+    let dir = root.join("data");
+    std::fs::create_dir_all(&dir).unwrap();
+    KeyStore::master_from_file(&dir.join("master.key")).unwrap();
+    upgrade::require_asked(&dir, false).unwrap();
+    drop(Memory::open(config(&dir, true)).unwrap());
+    upgrade::require_asked(&dir, false).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}

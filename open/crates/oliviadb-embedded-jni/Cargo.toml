@@ -1,0 +1,17 @@
+[package]
+name = "oliviadb-embedded-jni"
+description = "OliviaDB: the JNI binding of the embedded aggregates C ABI for the Java SDK (liboliviadb_embedded_jni)"
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "oliviadb_embedded_jni"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+oliviadb-embedded-ffi = { path = "../oliviadb-embedded-ffi" }
+jni = { version = "0.22.4", default-features = false }

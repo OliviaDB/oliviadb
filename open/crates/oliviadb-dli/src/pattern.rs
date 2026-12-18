@@ -294,6 +294,20 @@ mod tests {
         Call { func: *f, io_len: io, ssas: ssas.iter().map(|s| s.to_vec()).collect() }
     }
 
+    /// Calls have the same shape when they differ in a key value only: each of the function, the
+    /// I/O area length, the number of SSAs, an SSA's length and its first eight bytes decides.
+    #[test]
+    fn shape_equality_is_each_of_its_parts() {
+        let base = c(b"GU  ", 100, &[b"ROOT    (K =0001)", b"KID     "]);
+        assert!(base.shape_eq(&c(b"GU  ", 100, &[b"ROOT    (K =0002)", b"KID     "])));
+        assert!(!base.shape_eq(&c(b"GN  ", 100, &[b"ROOT    (K =0001)", b"KID     "])));
+        assert!(!base.shape_eq(&c(b"GU  ", 101, &[b"ROOT    (K =0001)", b"KID     "])));
+        assert!(!base.shape_eq(&c(b"GU  ", 100, &[b"ROOT    (K =0001)"])));
+        assert!(!base.shape_eq(&c(b"GU  ", 100, &[b"ROOT    (K =0001)", b"KID     ", b"X       "])));
+        assert!(!base.shape_eq(&c(b"GU  ", 100, &[b"ROOT    (K =001)", b"KID     "])));
+        assert!(!base.shape_eq(&c(b"GU  ", 100, &[b"ROOT    (K =0001)", b"ELSE    "])));
+    }
+
     #[test]
     fn a_dossier_loop_is_learned_after_its_second_start() {
         let mut l = Learner::default();
@@ -378,5 +392,71 @@ mod tests {
         assert!(Pattern::decode(&e).is_err());
         e.truncate(e.len() - 3);
         assert!(Pattern::decode(&e).is_err());
+    }
+
+    /// Blank, GA and GK return a segment; GE is not found; GB and every other status stop the
+    /// run ahead (Messages and Codes, Volume 4, GC19-4243-03).
+    #[test]
+    fn every_status_has_its_outcome() {
+        for s in [b"  ", b"GA", b"GK"] {
+            assert_eq!(Outcome::of(*s), Outcome::Found, "{s:?}");
+        }
+        assert_eq!(Outcome::of(*b"GE"), Outcome::NotFound);
+        for s in [b"GB", b"AB", b"II", b"GG", b"Ga"] {
+            assert_eq!(Outcome::of(*s), Outcome::Stop, "{s:?}");
+        }
+    }
+
+    /// The SSAs of a pattern may total 16 KiB, not a byte more; at most 64 steps.
+    #[test]
+    fn a_pattern_holds_up_to_16_kib_of_ssas_and_64_steps() {
+        let step = |n: usize| Step { call: c(b"GU  ", 10, &[&vec![b'S'; n]]), repeat: false, times: 0 };
+        // 16 steps of 1,024 bytes: exactly the limit, and far over a limit of 1,040.
+        let at = Pattern { steps: (0..16).map(|_| step(1024)).collect(), cycle: false };
+        assert_eq!(Pattern::decode(&at.encode()).unwrap(), at);
+        let over = Pattern { steps: (0..16).map(|_| step(1024)).chain([step(1)]).collect(), cycle: false };
+        assert!(Pattern::decode(&over.encode()).unwrap_err().contains("over 16384 bytes"));
+        let many = Pattern { steps: (0..MAX_STEPS).map(|_| step(1)).collect(), cycle: false };
+        assert_eq!(Pattern::decode(&many.encode()).unwrap(), many);
+        let too_many = Pattern { steps: (0..=MAX_STEPS).map(|_| step(1)).collect(), cycle: false };
+        assert!(Pattern::decode(&too_many.encode()).unwrap_err().contains("1 to 64 steps"));
+    }
+
+    /// Counts, run lengths and I/O area lengths of any size survive the encoding (a count of 300
+    /// takes two bytes), a step of 15 SSAs is accepted and one of 16 refused, an empty pattern
+    /// is refused.
+    #[test]
+    fn large_numbers_and_ssa_counts_round_trip_or_are_refused() {
+        let p = Pattern { steps: vec![Step { call: c(b"GNP ", 70_000, &[&b"A       "[..]; 15]), repeat: true, times: 300 }], cycle: false };
+        assert_eq!((p.len(), p.is_empty()), (1, false));
+        assert_eq!(Pattern::decode(&p.encode()).unwrap(), p);
+        let sixteen = Pattern { steps: vec![Step { call: c(b"GNP ", 1, &[&b"A       "[..]; 16]), repeat: false, times: 0 }], cycle: false };
+        assert!(Pattern::decode(&sixteen.encode()).unwrap_err().contains("at most 15"));
+        let none = Pattern { steps: vec![], cycle: false };
+        assert_eq!((none.len(), none.is_empty()), (0, true));
+        assert!(Pattern::decode(&none.encode()).unwrap_err().contains("1 to 64 steps"));
+    }
+
+    #[test]
+    fn the_learner_forgets_on_reset_keeps_single_calls_unrepeated_and_drops_oversized_patterns() {
+        let ok = *b"  ";
+        let (a, b) = (c(b"GU  ", 10, &[b"ROOT    "]), c(b"GN  ", 10, &[b"KID     "]));
+        let mut l = Learner::default();
+        assert!(l.observe(a.clone(), ok).is_none());
+        assert!(l.observe(b.clone(), ok).is_none());
+        l.reset();
+        // Nothing is left of the first two calls: the same call again begins afresh.
+        assert!(l.observe(a.clone(), ok).is_none());
+        assert!(l.observe(b.clone(), ok).is_none());
+        let (p, calls) = l.observe(a.clone(), ok).expect("an occurrence ended");
+        assert_eq!(calls, 2);
+        // A call made once is not a run: it has no repeat and no length.
+        assert!(p.steps.iter().all(|s| !s.repeat && s.times == 0), "{p:?}");
+        // SSAs over the limit make no pattern.
+        let (big_a, big_b) = (c(b"GU  ", 10, &[&vec![b'A'; 9000]]), c(b"GN  ", 10, &[&vec![b'B'; 9000]]));
+        let mut l = Learner::default();
+        assert!(l.observe(big_a.clone(), ok).is_none());
+        assert!(l.observe(big_b, ok).is_none());
+        assert!(l.observe(big_a, ok).is_none());
     }
 }

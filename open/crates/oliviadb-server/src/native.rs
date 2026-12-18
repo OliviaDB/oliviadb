@@ -32,6 +32,7 @@
 //! (`fields(...)`, `except`), rows (`rows ... where`, with the caller's attributes), masks
 //! (`mask`, `pii masked`), consistency, as-of reads and the quota.
 
+pub(crate) mod api_doc;
 pub(crate) mod bulk;
 mod fast;
 pub mod index;
@@ -41,10 +42,13 @@ pub mod maint;
 mod probe;
 pub mod propose;
 mod query;
+mod relocate;
 #[doc(hidden)]
 pub mod rows;
 pub(crate) mod stats;
 pub mod store;
+mod subtree;
+pub(crate) mod textix;
 pub(crate) mod vector;
 pub mod write;
 
@@ -57,11 +61,12 @@ use oliviadb_core::json::Json;
 use oliviadb_core::layout::Layout;
 use oliviadb_core::meta::Meta;
 use oliviadb_core::otx::TxReport;
+use oliviadb_core::sync::RwLockExt;
 use oliviadb_memory::Memory;
 use oliviadb_memory::state::{NATIVE, NATIVE_JOURNAL, NATIVE_LAYOUTS};
 use oliviadb_schema::codec::{Codec, layout_json};
 use oliviadb_schema::guard::{Access, Decision, Guard};
-use oliviadb_schema::ir::{KeyPart, MaskHow, NodeType, OnDelete, RowCond, RowOp, Schema, Type, Verb};
+use oliviadb_schema::ir::{KeyPart, MaskHow, NodeType, OnDelete, OnErase, RowCond, RowOp, Schema, Type, Verb};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -73,6 +78,8 @@ pub const MAX_LIST: usize = 1000;
 pub const DEFAULT_LIST: usize = 100;
 /// Largest tree (`?tree=true`) one get returns.
 pub const MAX_TREE: usize = 1000;
+/// Largest `depth` of a tree read.
+pub const MAX_DEPTH: usize = 1000;
 /// Paths of one `batchGet`, and with `tree`.
 pub const MAX_BATCH: usize = 100;
 pub const MAX_BATCH_TREE: usize = 10;
@@ -91,6 +98,9 @@ pub(crate) struct RefInfo {
     /// The type names below the start, each a level of the value.
     pub types: Vec<String>,
     pub on_delete: OnDelete,
+    pub on_erase: OnErase,
+    /// The field is `optional`: an empty value means no reference and is stored as null.
+    pub optional: bool,
 }
 
 #[derive(Default)]
@@ -142,6 +152,42 @@ impl Listing {
 pub(crate) enum IdxSrc {
     Key(usize),
     Field(String, Type),
+    /// An expression part: a function of the source, whose own type is the last member
+    /// (`lower(email)`, spec/schema.md 3).
+    Expr(oliviadb_schema::ir::IdxFn, Box<IdxSrc>, Type),
+}
+
+impl IdxSrc {
+    /// The type of the part's value (a function's result for an expression part).
+    pub(crate) fn value_type(&self, agg: &Agg, ty: usize) -> Type {
+        match self {
+            IdxSrc::Key(i) => agg.types[ty].key[*i].ty.clone(),
+            IdxSrc::Field(_, t) => t.clone(),
+            IdxSrc::Expr(f, _, arg) => f.result_type(arg).unwrap_or_else(|_| arg.clone()),
+        }
+    }
+
+    /// The field the part reads, if it reads one (an expression part: its argument's).
+    pub(crate) fn field(&self) -> Option<&str> {
+        match self {
+            IdxSrc::Key(_) => None,
+            IdxSrc::Field(f, _) => Some(f),
+            IdxSrc::Expr(_, inner, _) => inner.field(),
+        }
+    }
+
+    /// A value asked for in a lookup, as text, in the part's type. For an expression part the
+    /// string functions are applied to it (so `lower(email)` finds `Ada@X.org` by either spelling).
+    pub(crate) fn value_from_text(&self, agg: &Agg, ty: usize, s: &str) -> Result<oliviadb_core::typedkey::KeyValue, String> {
+        use oliviadb_core::typedkey::KeyValue;
+        match self {
+            IdxSrc::Expr(f, _, arg) => f.from_text(arg, s),
+            src => match src.value_type(agg, ty) {
+                Type::Ref { .. } => Ok(KeyValue::Str(s.to_string())),
+                t => oliviadb_schema::codec::key_from_text(&t, s),
+            },
+        }
+    }
 }
 
 pub(crate) struct IndexInfo {
@@ -151,6 +197,15 @@ pub(crate) struct IndexInfo {
     pub parts: Vec<(IdxSrc, oliviadb_core::typedkey::KeyPart)>,
     pub unique: bool,
     pub asynchronous: bool,
+    /// A partial index: the condition a node must meet to have an entry.
+    pub cond: Option<IdxCond>,
+}
+
+/// The condition of a partial index (`spec/schema.md` 3).
+pub(crate) struct IdxCond {
+    pub src: IdxSrc,
+    pub op: oliviadb_schema::ir::IndexOp,
+    pub values: Vec<String>,
 }
 
 pub(crate) struct Agg {
@@ -171,6 +226,7 @@ pub struct Native {
     pub(crate) aggs: BTreeMap<String, Agg>,
     pub(crate) indexes: Vec<IndexInfo>,
     vectors: vector::Indexes,
+    texts: textix::Indexes,
     /// Aggregates of the schema that are not served here, and why.
     refused: BTreeMap<String, String>,
     codecs: RwLock<HashMap<u32, Arc<Codec>>>,
@@ -279,6 +335,14 @@ pub(crate) fn deployed_schema(recorded: Option<&[u8]>, configured: &Schema) -> R
         Some(b) => {
             let text = std::str::from_utf8(b).map_err(|_| "the deployed schema record is not UTF-8".to_string())?;
             let old = oliviadb_schema::canon::parse_json(text).map_err(|e| format!("the deployed schema record: {e}"))?;
+            // A server that has served a schema does not go back to an older version of it, breaking
+            // or not: clients generated from the newer one may be running (#291).
+            if old.name == configured.name && configured.version < old.version {
+                return Err(format!(
+                    "schema {} version {} is older than the deployed version {}: start the server with the schema file of version {} or later (docs/migrations.md)",
+                    configured.name, configured.version, old.version, old.version
+                ));
+            }
             let p = oliviadb_schema::plan::plan(&old, configured);
             // The plan's rule that a new version number comes with a change is for deploying
             // with `oliviadb schema apply`; a restart with an edited file of the same number
@@ -337,8 +401,27 @@ pub(crate) fn version_is_past(v: u64) -> bool {
     (v >> 16) <= now
 }
 
+/// `as_of` as a request gives it (spec/native-protocol.md 4.3): a version (digits), or a time, an
+/// RFC 3339 date-time, which is the newest version of that millisecond (`milliseconds since 1970
+/// << 16`, the counter all ones). A time that has passed with no commit since reads the newest state
+/// ([`version_is_past`]); one still to come is `not-yet-visible`.
+pub(crate) fn parse_as_of(text: &str) -> Result<u64, Problem> {
+    if !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit()) {
+        return text.parse::<u64>().map_err(|_| Problem::new(400, "invalid-request", "as_of: a version or an RFC 3339 time"));
+    }
+    let bad = |e: String| Problem::new(400, "invalid-request", format!("as_of: a version (digits) or a time (RFC 3339, such as 2026-11-30T23:59:59Z): {e}"));
+    let (micros, _) = oliviadb_schema::codec::parse_timestamp_cmp(text).map_err(bad)?;
+    let ms = micros.div_euclid(1000);
+    if !(0..(1i64 << 47)).contains(&ms) {
+        return Err(bad(format!("{text:?} is outside the years 1970 to 6429")));
+    }
+    Ok(((ms as u64) << 16) | 0xFFFF)
+}
+
+/// A version (or another 64-bit value of an answer) as the OpenAPI document types it: always a
+/// decimal string, whatever its size (a check-only transaction answers version `"0"`, #313).
 pub(crate) fn big(v: u64) -> Value {
-    if v < (1 << 53) { json!(v) } else { json!(v.to_string()) }
+    json!(v.to_string())
 }
 
 // ---- JSON written straight into the answer ----
@@ -356,11 +439,7 @@ pub(crate) fn write_str(out: &mut Vec<u8>, s: &str) {
 
 /// [`big`], written.
 pub(crate) fn write_big(out: &mut Vec<u8>, v: u64) {
-    if v < (1 << 53) {
-        out.extend_from_slice(v.to_string().as_bytes());
-    } else {
-        write_str(out, &v.to_string());
-    }
+    write_str(out, &v.to_string());
 }
 
 /// [`sv`], written.
@@ -592,9 +671,9 @@ impl Native {
                 let refs = n
                     .all_fields()
                     .filter_map(|f| match &f.ty {
-                        Type::Ref { target, on_delete } => {
+                        Type::Ref { target, on_delete, on_erase } => {
                             let (ta, up, ts) = ref_target(&a.name, target);
-                            Some(RefInfo { field: f.name.clone(), agg: ta, up, types: ts, on_delete: *on_delete })
+                            Some(RefInfo { field: f.name.clone(), agg: ta, up, types: ts, on_delete: *on_delete, on_erase: *on_erase, optional: f.optional })
                         }
                         _ => None,
                     })
@@ -661,28 +740,58 @@ impl Native {
             }
         }
         let vectors = vector::Indexes::new(mem, schema, &aggs)?;
+        let texts = textix::Indexes::new(schema, &aggs)?;
         let mut indexes = vec![];
-        for ix in schema.indexes.iter().filter(|i| i.vector.is_none()) {
+        for ix in schema.indexes.iter().filter(|i| i.ordered()) {
             let agg_name = ix.on.split('/').next().unwrap_or("");
             let Some(agg) = aggs.get(agg_name) else { continue };
             let ty = agg.types.iter().position(|t| t.tpath == ix.on).ok_or_else(|| format!("index {}: no type {}", ix.name, ix.on))?;
             let mut parts = vec![];
             for p in &ix.parts {
                 let t = &agg.types[ty];
-                let (src, ity) = match t.key.iter().position(|k| k.name == p.field) {
+                let (mut src, mut ity) = match t.key.iter().position(|k| k.name == p.field) {
                     Some(i) => (IdxSrc::Key(i), t.key[i].ty.clone()),
                     None => {
                         let f = t.node.field(&p.field).ok_or_else(|| format!("index {}: no field {}", ix.name, p.field))?;
                         (IdxSrc::Field(f.name.clone(), f.ty.clone()), f.ty.clone())
                     }
                 };
+                if let Some(f) = p.func {
+                    let res = f.result_type(&ity).map_err(|e| format!("index {}: {e}", ix.name))?;
+                    src = IdxSrc::Expr(f, Box::new(src), ity);
+                    ity = res;
+                }
                 let pt = match &ity {
                     Type::Ref { .. } => oliviadb_core::typedkey::PartType::String(oliviadb_core::typedkey::Collation::Binary),
                     t => oliviadb_schema::core::part_type(t)?,
                 };
                 parts.push((src, oliviadb_core::typedkey::KeyPart { ty: pt, desc: p.desc }));
             }
-            indexes.push(IndexInfo { name: ix.name.clone(), agg: agg_name.into(), ty, parts, unique: ix.unique, asynchronous: ix.asynchronous });
+            let cond = match &ix.cond {
+                None => None,
+                Some(c) => {
+                    let t = &agg.types[ty];
+                    let src = match t.key.iter().position(|k| k.name == c.field) {
+                        Some(i) => IdxSrc::Key(i),
+                        None => {
+                            let f = t.node.field(&c.field).ok_or_else(|| format!("index {}: no field {}", ix.name, c.field))?;
+                            IdxSrc::Field(f.name.clone(), f.ty.clone())
+                        }
+                    };
+                    Some(IdxCond { src, op: c.op, values: c.values.clone() })
+                }
+            };
+            indexes.push(IndexInfo {
+                name: ix.name.clone(),
+                agg: agg_name.into(),
+                ty,
+                parts,
+                unique: ix.unique,
+                // A unique index is always maintained in the writing transaction: an entry built
+                // afterwards could not refuse the duplicate (spec/schema.md 3, issue 219).
+                asynchronous: ix.asynchronous && !ix.unique,
+                cond,
+            });
         }
         if aggs.is_empty() && refused.is_empty() {
             return Ok(None);
@@ -712,6 +821,7 @@ impl Native {
             aggs,
             indexes,
             vectors,
+            texts,
             refused,
             codecs: RwLock::new(codecs),
             mem: mem.clone(),
@@ -771,7 +881,10 @@ impl Native {
                 // (that is the state at that moment); only a moment still to come is not visible.
                 Some(a) if a > visible && version_is_past(a) => visible,
                 Some(a) if a > visible => {
-                    return Err(Problem::new(412, "not-yet-visible", format!("as_of {a} is newer than the newest version this node serves ({visible})")));
+                    let mut p = Problem::new(412, "not-yet-visible", format!("as_of {a} is newer than the newest version this node serves ({visible})"));
+                    // A moment still to come: asking again once it has passed succeeds.
+                    p.retryable = true;
+                    return Err(p);
                 }
                 Some(a) if a < db.gc_watermark() => {
                     return Err(Problem::new(410, "gone", format!("as_of {a} is older than the versions kept ({})", db.gc_watermark())));
@@ -832,7 +945,7 @@ impl Native {
 
     /// The codec of a registered layout number.
     pub(crate) fn codec(&self, src: &mut dyn Src, n: u32) -> Result<Arc<Codec>, Problem> {
-        if let Some(c) = self.codecs.read().unwrap().get(&n) {
+        if let Some(c) = self.codecs.read_ok().get(&n) {
             return Ok(c.clone());
         }
         let d = src.get(&rk(b"n/", &n.to_be_bytes()))?.ok_or_else(|| internal(format!("layout number {n} is not in the registry")))?;
@@ -843,7 +956,7 @@ impl Native {
         // An external transaction can see a staged layout number that an abort
         // returns to the allocator. Cache only confirmed registrations there.
         if !self.external() {
-            self.codecs.write().unwrap().insert(n, c.clone());
+            self.codecs.write_ok().insert(n, c.clone());
         }
         Ok(c)
     }
@@ -1008,8 +1121,58 @@ impl Native {
         Ok(d)
     }
 
-    /// Whether the profile's row rules for a type admit a node's fields.
-    pub(crate) fn admits(&self, v: &View, ty: &TypeInfo, fields: &[(String, Json)]) -> bool {
+    /// Whether the profile's row rules for a type admit a node's fields: the conditions on its
+    /// own fields, and a `via` rule, which asks whether the node its reference field names is
+    /// visible (it exists, and the rules of its type and ancestors admit it; spec/schema.md 6.5).
+    pub(crate) fn admits(&self, v: &View, src: &mut dyn Src, ty: &TypeInfo, fields: &[(String, Json)]) -> Result<bool, Problem> {
+        self.admits_depth(v, src, ty, fields, 0)
+    }
+
+    fn admits_depth(&self, v: &View, src: &mut dyn Src, ty: &TypeInfo, fields: &[(String, Json)], depth: u8) -> Result<bool, Problem> {
+        if !self.admits_fields(v, ty, fields) {
+            return Ok(false);
+        }
+        for r in v.guard.profile.rows.iter().filter(|r| r.on == ty.tpath) {
+            let Some(f) = &r.via else { continue };
+            // A reference that is absent or empty reaches nothing: the record is not visible.
+            let Some(Json::Str(target)) = fields.iter().find(|(k, _)| k == f).map(|(_, x)| x) else { return Ok(false) };
+            if target.is_empty() {
+                return Ok(false);
+            }
+            // The value is the target's keys (`C1`, `C1/A1`); its path alternates type names and keys.
+            let Some(Type::Ref { target: tt, .. }) = ty.node.field(f).map(|x| &x.ty) else { return Ok(false) };
+            let (types, keys): (Vec<&str>, Vec<&str>) = (tt.split('/').collect(), target.split('/').collect());
+            if types.len() != keys.len() {
+                return Ok(false);
+            }
+            let path = types.iter().zip(&keys).map(|(t, k)| format!("{t}/{k}")).collect::<Vec<_>>().join("/");
+            // A chain of `via` rules follows the references; a loop of them reaches nothing.
+            if depth >= 8 || !self.reached(v, src, &path, depth + 1)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether the node at `target` (a reference's path) is one the caller sees.
+    fn reached(&self, v: &View, src: &mut dyn Src, target: &str, depth: u8) -> Result<bool, Problem> {
+        let Ok((agg, psteps, list)) = self.parse(target, false) else { return Ok(false) };
+        if list.is_some() {
+            return Ok(false);
+        }
+        let Ok((steps, _)) = agg.resolve(src, v.tenant(), &psteps, false) else { return Ok(false) };
+        let Some(last) = steps.last() else { return Ok(false) };
+        let k = agg.key(v.tenant(), &steps)?;
+        let Some(stored) = src.get(&k)? else { return Ok(false) };
+        let ty = &agg.types[last.ty];
+        match self.open_value(src, agg, v.tenant(), &k, &stored, true)? {
+            Opened::Fields(f, _) => Ok(self.admits_depth(v, src, ty, &f, depth)? && self.ancestors_visible(v, src, agg, &steps, steps.len() - 1)?),
+            _ => Ok(false),
+        }
+    }
+
+    /// The conditions of the profile's row rules on a type's own fields.
+    fn admits_fields(&self, v: &View, ty: &TypeInfo, fields: &[(String, Json)]) -> bool {
         v.guard.profile.rows.iter().filter(|r| r.on == ty.tpath).all(|r| {
             let Some(c) = &r.cond else { return true };
             // A node whose field is absent satisfies no predicate on it (spec/schema.md 3).
@@ -1037,7 +1200,11 @@ impl Native {
             let k = agg.key(v.tenant(), &steps[..i + 1])?;
             let Some(stored) = src.get(&k)? else { return Ok(false) };
             match self.open_value(src, agg, v.tenant(), &k, &stored, true)? {
-                Opened::Fields(f, _) if self.admits(v, ty, &f) => {}
+                Opened::Fields(f, _) => {
+                    if !self.admits(v, src, ty, &f)? {
+                        return Ok(false);
+                    }
+                }
                 _ => return Ok(false),
             }
         }
@@ -1058,7 +1225,7 @@ impl Native {
     ) -> Result<Option<Value>, Problem> {
         let ty = &agg.types[steps.last().unwrap().ty];
         let Opened::Fields(fields, layout) = self.open_value(src, agg, v.tenant(), key, stored, true)? else { return Ok(None) };
-        if !self.admits(v, ty, &fields) {
+        if !self.admits(v, src, ty, &fields)? {
             return Ok(None);
         }
         Ok(Some(json!({
@@ -1084,7 +1251,7 @@ impl Native {
     ) -> Result<bool, Problem> {
         let ty = &agg.types[steps.last().unwrap().ty];
         let Opened::Fields(fields, layout) = self.open_value(src, agg, v.tenant(), key, stored, true)? else { return Ok(false) };
-        if !self.admits(v, ty, &fields) {
+        if !self.admits(v, src, ty, &fields)? {
             return Ok(false);
         }
         out.extend_from_slice(b"{\"fields\":");
@@ -1168,6 +1335,9 @@ impl Native {
 
     /// `GET /v1/aggregates/<path>`.
     fn get(&self, app: &App, caller: &Caller, p: &str, q: &BTreeMap<String, String>) -> Result<Reply, Problem> {
+        if let Some(field) = q.get("include") {
+            return self.get_included(app, caller, p, q, field);
+        }
         let Some(mode) = crate::observability::profile_mode(caller, q)? else { return self.get_as(app, caller, p, q, None) };
         let mut plan = ReadPlan::default();
         let (reply, stats) = oliviadb_observe::profile(|| self.get_with(app, caller, p, q, None, None, Some(&mut plan), None));
@@ -1181,6 +1351,45 @@ impl Native {
         ))
     }
 
+    /// `GET /v1/aggregates/<path>?include=<ref field>` (OliviaDB/oliviadb#243): the read of a node, or of a
+    /// listing, with the record each node's `ref` field names read in the same answer, as the caller's
+    /// own read of it (grants, masks and row rules of the target apply). Each node gets an `included`
+    /// member `{field: node}`; a target the caller may not read, or that is gone, is
+    /// `{field: {"error": problem}}`, never a null. A node with no value in the field has no entry.
+    fn get_included(&self, app: &App, caller: &Caller, p: &str, q: &BTreeMap<String, String>, field: &str) -> Result<Reply, Problem> {
+        let mut plain = q.clone();
+        plain.remove("include");
+        let mut reply = self.get(app, caller, p, &plain)?.into_value();
+        let bad = |why: String| Problem::new(422, "invalid-request", format!("include: {why}")).with("field", field.to_string());
+        let nodes: Vec<&mut Value> = if reply.get("nodes").is_some_and(Value::is_array) {
+            reply["nodes"].as_array_mut().unwrap().iter_mut().collect()
+        } else if reply.get("fields").is_some() && reply.get("type").is_some() && reply.get("children").is_none() {
+            vec![&mut reply]
+        } else {
+            return Err(bad("answers for one node or a listing of nodes, not for a tree, a count or an ancestor read".into()));
+        };
+        let (agg, _, _) = self.parse(p, false)?;
+        for node in nodes {
+            let tname = node["type"].as_str().unwrap_or_default().to_string();
+            let ty = agg.types.iter().find(|t| t.name == tname).ok_or_else(|| internal("include: the type of a node"))?;
+            let r = ty.refs.iter().find(|r| r.field == field).ok_or_else(|| bad(format!("{tname} has no ref field {field}")))?;
+            if r.up.is_some() {
+                return Err(bad(format!("{field} is a relative reference; only a reference that starts at the target aggregate can be included")));
+            }
+            let Some(val) = node["fields"].get(field).and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string) else { continue };
+            let got = self.ref_resolve(agg, &caller.identity.tenant, &[], r, &val).and_then(|(ta, steps)| {
+                let tp = ta.path_text(&steps);
+                self.get(app, caller, &tp, &BTreeMap::new())
+            });
+            let item = match got {
+                Ok(t) => t.into_value(),
+                Err(e) => json!({"error": e.json()}),
+            };
+            node["included"] = json!({ field: item });
+        }
+        Ok(Reply::Json(reply))
+    }
+
     /// [`Native::get`], or in row form into `rows` (the native protocol; the answer is then
     /// in `rows`, the returned reply empty).
     pub(crate) fn get_as(&self, app: &App, caller: &Caller, p: &str, q: &BTreeMap<String, String>, rows: Option<&mut rows::RowsOut>) -> Result<Reply, Problem> {
@@ -1192,8 +1401,8 @@ impl Native {
     /// may not read or that is not there fails alone, as an item with its problem.
     fn batch_get(&self, app: &App, caller: &Caller, o: &BTreeMap<String, Json>) -> Result<Value, Problem> {
         for k in o.keys() {
-            if !matches!(k.as_str(), "paths" | "tree" | "each" | "as_of") {
-                return Err(inv(format!("{k}: not a member of a batchGet request (paths, tree, each, as_of)")));
+            if !matches!(k.as_str(), "paths" | "tree" | "each" | "depth" | "as_of") {
+                return Err(inv(format!("{k}: not a member of a batchGet request (paths, tree, each, depth, as_of)")));
             }
         }
         let Some(Json::Arr(paths)) = o.get("paths") else { return Err(inv("paths: an array of node paths")) };
@@ -1210,7 +1419,7 @@ impl Native {
         if tree {
             q.insert("tree".to_string(), "true".to_string());
         }
-        for key in ["each", "as_of"] {
+        for key in ["each", "depth", "as_of"] {
             match o.get(key) {
                 None => {}
                 Some(Json::Int(i)) if *i >= 0 => {
@@ -1219,11 +1428,17 @@ impl Native {
                 Some(Json::Num(s) | Json::Str(s)) if s.parse::<u64>().is_ok() => {
                     q.insert(key.to_string(), s.clone());
                 }
-                Some(_) => return Err(inv(format!("{key}: a number"))),
+                Some(Json::Str(s)) if key == "as_of" => {
+                    q.insert(key.to_string(), parse_as_of(s)?.to_string());
+                }
+                Some(_) => return Err(inv(format!("{key}: a number{}", if key == "as_of" { ", or a time (RFC 3339)" } else { "" }))),
             }
         }
         if q.contains_key("each") && !tree {
             return Err(inv("each: only with tree=true"));
+        }
+        if q.contains_key("depth") && !tree {
+            return Err(inv("depth: only with tree=true"));
         }
         let mut names = Vec::with_capacity(paths.len());
         for x in paths {
@@ -1244,7 +1459,7 @@ impl Native {
                     Err(e) => json!({"path": p, "status": e.status, "error": e.json()}),
                 });
             }
-            Ok(json!({"results": results, "version": ts}))
+            Ok(json!({"results": results, "version": big(ts)}))
         })
     }
 
@@ -1265,17 +1480,38 @@ impl Native {
         refuse_unknown_params(
             q,
             "GET /v1/aggregates/<path>",
-            &["as_of", "limit", "after", "each", "tree", "count", "aggregate", "where", "from", "to", "prefix", "profile", "traceparent"],
+            &[
+                "as_of",
+                "limit",
+                "after",
+                "each",
+                "depth",
+                "tree",
+                "ancestors",
+                "descendants",
+                "count",
+                "aggregate",
+                "where",
+                "group_by",
+                "order",
+                "from",
+                "to",
+                "prefix",
+                "profile",
+                "traceparent",
+            ],
         )?;
         let tenant = caller.identity.tenant.clone();
-        let as_of = q.get("as_of").map(|x| x.parse::<u64>().map_err(|_| Problem::new(400, "invalid-request", "as_of: a version"))).transpose()?;
+        let as_of = q.get("as_of").map(|x| parse_as_of(x)).transpose()?;
         let limit = q
             .get("limit")
-            .map(|x| x.parse::<usize>().map_err(|_| Problem::new(400, "invalid-request", "limit: a number")))
+            .map(|x| {
+                x.parse::<usize>().map_err(|_| Problem::new(422, "invalid-request", format!("limit: a number, 1 to {MAX_LIST}")).with("limit", MAX_LIST as u64))
+            })
             .transpose()?
             .unwrap_or(DEFAULT_LIST);
         if limit == 0 || limit > MAX_LIST {
-            return Err(Problem::new(400, "invalid-request", format!("limit: 1 to {MAX_LIST}")));
+            return Err(Problem::new(422, "invalid-request", format!("limit: 1 to {MAX_LIST}")).with("limit", MAX_LIST as u64));
         }
         let each = q
             .get("each")
@@ -1283,9 +1519,50 @@ impl Native {
                 x.parse::<usize>()
                     .ok()
                     .filter(|&n| (1..=MAX_LIST).contains(&n))
-                    .ok_or_else(|| Problem::new(400, "invalid-request", format!("each: 1 to {MAX_LIST}")))
+                    .ok_or_else(|| Problem::new(422, "invalid-request", format!("each: 1 to {MAX_LIST}")).with("limit", MAX_LIST as u64))
             })
             .transpose()?;
+        // `depth` (spec/native-protocol.md 4.8): the levels below the node a tree shows.
+        let depth = q
+            .get("depth")
+            .map(|x| {
+                x.parse::<usize>().ok().filter(|&n| n <= MAX_DEPTH).ok_or_else(|| Problem::new(400, "invalid-request", format!("depth: 0 to {MAX_DEPTH}")))
+            })
+            .transpose()?;
+        let flag = |name: &str| -> Result<bool, Problem> {
+            match q.get(name).map(String::as_str) {
+                None | Some("false") => Ok(false),
+                Some("true") => Ok(true),
+                Some(_) => Err(Problem::new(422, "invalid-request", format!("{name}: expected true or false"))),
+            }
+        };
+        let (ancestors, descendants) = (flag("ancestors")?, flag("descendants")?);
+        if ancestors || descendants {
+            let clash =
+                ["tree", "each", "depth", "count", "aggregate", "where", "group_by", "order", "after", "prefix", "to"].into_iter().find(|k| q.contains_key(*k));
+            if list.is_some() || clash.is_some() || (ancestors && descendants) {
+                return Err(Problem::new(
+                    422,
+                    "invalid-request",
+                    match clash {
+                        Some(k) => format!("ancestors and descendants answer for one node; they do not combine with {k}"),
+                        None => "ancestors and descendants answer for one node (a path ending with a key), one of them per call".to_string(),
+                    },
+                ));
+            }
+            if rows.is_some() {
+                return Err(internal("ancestors and descendants have no row form"));
+            }
+        }
+        // `order=desc` (spec/native-protocol.md 4.6): a listing in reverse key order.
+        let desc = match q.get("order").map(String::as_str) {
+            None | Some("asc") => false,
+            Some("desc") => true,
+            Some(_) => return Err(Problem::new(422, "invalid-request", "order: asc or desc")),
+        };
+        if desc && (list.is_none() || q.get("tree").is_some_and(|t| t == "true")) {
+            return Err(Problem::new(422, "invalid-request", "order applies to a listing (a path ending with a type), not to a node or a tree"));
+        }
         let access = if list.is_some() { Access::List { limit: Some(limit as u64) } } else { Access::Get };
         let d = self.admit(app, &v, &agg.guard_path(&psteps, list), access, Some(as_of.is_some()))?;
         let tree = match q.get("tree").map(String::as_str) {
@@ -1293,6 +1570,9 @@ impl Native {
             Some("true") => true,
             Some(_) => return Err(Problem::new(422, "invalid-request", "tree: expected true or false")),
         };
+        if depth.is_some() && !tree {
+            return Err(Problem::new(400, "invalid-request", "depth: only with tree=true"));
+        }
         // `count` and `where` (spec/native-protocol.md 4.5): a listing's matches or their number, over
         // at most `limit` nodes examined.
         // `aggregate` (4.7) answers like `count` and adds the aggregate of a field.
@@ -1300,7 +1580,8 @@ impl Native {
             None | Some("false") => false,
             Some("true") => true,
             Some(_) => return Err(Problem::new(422, "invalid-request", "count: expected true or false")),
-        } || q.contains_key("aggregate");
+        } || q.contains_key("aggregate")
+            || q.contains_key("group_by");
         if (counting || q.contains_key("where")) && (list.is_none() || tree) {
             return Err(Problem::new(
                 422,
@@ -1316,10 +1597,12 @@ impl Native {
             let ty = list.unwrap_or_else(|| psteps.last().expect("point read").ty);
             p.path.clone_from(&agg.types[ty].tpath);
             (p.access, p.index) = match (list, tree) {
-                (Some(_), _) if q.contains_key("aggregate") => ("key_range_aggregate", "primary"),
+                (Some(_), _) if q.contains_key("aggregate") || q.contains_key("group_by") => ("key_range_aggregate", "primary"),
                 (Some(_), _) if counting => ("key_range_count", "primary"),
                 (Some(_), _) if q.contains_key("where") => ("key_range_filter", "primary"),
                 (Some(_), _) => ("key_range", "primary"),
+                (None, _) if q.contains_key("ancestors") => ("ancestors", "primary"),
+                (None, _) if q.contains_key("descendants") => ("subtree_count", "primary"),
                 (None, true) => ("subtree", "primary"),
                 _ => ("point", "primary"),
             };
@@ -1338,6 +1621,19 @@ impl Native {
                     if let Some(p) = plan.as_deref_mut() {
                         p.visited += 1;
                     }
+                    if ancestors {
+                        let items = self.ancestors(&v, &mut src, agg, &steps)?;
+                        return Ok(Reply::Json(json!({"ancestors": items, "path": agg.path_text(&steps), "version": big(ts)})));
+                    }
+                    if descendants {
+                        let (count, by_type, complete) = self.descendants(&v, &mut src, agg, &mut steps, &k, subtree::MAX_DESCENDANTS)?;
+                        if let Some(p) = plan.as_deref_mut() {
+                            p.visited += count;
+                        }
+                        return Ok(Reply::Json(
+                            json!({"count": count, "by_type": by_type, "complete": complete, "path": agg.path_text(&steps), "version": big(ts)}),
+                        ));
+                    }
                     let mut out = Vec::with_capacity(512);
                     if let Some(r) = rows.as_deref_mut() {
                         r.base(if steps.len() > 1 { agg.path_text(&steps[..steps.len() - 1]) } else { String::new() });
@@ -1346,7 +1642,7 @@ impl Native {
                         }
                         let shown = if tree {
                             let mut budget = MAX_TREE;
-                            self.rows_tree(r, &v, &mut src, agg, &mut steps, &k, &stored, &d, &mut budget, each)?
+                            self.rows_tree(r, &v, &mut src, agg, &mut steps, &k, &stored, &d, &mut budget, each, depth)?
                         } else {
                             let own = k.len() - keys::own_len(agg, &tenant, &steps)?;
                             r.node(self, &v, &mut src, agg, &steps, &k, &k[own..], &stored, &d, 0, None)?
@@ -1364,7 +1660,8 @@ impl Native {
                     let shown = if tree {
                         let mut budget = MAX_TREE;
                         let path = agg.path_text(&steps);
-                        let shown = self.tree_into(&mut out, &v, &mut src, agg, &mut steps, &path, &k, &stored, &d, Some(ts), &mut budget, each, &mut plans)?;
+                        let shown =
+                            self.tree_into(&mut out, &v, &mut src, agg, &mut steps, &path, &k, &stored, &d, Some(ts), &mut budget, each, depth, &mut plans)?;
                         if let Some(p) = plan.as_deref_mut() {
                             p.visited += MAX_TREE - budget;
                         }
@@ -1427,7 +1724,10 @@ impl Native {
                     };
                     let prefix = parts_of("prefix")?;
                     let filter = self.parse_filter(&v, agg, tinfo, &d, q)?;
+                    // What the index advisor counts: a read that tests a condition on every node it examines.
+                    let scan_fields = filter.as_ref().map(query::Filter::index_fields);
                     let mut aggregate = self.parse_aggregate(&v, agg, tinfo, &d, q)?;
+                    let mut grouping = self.parse_group_by(&v, agg, tinfo, &d, q, aggregate.as_ref())?;
                     // With `where` or `count` the page is `limit` nodes examined, whatever they
                     // match, and `next` continues after the last one examined.
                     let single = filter.is_some() || counting;
@@ -1436,6 +1736,9 @@ impl Native {
                     let to = parts_of("to")?;
                     let to_end =
                         if q.contains_key("to") { oliviadb_core::pathkey::prefix_successor(&agg.level_prefix(&tenant, &steps, ty, &to)?) } else { None };
+                    // `from` (inclusive): the listing starts at the first node whose first key parts sort
+                    // at or after these; in a descending listing it is the lower end.
+                    let from_key = if q.contains_key("from") { Some(agg.level_prefix(&tenant, &steps, ty, &parts_of("from")?)?) } else { None };
                     let mut after = match q.get("after") {
                         // An empty `after` is the `next` of a listing a cut tree never started.
                         None => None,
@@ -1470,7 +1773,7 @@ impl Native {
                         .listing
                         .as_ref()
                         .filter(|l| !l.include.is_empty() && listing_covers(&v, &d, tinfo, l))
-                        .filter(|_| !single && !LISTING_INDEX_OFF.load(std::sync::atomic::Ordering::Relaxed))
+                        .filter(|_| !single && !desc && !LISTING_INDEX_OFF.load(std::sync::atomic::Ordering::Relaxed))
                         .filter(|l| self.listing_built(&mut src, agg, ty, l))
                         .map(|_| index::listing_prefix(&tenant, &agg.name, agg.core.types[ty].code));
                     if let Some(p) = plan.as_deref_mut()
@@ -1486,10 +1789,22 @@ impl Native {
                         let want = if single { limit } else { limit - count };
                         let page = match &listing_from {
                             // The type's listing index carries every field this read needs.
-                            Some(lp) => keys::listing_entries(&mut src, lp, ns, &base, to_end.as_deref(), after.as_deref(), want)?,
-                            None => {
-                                keys::children(&mut src, agg, ns, &base, to_end.as_deref(), steps.len() + 1, after.as_deref(), want, tinfo.children.is_empty())?
+                            Some(lp) => keys::listing_entries(&mut src, lp, ns, &base, to_end.as_deref(), after.as_deref(), from_key.as_deref(), want)?,
+                            None if desc => {
+                                keys::children_rev(&mut src, agg, ns, &base, to_end.as_deref(), steps.len() + 1, after.as_deref(), from_key.as_deref(), want)?
                             }
+                            None => keys::children(
+                                &mut src,
+                                agg,
+                                ns,
+                                &base,
+                                to_end.as_deref(),
+                                steps.len() + 1,
+                                after.as_deref(),
+                                from_key.as_deref(),
+                                want,
+                                tinfo.children.is_empty(),
+                            )?,
                         };
                         charge(page.len())?;
                         if let Some(p) = plan.as_deref_mut() {
@@ -1501,9 +1816,12 @@ impl Native {
                                 scanned += 1;
                                 let hit = match self.open_value(&mut src, agg, &tenant, k, val, true)? {
                                     Opened::Fields(f, _) => {
-                                        let hit = self.admits(&v, tinfo, &f) && filter.as_ref().map_or(Ok(true), |x| x.matches(&f))?;
+                                        let hit = self.admits(&v, &mut src, tinfo, &f)? && filter.as_ref().map_or(Ok(true), |x| x.matches(&f))?;
                                         if let (true, Some(a)) = (hit, aggregate.as_mut()) {
                                             a.add(&f)?;
+                                        }
+                                        if let (true, Some(g)) = (hit, grouping.as_mut()) {
+                                            g.add(&f)?;
                                         }
                                         hit
                                     }
@@ -1549,6 +1867,9 @@ impl Native {
                             (true, Some((k, _))) if single => Some(agg.seg_text(&agg.child_step(&k[ns..], parent_len, steps.last().map(|s| s.ty))?)),
                             _ => None,
                         };
+                        if single && let Some(f) = &scan_fields {
+                            app.metrics.usage.scan(&agg.name, ty, f, false, scanned as u64, count as u64);
+                        }
                         if counting {
                             if let Some(h) = hot {
                                 h.note(&tenant, &agg.name, None);
@@ -1556,6 +1877,9 @@ impl Native {
                             let mut answer = json!({"count": count, "next": next_text, "scanned": scanned, "version": big(ts)});
                             if let Some(a) = &aggregate {
                                 answer["aggregate"] = a.answer();
+                            }
+                            if let Some(g) = &grouping {
+                                answer["groups"] = g.answer();
                             }
                             return Ok(Reply::Json(answer));
                         }
@@ -1634,6 +1958,7 @@ impl Native {
         version: Option<u64>,
         budget: &mut usize,
         each: Option<usize>,
+        depth: Option<usize>,
         plans: &mut fast::Plans,
     ) -> Result<bool, Problem> {
         /// A node whose children are being written.
@@ -1670,9 +1995,11 @@ impl Native {
         };
         // The granted listings of a node by type name, and whether their key order (the
         // order of the types' codes) is that of their names.
+        let base = steps.len();
         let lists = |steps: &[Step]| -> (Vec<(usize, Decision)>, bool) {
             let ty = steps.last().unwrap().ty;
-            if agg.types[ty].children.is_empty() {
+            // `depth`: the node `depth` levels below the start shows no children.
+            if agg.types[ty].children.is_empty() || depth.is_some_and(|d| steps.len() - base >= d) {
                 return (vec![], true);
             }
             let ps: Vec<PStep> = steps.iter().map(|s| PStep { ty: s.ty, key: Some(s.key.clone()), ord: None }).collect();
@@ -1692,7 +2019,7 @@ impl Native {
         let ns = agg.ns(&tenant).len();
         let (l, in_order) = lists(steps);
         if !in_order {
-            return self.tree_into_nested(out, v, src, agg, steps, path, key, stored, d, version, budget, each, plans);
+            return self.tree_into_nested(out, v, src, agg, steps, path, key, stored, d, version, budget, each, depth, plans);
         }
         let mut own = Vec::with_capacity(256);
         if !self.render_planned(plans, &mut own, v, src, agg, steps, Some(path), key, stored, d, version)? {
@@ -1803,7 +2130,22 @@ impl Native {
                 }
                 let shown_now = if !in_order {
                     let (k, val) = (k.to_vec(), it.value().to_vec());
-                    let r = self.tree_into_nested(out, v, src, agg, steps, &cpath, &k, &val, cd, None, budget, each, plans)?;
+                    let r = self.tree_into_nested(
+                        out,
+                        v,
+                        src,
+                        agg,
+                        steps,
+                        &cpath,
+                        &k,
+                        &val,
+                        cd,
+                        None,
+                        budget,
+                        each,
+                        depth.map(|d| d - (steps.len() - base)),
+                        plans,
+                    )?;
                     steps.pop();
                     seek_past(&mut it, &k)?;
                     r
@@ -1862,6 +2204,7 @@ impl Native {
         version: Option<u64>,
         budget: &mut usize,
         each: Option<usize>,
+        depth: Option<usize>,
         plans: &mut fast::Plans,
     ) -> Result<bool, Problem> {
         let mut node = Vec::with_capacity(256);
@@ -1877,6 +2220,9 @@ impl Native {
         // native protocol's order of nodes), so that a tree cut at the limit keeps the same nodes
         // as the native tree read; the answer's members stay in the order of the names.
         types.sort_by_key(|c| agg.core.types[*c].code);
+        if depth == Some(0) {
+            types.clear();
+        }
         let mut lists: Vec<(String, Vec<u8>)> = Vec::new();
         for c in types {
             let cd = v.guard.check(&agg.guard_path(&ps, Some(c)), &Access::List { limit: None });
@@ -1888,7 +2234,7 @@ impl Native {
             kids.extend_from_slice(b":[");
             let base = agg.level_prefix(&tenant, steps, c, &[])?;
             let want = each.map_or(*budget + 1, |e| (e + 1).min(*budget + 1));
-            let all = keys::children(src, agg, ns, &base, None, steps.len() + 1, None, want, agg.types[c].children.is_empty())?;
+            let all = keys::children(src, agg, ns, &base, None, steps.len() + 1, None, None, want, agg.types[c].children.is_empty())?;
             let mut n = 0;
             let mut last = None;
             for (i, (k, val)) in all.into_iter().enumerate() {
@@ -1913,7 +2259,7 @@ impl Native {
                     kids.push(b',');
                 }
                 steps.push(s);
-                let shown = self.tree_into_nested(&mut kids, v, src, agg, steps, &cpath, &k, &val, &cd, None, budget, each, plans);
+                let shown = self.tree_into_nested(&mut kids, v, src, agg, steps, &cpath, &k, &val, &cd, None, budget, each, depth.map(|d| d - 1), plans);
                 steps.pop();
                 if shown? {
                     n += 1;
@@ -2114,7 +2460,7 @@ impl Native {
                     Ok(None)
                 }
                 Opened::Fields(f, _) => {
-                    if !self.admits(v, ty, &f) {
+                    if !self.admits(v, &mut src, ty, &f)? {
                         return Ok(None);
                     }
                     Ok(Some(self.shown_pairs(v, agg, ty, &f, &d)))
@@ -2213,7 +2559,7 @@ impl Native {
                     Ok(None)
                 }
                 Opened::Fields(f, id) => {
-                    if !self.admits(v, ty, &f) {
+                    if !self.admits(v, &mut src, ty, &f)? {
                         return Ok(None);
                     }
                     layout = Some(id);
@@ -2347,7 +2693,7 @@ pub(crate) fn listing_covers(v: &View, d: &Decision, ty: &TypeInfo, l: &Listing)
     let has = |f: &str| l.include.iter().any(|x| x == f);
     let shown_ok =
         ty.node.all_fields().filter(|f| d.fields.as_ref().is_none_or(|fs| fs.contains(&f.name)) && !d.except.contains(&f.name)).all(|f| has(&f.name));
-    let rows_ok = v.guard.profile.rows.iter().filter(|r| r.on == ty.tpath).all(|r| r.cond.as_ref().is_none_or(|c| has(&c.field)));
+    let rows_ok = v.guard.profile.rows.iter().filter(|r| r.on == ty.tpath).all(|r| r.via.is_none() && r.cond.as_ref().is_none_or(|c| has(&c.field)));
     shown_ok && rows_ok
 }
 
@@ -2448,20 +2794,66 @@ pub fn handle(app: &App, caller: &Caller, method: &str, path: &str, q: &BTreeMap
 
 /// [`handle`], with reads answered as JSON text written straight from the stored nodes.
 pub fn handle_reply(app: &App, caller: &Caller, method: &str, path: &str, q: &BTreeMap<String, String>, body: &[u8]) -> Option<Result<(u16, Reply), Problem>> {
+    handle_cond(app, caller, method, path, q, body, None)
+}
+
+/// The validator of a node's representation as a caller reads it (`ETag`, RFC 9110 8.8.3): a
+/// digest of the answer without its `version` (the read snapshot, which changes with every
+/// commit of anything). `body` is the node answer, with or without that member; `None` for
+/// any other answer (a listing, a tree, a count).
+pub fn node_etag(body: &[u8]) -> Option<String> {
+    if !body.starts_with(b"{\"fields\":") || !body.ends_with(b"}") {
+        return None;
+    }
+    let mut end = body.len() - 1;
+    if let Some(i) = body.windows(11).rposition(|w| w == b",\"version\":") {
+        let tail = &body[i + 11..end];
+        if tail.iter().all(u8::is_ascii_digit) || (tail.len() > 1 && tail[0] == b'"' && tail[tail.len() - 1] == b'"') {
+            end = i;
+        }
+    }
+    Some(format!("\"{}\"", oliviadb_core::sha256::hex(&oliviadb_core::sha256::digest(&body[..end])[..16])))
+}
+
+/// What `If-Match` and `If-None-Match` of a node write say (RFC 9110 13.1).
+#[derive(Debug, Clone)]
+pub enum Cond {
+    /// `If-Match`: the node must exist and its validator be one of these (`*`: any node).
+    Match(Vec<String>),
+    /// `If-None-Match: *`: the node must not exist.
+    NoneMatchAny,
+}
+
+/// [`handle_reply`] for a write that carries `If-Match` or `If-None-Match`: the condition
+/// is checked inside the write's transaction, against the node as that transaction reads it.
+pub fn handle_cond(
+    app: &App,
+    caller: &Caller,
+    method: &str,
+    path: &str,
+    q: &BTreeMap<String, String>,
+    body: &[u8],
+    cond: Option<Cond>,
+) -> Option<Result<(u16, Reply), Problem>> {
     let rest = path.strip_prefix("/v1/aggregates/");
     let lookup = path.strip_prefix("/v1/lookup/");
+    let find = path.strip_prefix("/v1/find/");
     let search = path.strip_prefix("/v1/search/");
     let vector = path.strip_prefix("/v1/vector-search/");
+    let text_search = path.strip_prefix("/v1/text-search/");
     let layout = path.strip_prefix("/v1/layouts/");
     let proposals = path == "/v1/proposals" || path.starts_with("/v1/proposals/");
     if rest.is_none()
         && !proposals
         && lookup.is_none()
+        && find.is_none()
         && search.is_none()
         && vector.is_none()
+        && text_search.is_none()
         && layout.is_none()
         && path != "/v1/txn"
         && path != "/v1/aggregates:batchGet"
+        && path != "/v1/openapi/schema.json"
         && path != "/v1/admin/aggregates/erase"
     {
         return None;
@@ -2490,10 +2882,28 @@ pub fn handle_reply(app: &App, caller: &Caller, method: &str, path: &str, q: &BT
             need(caller, oliviadb_mcp::Profile::Read, read)?;
             return Ok((200, Reply::Json(n.lookup(app, caller, ix, q)?)));
         }
+        if path == "/v1/openapi/schema.json" {
+            need(caller, oliviadb_mcp::Profile::Read, read)?;
+            if method != "GET" {
+                return Err(Problem::new(405, "method-not-allowed", "the schema's OpenAPI document is read with GET"));
+            }
+            refuse_unknown_params(q, "GET /v1/openapi/schema.json", &common)?;
+            return Ok((200, Reply::Json(n.openapi_for(app, caller)?)));
+        }
+        if let Some(ty) = find {
+            need(caller, oliviadb_mcp::Profile::Read, read)?;
+            if method != "GET" {
+                return Err(Problem::new(405, "method-not-allowed", "find uses GET"));
+            }
+            return Ok((200, Reply::Json(n.find(app, caller, ty, q)?)));
+        }
         // The routes that check their own parameters: lookup, vector search, a read of an
         // aggregate path.
-        if lookup.is_none() && vector.is_none() && !(method == "GET" && rest.is_some()) && !proposals {
-            refuse_unknown_params(q, &format!("{method} {path}"), &common)?;
+        if lookup.is_none() && find.is_none() && vector.is_none() && text_search.is_none() && !(method == "GET" && rest.is_some()) && !proposals {
+            // A transaction also takes its idempotency key (header `Idempotency-Key`, or the
+            // native request parameter `idempotency-key`).
+            let accepted: &[&str] = if method == "POST" && path == "/v1/txn" { &["traceparent", "profile", "idempotency-key"] } else { &common };
+            refuse_unknown_params(q, &format!("{method} {path}"), accepted)?;
         }
         if let Some(id) = layout {
             need(caller, oliviadb_mcp::Profile::Read, read)?;
@@ -2501,6 +2911,16 @@ pub fn handle_reply(app: &App, caller: &Caller, method: &str, path: &str, q: &BT
                 return Err(Problem::new(405, "method-not-allowed", "layouts are read with GET"));
             }
             return Ok((200, Reply::Json(n.layout_by_id(app, caller, id)?)));
+        }
+        if let Some(ix) = text_search {
+            need(caller, oliviadb_mcp::Profile::Read, read)?;
+            if method != "POST" {
+                return Err(Problem::new(405, "method-not-allowed", "text search uses POST"));
+            }
+            if !q.is_empty() {
+                return Err(inv("text search arguments belong in the request body"));
+            }
+            return Ok((200, Reply::Json(n.text_search(app, caller, &keys::unpct(ix)?, &body_obj(body)?)?)));
         }
         if let Some(ix) = vector {
             need(caller, oliviadb_mcp::Profile::Read, read)?;
@@ -2535,24 +2955,24 @@ pub fn handle_reply(app: &App, caller: &Caller, method: &str, path: &str, q: &BT
             }
             ("POST", Some(p)) => {
                 let o = body_obj(body)?;
-                let r = n.write(app, caller, &[write::WriteOp::from_body("insert", p, &o)?])?;
+                let r = n.write(app, caller, &[write::WriteOp::from_body("insert", p, &o)?.with_cond(&cond)])?;
                 Ok((201, Reply::Json(json!({"path": r["results"][0]["path"], "version": r["version"]}))))
             }
             ("PUT", Some(p)) => {
                 // The node's whole value: an update when it exists, an insert when not, each under its
                 // own grant (the `put` of POST /v1/txn); 201 when it was inserted.
                 let o = body_obj(body)?;
-                let r = n.write(app, caller, &[write::WriteOp::from_body("put", p, &o)?])?;
+                let r = n.write(app, caller, &[write::WriteOp::from_body("put", p, &o)?.with_cond(&cond)])?;
                 let st = if r["results"][0]["op"] == "insert" { 201 } else { 200 };
                 Ok((st, Reply::Json(json!({"path": r["results"][0]["path"], "op": r["results"][0]["op"], "version": r["version"]}))))
             }
             ("PATCH", Some(p)) => {
                 let o = body_obj(body)?;
-                let r = n.write(app, caller, &[write::WriteOp::from_body("update", p, &o)?])?;
+                let r = n.write(app, caller, &[write::WriteOp::from_body("update", p, &o)?.with_cond(&cond)])?;
                 Ok((200, Reply::Json(json!({"path": r["results"][0]["path"], "version": r["version"]}))))
             }
             ("DELETE", Some(p)) => {
-                let r = n.write(app, caller, &[write::WriteOp::from_body("delete", p, &BTreeMap::new())?])?;
+                let r = n.write(app, caller, &[write::WriteOp::from_body("delete", p, &BTreeMap::new())?.with_cond(&cond)])?;
                 Ok((200, Reply::Json(json!({"path": r["results"][0]["path"], "deleted": r["results"][0]["deleted"], "version": r["version"]}))))
             }
             ("POST", None) => {
@@ -2565,7 +2985,19 @@ pub fn handle_reply(app: &App, caller: &Caller, method: &str, path: &str, q: &BT
                     let p = x.get("path").and_then(|v| v.as_str()).ok_or_else(|| inv("ops[].path missing"))?;
                     list.push(write::WriteOp::from_body(op, p, x)?);
                 }
-                Ok((200, Reply::Json(n.write(app, caller, &list)?)))
+                let from_body = match o.get("idempotency_key") {
+                    None => None,
+                    Some(Json::Str(k)) => Some(k.as_str()),
+                    Some(_) => return Err(inv("idempotency_key: a string")),
+                };
+                // The header `Idempotency-Key` (HTTP) or the parameter `idempotency-key` (native).
+                let key = match (from_body, q.get("idempotency-key").map(String::as_str)) {
+                    (Some(a), Some(b)) if a != b => {
+                        return Err(inv(format!("idempotency_key: the body says {a:?} and the header or parameter {b:?}")));
+                    }
+                    (a, b) => a.or(b),
+                };
+                Ok((200, Reply::Json(n.write_keyed(app, caller, &list, key)?)))
             }
             _ => Err(Problem::new(405, "method-not-allowed", format!("{method} {path}"))),
         }
@@ -2581,7 +3013,7 @@ pub fn handle_reply(app: &App, caller: &Caller, method: &str, path: &str, q: &BT
                 let (status, reply) = result?;
                 Ok((status, profiled_reply(ProfileMode::Stats, Value::Null, &stats, reply)))
             }
-            Some(ProfileMode::Explain) => Err(inv("profile=explain: use GET on an aggregate path")),
+            Some(ProfileMode::Explain) => Err(inv("explain=plan: use GET on an aggregate path")),
         })()
     })
 }

@@ -123,9 +123,16 @@ pub(crate) fn unique_of<'a>(n: &'a Native, tenant: &str, ek: &[u8]) -> Option<&'
 /// such field, as in a variant case it is not in).
 fn part_value(src: &IdxSrc, step: &Step, fields: &[(String, Json)]) -> Result<Option<KeyValue>, Problem> {
     Ok(match src {
+        IdxSrc::Expr(f, inner, ty) => match part_value(inner, step, fields)? {
+            None => None,
+            Some(v) => Some(f.apply_typed(ty, &v).map_err(|e| internal(format!("index expression {}: {e}", f.name())))?),
+        },
         IdxSrc::Key(i) => Some(step.key[*i].clone()),
         IdxSrc::Field(name, ty) => match fields.iter().find(|(k, _)| k == name) {
             None => None,
+            // An optional field without a value reads as null: the node has no entry in the
+            // index (spec/schema.md 3: an absent part is not indexed).
+            Some((_, Json::Null)) => None,
             Some((_, v)) => Some(match ty {
                 Type::Ref { .. } => KeyValue::Str(super::text_of(v)),
                 t => key_from_json(t, v).map_err(|e| internal(format!("index field {name}: {e}")))?,
@@ -134,8 +141,39 @@ fn part_value(src: &IdxSrc, step: &Step, fields: &[(String, Json)]) -> Result<Op
     })
 }
 
+/// Whether a node meets the condition of a partial index. An absent field makes every
+/// comparison unknown, which is not true (`spec/schema.md` 3).
+fn cond_holds(c: &super::IdxCond, step: &Step, fields: &[(String, Json)]) -> bool {
+    use oliviadb_schema::ir::IndexOp;
+    let text = match &c.src {
+        IdxSrc::Key(i) => Some(match &step.key[*i] {
+            KeyValue::Int(n) => n.to_string(),
+            KeyValue::Uint(n) => n.to_string(),
+            KeyValue::Bool(b) => b.to_string(),
+            KeyValue::Str(s) => s.clone(),
+            KeyValue::Float(f) => f.to_string(),
+            KeyValue::Bytes(_) => return c.op == IndexOp::Present,
+        }),
+        IdxSrc::Field(name, _) => match fields.iter().find(|(k, _)| k == name) {
+            None | Some((_, Json::Null)) => None,
+            Some((_, v)) => Some(super::text_of(v)),
+        },
+        IdxSrc::Expr(..) => return false,
+    };
+    let Some(t) = text else { return false };
+    match c.op {
+        IndexOp::Present => true,
+        IndexOp::Eq => c.values[0] == t,
+        IndexOp::Ne => c.values[0] != t,
+        IndexOp::In => c.values.contains(&t),
+    }
+}
+
 impl IndexInfo {
     fn entry(&self, tenant: &str, step: &Step, node: &[u8], fields: &[(String, Json)]) -> Result<Option<Kv>, Problem> {
+        if self.cond.as_ref().is_some_and(|c| !cond_holds(c, step, fields)) {
+            return Ok(None);
+        }
         let mut k = ix_prefix(tenant, &self.name);
         for (src, part) in &self.parts {
             let Some(v) = part_value(src, step, fields)? else { return Ok(None) };
@@ -235,6 +273,75 @@ impl Native {
         Ok(out)
     }
 
+    /// `GET /v1/find/<type>?by=<fields>&key=<values>` (issue 114): the same question as a lookup,
+    /// asked by the fields of a node type, not by the name of an index. The server picks a
+    /// synchronous, unconditional index of the type whose leading parts are exactly the
+    /// fields of `by` (any order; `key` lists their values in the order of `by`), preferring one
+    /// the profile grants, then an index that has no more parts than `by`, then a unique one,
+    /// then the name. Without such an index the request is refused with 422 and says which
+    /// index to declare; it never becomes a scan. The answer is the lookup's, and its
+    /// `index` member names the index used.
+    pub(crate) fn find(&self, app: &App, caller: &Caller, ty: &str, q: &BTreeMap<String, String>) -> Result<Value, Problem> {
+        self.local_only("find")?;
+        let ty = super::keys::unpct(ty)?;
+        let by_text =
+            q.get("by").ok_or_else(|| inv("by: the field(s) the node type is asked by, separated by commas (GET /v1/find/<type>?by=email&key=a@x)"))?;
+        let by: Vec<&str> = by_text.split(',').map(str::trim).collect();
+        if by.iter().any(|f| f.is_empty()) || by.iter().enumerate().any(|(i, f)| by[..i].contains(f)) {
+            return Err(inv("by: field names separated by commas, each once"));
+        }
+        let Some(raw_key) = q.get("key") else {
+            return Err(inv("key: the value(s) of the fields in by, separated by commas (a range is asked with a lookup on the index)"));
+        };
+        let values: Vec<&str> = raw_key.split(',').collect();
+        if values.len() != by.len() {
+            return Err(inv(format!("key: {} value(s) for the {} field(s) of by", values.len(), by.len())));
+        }
+        if !self.indexes.iter().any(|i| self.aggs[&i.agg].types[i.ty].tpath == ty) {
+            return Err(Problem::new(404, "not-found", format!("no index on a native type {ty}")));
+        }
+        let v = self.view(app, caller)?;
+        // Leading parts of an index that are the fields of `by`, in the index's order.
+        let order = |ix: &IndexInfo| -> Option<Vec<usize>> {
+            if ix.cond.is_some() || ix.asynchronous || ix.parts.len() < by.len() {
+                return None;
+            }
+            let mut pos = vec![];
+            for (src, _) in &ix.parts[..by.len()] {
+                // A field of the node, or one of its own key parts (`index card_by_pan on Customer/Card(pan)`).
+                let f = match src {
+                    IdxSrc::Field(f, _) => f,
+                    IdxSrc::Key(i) => &self.aggs[&ix.agg].types[ix.ty].key[*i].name,
+                    IdxSrc::Expr(..) => return None,
+                };
+                pos.push(by.iter().position(|b| b == f)?);
+            }
+            Some(pos)
+        };
+        let mut cands: Vec<(&IndexInfo, Vec<usize>)> =
+            self.indexes.iter().filter(|i| self.aggs[&i.agg].types[i.ty].tpath == ty).filter_map(|i| order(i).map(|o| (i, o))).collect();
+        if cands.is_empty() {
+            return Err(Problem::new(
+                422,
+                "no-index",
+                format!("no synchronous index of {ty} starts with ({}): declare `index <name> on {ty}({})`; a find never scans", by.join(", "), by.join(", ")),
+            )
+            .with("type", ty.clone()));
+        }
+        cands.sort_by_key(|(i, _)| (!v.guard.lookup(&i.name).allowed, i.parts.len() != by.len(), !i.unique, i.name.clone()));
+        let (ix, pos) = &cands[0];
+        let mut key = vec![String::new(); by.len()];
+        for (at, p) in pos.iter().enumerate() {
+            key[at] = values[*p].to_string();
+        }
+        let mut q2 = q.clone();
+        q2.remove("by");
+        q2.insert("key".into(), key.join(","));
+        let name = ix.name.clone();
+        drop(v);
+        self.lookup(app, caller, &name, &q2)
+    }
+
     /// `GET /v1/lookup/<index>?key=<parts>`: the records the index leads to, each with
     /// the node the entry is for and the record's root as the profile shows it.
     pub(crate) fn lookup(&self, app: &App, caller: &Caller, name: &str, q: &BTreeMap<String, String>) -> Result<Value, Problem> {
@@ -262,11 +369,12 @@ impl Native {
             }
             Native::observe(app, &v, &name, &d);
         }
+        app.metrics.usage.read(&name);
         let agg = &self.aggs[&ix.agg];
         // An entry is found by the value of the indexed fields: a field the caller's profile
         // does not show as it is stored (masked, left out by `except` or `fields`, or no
         // `get` grant at all) cannot be asked for, as `where` and `check` refuse it (403).
-        {
+        let node_d = {
             let mut chain = vec![];
             let mut t = Some(ix.ty);
             while let Some(i) = t {
@@ -276,7 +384,7 @@ impl Native {
             chain.reverse();
             let d = v.guard.check(&agg.guard_path(&chain, None), &Access::Get);
             for (src, _) in &ix.parts {
-                if let IdxSrc::Field(f, _) = src
+                if let Some(f) = src.field()
                     && (!d.allowed || !Self::field_shown(&v, agg, &agg.types[ix.ty], &d, f))
                 {
                     return Err(Problem::new(
@@ -286,7 +394,8 @@ impl Native {
                     ));
                 }
             }
-        }
+            d
+        };
         super::refuse_unknown_params(
             q,
             "GET /v1/lookup/<index>",
@@ -300,6 +409,9 @@ impl Native {
         if counting && rows.is_some() {
             return Err(internal("count has no row form"));
         }
+        // `where` (spec/native-protocol.md 4.4): a condition on the fields of the indexed node, which the
+        // hits must satisfy; `limit` counts the hits that do.
+        let filter = self.parse_filter(&v, agg, &agg.types[ix.ty], &node_d, q)?;
         let limit = q
             .get("limit")
             .map(|x| x.parse::<usize>().map_err(|_| inv("limit: a number")))
@@ -317,15 +429,8 @@ impl Native {
                 return Err(inv(format!("{what}: at most {} parts of the index in all", ix.parts.len())));
             }
             for ((src, part), raw) in ix.parts.iter().skip(skip).zip(&parts) {
-                let t = match src {
-                    IdxSrc::Key(i) => agg.types[ix.ty].key[*i].ty.clone(),
-                    IdxSrc::Field(_, t) => t.clone(),
-                };
                 let s = super::keys::unpct(raw)?;
-                let kv = match t {
-                    Type::Ref { .. } => KeyValue::Str(s),
-                    t => oliviadb_schema::codec::key_from_text(&t, &s).map_err(|e| inv(format!("{what}: {e}")))?,
-                };
+                let kv = src.value_from_text(agg, ix.ty, &s).map_err(|e| inv(format!("{what}: {e}")))?;
                 oliviadb_core::typedkey::encode(out, part, &kv).map_err(|e| inv(format!("{what}: {e}")))?;
             }
             Ok(parts.len())
@@ -355,10 +460,7 @@ impl Native {
                 return Err(inv("prefix: every part of the index is fixed by key"));
             }
             let (src, part) = &ix.parts[fixed];
-            let t = match src {
-                IdxSrc::Key(i) => agg.types[ix.ty].key[*i].ty.clone(),
-                IdxSrc::Field(_, t) => t.clone(),
-            };
+            let t = src.value_type(agg, ix.ty);
             let mut enc = vec![];
             oliviadb_core::typedkey::encode(&mut enc, part, &KeyValue::Str(super::keys::unpct(text)?)).map_err(|e| inv(format!("prefix: {e}")))?;
             if !matches!(t, Type::String { .. } | Type::Text) || !enc.ends_with(&[0, 1]) {
@@ -414,7 +516,7 @@ impl Native {
                         continue;
                     }
                     let Opened::Fields(f, _) = self.open_value(&mut src, agg, &tenant, &node, &stored, true)? else { continue };
-                    if !self.admits(&v, &agg.types[ix.ty], &f) {
+                    if !self.admits(&v, &mut src, &agg.types[ix.ty], &f)? || !filter.as_ref().map_or(Ok(true), |x| x.matches(&f))? {
                         continue;
                     }
                     hits += 1;

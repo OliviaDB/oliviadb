@@ -9,6 +9,9 @@ use crate::ir::*;
 /// in full, whatever the value holds.
 pub const WIDE_FIELD: u32 = 4096;
 
+/// The most nodes the server answers for one listing call (`MAX_LIST` of the native API).
+pub const MAX_LIST_NODES: u64 = 1000;
+
 fn types<'a>(n: &'a NodeType, at: String, out: &mut Vec<(String, &'a NodeType)>) {
     out.push((at.clone(), n));
     for c in &n.children {
@@ -39,10 +42,36 @@ pub fn warnings(sc: &Schema) -> Vec<String> {
             }
         }
     }
+    // Statements the documentation marks "recorded, not acted on" or "accepted" (schema-language.md,
+    // "Statements of the aggregate"): they pass the check and change nothing a client sees.
+    for ag in &sc.aggregates {
+        if let Some(r) = &ag.residency {
+            out.push(format!("{}: residency {r} is recorded and not acted on: data is not placed by it yet", ag.name));
+        }
+        if ag.placement.is_some() {
+            out.push(format!("{}: placement has no effect on one node or an HA pair: records stay in key order", ag.name));
+        }
+        if ag.partition.is_some() {
+            out.push(format!("{}: partition by range has no effect on one node or an HA pair: records stay in key order", ag.name));
+        }
+        let mut ts = vec![];
+        types(&ag.root, ag.name.clone(), &mut ts);
+        for (tp, n) in &ts {
+            if let Some(t) = &n.tier {
+                out.push(format!("{tp}: tier {} after {} is recorded and not acted on: records do not move", t.level, t.after));
+            }
+            if let Some(g) = &n.group
+                && ag.ims.is_none()
+                && ag.root.key_format == 2
+            {
+                out.push(format!("{tp}: group {g} has no effect on a native aggregate: storage groups are used by DL/I databases only"));
+            }
+        }
+    }
     for i in &sc.indexes {
         if i.unique && i.asynchronous {
             out.push(format!(
-                "index {}: unique async does not check uniqueness when the write commits (the entry is built afterwards); use a sync index where a duplicate must be refused",
+                "index {}: async has no effect on a unique index: it is maintained in the writing transaction, so that a duplicate is refused when the write commits; drop `async`",
                 i.name
             ));
         }
@@ -54,7 +83,27 @@ pub fn warnings(sc: &Schema) -> Vec<String> {
                 p.name
             ));
         }
+        for m in &p.masks {
+            if let Some((_, n)) = all.iter().find(|(t, _)| *t == m.on)
+                && n.key.iter().any(|k| k.name == m.field)
+            {
+                out.push(format!(
+                    "profile {}: mask {}.{} has no effect: {} is part of the key of {}, which is in every path the profile shows",
+                    p.name, m.on, m.field, m.field, m.on
+                ));
+            }
+        }
         for g in &p.grants {
+            if matches!(g.verb, Verb::List | Verb::Range)
+                && let Some(l) = g.limit.filter(|l| *l > MAX_LIST_NODES)
+            {
+                out.push(format!(
+                    "profile {}: {} {} limit {l}: the server answers at most {MAX_LIST_NODES} nodes per call, so the limit above that has no effect",
+                    p.name,
+                    g.verb.word(),
+                    g.path
+                ));
+            }
             if g.verb == Verb::Insert && g.fields.is_some() {
                 out.push(format!(
                     "profile {}: insert {} fields(...) has no effect: an insert gives every field of the type (`fields` limits what update, get and the others show or change)",
@@ -72,25 +121,4 @@ pub fn warnings(sc: &Schema) -> Vec<String> {
         }
     }
     out
-}
-
-/// The warnings that need the source text (`schema check`, `profile check`): a keyed child type that
-/// says neither `unique` nor `duplicate`. Its key is not unique by default (the root's is): a repeated
-/// key makes a twin with an ordinal in its path (`Entry/R1~02`) instead of a 409 conflict, so a retried
-/// insert is written twice and the key alone cannot be read back (issue 247). Empty for JSON input.
-pub fn source_warnings(text: &str) -> Vec<String> {
-    if text.trim_start().starts_with('{') {
-        return vec![];
-    }
-    let Ok((_, spans)) = crate::parse::parse_spans(text) else { return vec![] };
-    let mut v: Vec<(&(usize, usize), &String)> = spans.iter().filter(|(k, _)| k.starts_with("twins-default/")).map(|(k, at)| (at, k)).collect();
-    v.sort();
-    v.into_iter()
-        .map(|((line, col), k)| {
-            let tp = &k["twins-default/".len()..];
-            format!(
-                "{line}:{col}: {tp}: a keyed child type with neither `unique` nor `duplicate` allows duplicate keys: a repeated key makes a twin (an ordinal such as ~02 in its path) instead of a 409, so a retried insert is written twice and the key alone does not name one node; write `unique` where the key names one node, `duplicate` where twins are meant"
-            )
-        })
-        .collect()
 }

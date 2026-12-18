@@ -108,7 +108,7 @@ impl System {
             }
             let time = unit.time;
             let ops: Vec<(Vec<u8>, Option<Vec<u8>>)> = t.writes().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-            let journal: Vec<Vec<u8>> = unit.changes.iter().map(|c| journal_value(c, time)).collect();
+            let journal = unit.changes.iter().map(|c| journal_value(c, time)).collect::<Result<Vec<Vec<u8>>>>()?;
             let now = self.clock.now_millis();
             self.db_mut(dx).commit_with(|ts| {
                 let mut v = ops;
@@ -441,7 +441,7 @@ impl Lag {
     }
 }
 
-fn journal_value(c: &Change, time: u64) -> Vec<u8> {
+fn journal_value(c: &Change, time: u64) -> Result<Vec<u8>> {
     let mut v = vec![match c.kind {
         ChangeKind::Insert => b'I',
         ChangeKind::Replace => b'R',
@@ -449,10 +449,15 @@ fn journal_value(c: &Change, time: u64) -> Vec<u8> {
     }];
     v.extend_from_slice(&time.to_be_bytes());
     for part in [c.dbd.as_bytes(), c.segment.as_bytes(), &c.ckey] {
-        v.extend_from_slice(&(part.len() as u16).to_be_bytes());
+        // A 16-bit length: a concatenated key over 65,535 bytes is refused, not wrapped
+        // (docs/limits.md).
+        let n = u16::try_from(part.len()).map_err(|_| {
+            Error::Invalid(format!("a change record of {} holds a {}-byte name or concatenated key: the limit is {} bytes", c.segment, part.len(), u16::MAX))
+        })?;
+        v.extend_from_slice(&n.to_be_bytes());
         v.extend_from_slice(part);
     }
-    v
+    Ok(v)
 }
 
 fn decode_journal(version: u64, v: &[u8]) -> Option<AppliedChange> {
@@ -489,4 +494,20 @@ fn capture_key(rest: &[u8]) -> Vec<u8> {
     k.extend_from_slice(b"cap:");
     k.extend_from_slice(rest);
     k
+}
+
+#[cfg(test)]
+mod journal_limit_tests {
+    use super::*;
+
+    fn change(ckey: usize) -> Change {
+        Change { dbd: "D".into(), segment: "S".into(), kind: ChangeKind::Insert, ckey: vec![1; ckey], data: vec![], before: None, time: 1 }
+    }
+
+    #[test]
+    fn a_concatenated_key_over_the_16_bit_bound_is_refused_in_the_journal() {
+        assert!(journal_value(&change(65_535), 1).is_ok());
+        let e = journal_value(&change(65_536), 1).unwrap_err();
+        assert!(format!("{e}").contains("65536"), "{e}");
+    }
 }

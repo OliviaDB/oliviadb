@@ -399,45 +399,62 @@ profile some for service "some" {
                     let stored = src.get(&k).unwrap().unwrap();
                     let path = agg.path_text(&steps);
                     for each in [None, Some(1), Some(2), Some(3), Some(100)] {
-                        for budget in [0, 1, 3, 5, 8, 13, 20, 1000] {
-                            let (mut a, mut b) = (vec![], vec![]);
-                            let (mut ba, mut bb) = (budget, budget);
-                            let mut st = steps.clone();
-                            let ra =
-                                native.tree_into(&mut a, &v, &mut src, agg, &mut st, &path, &k, &stored, &d, Some(9), &mut ba, each, &mut Plans::default());
-                            assert_eq!(st, steps);
-                            let rb = native.tree_into_nested(
-                                &mut b,
-                                &v,
-                                &mut src,
-                                agg,
-                                &mut st,
-                                &path,
-                                &k,
-                                &stored,
-                                &d,
-                                Some(9),
-                                &mut bb,
-                                each,
-                                &mut Plans::default(),
-                            );
-                            let what = format!("{p} {root} each {each:?} budget {budget}");
-                            match (ra, rb) {
-                                (Ok(x), Ok(y)) => {
-                                    assert_eq!(x, y, "{what}");
-                                    assert_eq!(String::from_utf8_lossy(&a), String::from_utf8_lossy(&b), "{what}");
-                                    assert_eq!(ba, bb, "{what}: nodes left");
+                        for depth in [None, Some(0), Some(1), Some(2)] {
+                            for budget in [0, 1, 3, 5, 8, 13, 20, 1000] {
+                                let (mut a, mut b) = (vec![], vec![]);
+                                let (mut ba, mut bb) = (budget, budget);
+                                let mut st = steps.clone();
+                                let ra = native.tree_into(
+                                    &mut a,
+                                    &v,
+                                    &mut src,
+                                    agg,
+                                    &mut st,
+                                    &path,
+                                    &k,
+                                    &stored,
+                                    &d,
+                                    Some(9),
+                                    &mut ba,
+                                    each,
+                                    depth,
+                                    &mut Plans::default(),
+                                );
+                                assert_eq!(st, steps);
+                                let rb = native.tree_into_nested(
+                                    &mut b,
+                                    &v,
+                                    &mut src,
+                                    agg,
+                                    &mut st,
+                                    &path,
+                                    &k,
+                                    &stored,
+                                    &d,
+                                    Some(9),
+                                    &mut bb,
+                                    each,
+                                    depth,
+                                    &mut Plans::default(),
+                                );
+                                let what = format!("{p} {root} each {each:?} depth {depth:?} budget {budget}");
+                                match (ra, rb) {
+                                    (Ok(x), Ok(y)) => {
+                                        assert_eq!(x, y, "{what}");
+                                        assert_eq!(String::from_utf8_lossy(&a), String::from_utf8_lossy(&b), "{what}");
+                                        assert_eq!(ba, bb, "{what}: nodes left");
+                                    }
+                                    (Err(x), Err(y)) => assert_eq!((x.status, x.detail), (y.status, y.detail), "{what}"),
+                                    (x, y) => panic!("{what}: one-pass {:?}, nested {:?}", x.map(|_| ()), y.map(|_| ())),
                                 }
-                                (Err(x), Err(y)) => assert_eq!((x.status, x.detail), (y.status, y.detail), "{what}"),
-                                (x, y) => panic!("{what}: one-pass {:?}, nested {:?}", x.map(|_| ()), y.map(|_| ())),
+                                compared += 1;
                             }
-                            compared += 1;
                         }
                     }
                 }
             });
         }
-        assert_eq!(compared, 3 * 3 * 5 * 8);
+        assert_eq!(compared, 3 * 3 * 5 * 4 * 8);
     }
 
     #[test]

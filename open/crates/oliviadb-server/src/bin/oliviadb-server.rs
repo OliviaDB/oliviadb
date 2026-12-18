@@ -93,7 +93,7 @@ fn install_signal_handlers() {
 /// process exits with 128 plus the signal. A second signal ends it at once. Replaces the start-up
 /// handlers, which only log and exit, once the runtime runs.
 #[cfg(unix)]
-fn shutdown_on_signal(app: Arc<App>, grace: std::time::Duration, dir: std::path::PathBuf) {
+fn shutdown_on_signal(app: Arc<App>, grace: std::time::Duration, linger: std::time::Duration, dir: std::path::PathBuf) {
     use tokio::signal::unix::{SignalKind, signal};
     // The start-up handlers log and exit; the runtime's registration chains the handler it finds,
     // so they go first.
@@ -121,7 +121,7 @@ fn shutdown_on_signal(app: Arc<App>, grace: std::time::Duration, dir: std::path:
         let waited = tokio::task::spawn_blocking(move || {
             a.drain.wait(grace, |n, w| log_failure(format_args!("past the deadline: waiting for {w} request(s) that may write ({n} in work)")))
         });
-        tokio::select! {
+        let finished = tokio::select! {
             r = waited => {
                 let cut = r.unwrap_or(0);
                 if cut > 0 {
@@ -131,12 +131,30 @@ fn shutdown_on_signal(app: Arc<App>, grace: std::time::Duration, dir: std::path:
                 }
                 // An orderly stop: the next start does not report a recovery (the marker is
                 // removed at the start, so a later kill -9 is not mistaken for this stop).
-                if let Err(e) = std::fs::write(clean_marker(&dir), b"") {
+                if let Err(e) = std::fs::write(clean_marker(&dir), clean_marker_text()) {
                     log_failure(format_args!("cannot write the clean-shutdown marker: {e}"));
                 }
+                true
             }
-            _ = term.recv() => log_failure(format_args!("second signal: exiting at once")),
-            _ = int.recv() => log_failure(format_args!("second signal: exiting at once")),
+            _ = term.recv() => { log_failure(format_args!("second signal: exiting at once")); false }
+            _ = int.recv() => { log_failure(format_args!("second signal: exiting at once")); false }
+        };
+        if finished {
+            // The requests in work are done. A request already sent on a connection is answered
+            // (503 `shutting-down`, not done) while the connections close, instead of being dropped
+            // with the process: the client then knows it was not done (issue 292).
+            let a = app.clone();
+            let lingering = tokio::task::spawn_blocking(move || a.drain.linger(std::time::Duration::from_millis(300), linger));
+            tokio::select! {
+                how = lingering => log_failure(format_args!("exiting: connections {}", match how {
+                    Ok(oliviadb_server::drain::Linger::Closed) => "closed",
+                    Ok(oliviadb_server::drain::Linger::Quiet) => "quiet (no request refused for 0.3 s)",
+                    Ok(oliviadb_server::drain::Linger::Cap) => "still sending at the end of shutdown_linger_ms",
+                    Err(_) => "not waited for",
+                })),
+                _ = term.recv() => log_failure(format_args!("second signal: exiting at once")),
+                _ = int.recv() => log_failure(format_args!("second signal: exiting at once")),
+            }
         }
         remove_ephemeral_dir();
         std::process::exit(code);
@@ -148,6 +166,56 @@ fn shutdown_on_signal(app: Arc<App>, grace: std::time::Duration, dir: std::path:
 /// kill -9 or a power cut.
 fn clean_marker(dir: &std::path::Path) -> std::path::PathBuf {
     dir.join("clean-shutdown")
+}
+
+/// What the orderly-stop marker holds: the version that stopped and the time (Unix ms), so the
+/// next start can tell that something else changed the directory since (#296).
+fn clean_marker_text() -> String {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    format!("{{\"version\":\"{}\",\"stopped_unix_ms\":{ms}}}\n", env!("CARGO_PKG_VERSION"))
+}
+
+/// The newest modification time of a file under `dir`, the marker itself left out.
+fn newest_mtime(dir: &std::path::Path, skip: &std::path::Path) -> Option<std::time::SystemTime> {
+    let mut best = None;
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        if p == skip {
+            continue;
+        }
+        let t = if p.is_dir() { newest_mtime(&p, skip) } else { e.metadata().and_then(|m| m.modified()).ok() };
+        best = best.max(t);
+    }
+    best
+}
+
+/// Before the directory is opened: what the marker of the last orderly stop says. A version
+/// older than 0.5 cannot refuse a directory of a newer format and does not touch the marker, so
+/// files newer than the marker mean that something ran on the directory after that stop (an
+/// older server, or a tool such as `reorg` or `restore`); a marker of another version says which
+/// version stopped last. Silent when there is no marker (new directory, unclean stop).
+fn last_stop_notes(dir: &std::path::Path) -> Vec<String> {
+    let marker = clean_marker(dir);
+    let Ok(text) = std::fs::read_to_string(&marker) else { return Vec::new() };
+    let j: serde_json::Value = serde_json::from_str(text.trim()).unwrap_or(serde_json::Value::Null);
+    let mut notes = Vec::new();
+    let by = j.get("version").and_then(|v| v.as_str());
+    match by {
+        Some(v) if v != env!("CARGO_PKG_VERSION") => notes.push(format!("the last orderly stop was by version {v}; this is {}", env!("CARGO_PKG_VERSION"))),
+        None => notes.push("the last orderly stop was by a version that did not record its number (it predates this marker)".into()),
+        _ => {}
+    }
+    if let Some(ms) = j.get("stopped_unix_ms").and_then(|v| v.as_u64()) {
+        let stopped = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms);
+        // Two seconds of slack: files closed at the stop carry the clock of the filesystem.
+        if newest_mtime(dir, &marker).is_some_and(|t| t > stopped + std::time::Duration::from_secs(2)) {
+            notes.push(
+                "files of the data directory changed after the last orderly stop: another server version (0.4.0 and earlier cannot refuse a newer format) or a tool such as reorg or restore ran on it; check with `oliviadb check`"
+                    .into(),
+            );
+        }
+    }
+    notes
 }
 
 fn die(m: String) -> ! {
@@ -223,17 +291,21 @@ fn memory_config(cfg: &Config) -> Result<MemConfig, String> {
     oliviadb_memory::crypto::private_dir(&cfg.dir).map_err(|e| e.to_string())?;
     let master = KeyStore::master_from_file(&cfg.dir.join("master.key")).map_err(|e| format!("master key: {e}"))?;
     let mut mc = MemConfig::new(cfg.dir.join("memory"), master);
-    // A directory of an earlier version: the backup that is the way back is made before the
-    // mark is raised, or the start fails with the mark untouched (docs/upgrade-0.5.md).
+    // A directory of an earlier version is upgraded only when the operator asked for it; the
+    // backup that is the way back is made before the mark is raised, or the start fails with
+    // the mark untouched (docs/upgrade-0.5.md).
+    oliviadb_ops::upgrade::require_asked(&cfg.dir, cfg.upgrade_format)?;
     oliviadb_ops::upgrade::prepare(&cfg.dir, cfg.upgrade_backup.as_deref(), cfg.upgrade_without_backup, &mut |l| {
         oliviadb_server::elog!("oliviadb-server: {l}")
     })?;
     mc.allow_format_upgrade = true;
     mc.cache_bytes = cfg.cache_bytes;
+    mc.node = cfg.process_node();
     if let Some(b) = cfg.recall_index_bytes {
         mc.index_budget_bytes = b;
     }
     oliviadb_server::models::apply(cfg.models.as_ref(), &mut mc)?;
+    cfg.memory_matching.apply(&mut mc);
     Ok(mc)
 }
 
@@ -268,6 +340,9 @@ fn main() {
     }
     let cfg_path = get("--config").unwrap_or_else(|| die("--config FILE is required".into()));
     let mut cfg = Config::load(std::path::Path::new(&cfg_path)).unwrap_or_else(|e| die(e));
+    if args.iter().any(|a| a == "--upgrade-format") {
+        cfg.upgrade_format = true;
+    }
     let ephemeral = cfg.check_ephemeral(args.iter().any(|a| a == "--ephemeral")).unwrap_or_else(|e| die(e));
     if ephemeral {
         // A fresh private directory per start: nothing of an earlier run is there, and nothing of
@@ -293,7 +368,11 @@ fn main() {
     if let Some(m) = &cfg.models {
         oliviadb_server::elog!("oliviadb-server: {}", m.summary());
     }
+    for n in last_stop_notes(&cfg.dir) {
+        oliviadb_server::elog!("oliviadb-server WARNING: {n}");
+    }
     let mc = memory_config(&cfg).unwrap_or_else(|e| die(e));
+    let process_node = cfg.process_node();
     let mem = Arc::new(Memory::open(mc).unwrap_or_else(|e| {
         // A store indexed with another embedder or masker than this configuration's: the
         // command that moves it (docs/models.md).
@@ -337,6 +416,7 @@ fn main() {
     app.mcp_data = cfg.mcp_data;
     app.mcp_data_off = cfg.mcp_data_off.iter().cloned().collect();
     app.proposals = cfg.proposals;
+    app.audit_proposal_redacted = cfg.audit_proposal_redacted;
     app.memory_query = cfg.memory_query.clone();
     app.mcp_origin = oliviadb_server::mcp::origin_from_public_url(&cfg.public_url);
     if let Some(p) = &cfg.audit_log {
@@ -355,7 +435,7 @@ fn main() {
     if let Some(d) = &cfg.dli {
         // Holds the databases' stores until the server ends; refused when a DL/I program
         // (or another server) holds one.
-        let dli = oliviadb_server::dli::Dli::open_with(d, cfg.cache_bytes).unwrap_or_else(|e| die(format!("DL/I databases: {e}")));
+        let dli = oliviadb_server::dli::Dli::open_on(d, cfg.cache_bytes, process_node).unwrap_or_else(|e| die(format!("DL/I databases: {e}")));
         oliviadb_server::elog!("oliviadb-server DL/I databases, read only, held exclusively: {}", dli.databases().join(", "));
         if let Some(p) = &dli.programs {
             let mut g: Vec<String> = p.grants.iter().map(|(k, v)| format!("{k}: {}", v.join(" "))).collect();
@@ -382,6 +462,10 @@ fn main() {
             .unwrap_or_else(|e| die(format!("reload thread: {e}")));
     }
     let _maint = app.spawn_native_maintenance(std::time::Duration::from_secs(1));
+    if let Some(plan) = cfg.pitr_archive.take() {
+        oliviadb_server::pitr::spawn_archive(&app, cfg.dir.clone(), plan).unwrap_or_else(|e| die(format!("pitr_archive: {e}")));
+        oliviadb_server::elog!("oliviadb-server PITR archive schedule on");
+    }
     if app.native.is_some() && !cfg.type_stats_interval.is_zero() {
         oliviadb_server::typestats::spawn_sampler(&app, cfg.type_stats_interval);
     }
@@ -443,7 +527,7 @@ fn main() {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(workers).enable_all().build().unwrap_or_else(|e| die(format!("server runtime: {e}")));
     rt.block_on(async {
         #[cfg(unix)]
-        shutdown_on_signal(app.clone(), cfg.shutdown_grace, cfg.dir.clone());
+        shutdown_on_signal(app.clone(), cfg.shutdown_grace, cfg.shutdown_linger, cfg.dir.clone());
         if let Some(addr) = &cfg.resp_listen {
             let l = tokio::net::TcpListener::bind(addr).await.unwrap_or_else(|e| die(format!("{addr}: {e}")));
             oliviadb_server::elog!(

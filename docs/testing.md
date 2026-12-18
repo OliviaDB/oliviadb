@@ -30,7 +30,7 @@ ephemeral server also runs without Docker: see [An ephemeral server](#an-ephemer
 
 ## What you need
 
-Docker (or a compatible daemon) and an image of the server, `ghcr.io/oliviadb/oliviadb:0.5.5`
+Docker (or a compatible daemon) and an image of the server, `ghcr.io/oliviadb/oliviadb:0.6.0`
 or one you built ([Docker](docker.md)). The libraries below run the image's `oliviadb-server`
 with a configuration of their own, so the image's start variables (`OLIVIADB_*`) do not apply.
 
@@ -48,7 +48,7 @@ a client of each protocol per principal, `restartWith(schema)`, `cli(...)` and `
 
 ```java
 @Container
-static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.5.5")
+static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.0")
         .withSchema(Path.of("src/main/resources/ledger.olv"))
         .withKey("teller", Map.of())                       // principal, attributes
         .withKey("support", Map.of("branch", "B1"));
@@ -60,7 +60,7 @@ void postsAnEntry() {
 }
 ```
 
-* `withKey(principal, attrs)` makes a random key with the profiles `read` and `memory`;
+* `withKey(principal, attrs)` makes a random key with the profiles `read` and `write`;
   `withKey(tenant, principal, attrs, profiles)` another tenant or the `admin` profile. The key is
   read back with `db.key("teller")`. Keys belong to the configuration: they are given before the
   container starts.
@@ -88,6 +88,25 @@ void postsAnEntry() {
   and the first key's secret — or `withDefaultPrincipal("support")`) automatically without
   `oliviadb.client.*` test properties; see [Spring Boot](spring.md#testing-with-serviceconnection).
 
+* **No Docker: `OliviaDbServer`.** The same module runs the `oliviadb-server` binary as a process in
+  its ephemeral mode, with the connection side of the container and a port range and a name for CI
+  that hands them out:
+
+  ```java
+  try (OliviaDbServer s = OliviaDbServer.builder()
+          .binary(Path.of("/opt/oliviadb/oliviadb-server"))   // or OLIVIADB_SERVER_BIN
+          .name("ledger-it-1").ports(21100, 21200)
+          .schema(Path.of("ledger.olv")).start()) {
+      OliviaDbClient h = s.http();                           // principal "tester", tenant "test"
+  }
+  ```
+
+  It needs `openssl` on the path for the test certificate. `close()` stops the process and removes its
+  directory. It has one tenant and one principal (`principal("ledger-svc")` names the service a typed
+  schema's profile is written for); use the container for several keys, `restartWith` and
+  `freshTenant`. The same helper is in [Python](#python), [JavaScript](#javascript) and [Rust](#rust)
+  (below). Still open: in-process aggregates (#212).
+
 The module is built on Testcontainers 2; with 1.x the Docker Desktop of 2026 is not found.
 
 ## Python
@@ -98,7 +117,7 @@ from oliviadb.testing import OliviaDbContainer
 class LedgerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.db = OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.5.5", schema="ledger.olv",
+        cls.db = OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.0", schema="ledger.olv",
                                    keys={"teller": {}, "support": {"branch": "B1"}}).start()
 
     @classmethod
@@ -111,7 +130,36 @@ class LedgerTest(unittest.TestCase):
         http = self.db.http("teller")               # OliviaDbClient
 ```
 
-With pytest, make the same in a `scope="session"` fixture that yields the started container.
+With pytest, the package registers the plugin `oliviadb.pytest_plugin`: the session fixtures `oliviadb_container`
+(the image in `OLIVIADB_IMAGE`; the test is skipped without it or without Docker) and `oliviadb_server` (the
+binary in `OLIVIADB_SERVER_BIN`, no Docker; skipped without it). Constructor arguments come from the session fixtures
+`oliviadb_container_options` and `oliviadb_server_options`, which return `{}` and which you override:
+
+```python
+@pytest.fixture(scope="session")
+def oliviadb_container_options():
+    return {"schema": "ledger.olv", "keys": {"teller": {}}}
+
+
+def test_balance(oliviadb_container):
+    with oliviadb_container.http("teller") as http: ...
+```
+
+`pytest -p no:oliviadb` turns the plugin off. In async code, `await db.connect_async("teller")` (also on
+`TenantSession` and `OliviaDbServer`) is the asyncio native client of `connect`; give it to
+`AsyncDb.native(...)` for typed requests and end it with `await client.aclose()`.
+
+No Docker: `OliviaDbServer` runs the `oliviadb-server` binary (`binary=` or `OLIVIADB_SERVER_BIN`; `openssl`
+makes the certificate) in its ephemeral mode, with the connection side of the container, a port range and a
+name:
+
+```python
+from oliviadb.testing import OliviaDbServer
+
+with OliviaDbServer(name="ledger-it-1", port_range=(21100, 21200), schema="ledger.olv", principal="teller") as srv:
+    http = srv.http()                # OliviaDbClient
+    native = srv.connect()           # NativeClient
+```
 
 For a tenant of its own per test and a seed from a fixture file:
 
@@ -126,7 +174,7 @@ with session.http() as http, session.connect() as native: ...
 ```ts
 import { OliviaDbContainer } from "@olivia-db/client/testing";
 
-const db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.5.5", { schema: "ledger.olv" });
+const db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.0", { schema: "ledger.olv" });
 db.addKey("teller");
 db.addKey("support", { attrs: { branch: "B1" } });
 await db.start();
@@ -143,6 +191,21 @@ const http = session.http();
 const native = await session.connect();
 ```
 
+No Docker: `OliviaDbServer` runs the `oliviadb-server` binary (`binary` or `OLIVIADB_SERVER_BIN`; `openssl` makes
+the certificate) in its ephemeral mode, with the connection side of the container, a port range and a name:
+
+```ts
+import { OliviaDbServer } from "@olivia-db/client/testing";
+
+const srv = await OliviaDbServer.start({ name: "ledger-it-1", portRange: { from: 21100, to: 21200 }, schema: "ledger.olv" });
+try {
+  const http = srv.http();
+  const native = await srv.connect();
+} finally {
+  await srv.stop();                // the process ends and its directory is removed
+}
+```
+
 `@olivia-db/client/testing` imports Node's modules; the client itself does not, so it stays
 usable where only `fetch` exists.
 
@@ -156,7 +219,7 @@ oliviadb = { version = "0.5", features = ["testing"] }
 ```rust
 use oliviadb::testing::OliviaDbContainer;
 
-let mut db = OliviaDbContainer::new("ghcr.io/oliviadb/oliviadb:0.5.5").schema("ledger.olv");
+let mut db = OliviaDbContainer::new("ghcr.io/oliviadb/oliviadb:0.6.0").schema("ledger.olv");
 db.add_key("teller")?;
 db.add_key_with("support", &[("branch", "B1")], &["read", "memory"])?;
 db.start()?;                       // keys are configuration: give them before start
@@ -170,6 +233,18 @@ let out = db.cli(&["schema", "check", "/data/schema.olv"])?;
 let s = db.fresh_tenant("teller", &[], &["read", "memory"])?; // a bearer JWT; no restart, no new key
 s.load_ndjson("fixtures/accounts.ndjson", oliviadb::testing::DEFAULT_BATCH_SIZE)?;
 let http = s.http()?;
+```
+
+No Docker: `OliviaDbServer` runs the `oliviadb-server` binary (`OliviaDbServer::new(path)`, or `from_env()` with
+`OLIVIADB_SERVER_BIN`; `openssl` makes the certificate) in its ephemeral mode, with the connection side of the
+container, a port range and a name; `stop()` or a drop removes its directory:
+
+```rust
+use oliviadb::testing::OliviaDbServer;
+
+let srv = OliviaDbServer::from_env()?.name("ledger-it-1").port_range(21100, 21200).schema("ledger.olv").principal("teller").start()?;
+let http = srv.http()?;
+let native = srv.connect()?;
 ```
 
 The container is removed when `db` is dropped. For a test binary with many tests, start it once
@@ -202,7 +277,7 @@ echo "$key" > api-key
 cat > ephemeral.json <<EOF
 {"listen": "127.0.0.1:8443", "dir": ":memory:", "ephemeral": true,
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$key")", "tenant": "test",
-               "principal": "tester", "profiles": ["read", "memory"]}]}
+               "principal": "tester", "scopes": ["read", "write"]}]}
 EOF
 oliviadb-server --config ephemeral.json > server.log 2>&1 &
 echo $! > oliviadb.pid
@@ -352,3 +427,36 @@ assertEquals(0, db.cli("schema", "check", "/data/schema.olv").getExitCode());
     entry as teller, checks that support in another branch cannot read it, restarts with
     ledger-v2.olv and checks the entry is still there. Run it with OLIVIADB_IMAGE set.
     ```
+
+## Simulation and fuzzing of OliviaDB itself
+
+This section is for people who change OliviaDB. The repository tests the engine four ways, from the
+engine out to the protocols; each has a short run in every pull request and a long one every night.
+
+| What | Checks | Run it | Long run (nightly) |
+| --- | --- | --- | --- |
+| `oliviadb-sim` | The core engine over simulated storage with write and sync errors, torn tails and crashes; every commit synced, background threads off | `cargo run --release -p oliviadb-sim -- --seeds 100` | `--seeds 2000` |
+| `oliviadb-engine-dli` `tests/sim.rs` | DL/I programs (ISRT, GU, REPL, DLET) over the same simulated storage: what a program leaves in the database across crashes | `cargo test -p oliviadb-engine-dli --test sim` | none yet (a fixed set of seeds) |
+| `oliviadb-engine-dli` `tests/positional_model.rs` | Each DL/I call's status, segment and **position**: GU, GN, GNP, GHN with DLET and REPL, ISRT, against a model of the hierarchy | `cargo test -p oliviadb-engine-dli --test positional_model` | `OLIVIADB_SIM_SEEDS=3000` |
+| `oliviadb-server` `tests/txn_model.rs` | The server's transaction path: `POST /v1/txn` with insert, update (`fields` and `add`), delete (`if_exists`), `check` conditions and a unique index, against a model that says which transactions commit and what they leave | `cargo test -p oliviadb-server --test txn_model` | `OLIVIADB_SIM_SEEDS=400` |
+| `open/fuzz` | Parsers of bytes from outside (frames, SQL text, WAL, tables, schema source) under libFuzzer | see `open/fuzz/Cargo.toml` | `fuzz.yml` |
+
+A failing seed prints its number and the call or transaction that differed. Run that seed alone by
+setting `OLIVIADB_SIM_SEEDS` to it and reading the first lines of the output; the per-seed functions
+are deterministic (the random generator is `oliviadb_core::rng::Rng`).
+
+The model tests are not allowed to pass vacuously. Each asserts that every kind of call or outcome
+occurred in quantity, and each has a second test that plants a fault in the model (the model forgets a
+deleted dependent segment, or ignores the unique index) and requires the run to report it. When you add a
+call or an operation to a generator, extend the model first, and the counts the test asserts.
+
+A model follows a public rule, never what the engine printed: the DL/I model uses the rules of IBM's
+*IMS Application Programming* manual (GN returns the next segment after the position, GB at the end; GNP
+returns the next dependent of the established parent, GE when there is none; DLET removes the dependents and
+leaves the position at the deleted segment), and the transaction model uses the documented all-or-nothing
+rule of `native-protocol.md`. Where a rule is not stated (the position after a failed call), the model
+issues no call that depends on it.
+
+Not covered yet: the simulator with background flush and compaction and group commit (`oliviadb-sim` runs
+with `sync: true` and background threads off), and the same request over HTTP, native, RESP, MCP and SQL
+compared with each other. Both stay open in issue 301.

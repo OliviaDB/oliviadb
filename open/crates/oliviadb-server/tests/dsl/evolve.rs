@@ -31,7 +31,7 @@ fn main() {
     http.txn(|t| t.update_checked(Customer::key("C1").account("A1"), |a| a.memo = "moved".into())).unwrap();
     assert_eq!(layout(&http, "A1"), <Account as Model>::LAYOUT);
     // A patch over the native protocol, the same.
-    rows.update(Customer::key("C1").account("A2"), AccountPatch::new().set_memo("n2".into())).unwrap();
+    rows.update(Customer::key("C1").account("A2"), AccountPatch::new().set_memo("n2".into())).send().unwrap();
     assert_eq!(layout(&rows, "A2"), <Account as Model>::LAYOUT);
     for db in [&http, &rows] {
         let c = db.get(Customer::key("C1")).tree().send().unwrap();

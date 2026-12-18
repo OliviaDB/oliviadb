@@ -26,7 +26,9 @@ through the server) finds nothing.
 | NDJSON, CSV, Parquet (`path` and `fields`) | `oliviadb bulk load --kind dli --format ndjson\|csv\|parquet` | open core | fields encoded by the DBD's `FIELD` statements |
 | OliviaDB's text extract (one JSON line per database record) | `oliviadb load --store DIR --lib DIR --in FILE` offline | open core | the fastest load: key-ordered tables written straight to the store; not for an HDAM database with the installation's module (stage 3) |
 | An HD Reorganization Unload, HISAM or SHISAM data sets, a DEDB unload | `oliviadb-migrate load --format hd\|hisam\|shisam\|dedb --dbd NAME --in FILE` offline | **OliviaDB Enterprise** | keys, secondary indexes and logical links rebuilt; what is refused is listed in [operations](../operations.md#ims-unloads-and-data-sets-oliviadb-migrate-load-format) |
-| A database kept in step with IMS from its logs, for a cut-over with a short freeze | | **planned**: [#180](https://github.com/OliviaDB/oliviadb/issues/180), release 0.6.0 | not available: plan a freeze for the final unload and load (stage 7) |
+| OliviaDB's portable unload format, offline | `oliviadb load --format ims-unload --dbd NAME --in FILE` | open core | for a store without a running server; replaces the contents of the database |
+| Changes committed on IMS since an unload, as OliviaDB's portable change file ([spec](../spec/change-file-format.md)) | `oliviadb apply --in FILE [--after TIME]` | open core | a capture program on IMS writes the file; see "Changes since the unload" below |
+| A database kept in step with IMS **from its logs** | | not a migration path | OliviaDB Enterprise reads IMS logs with data capture records into a read-only replica (below); the open core reads no IMS log: use the change file |
 
 OliviaDB Enterprise also builds a read-only replica of IMS databases for agents and SQL, kept
 current from IMS logs with data capture records ([embedding, C ABI
@@ -209,7 +211,7 @@ ORDDB: 3 segments
 The server must be running (stage 3) and hold the stores. `oliviadb bulk load` sends the file
 to it over its local native socket, in batches; each batch is one commit of ordinary DL/I
 inserts under the operator's view PSB (it needs `PROCOPT` `I` or `A` on every segment, and the
-key's profiles `admin` and `memory`).
+key's profiles `admin` and `write`).
 
 <!-- test: guide-mainframe/42-load.sh -->
 ```sh
@@ -323,6 +325,103 @@ database into an empty store: do not patch a loaded database by hand.
     decoded source, and oliviadb check --online on every store it can open. Give me one line
     per database, and for any difference the first three differing segments with their bytes
     on both sides.
+    ```
+
+## Changes since the unload (a short freeze)
+
+An unload takes time, and IMS goes on updating while it is transferred and loaded. The open
+core can load the unload, then apply the changes IMS committed after it, so the final freeze
+only has to cover the last few changes instead of the whole transfer.
+
+What is supported:
+
+* **Initial load** from the portable unload format, offline (`oliviadb load --format
+  ims-unload`) or through the server (`oliviadb bulk load`, step 4).
+* **Ongoing capture** from OliviaDB's portable change file ([format](../spec/change-file-format.md)):
+  `ISRT`, `REPL` and `DLET` of segments, grouped in units of work by commit lines, each unit one
+  OliviaDB commit. `oliviadb apply` keeps the position it reached in the store, so a run can be
+  repeated or continued with a longer file; `--after TIME` leaves out the units the unload
+  already holds (those committed at or before the time the unload was taken).
+* The database is read by DL/I programs only after the last file is applied; while changes are
+  applied nothing else writes it.
+
+What is not supported:
+
+* **Reading IMS logs.** The open core reads no IMS log or data capture record: a capture
+  program on IMS (an exit, or a program that reads your own change records) writes the change
+  file. Reading the logs is OliviaDB Enterprise.
+* **A change file produced for you.** Neither IMS nor OliviaDB writes one by itself: you write the
+  capture program, from the format.
+* **Checking that the unload and the first change fit.** The applier does not know at which
+  source time the unload was taken: you give it with `--after`. A change that finds the copy
+  different (a delete of a segment that is not there) is counted and the command exits 4: a
+  nonzero count means the unload and the changes do not fit, so load again.
+* **Applying while programs write the copy**, and a cut-over without the final freeze: the
+  last unit is only known when IMS has stopped.
+
+The rehearsal loads a database of two parts, then applies one unit that changes one part and
+adds another (the rehearsal's data is ASCII, so the hexadecimal bytes can be read; on IMS they
+are the EBCDIC bytes the database holds):
+
+<!-- test: schema-ims-capture/lib/PARTDB.dbd -->
+```text
+         DBD   NAME=PARTDB,ACCESS=(HIDAM,VSAM)
+         SEGM  NAME=PART,PARENT=0,BYTES=20
+         FIELD NAME=(PARTNO,SEQ,U),BYTES=8,START=1,TYPE=C
+         FIELD NAME=DESC,BYTES=12,START=9,TYPE=C
+         DBDGEN
+         FINISH
+         END
+```
+
+<!-- test: schema-ims-capture/10-capture.sh -->
+```sh
+# The unload, taken at source time 100 (in the rehearsal: made from two records).
+cat > P.ndjson <<'DATA'
+{"path":"PARTDB/PART/P00001","fields":{"PARTNO":"P00001","DESC":"BOLT"}}
+{"path":"PARTDB/PART/P00002","fields":{"PARTNO":"P00002","DESC":"NUT"}}
+DATA
+oliviadb bulk convert --dbd lib/PARTDB.dbd --from ndjson --to ims-unload --runtime ascii-be \
+  --in P.ndjson --out PARTDB.unl > /dev/null
+# The changes IMS committed afterwards: P00001 gets a new description, P00003 is added.
+# (A unit at time 90, which the unload already holds, is in the file too.)
+cat > changes.ndjson <<'DATA'
+{"op":"DLET","dbd":"PARTDB","segment":"PART","ckey":"x:","data":"x:503030303039202047484f535420202020202020","time":90}
+{"commit":true,"time":90}
+{"op":"REPL","dbd":"PARTDB","segment":"PART","ckey":"x:","data":"x:5030303030312020574153484552202020202020","time":101}
+{"op":"ISRT","dbd":"PARTDB","segment":"PART","ckey":"x:","data":"x:5030303030332020534352455720202020202020","time":101}
+{"commit":true,"time":101}
+DATA
+oliviadb load --store plant --lib lib --ascii --format ims-unload --dbd PARTDB --in PARTDB.unl
+oliviadb apply --store plant --lib lib --ascii --in changes.ndjson --after 100
+# Again: nothing is applied twice.
+oliviadb apply --store plant --lib lib --ascii --in changes.ndjson --after 100
+oliviadb extract --store plant --lib lib --ascii --dbd PARTDB 2>/dev/null | grep -o '"data":"x:[0-9A-F]*"'
+```
+
+<!-- test: schema-ims-capture/10-capture.out -->
+```text
+loaded 2 segments into PARTDB (0 roots, 0 deleted segments dropped, 0 control records)
+applied 1 units (2 changes), 0 units already applied skipped, 0 changes found the copy different
+applied 0 units (0 changes), 1 units already applied skipped, 0 changes found the copy different
+"data":"x:5030303030312020574153484552202020202020"
+"data":"x:50303030303220204E5554202020202020202020"
+"data":"x:5030303030332020534352455720202020202020"
+```
+
+`oliviadb apply` prints the units and changes applied, the units skipped because the store
+already holds them, and the changes that found the copy different; it exits 0, 4 when any
+change found the copy different, and 3 when the file or a line of it is refused (the message
+names the line).
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-migrate skill, plan the capture for our cut-over from the runbook's
+    "Changes since the unload": which of our IMS databases change while the unload is
+    transferred, a capture program on IMS that writes OliviaDB's change file (ISRT, REPL, DLET
+    with the concatenated key and the segment bytes, one commit line per IMS sync point), and
+    the order: unload at time T, load, then oliviadb apply --after T on each file until the
+    last one, taken in the freeze. Say what the applier reports for a database that did not fit.
     ```
 
 Next: [stage 5, run the programs](programs.md).

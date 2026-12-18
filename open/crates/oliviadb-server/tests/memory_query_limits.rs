@@ -19,6 +19,7 @@ fn key(k: &str, principal: &str, profiles: Vec<Profile>) -> ApiKey {
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: HashMap::new(),
+        act_for: vec![],
     }
 }
 
@@ -114,5 +115,18 @@ async fn trust_in_sql_is_the_number_the_other_tools_show() {
     assert_eq!(q["rows"][0][0], shown, "{q}");
     let (_, q) = post(a, "/v1/memory/query", "key-a", &json!({"sql": format!("SELECT count(*) FROM memory.facts WHERE trust = {shown}")})).await;
     assert_eq!(q["rows"][0][0], json!(1), "{q}");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// Issue 283: a scan of `memory.facts` pays only for facts; the episodes of the same store do
+/// not count against `scan_rows`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_facts_scan_does_not_count_episodes() {
+    let (a, d) = start("memq-facts", Some(5)).await;
+    remember(a, 8).await;
+    let (st, r) = post(a, "/v1/memory/facts", "key-a", &json!({"entity": "svc", "attr": "owner", "value": "ann", "evidence": "test"})).await;
+    assert_eq!(st, 200, "{r}");
+    let (st, q) = post(a, "/v1/memory/query", "key-a", &json!({"sql": "SELECT entity, attr FROM memory.facts"})).await;
+    assert_eq!((st, &q["rows"][0][0]), (200, &json!("svc")), "{q}");
     let _ = std::fs::remove_dir_all(d);
 }

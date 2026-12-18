@@ -578,8 +578,9 @@ Version 11 adds (`oliviadb_abi_version()` returns 12 since version 12, below):
   database is opened, p.108).
 * **Compression-only edit routines** (SEGM `COMPRTN=`):
   `oliviadb_declare_compression_only(sys, name)`. A routine that only compresses changes
-  nothing a program sees, so OliviaDB stores the segments as programs see them (and
-  compresses its own blocks). A routine not declared refuses its database: edit routines
+  nothing a program sees, so OliviaDB stores the segments as programs see them,
+  uncompressed: plan the disk space for the expanded data. Only the key prefix shared with
+  the neighbouring entry is left out. A routine not declared refuses its database: edit routines
   that change data are not supported yet.
 
 Data Capture exit routines (`EXIT=name`) refuse their database; `EXIT=*` (logging only) is
@@ -713,6 +714,7 @@ calls to the server when told to.
 | `OLIVIADB_DLI_STORE` | the store, when the server serves several |
 | `OLIVIADB_DLI_READ_AHEAD` | the most GN/GNP calls the server may run ahead of a program (default 1024, the window follows the program per PCB; `0` off) |
 | `OLIVIADB_DLI_RECORD_PREFETCH` | `0`: never ask for the database record after a GU (default on); also the connect option `record_prefetch` |
+| `OLIVIADB_DLI_COMPACT` | `0`: ask for no compact call frames (default on; the server must offer `dli_compact`); also the connect option `compact` |
 | `OLIVIADB_DLI_PATTERN` | `0`: learn no call patterns and send none (default on); also the connect option `pattern`; server side `programs.pattern_bytes` (0 off) |
 | `OLIVIADB_DLI_DEFER_REPL` | `1`: a REPL right after a successful GHU, GHN or GHNP answers blank at once and is sent with the program's next call, in the same request when that is a GHU, GHN or GHNP on the same PCB (one round trip per record of an update sweep instead of two); also the connect option `defer_repl`. **Off by default, and a change of the REPL's meaning**: the REPL's own status (DA for a changed key field, an abnormal end, a lost connection) comes with the next call, which then answers that status and does not run; a commit point (`oliviadb_sync`), group, INQY or program end sends the REPL first and fails with the status in `oliviadb_last_error`; a backout drops it. Use it only for programs that check the status of a REPL by the status of the call that follows, or not at all, as an adapter batching its UPDATE statements does. **What the manual says, and why it stays opt-in**: IMS's DL/I status code tables (IBM Documentation, IMS 13, "About DL/I status codes", https://www.ibm.com/support/knowledgecenter/SSEPH2_13.1.0/com.ibm.ims13.doc.msgs/compcodes/ims_dlistatuscodestables.htm) list for REPL the codes `DA` (segment key field or nonreplaceable field changed), `RX` (violated replace rule), `DJ` (no preceding successful GHU or GHN call, or an SSA supplied at a level not retrieved), `AM` (call function not compatible with the processing option, segment sensitivity or definition), `AJ`, `AC`, `AU`, and the unavailable-data and lock codes `BA`, `BB`, `BD`; every one is the status of the REPL call itself, which an application tests right after the call. With `defer_repl` the REPL answers blank, so a program that branches on `DA`, `RX` or `AM` of the REPL itself sees them one call late, on a GHU, GHN or GHNP that did not run, and `BA`/`BB`/`BD` of the REPL are not seen where the program expects them. The page gives no timing beyond the call (it says nothing of a status coming later), so the deferred form cannot be claimed to conform: it is an adapter option, not the default. A program whose REPLs cannot fail on those codes (its own key never changes, its PSB allows replace, it holds the segment) loses nothing; for any other the default (one round trip more per REPL) is the DL/I behaviour. |
 
@@ -826,6 +828,41 @@ Every member has its own inputs and output status, I/O area and optional PCB mas
 A group stops on its first nonblank status or failure; all returned statuses are available
 before the application makes another call. Commit points, program isolation, positioning
 and holds are the ordinary calls' rules, not group-level rules.
+
+### Replace a segment and move on in one round trip
+
+A program that replaces the segment it holds and then reads the next one (the loop of a batch
+update: `GHN`, change the area, `REPL`, `GHN`, ...) does not need a round trip for the `REPL`: send
+the `REPL` and the next hold call as one group with `oliviadb_call_group` (the group of 3.7 of the
+DL/I programs specification). The server runs the `REPL` first, keeps the update locks the hold
+walk took, and runs the next `GHN` (or `GHU`, `GHNP`) in the same request, so the update costs no
+round trip of its own and the program loses nothing it had before:
+
+```c
+unsigned char io_next[SEG_LEN];
+oliviadb_arg repl_args[1] = { { io_cur, SEG_LEN } };      /* the changed segment, as for REPL */
+oliviadb_arg ghn_args[2]  = { { io_next, SEG_LEN }, { ssa, SSA_LEN } };
+oliviadb_group_call g[2] = {
+    { {'R','E','P','L'}, repl_args, 1, NULL, 0 },
+    { {'G','H','N',' '}, ghn_args,  2, NULL, 0 },
+};
+int n = oliviadb_call_group(prog, 1, pcb, sizeof pcb, g, 2);
+/* n < 0: the group or the connection failed (do not send it again). Otherwise g[0].status is the
+ * REPL's own status, g[1].status the GHN's. When the REPL's status is not blank, n is 1: the GHN
+ * was not run, and g[0].status is what the program sees from its REPL. */
+```
+
+Each member keeps its own status code, so a refused `REPL` (`DA`, `DJ`, `AM`, and the like) is
+returned as the REPL's status, never as the next call's, and the following call is not run (the
+rule of 3.7: a group stops on its first nonblank status). That is the soundness condition; it is
+why a `REPL` that "answers blank at once" without being run (`OLIVIADB_DLI_DEFER_REPL`) is off by
+default and a group is the way to do this. A group needs client mode and a server that offers
+`dli_call_group`; the ordinary calls work as before. The example's behaviour (the `REPL` runs
+before the next hold, the update locks are kept, a stopped group does not run what follows) is
+tested by `grouped_replace_and_delete_run_before_the_next_hold_without_releasing_update_locks` and
+`grouped_load_returns_the_failing_member_and_does_not_run_the_rest`
+(`open/crates/oliviadb-server/tests/dli_programs.rs`); the documentation snippet runner builds
+`capi.c` in process, where groups do not exist, so this example is not run by it.
 
 ## C ABI version 18: a group closed by a commit point
 

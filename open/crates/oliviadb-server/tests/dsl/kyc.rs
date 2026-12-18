@@ -28,7 +28,7 @@ fn main() {
     let a1 = &t.accounts[0];
     assert_eq!(a1.status, AccountStatus::Closed, "teller closed it");
     let txns: Vec<(String, &str)> = a1.txns.iter().map(|x| (x.amount.to_string(), x.merchant.text.as_str())).collect();
-    assert_eq!(txns, [("-12.00".to_string(), "M2"), ("-4.50".into(), "M1"), ("-3.00".into(), "M1")]);
+    assert_eq!(txns, [("-12.00".to_string(), "M2"), ("-3.00".into(), "M1"), ("-4.50".into(), "M1")]);
     let notes: Vec<&str> = t.notes.iter().map(|n| n.text.as_str()).collect();
     assert_eq!(notes, ["first", "called back"], "teller put the second note before the first");
     // as_of allowed: the account before teller's update.

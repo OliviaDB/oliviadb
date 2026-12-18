@@ -55,6 +55,7 @@ async fn problems_about_a_field_name_it_and_problems_about_a_limit_carry_it() {
         sha256: sha256(b"k"),
         identity: Identity { tenant: "acme".into(), principal: "w".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: HashMap::new(),
+        act_for: vec![],
     };
     let ap = AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap();
     let app = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![key] }, Arc::new(MemoryOnly)).with_profiles(ap).with_native_data().unwrap();

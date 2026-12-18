@@ -74,6 +74,7 @@ fn start_server(tag: &str) -> String {
                 // Notice: NO Profile::Admin — ordinary Read + Memory keys only.
                 identity: Identity { tenant: "t".into(), principal: principal.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
                 attrs: attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>(),
+                act_for: vec![],
             };
             let auth = AuthConfig {
                 jwt: None,
@@ -149,6 +150,16 @@ fn export_tree_and_import_support_insert_put_parallel_resume_and_refusals() {
         export(&mut src, &ExportOptions { aggregate: "Customer".into(), tree: true, as_of: None, page: 2, ..ExportOptions::default() }, &mut out).unwrap();
     assert_eq!(exp.records, 6);
     assert!(exp.tree);
+
+    // The same export with the subtrees of a page read by 4 threads is the same file, line for line, in the order of the listing (issue 295).
+    let mut sequential = Vec::new();
+    export(&mut src, &ExportOptions { aggregate: "Customer".into(), tree: true, page: 4, concurrency: 1, ..ExportOptions::default() }, &mut sequential)
+        .unwrap();
+    let mut parallel = Vec::new();
+    let par = export(&mut src, &ExportOptions { aggregate: "Customer".into(), tree: true, page: 4, concurrency: 4, ..ExportOptions::default() }, &mut parallel)
+        .unwrap();
+    assert_eq!(par.records, 6);
+    assert_eq!(String::from_utf8(parallel).unwrap(), String::from_utf8(sequential).unwrap());
 
     // Import into fresh server with --mode insert --parallel 4 --resume using ordinary aggregate-scoped key.
     let mut dst = HttpApi::new(&dst_url, "k-writer", None).unwrap();

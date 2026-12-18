@@ -23,12 +23,14 @@ can be changed in the server's configuration.
 | Request rate | 20,000 requests a second from one client address (bursts of 40,000), 10,000 a second from one caller (bursts of 20,000); the server logs them at start | HTTP 429 `rate-limited` with `Retry-After` (whole seconds, at least 1) and `retry-after-ms` (the exact wait, also `retry_after_ms` in the problem): wait that long and send again. Raise, or set to 0 for a benchmark or an internal service | `http_limits`: `requests_per_second_per_address`, `burst_per_address`, `requests_per_second_per_caller`, `burst_per_caller` (0: no limit) |
 | Blocking requests worked on at a time, shared by HTTP and native | 256; a request waits at most 5 s for a place | HTTP or native 503 `busy`, retryable: the work did not run | `http_limits`: `max_blocking`, `blocking_wait_ms` |
 | Native requests in flight on one connection | 1,024, advertised as `max_streams` in READY | native `ERROR 429` (`P09`), retryable; the connection stays open | `native_limits.max_streams` |
+| Native change stream without credit | a stream opened with `credit=N` (`native-protocol.md` 3) sends at most the frames the client has granted with CREDIT, keeps only its position while paused, and is ended with ERROR 503 `stream-paused` (retryable, with the position to resume from) after 60 s without credit; a stream opened without `credit` is as before (TCP's back-pressure only) | native `ERROR 503`; the connection stays | `native_limits.credit_timeout_ms` |
 | Native `CHANGES` streams and HTTP event streams of one principal | 8 per principal, 256 per server, shared by both protocols | native `ERROR 429` on that stream (the connection stays open), or HTTP 429 `too-many-requests`; the place comes back when the stream ends or its connection drops | `stream_limits`: `max_per_principal`, `max_total` |
 | HTTP request body | 1 MiB, including for `POST /v1/txn` and `POST /mcp` | HTTP 413 `body-too-large` | fixed |
 | Incoming native-protocol frame | 1 MiB, including the frame header | native `ERROR 413` (`P08`); connection closed | `native_limits.max_frame` |
-| A page of a list | `limit` 1 to 1,000 entries; `offset` at most 10,000. The listing of aggregates (`GET /v1/aggregates/...`) refuses a `limit` outside 1 to 1,000 or one that is not a number with 400 `invalid-request`; agent state (`state_list`) refuses it with the message `limit must be 1 to 1000`, answered 422; the memory lists (`memory_list_facts`, `memory_list_episodes`) are not 1 to 1,000 lists: their tool schema gives 1 to 200 | 400 on aggregates, 422 on agent state | past 10,000 entries, page on with the cursor: pass the page's `next` as `after` (no depth limit) |
+| A page of a list | `limit` 1 to 1,000 entries; `offset` at most 10,000. The listing of aggregates (`GET /v1/aggregates/...`) refuses a `limit` outside 1 to 1,000 or one that is not a number with 422 `invalid-request` (member `limit`: the maximum); agent state (`state_list`) refuses it with the message `limit must be 1 to 1000`, answered 422; the memory lists (`memory_list_facts`, `memory_list_episodes`) are not 1 to 1,000 lists: their tool schema gives 1 to 200 | 422 | past 10,000 entries, page on with the cursor: pass the page's `next` as `after` (no depth limit) |
 | A write transaction on aggregates | 4 MiB of buffered writes and a server ceiling of 256 aggregate records, even for a single-write route | 413 `txn-too-large`; nothing is written | `txn_limits.max_bytes`, `txn_limits.max_records` |
 | A profile's transaction scope | one aggregate record unless the profile says `txn scope cross`; cross scope allows 16 records unless the profile specifies `max N records` | 403 outside the allowed scope; 413 `txn-too-large` over the cross-scope record count | the profile, `txn_limits.default_records` and `cross_txn` |
+| Creating the first record of a new `subject` | bounded by the disk's cache flush: each new subject key is a file the server flushes, and keys created at the same moment share one flush of the directory. On a laptop SSD about 120 new subjects per second from one client and about 250 from sixteen; records of subjects that exist are not limited by this | none; the request waits | the disk |
 | Context packs of agent memory | kept 24 hours, the newest 256 per principal, 16,384 per server | HTTP 404 on `memory_expand` of a dropped pack | fixed |
 | A DL/I call waiting for a lock (server) | `oliviadb serve`: 30 s; the network server: no limit unless set | `oliviadb serve`: a refusal the client retries; the network server: the program ends with U3310, backed out | `oliviadb serve --lock-wait`; the `dli` section's `programs.lock_timeout_s` |
 
@@ -39,7 +41,7 @@ The aggregate write limits use the same handler for HTTP (including `POST /v1/tx
 `TXN` and `WRITE` on the native protocol, MCP's `aggregate_txn`, and Redis facade writes.
 HTTP returns the problem status directly; the native protocol sends it in an `ERROR` frame,
 MCP returns a tool error, and Redis returns `ERR` for a limit violation.
-Use a key with the `memory` scope for writes as well as an access profile granting the
+Use a key with the `write` scope for writes as well as an access profile granting the
 operation. The scope also covers writes to operational aggregates; it is not limited to
 agent memory.
 
@@ -150,6 +152,7 @@ A value that would silently wrap is refused with an error naming it.
 | Path key (HPK) length | native aggregates (format 2): at most 4,096 bytes of encoded key parts per level and 8,192 bytes per path key, refused before anything is written with an error naming the bound (`spec/path-keys.md`, format 2, "Decisions"); a new twin whose ordinal would pass 1,024 bytes is refused with 422 and `limit` 1024, so the keys below it keep room; DL/I databases (format 1): no limit (lengths are varints in the log and tables) | `oliviadb-server/src/native/keys.rs` (`MAX_KEY_PARTS`, `MAX_PATH_KEY`), `spec/storage-format.md` | a bound for format-1 path keys |
 | Segment / value size | no limit (DBD `BYTES=` is read as a machine word; values are varint-length) | `dbd.rs`, `spec/storage-format.md` | an explicit bound; values larger than a block are stored but not measured |
 | Unit of work (commit) size | one commit is one write-ahead log record: its payload (8-byte version, varint operation count, and per operation a kind byte, a length-prefixed key and, for puts, a length-prefixed value; both lengths are varints) is at most 4 294 967 295 bytes (`wal::MAX_PAYLOAD`, the `u32` length field). A larger commit is refused before anything is written (`invalid: commit too large ...`); the engine is not poisoned and the commit has no effect. Manifest edit batches have the same bound | `open/crates/oliviadb-core/src/wal.rs`, `manifest.rs`, `db.rs` (`commit_at`) | the unit of work is buffered in memory until commit, so memory can run out well before that; this is a storage-format ceiling, not the aggregate write limit enforced by the server. Recovery need not tell an over-long record from a torn tail: none is ever written |
+| Subtree `move` / `copy` | 10,000 nodes per operation (413 `txn-too-large` before anything is written); refused: another type, inside itself, data-subject aggregates, subtrees with `ref` values, a move of a node that is referred to | `open/crates/oliviadb-server/src/native/relocate.rs` (`MAX_RELOCATE`) | references are positions and would have to be resolved again; data-subject values are sealed with their keys |
 | Aggregate write transaction | 4 MiB of buffered keys and values and 256 aggregate records by default, both configurable; profile scope imposes a separate record bound (above) | `open/crates/oliviadb-server/src/native/write.rs` (`Native::write`), `open/crates/oliviadb-core/src/otx.rs` (`OTx::write_bytes`) | |
 | Load mode | commits every 4 096 inserts (load programs have no backout) | `open/crates/oliviadb-dli/src/program.rs` (`LOAD_COMMIT_EVERY`) | |
 | Reload of an unload | commits every 10 000 records | `open/crates/oliviadb-dli/src/unload.rs` | |
@@ -177,6 +180,74 @@ A value that would silently wrap is refused with an error naming it.
 | Agent memory's recall index in memory | `recall_index_mb` (default 256 MiB) of caches; entity tables (one entry per entity and alias) and per-tenant statistics outside it | `open/crates/oliviadb-memory/src/diskix.rs`, spec `memory-index.md` | a tenant whose vectors exceed 60 % of the budget is searched by scanning its sealed vector entries (exact, slow); an approximate on-disk vector index is open |
 | Call statistics | one row per (program, PCB, function) in memory until `--reset`; latency percentiles at most 25 % above the true value | `open/crates/oliviadb-dli/src/stats.rs` | |
 | Native protocol on an HA node (`oliviadb-ha-node --serve`) | not served: the node opens the HTTP API (and `--sql`); `native_listen` in its configuration opens nothing | `oliviadb-ha` (enterprise repository) | a native listener on both nodes, the standby answering 503 retryable naming the primary, so that `NativePool` moves on; until then clients of a pair use HTTP (`docs/ha.md`) |
+
+## At a trillion segments and 100 TB
+
+An audit of the code for what would stop a store of about one trillion segments and 100 TB,
+made by reading it (2026-12-17); nothing was run at this size. Figures marked "estimate" are
+computed from the encodings in `spec/storage-format.md` and the default options, not measured.
+
+| what | width or bound | at that scale | consequence |
+|---|---|---|---|
+| Table (file) id, size, entry count, block count, offsets in a table | `u64` (varints and footer fields) | 100 TB in 8 MiB tables is about 12.6 million tables per tree; ids are never reused and 2^64 is out of reach | none |
+| Offsets inside one block and one index partition | `u32` | a block ends when it would pass its block size, so a restart offset never exceeds the block size (16 KiB by default, 4 KiB for point reads); one value may be larger than a block and then sits alone in its block | none |
+| One commit (write-ahead log record) | `u32` length: 4 GiB - 1 of payload | a unit of work that large is refused with an error naming the size (see above) | design bound; nothing wraps |
+| One manifest record (the snapshot written at rotation) | `u32` length, 4 GiB - 1; larger is refused with an error ("manifest edit batch too large") and the store is frozen, not corrupted | one entry per table, about 130 bytes with 20-byte keys (estimate): 12.6 million tables are about 1.6 GB, the record's ceiling is about 33 million tables, about 270 TB in 8 MiB tables | the ceiling is per tree, see follow-up 1 |
+| Manifest rotation | the manifest is rewritten whole when it passes `manifest_rotate_bytes` (4 MiB) | a snapshot longer than that (about 30,000 tables, 250 GB in one tree) was rewritten by **every** flush and compaction edit, so the cost of an edit grew with the size of the store. Fixed: the next rotation waits until the log after the snapshot is as long as the snapshot (test `manifest_rotation.rs`) | fixed |
+| Versions | 48 bits of milliseconds and a 16-bit counter in a `u64` | 65,536 commits a millisecond on one node before the counter carries into the milliseconds; the milliseconds last until the year 10,889 | none |
+| LSM levels | 7 by default; level 1 holds 64 MiB and each level 10 times the one before: 64 MiB, 640 MiB, 6.25 GiB, 62.5 GiB, 625 GiB, and 6.1 TiB at level 6, which is the last and has no bound of its own | a tree larger than about 7 TiB keeps the rest in level 6 as one sorted run of 8 MiB tables | follow-up 1 |
+| Memory to open a tree | the manifest is replayed and every table's smallest and largest key is held in memory | about 130 bytes a table (estimate): 1.6 GB for one 100 TB tree, 0.4 MB for a tree of 25 GB | follow-up 1 |
+| Recovery of a crash | the write-ahead logs not yet contained in tables (the manifest's log number), which a flush keeps to a memtable (8 MiB by default) times `max_immutable_memtables` | bounded by the memtable options, not by the size of the store | none |
+| Databases per DL/I store | `u16`: 65,534 | one database holds the segments; the count of segments is not stored in a counter that could wrap | refused with an error naming it when exhausted |
+| Segment count of an unload | `u64` count; each segment's data length is `u32` in the unload and reload format | a segment is at most 4 GiB there, well over a DBD `BYTES=` that fits a record | none |
+| Key length of one level | `u16`: 65,535, a longer DBD sequence field is refused when the DBD is read | | none |
+| Concatenated key of a logical parent and of a change record | length prefix of `u16` (`lcx_key` in `store.rs`, the change capture record in `capture.rs`) | a key of several levels is not bounded by the per-level bound; a concatenation over 65,535 bytes is **refused** with an error that names the length and the limit (it was written with a wrapped length). Tests `lcx_key_limit_tests`, `journal_limit_tests` | fixed; a DBD whose longest path could exceed the bound is not refused when it is read (the refusal is at the first write of such a key) |
+| HDAM randomizer address (relative block number, anchor point) | the block number is `u32`; the anchor point is stored in 16 bits and a randomizer result above 65,535 is stored as 65,535 | a DBD with more than 65,535 anchor points per block would place all its higher anchors on one: placement degrades, the data is not lost | open: refuse such an RMNAME when the DBD is read |
+| Partition number in a root key (HDAM and partitioned databases) | `u16` in the key bucket | more than 65,536 partitions of one database are not representable | open: refuse at the DBD |
+| Replicated log entry (`oliviadb-raftlog`) | payload `u32`, 4 GiB - 1; larger is refused (`MAX_PAYLOAD`) before it is written | a batch above 4 GiB is a refused write, not a truncated record | none |
+
+### Size of the shipped libraries
+
+The release builds without debug info (`debug = 0`, `strip = "debuginfo"` in the workspace
+`Cargo.toml`; the release workflow fails an ELF file that carries it or is over 60 MB). Measured on a
+macOS arm64 host with the release profile (thin LTO), `liboliviadb_dli_jni.dylib` is **4.4 MB** built
+alone and **5.2 MB** built with the other release packages in one `cargo build` (feature unification
+adds about 0.7 MB). The macOS libraries of a release are built on Linux with `cargo zigbuild`
+(`tools/macos/cross-build.sh`) and were measured at 17 to 19 MB (issue 274, 0.5.5): the extra size is
+not from the Rust profile or from the packages built together, so it comes from that cross
+link. **Open:** link the macOS JNI library on a macOS host or find what the zig link keeps
+(`-Wl,-dead_strip` is passed); until then the size check of the release workflow (60 MB) does not catch it.
+
+### Open: designs the audit asks for
+
+1. **A tree of 100 TB in one LSM.** One tree at the default 8 MiB table size has about 12.6
+   million tables in its last level; opening it reads a manifest of about 1.6 GB and holds the
+   keys of every table in memory, and a compaction into the last level picks among all of them.
+   The agent-memory and aggregate stores split data over many trees (`docs/memory-model.md`,
+   1,000 to 4,000 ranges per node); a DL/I database is one tree. Proposal: a table target size that grows with the level (64 MiB and over at
+   the last level), a manifest that is not one record (a snapshot per level, or a tree of
+   manifests), and a partitioned DL/I database (HALDB-style) as the way past a few terabytes.
+2. **Restore, text load, reload.** Restore at an older version rebuilds holding the store's
+   versions in memory, and the text load holds the whole database (rows above). Both are
+   proportional to the whole store; neither can run at 100 TB. Proposal: streaming rebuild and load.
+3. **Concatenated keys over 65,535 bytes.** Refused at the write (done, see the table). Left:
+   refuse, when the DBD is read (the schema's total key length of a path: the sum of the key
+   lengths of the levels), a database whose longest path could exceed 65,535 bytes; or widen the two
+   prefixes with a format version. Real IMS keys are far shorter (255 bytes), so this is a
+   guard, not a limit anyone is expected to meet.
+4. **Sync-point outcome records** are kept per client session ever seen and never removed (table
+   above): at a billion sessions they are the largest part of the catalog. Proposal: a retention period.
+5. **Backup and PITR time.** A full backup copies every table file: time is proportional to the size, as it must be; an
+   incremental backup is not implemented for the tree files (a copy of the files that changed since
+   the last one is possible because tables are immutable). The audit did not time either; the step that
+   should not be proportional to the total size, the rebuild at restore (2), is.
+
+!!! agent "Ask your agent"
+    ```text
+    Using the oliviadb-develop skill, estimate whether our database of 400 billion segments
+    fits one tree with the default options (tables, manifest size, memory to open) and say
+    whether we should split it into several databases first.
+    ```
 
 ## What other systems publish
 

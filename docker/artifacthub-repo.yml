@@ -1,0 +1,9 @@
+# Artifact Hub repository metadata of the OliviaDB container image
+# (https://artifacthub.io/docs/topics/repositories/container-images/). It is pushed to the
+# registry under the tag "artifacthub.io" by tools/artifacthub-push.sh (the release job does it
+# when the repository variable OLIVIADB_ARTIFACTHUB_REPOSITORY_ID is set). The repository ID
+# is given by Artifact Hub when the repository is added to it; the push script writes it in.
+# repositoryID: <set by tools/artifacthub-push.sh>
+owners:
+  - name: The OliviaDB Authors
+    email: releases@olivia-db.com

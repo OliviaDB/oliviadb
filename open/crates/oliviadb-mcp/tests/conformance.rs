@@ -113,7 +113,7 @@ fn scripted_session_conforms() {
     let r = send(&srv, &mut ck, &req(1, "server/discover", json!({}))).unwrap();
     assert_eq!(r["result"]["supportedVersions"][0], "2026-07-28");
     let tools = send(&srv, &mut ck, &req(2, "tools/list", json!({}))).unwrap();
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 32);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 34);
     let call = |id: i64, name: &str, args: Value| req(id, "tools/call", json!({"name": name, "arguments": args}));
     // Agent state: write, read, search, list (each message checked against the schema).
     let r = send(&srv, &mut ck, &call(90, "state_put", json!({"namespace": ["chat", "t1"], "key": "k1", "value": {"role": "user", "text": "hello Oslo"}})))
@@ -124,6 +124,26 @@ fn scripted_session_conforms() {
     let r = send(&srv, &mut ck, &call(92, "state_search", json!({"namespace_prefix": ["chat"], "query": "Oslo"}))).unwrap();
     assert_eq!(r["result"]["structuredContent"]["items"][0]["key"], "k1");
     let r = send(&srv, &mut ck, &call(93, "state_put", json!({"namespace": ["chat", "t1"], "key": "k1", "value": {}, "expected_version": 7}))).unwrap();
+    assert_eq!(r["result"]["isError"], true);
+    // Issue 257: the document counter is the `revision` (answers carry both names), and
+    // `expected_revision` is the name of `expected_version`; giving both is refused.
+    let g = send(&srv, &mut ck, &call(931, "state_get", json!({"namespace": ["chat", "t1"], "key": "k1"}))).unwrap();
+    assert_eq!(g["result"]["structuredContent"]["revision"], g["result"]["structuredContent"]["version"]);
+    let r = send(&srv, &mut ck, &call(932, "state_put", json!({"namespace": ["chat", "t1"], "key": "k1", "value": {}, "expected_revision": 7}))).unwrap();
+    assert_eq!(r["result"]["isError"], true);
+    let r = send(
+        &srv,
+        &mut ck,
+        &call(933, "state_put", json!({"namespace": ["chat", "t1"], "key": "k1", "value": {"text": "hello Oslo"}, "expected_revision": 1})),
+    )
+    .unwrap();
+    assert_eq!((r["result"]["structuredContent"]["revision"].clone(), r["result"]["structuredContent"]["version"].clone()), (json!(2), json!(2)), "{r}");
+    let r = send(
+        &srv,
+        &mut ck,
+        &call(934, "state_put", json!({"namespace": ["chat", "t1"], "key": "k1", "value": {}, "expected_revision": 2, "expected_version": 2})),
+    )
+    .unwrap();
     assert_eq!(r["result"]["isError"], true);
     // An atomic update (an optimistic transaction): a counter created, then increased.
     for (id, n) in [(94, 2), (95, 4)] {

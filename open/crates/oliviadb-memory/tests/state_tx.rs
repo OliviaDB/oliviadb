@@ -128,6 +128,13 @@ fn update_operations() {
     assert!(apply_update(None, &[json!({"op": "drop"})]).is_err());
 }
 
+/// Issue 417: `inc` without `by` says what is missing, not that the field is not a number.
+#[test]
+fn inc_without_by_names_the_missing_argument() {
+    let e = apply_update(Some(json!({"n": 1})), &[json!({"op": "inc", "path": "/n"})]).unwrap_err();
+    assert!(e.contains("inc needs by (a number)"), "{e}");
+}
+
 /// Issue 273: a non-empty path without the leading `/` is refused (RFC 6901 section 3), not read as
 /// the root, which replaced the whole document. The empty path stays the root.
 #[test]

@@ -547,7 +547,7 @@ impl Memory {
     /// The viewer's records of one kind, one row at a time, until `visit` returns
     /// `Ok(false)` or an error. The rows are those RECALL could use (private records of
     /// others, restricted entities, row predicates, hidden attributes and masks as in
-    /// [`Memory::search_as`]); `scanned` is called for every record read, visible or not
+    /// [`Memory::search_as`]); `scanned` is called for every record of the kind asked for, visible or not
     /// (the caller's scan limit). Nothing is written.
     #[allow(clippy::too_many_arguments)]
     pub fn scan_as(
@@ -583,14 +583,16 @@ impl Memory {
         // takes the lock itself. The caller's scan limit bounds what is collected.
         let mut rows: Vec<MemRow> = vec![];
         let mut each = |id: u64, n: Arc<Node>| {
-            if let Err(e) = scanned() {
-                failure = Some(e);
-                return false;
-            }
             let wanted = match kind {
                 ScanKind::Episodes => n.kind == Kind::Episode,
                 ScanKind::Facts => n.kind == Kind::Claim && policy.sees_attr(&n.attr),
             };
+            // Only records of the table's own kind count against the caller's scan limit: a
+            // scan of `memory.facts` does not pay for the episodes in the same store (issue 283).
+            if wanted && let Err(e) = scanned() {
+                failure = Some(e);
+                return false;
+            }
             if !wanted || !self.visible(&tr, &n, &q, &restricted, &row_ok, now) {
                 return true;
             }

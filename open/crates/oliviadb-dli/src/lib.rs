@@ -15,8 +15,10 @@
 
 pub mod asm;
 pub mod capture;
+pub mod capture_file;
 pub mod catalog_import;
 pub mod check;
+pub mod compact;
 pub mod dataset;
 pub mod dbd;
 pub mod decode;
@@ -56,7 +58,7 @@ pub use system::{Error, System};
 /// Zero-filled space the DL/I stores keep ahead of the end of their write-ahead logs
 /// ([`oliviadb_core::Options::log_prealloc`]): a sync point's log sync then persists the
 /// data alone, not also a new file length.
-pub const LOG_PREALLOC: u64 = 4 << 20;
+pub const LOG_PREALLOC: u64 = oliviadb_core::db::LOG_PREALLOC;
 
 /// Table block size of the DL/I stores. A retrieval by key reads one data block, so a small
 /// block is both fewer bytes per miss and more distinct hot blocks in the same cache: on the

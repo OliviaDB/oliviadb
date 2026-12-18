@@ -15,14 +15,14 @@ key, the master key and the backups apart from the application.
 
 ## 1. Deploy
 
-**The image** (`ghcr.io/oliviadb/oliviadb:<version>`, Linux amd64/arm64; pin `0.5.5`, the tag
-`0.5` moves), hardened:
+**The image** (`ghcr.io/oliviadb/oliviadb:<version>`, Linux amd64/arm64; pin `0.6.0`, the tag
+`0.6` moves), hardened:
 
 ```sh
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --cap-drop ALL --security-opt no-new-privileges \
-  -e OLIVIADB_NATIVE=1 -e OLIVIADB_DEMO=0 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.5.5
+  -e OLIVIADB_NATIVE=1 -e OLIVIADB_DEMO=0 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6.0
 ```
 
 It runs as uid 10001 and writes only `/data`. Ports: 8443 HTTPS (API, `/console`, `/mcp`,
@@ -116,7 +116,7 @@ See [Reorganize storage online](https://olivia-db.com/operations/#reorganize-sto
 ### Export and load data in bulk
 
 Use `oliviadb bulk export` and `oliviadb bulk load` with the server's native Unix socket
-and a key that has `admin` plus `read` (export) or `memory` (load); pass the key through
+and a key that has `admin` plus `read` (export) or `write` (load); pass the key through
 standard input from the configured credential source, never as a flag. For native aggregates,
 the operator's access profile must allow `list`, `consistency ..., as_of allowed` and, for a
 load, `insert` with `txn scope cross max 256 records`. For served DL/I databases (`--kind
@@ -153,6 +153,12 @@ since the server started. For dashboards use the gauges `oliviadb_type_bytes`,
 `oliviadb_system_bytes` and `oliviadb_type_stats_age_seconds` (`deriv()` for growth), or MCP
 `admin_type_stats`. DL/I stores report through `oliviadb stats --server`. See
 [Count what the database holds](https://olivia-db.com/operations/#count-what-the-database-holds).
+
+Index advice: `oliviadb indexes advise --native-socket FILE [--min-examined N] [--json]`, `GET /v1/admin/index-advice`
+or MCP `admin_index_advice` list the indexes the reads would have used (with the `index` line to add),
+the indexes no lookup read and the ones another begins with. The counters start with the server:
+read them after a representative period, and do not drop an index on one hour of traffic. See
+[Index advice](https://olivia-db.com/operations/#index-advice).
 
 ## 3. Upgrade
 

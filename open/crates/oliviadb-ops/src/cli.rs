@@ -12,6 +12,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const USAGE: &str = "usage:
+  oliviadb dev     [SCHEMA.olv] [--dir DIR] [--port N] [--no-start]      (a local development server: no TLS, one key, every grant)
   oliviadb check   --store DIR [--map DBD=DIR]... --lib DIR... [--at VERSION] [--online] [--json] [--ascii]
   oliviadb check   --server-dir DIR [--online] [--json]
   oliviadb backup  --store DIR [--map DBD=DIR]... --out DIR [--link] [--json]
@@ -20,25 +21,32 @@ pub const USAGE: &str = "usage:
   oliviadb restore --backup DIR --server-dir NEWDIR [--at VERSION]
   oliviadb upgrade --server-dir DIR (--backup DIR | --no-backup)
   oliviadb pitr begin   [--server-dir DIR] [--store DIR [--map DBD=DIR]...] --out BASE
+  oliviadb pitr begin   --server ADDR --out BASE        (a running DL/I server takes it itself)
   oliviadb pitr archive [--server-dir DIR] [--store DIR [--map DBD=DIR]...] --backup BASE --out LOG
+  oliviadb pitr ship    [--server-dir DIR] [--store DIR [--map DBD=DIR]...] --backup BASE --out LOG --at VERSION
+                        [--s3 s3://BUCKET[/PREFIX] [--s3-endpoint URL] [--s3-region R]]
+  oliviadb pitr fetch   --backup BASE --out LOG --s3 s3://BUCKET[/PREFIX] [--s3-endpoint URL] [--s3-region R]
   oliviadb pitr restore --backup BASE --log LOG (--at VERSION | --timestamp-ms MS) --out NEW [--keys-from DIR]
   oliviadb pitr verify  [--server-dir REFERENCE] [--store DIR [--map DBD=DIR]...] --restored NEW
   oliviadb pitr end     [--server-dir DIR] [--store DIR [--map DBD=DIR]...] --backup BASE
   oliviadb reorg   --native-socket FILE [--status [--id ID]]   (API key on standard input)
-  oliviadb bulk export  --native-socket FILE --kind aggregate|dli --path LISTING|DBD --format ndjson|csv|parquet|ims-unload --out DIR [--dbd FILE] [--runtime ebcdic|ascii-be|ascii-le] [--as-of VERSION] [--part-records N]   (API key on standard input)
+  oliviadb bulk export  --native-socket FILE --kind aggregate|dli --path LISTING|DBD --format ndjson|csv|csv-table|parquet|ims-unload --out DIR [--tree] [--dbd FILE] [--runtime ebcdic|ascii-be|ascii-le] [--as-of VERSION] [--part-records N]   (API key on standard input)
   oliviadb bulk load    --native-socket FILE [--kind aggregate|dli] --job NAME --format ndjson|csv|parquet|ims-unload --in FILE|EXPORTDIR [--dbd FILE] [--runtime ebcdic|ascii-be|ascii-le]   (API key on standard input)
   oliviadb bulk convert --dbd FILE --from ims-unload|ndjson --to ndjson|ims-unload --in FILE --out FILE [--runtime ebcdic|ascii-be|ascii-le]
-  oliviadb export       --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out FILE [--key-file FILE] [--ca FILE] [--page N] [--json]
-  oliviadb import       --server URL --in FILE [--mode insert|put] [--parallel N] [--resume FILE] [--key-file FILE] [--ca FILE] [--json]
+  oliviadb export       --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out FILE [--key-file FILE] [--ca-file FILE] [--page N] [--concurrency N] [--json]
+  oliviadb import       --server URL --in FILE [--mode insert|put] [--parallel N] [--resume FILE] [--key-file FILE] [--ca-file FILE] [--json]
   oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE]
   oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii]
               [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
               [--chunk N] [--sorted|--unsorted]
               (F: a format of the build's readers; oliviadb-migrate: hd, hisam, shisam, dedb)
+  oliviadb apply   --store DIR [--map DBD=DIR]... --lib DIR... --in FILE [--format ims-changes] [--after SOURCE_TIME] [--ascii]
+              (committed changes from a source system, one unit of work per commit; applying a file again skips what it already applied)
   oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET [--local-allow-uid UID]... [--local-group GID]] [--randomizer NAME=LIB]... [--ascii] [--lock-wait MS]
               [--schema FILE [--environment production|staging] [--audit FILE]]
   oliviadb stats   --server ADDR [--json] [--reset]
   oliviadb stats   --native-socket FILE [--refresh] [--json]   (per-type counts, sizes, growth; API key on standard input)
+  oliviadb indexes advise --native-socket FILE [--min-examined N] [--json]   (missing, unused and redundant indexes from real reads; API key on standard input)
   oliviadb status  --server ADDR
   oliviadb unfreeze --server ADDR
   oliviadb demo    --out DIR [--customers N] [--days N] [--seed N]
@@ -48,16 +56,17 @@ pub const USAGE: &str = "usage:
   oliviadb schema  export --lib DIR... [--name NAME] [--json]
   oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json]
   oliviadb schema  apply FILE --store DIR [--lib DIR...]
-  oliviadb codegen FILE --lang rust|ts|python|java --out DIR [--profile NAME] [--sdk version:REQ|path:DIR|git:URL[#REV]] [--plural Type=word]... [--package NAME] [--validation] [--spring]
-  oliviadb schema  client FILE --lang rust|ts|python|java --profile NAME --out DIR [the options of codegen]
+  oliviadb codegen FILE --lang rust|ts|python|java|openapi --out DIR [--profile NAME] [--sdk version:REQ|path:DIR|git:URL[#REV]] [--plural Type=word]... [--package NAME] [--validation] [--spring]
+  oliviadb schema  client FILE --lang rust|ts|python|java|openapi --profile NAME --out DIR [the options of codegen]
   oliviadb profile check FILE [--profile NAME]
-  oliviadb migrate --dir DIR [--store DIR] [--server URL] [--key-file FILE] [--ca FILE] [--dry-run] [--allow-breaking] [--page N] [--concurrency N] [--json]
+  oliviadb migrate --dir DIR [--store DIR] [--server URL] [--key-file FILE] [--ca-file FILE] [--dry-run] [--allow-breaking] [--page N] [--concurrency N] [--json]
   oliviadb layouts list     --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--json]
   oliviadb layouts show     ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--out FILE]
   oliviadb layouts copybook ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--out FILE]
   oliviadb layouts copybook --from FILE|- [--out FILE]
   oliviadb --help | -h               this text; `oliviadb COMMAND [SUBCOMMAND] --help` prints the lines of that command
-  (oliviadb database ... and oliviadb psb ... are synonyms of oliviadb schema ... and oliviadb profile ...)";
+  (oliviadb database ... and oliviadb psb ... are synonyms of oliviadb schema ... and oliviadb profile ...)
+exit codes: 0 done; 1 `status` found the server write-frozen; 2 a refusal: a schema or plan that is invalid or breaking, an unknown --profile name, a check or verify that found a difference; 3 a usage or I/O error (an unknown command or flag, a missing argument, a file that cannot be read, a server that cannot be reached)";
 
 /// The usage lines of `argv`'s command (and subcommand, when the usage has lines for it); the
 /// whole usage when it has none.
@@ -83,10 +92,97 @@ fn usage_for(argv: &[String]) -> String {
         let hit: Vec<&str> =
             blocks.iter().filter(|b| b[0].split_whitespace().skip(1).take(n).eq(want.iter().copied())).flat_map(|b| b.iter().copied()).collect();
         if !hit.is_empty() {
-            return format!("usage:\n{}", hit.join("\n"));
+            let mut text = format!("usage:\n{}", hit.join("\n"));
+            let flags = flag_help(&hit);
+            if !flags.is_empty() {
+                text.push_str("\nflags:\n");
+                text.push_str(&flags);
+            }
+            text.push_str("\nexit codes: ");
+            text.push_str(USAGE.rsplit("exit codes: ").next().unwrap_or(""));
+            return text;
         }
     }
     USAGE.to_string()
+}
+
+/// What each flag of the usage means, one line each (`oliviadb COMMAND --help`, issue 263).
+const FLAGS: &[(&str, &str)] = &[
+    ("--store", "DL/I system store directory (the stores of mapped databases are given with --map)"),
+    ("--map", "DBD=DIR: the store directory of one database, when it is not under --store"),
+    ("--lib", "directory of the DBD and PSB sources (repeat for several)"),
+    ("--server-dir", "the data directory of oliviadb-server: all three of its trees (durable memory, session memory, state)"),
+    ("--at", "restore or read as of this version (as the tool prints it)"),
+    ("--online", "work on a copy taken beside the running server instead of the files themselves"),
+    ("--json", "print the result as JSON (refused by commands that print none)"),
+    ("--ascii", "the data is ASCII (the default is EBCDIC)"),
+    ("--out", "the file or directory to write; a directory that exists is refused where the command says so"),
+    ("--link", "hard-link the table files instead of copying them (a fast local snapshot on one disk)"),
+    ("--backup", "the backup directory (restore, upgrade) or the baseline (pitr)"),
+    ("--no-backup", "upgrade without taking a backup first"),
+    ("--log", "the archived log written by pitr archive"),
+    ("--timestamp-ms", "restore up to this Unix time in milliseconds (UTC); give this or --at, not both"),
+    ("--keys-from", "the data directory whose keys open the restored copy"),
+    ("--restored", "the restored copy to compare with the reference"),
+    ("--native-socket", "the local native socket of oliviadb-server; the API key is read from standard input"),
+    (
+        "--server",
+        "export, import, migrate: the base URL of oliviadb-server; serve-side commands (stats, status, unfreeze): the address of the DL/I server (`oliviadb serve`)",
+    ),
+    ("--key-file", "file with the API key (default: the environment variable OLIVIADB_KEY; `-` reads standard input)"),
+    ("--ca-file", "PEM file of the certificate authority that signed the server's certificate (also OLIVIADB_CA_FILE)"),
+    ("--page", "nodes per request, 1 to 1000; not given: 100, lowered to what the profile's list grant allows"),
+    ("--concurrency", "requests in flight at once"),
+    ("--aggregate", "the root type to export"),
+    ("--tree", "export each record with all its descendants"),
+    ("--as-of", "read as of this version"),
+    ("--mode", "import: `insert` (refuse existing nodes) or `put` (replace them)"),
+    ("--parallel", "import: records written at once"),
+    ("--resume", "import: file that keeps the position, so a repeated run continues"),
+    ("--in", "the input file or directory"),
+    ("--format", "the data format"),
+    ("--kind", "`aggregate` (a native listing) or `dli` (a DL/I database)"),
+    ("--path", "the listing path or the DBD to export"),
+    ("--job", "the name of the load job"),
+    ("--dbd", "the DBD source or name"),
+    ("--runtime", "the character set and byte order of the unload"),
+    ("--listen", "the address the DL/I server listens on"),
+    ("--lock-wait", "milliseconds a call waits for a lock"),
+    ("--schema", "the schema file the DL/I server serves with"),
+    ("--environment", "production or staging (with --schema)"),
+    ("--audit", "the audit file (with --schema)"),
+    ("--reset", "stats: set the counters to zero after reading them"),
+    ("--refresh", "stats: recount the types before printing"),
+    ("--lang", "rust, ts, python or java"),
+    ("--profile", "the profile whose client is generated, or the one to check"),
+    ("--sdk", "where the generated code finds the SDK (version:REQ, path:DIR or git:URL[#REV])"),
+    ("--plural", "Type=word: the plural of a type name"),
+    ("--package", "the package or crate name of the generated code"),
+    ("--validation", "generate validation annotations"),
+    ("--spring", "generate Spring Data mappings (java)"),
+    ("--against", "the store or schema file to compare with"),
+    ("--write", "write the formatted text back to the file"),
+    ("--name", "schema export: the database to export"),
+    ("--dir", "the directory of migration files"),
+    ("--dry-run", "plan and print, change nothing"),
+    ("--allow-breaking", "apply a breaking change too"),
+    ("--help", "print this text"),
+];
+
+/// The lines of [`FLAGS`] for the flags that occur in `lines`.
+fn flag_help(lines: &[&str]) -> String {
+    let text = lines.join("\n");
+    let mut out = String::new();
+    for (flag, what) in FLAGS {
+        let found = text.match_indices(flag).any(|(i, _)| {
+            let next = text[i + flag.len()..].chars().next();
+            !next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+        if found {
+            out.push_str(&format!("  {flag:<16} {what}\n"));
+        }
+    }
+    out.trim_end().to_string()
 }
 
 #[derive(Default)]
@@ -123,10 +219,12 @@ struct Args {
     lrecl: Option<usize>,
     chunk: Option<usize>,
     sorted: Option<bool>,
+    replace: bool,
     overflow: Option<PathBuf>,
     overflow_lrecl: Option<usize>,
     server_dir: Option<PathBuf>,
     no_backup: bool,
+    after: Option<u64>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -182,6 +280,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--chunk" => a.chunk = Some(val()?.parse().ok().filter(|n| *n >= 1).ok_or("--chunk takes a number of segments, 1 or more")?),
             "--sorted" => a.sorted = Some(true),
             "--unsorted" => a.sorted = Some(false),
+            "--replace" => a.replace = true,
+            "--after" => a.after = Some(val()?.parse().map_err(|_| "--after takes a source time (a non-negative integer)")?),
             "--lrecl" => a.lrecl = Some(val()?.parse().map_err(|_| "--lrecl takes a number")?),
             "--overflow" => a.overflow = Some(val()?.into()),
             "--overflow-lrecl" => a.overflow_lrecl = Some(val()?.parse().map_err(|_| "--overflow-lrecl takes a number")?),
@@ -215,6 +315,16 @@ fn bulk(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
 #[cfg(not(unix))]
 fn bulk(_: &[String], _: &mut dyn Write) -> Result<i32, String> {
     Err("bulk needs a native Unix socket; use the admin API on this platform".into())
+}
+
+#[cfg(unix)]
+fn indexes(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
+    crate::stats_cmd::advise(args, out)
+}
+
+#[cfg(not(unix))]
+fn indexes(_: &[String], _: &mut dyn Write) -> Result<i32, String> {
+    Err("indexes needs a native Unix socket; use GET /v1/admin/index-advice on this platform".into())
 }
 
 #[cfg(unix)]
@@ -307,11 +417,11 @@ fn charset(a: &Args) -> Charset {
 /// Run `oliviadb` with its arguments (without the program name), writing to `out`; returns the
 /// exit code.
 pub fn run(argv: &[String], out: &mut dyn Write) -> i32 {
-    run_with(argv, out, &oliviadb_dli::ingest::Ingest::default())
+    run_with(argv, out, &oliviadb_dli::ingest::Ingest::open_build())
 }
 
-/// [`run`] with the build's readers of source system formats (`load --format`): the open
-/// build has none; the enterprise command `oliviadb-migrate` passes the IMS readers.
+/// [`run`] with the build's readers of source system formats (`load --format`, `apply`): the open
+/// build has the portable unload and change file formats only; the enterprise command `oliviadb-migrate` passes the IMS readers.
 pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -> i32 {
     let Some(cmd) = argv.first() else {
         let _ = writeln!(out, "{USAGE}");
@@ -321,6 +431,19 @@ pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ing
     if matches!(cmd.as_str(), "--version" | "-V") {
         let _ = writeln!(out, "oliviadb {}", env!("CARGO_PKG_VERSION"));
         return 0;
+    }
+    // `oliviadb dli COMMAND ...` is `oliviadb COMMAND ...` for the commands of the DL/I system and
+    // its server (serve, status, stats, unfreeze, check, load, extract, apply, backup, restore):
+    // the name says which server `--server ADDR` means (issue 263).
+    if cmd == "dli" {
+        let rest: Vec<String> = argv[1..].to_vec();
+        return match rest.first().map(String::as_str) {
+            Some("serve" | "status" | "stats" | "unfreeze" | "check" | "load" | "extract" | "apply" | "backup" | "restore") => run_with(&rest, out, ingest),
+            _ => {
+                let _ = writeln!(out, "oliviadb dli: serve, status, stats, unfreeze, check, load, extract, apply, backup or restore\n{USAGE}");
+                3
+            }
+        };
     }
     if matches!(cmd.as_str(), "--help" | "-h" | "help") || argv[1..].iter().any(|a| a == "--help" || a == "-h") {
         let _ = writeln!(out, "{}", if matches!(cmd.as_str(), "--help" | "-h" | "help") { USAGE.to_string() } else { usage_for(argv) });
@@ -335,6 +458,8 @@ pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ing
         pitr(&argv[1..], out)
     } else if cmd == "stats" && argv[1..].iter().any(|a| a == "--native-socket") {
         type_stats(&argv[1..], out)
+    } else if cmd == "indexes" {
+        indexes(&argv[1..], out)
     } else if cmd == "bulk" {
         bulk(&argv[1..], out)
     } else if cmd == "export" {
@@ -345,6 +470,8 @@ pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ing
         reorg(&argv[1..], out)
     } else if cmd == "layouts" {
         layouts(&argv[1..], out)
+    } else if cmd == "dev" {
+        crate::dev::run(&argv[1..], out)
     } else if cmd == "migrate" {
         crate::migrate_cmd::run(&argv[1..], out)
     } else if cmd == "codegen" {
@@ -359,6 +486,7 @@ pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ing
             "upgrade" => upgrade_cmd(&a, out),
             "extract" => extract(&a, out),
             "load" => load(&a, out, ingest),
+            "apply" => apply(&a, out, ingest),
             "serve" => serve(&a, out),
             "demo" => demo(&a, out),
             "stats" | "status" | "unfreeze" => admin(cmd, &a, out),
@@ -378,10 +506,12 @@ pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ing
 fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     use crate::pitr;
     use std::collections::BTreeMap;
-    let (sub, args) = argv.split_first().ok_or("pitr needs begin, archive, restore, verify or end")?;
+    let (sub, args) = argv.split_first().ok_or("pitr needs begin, archive, ship, restore, verify or end")?;
     let needed: &[&str] = match sub.as_str() {
         "begin" => &["--out"],
         "archive" => &["--backup", "--out"],
+        "ship" => &["--backup", "--out", "--at"],
+        "fetch" => &["--backup", "--out", "--s3"],
         "restore" => &["--backup", "--log", "--out"],
         "verify" => &["--restored"],
         "end" => &["--backup"],
@@ -393,7 +523,13 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         let flag = arg[0].as_str();
         let v = arg.get(1).filter(|v| !v.starts_with("--")).ok_or_else(|| format!("{flag} needs a value"))?;
         let allowed = needed.contains(&flag)
-            || if sub == "restore" { matches!(flag, "--at" | "--timestamp-ms" | "--keys-from") } else { matches!(flag, "--server-dir" | "--store" | "--map") };
+            || if sub == "restore" {
+                matches!(flag, "--at" | "--timestamp-ms" | "--keys-from")
+            } else {
+                matches!(flag, "--server-dir" | "--store" | "--map") && sub != "fetch"
+                    || (sub == "begin" && flag == "--server")
+                    || (matches!(sub.as_str(), "ship" | "fetch") && matches!(flag, "--s3" | "--s3-endpoint" | "--s3-region"))
+            };
         if !allowed {
             return Err(format!("{flag} is not a switch for pitr {sub}"));
         }
@@ -409,6 +545,19 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
             return Err(format!("{flag} is required"));
         }
     }
+    if let Some(addr) = values.get("--server") {
+        // The running DL/I server takes the baseline itself (it holds the stores).
+        if values.contains_key("--server-dir") || values.contains_key("--store") || !inv.maps.is_empty() {
+            return Err("--server names a running `oliviadb serve`; it is not combined with --server-dir, --store or --map".into());
+        }
+        let out_dir = std::path::absolute(values["--out"]).map_err(|e| e.to_string())?;
+        let mut c = Client::connect(addr).map_err(|e| e.to_string())?;
+        let j = c.admin("pitr_begin", vec![("out", oliviadb_core::json::Json::Str(out_dir.to_string_lossy().into_owned()))]).map_err(|e| e.to_string())?;
+        let v = j.get("version").and_then(|v| v.as_str()).unwrap_or("");
+        let n = j.get("trees").and_then(|v| v.as_int()).unwrap_or(0);
+        writeln!(out, "baseline version {v} of {n} stores of the running server; WAL retention enabled").map_err(|e| e.to_string())?;
+        return Ok(0);
+    }
     inv.server = values.get("--server-dir").map(Into::into);
     inv.store = values.get("--store").map(Into::into);
     let path = |flag| Path::new(values[flag]);
@@ -421,6 +570,36 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         "archive" => {
             let (v, bytes) = pitr::archive(&inv, path("--backup"), path("--out"))?;
             writeln!(out, "archived through version {v}: {bytes} WAL bytes in {} ms", t0.elapsed().as_millis())
+        }
+        "fetch" => {
+            let sink = crate::s3::S3::new(crate::s3::S3Config::from_url(
+                values["--s3"],
+                values.get("--s3-endpoint").copied().unwrap_or(""),
+                values.get("--s3-region").copied().unwrap_or(""),
+            )?)?;
+            let ships = pitr::download(path("--backup"), &sink, path("--out"))?;
+            writeln!(out, "fetched {ships} ships; the archive checks out against the baseline")
+        }
+        "ship" => {
+            if !values.contains_key("--s3") && (values.contains_key("--s3-endpoint") || values.contains_key("--s3-region")) {
+                return Err("--s3-endpoint and --s3-region need --s3".into());
+            }
+            let at = values["--at"].parse().map_err(|_| "--at takes the unsigned version `POST /v1/admin/pitr/seal` answered")?;
+            let (n, bytes) = pitr::ship(&inv, path("--backup"), path("--out"), at)?;
+            if let Some(url) = values.get("--s3") {
+                let sink = crate::s3::S3::new(crate::s3::S3Config::from_url(
+                    url,
+                    values.get("--s3-endpoint").copied().unwrap_or(""),
+                    values.get("--s3-region").copied().unwrap_or(""),
+                )?)?;
+                let up = pitr::upload(path("--backup"), path("--out"), &sink)?;
+                writeln!(out, "uploaded {} objects, {} bytes; the object store holds {} ships", up.objects, up.bytes, up.ships).map_err(|e| e.to_string())?;
+            }
+            if n == 0 {
+                writeln!(out, "nothing new to ship through version {at}")
+            } else {
+                writeln!(out, "shipped #{n} through version {at}: {bytes} WAL bytes in {} ms", t0.elapsed().as_millis())
+            }
         }
         "restore" => {
             let version = match (values.get("--at"), values.get("--timestamp-ms")) {
@@ -669,6 +848,21 @@ fn load(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) ->
         None | Some("text") => {}
         Some(f) => return load_format(a, f, &mut sys, rt, out, ingest),
     }
+    if a.replace {
+        // The whole input replaces what the store holds, all or nothing (docs/operations.md).
+        if a.chunk.is_some() || a.sorted.is_some() {
+            return Err("--replace reads the whole input as one commit: it takes no --chunk, --sorted or --unsorted".into());
+        }
+        let started = std::time::Instant::now();
+        let (dbd, n) = match &a.input {
+            Some(p) => sys.replace_text(std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?), rt),
+            None => sys.replace_text(std::io::stdin().lock(), rt),
+        }
+        .map_err(|e| e.to_string())?;
+        writeln!(out, "replaced the contents of {dbd} with {n} segments").map_err(|e| e.to_string())?;
+        eprintln!("oliviadb load --replace: {n} segments in {:.1} s (one commit)", started.elapsed().as_secs_f64());
+        return Ok(0);
+    }
     let mut opts = oliviadb_dli::unload::LoadOptions { sorted: a.sorted, ..Default::default() };
     if let Some(c) = a.chunk {
         opts.chunk = c;
@@ -728,6 +922,34 @@ fn load_format(a: &Args, format: &str, sys: &mut System, rt: Runtime, out: &mut 
     Ok(0)
 }
 
+/// `oliviadb apply`: committed changes of a source system, read by the build's change reader of
+/// `--format` (`ims-changes` when absent), applied one unit of work per commit.
+fn apply(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -> Result<i32, String> {
+    let format = a.format.as_deref();
+    let input = need(&a.input, "--in")?;
+    let data = std::fs::read(&input).map_err(|e| format!("{}: {e}", input.display()))?;
+    let reader = ingest.log(format).map_err(|e| e.to_string())?;
+    if a.after.is_some() && reader.name() != "ims-changes" {
+        return Err(format!("--after is read by the ims-changes format only, not {}", reader.name()));
+    }
+    let mut sys = open_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?;
+    let rt = if a.ascii { Runtime::ASCII_BE } else { Runtime::EBCDIC };
+    let r = match a.after {
+        Some(after) => {
+            sys.apply_changes(&mut *oliviadb_dli::ingest::LogReader::source(&oliviadb_dli::capture_file::ChangeFile { after: Some(after) }, &data), rt)
+        }
+        None => sys.apply_changes(&mut *reader.source(&data), rt),
+    }
+    .map_err(|e| e.to_string())?;
+    writeln!(
+        out,
+        "applied {} units ({} changes), {} units already applied skipped, {} changes found the copy different",
+        r.units, r.changes, r.skipped, r.mismatches
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(if r.mismatches > 0 { 4 } else { 0 })
+}
+
 fn serve(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     let mut cfg = server::Config::new(need(&a.store, "--store")?);
     cfg.libs = a.libs.clone();
@@ -782,6 +1004,11 @@ fn admin(cmd: &str, a: &Args, out: &mut dyn Write) -> Result<i32, String> {
             "{e}\n(`oliviadb {cmd}` talks to the DL/I server `oliviadb serve`; if {addr} is `oliviadb-server`, use GET /v1/admin/stats and GET /v1/admin/check, and clear a write freeze by restarting it after fixing the cause)"
         )
     };
+    // A URL is not an address of the DL/I server: say so at once, not after a failed lookup of
+    // "https://host" as a host name (issue 265).
+    if addr.starts_with("http://") || addr.starts_with("https://") {
+        return Err(hint(format!("oliviadb {cmd}: --server takes the address HOST:PORT of `oliviadb serve`, not a URL ({addr})")));
+    }
     let mut c = Client::connect(&addr).map_err(|e| hint(e.to_string()))?;
     let extra = if a.reset { vec![("reset", oliviadb_core::json::Json::Bool(true))] } else { vec![] };
     let j = c.admin(cmd, extra).map_err(|e| hint(e.to_string()))?;

@@ -16,6 +16,7 @@
 use crate::auth::Caller;
 use crate::{App, Problem};
 use bytes::BufMut;
+use oliviadb_core::sync::MutexExt;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
@@ -23,6 +24,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+/// A change poll's answer: the CHANGE records, the next position, the frames held back until STARTED.
+type PollOut = (Vec<Vec<u8>>, String, Vec<Vec<u8>>);
 
 /// Test hook (0 in service): milliseconds by which a read answered in row form releases its
 /// stream late, to show that its last frame waits for the release (`tests/wire.rs`).
@@ -56,9 +60,14 @@ pub mod op {
     pub const CHANGE: u8 = 0x15;
     pub const END: u8 = 0x16;
     pub const UNDESCRIBE: u8 = 0x17;
+    /// The first frame of a change stream: the position it starts after (spec section 4, CHANGES).
+    pub const STARTED: u8 = 0x18;
+    pub const CAUGHT_UP: u8 = 0x19;
     pub const CANCEL: u8 = 0x20;
     pub const PING: u8 = 0x21;
     pub const PONG: u8 = 0x22;
+    /// Client to server: more credit for a change stream (spec section 3).
+    pub const CREDIT: u8 = 0x23;
 }
 
 /// Frame flags (spec section 2).
@@ -90,6 +99,8 @@ pub mod route {
     pub const BATCH_GET: u8 = 0x12;
     pub const ADMIN_REORG: u8 = 0x13;
     pub const ADMIN_BULK: u8 = 0x14;
+    /// `GET /v1/find/{type}`: ask a node type by the value of its fields (spec section 4.4).
+    pub const FIND: u8 = 0x15;
 }
 
 /// The server's limits (spec section 3, "Limits against slow and hostile clients").
@@ -106,6 +117,9 @@ pub struct Limits {
     pub max_connections_per_address: usize,
     /// Type descriptors a connection holds (spec section 5).
     pub max_descriptors: usize,
+    /// How long a credit-controlled change stream may stay paused for want of credit before it
+    /// ends with a resumable ERROR 503 (spec section 3, "Flow control of change streams").
+    pub credit_timeout: Duration,
 }
 
 impl Default for Limits {
@@ -118,6 +132,7 @@ impl Default for Limits {
             max_connections: 1024,
             max_connections_per_address: 256,
             max_descriptors: 4096,
+            credit_timeout: Duration::from_secs(60),
         }
     }
 }
@@ -327,7 +342,7 @@ pub struct Backoff {
 impl Backoff {
     /// Records a failure from `ip` and returns how long to wait before answering it.
     pub fn failed(&self, ip: IpAddr) -> Duration {
-        let mut m = self.m.lock().unwrap();
+        let mut m = self.m.lock_ok();
         let now = Instant::now();
         m.retain(|_, (_, t)| now.duration_since(*t) < Duration::from_secs(600));
         let e = m.entry(ip).or_insert((0, now));
@@ -361,6 +376,8 @@ pub enum Act {
     Run(u32, Req),
     /// Cancel `stream`.
     Cancel(u32),
+    /// Grant `n` more CHANGE frames on `stream` (CREDIT).
+    Credit(u32, u64),
     /// A DL/I program frame (spec/dli-programs.md, section 3) on `stream`: its opcode and body.
     Dli(u32, u8, Vec<u8>),
 }
@@ -372,6 +389,49 @@ pub struct Req {
     pub path: String,
     pub query: BTreeMap<String, String>,
     pub body: Vec<u8>,
+    /// The end user's token (parameter `on-behalf-of`): the request is made for that user by
+    /// the service the connection authenticated as (spec/native-protocol.md, section 4).
+    pub on_behalf: Option<String>,
+}
+
+/// The credit of one change stream: how many more CHANGE frames the server may send.
+pub struct Credit {
+    left: std::sync::atomic::AtomicU64,
+    more: tokio::sync::Notify,
+}
+
+/// Credit never goes past this (spec section 3).
+pub const MAX_CREDIT: u64 = u32::MAX as u64;
+
+impl Credit {
+    pub fn new(n: u64) -> Credit {
+        Credit { left: std::sync::atomic::AtomicU64::new(n.min(MAX_CREDIT)), more: tokio::sync::Notify::new() }
+    }
+
+    /// The client granted `n` more frames.
+    pub fn add(&self, n: u64) {
+        let _ = self.left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |l| Some(l.saturating_add(n).min(MAX_CREDIT)));
+        self.more.notify_one();
+    }
+
+    /// Frames the server may still send.
+    pub fn available(&self) -> u64 {
+        self.left.load(Ordering::SeqCst)
+    }
+
+    /// `n` frames were sent.
+    pub fn spend(&self, n: u64) {
+        let _ = self.left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |l| Some(l.saturating_sub(n)));
+    }
+
+    /// Waits for more credit, at most `d`; whether any came.
+    pub async fn more_within(&self, d: Duration) -> bool {
+        if self.available() > 0 {
+            return true;
+        }
+        let _ = tokio::time::timeout(d, self.more.notified()).await;
+        self.available() > 0
+    }
 }
 
 /// The state of one connection, apart from its IO: the handshake, the caller, the streams
@@ -384,6 +444,8 @@ pub struct Conn {
     pub limits: Limits,
     /// Streams in flight, each with its cancel flag.
     pub streams: HashMap<u32, Arc<AtomicBool>>,
+    /// The change streams opened with `credit`, by stream.
+    pub credits: HashMap<u32, Arc<Credit>>,
     pub auth_failures: u32,
     pub over_capacity: bool,
     /// HELLO's `dli_session` option: the name of the client's DL/I programs across
@@ -392,6 +454,14 @@ pub struct Conn {
     /// The server runs call patterns (`dli.programs.pattern_bytes` is not 0): HELLO's
     /// `dli_pattern` is then offered.
     pub dli_pattern: bool,
+    /// HELLO's `dli_compact=1` was answered: the compact call frames are allowed (spec/dli-programs.md 3.9).
+    pub dli_compact: bool,
+    /// HELLO's `change_started=1`: a CHANGES stream begins with STARTED (spec section 4).
+    pub change_started: bool,
+    /// HELLO's `change_caught_up=1`: a CHANGES stream sends CAUGHT_UP once (spec section 4).
+    pub change_caught_up: bool,
+    /// The server's transaction limits (records, bytes), told in READY.
+    pub txn_limits: Option<(u32, usize)>,
 }
 
 impl Conn {
@@ -402,10 +472,15 @@ impl Conn {
             credential: None,
             limits,
             streams: HashMap::new(),
+            credits: HashMap::new(),
             auth_failures: 0,
             over_capacity: false,
             dli_session: String::new(),
             dli_pattern: false,
+            dli_compact: false,
+            change_started: false,
+            change_caught_up: false,
+            txn_limits: None,
         }
     }
 
@@ -451,6 +526,8 @@ impl Conn {
                 let options = r.map().map_err(bad)?;
                 r.end().map_err(bad)?;
                 self.dli_session = options.get("dli_session").cloned().unwrap_or_default();
+                self.change_started = options.get("change_started").is_some_and(|v| v == "1");
+                self.change_caught_up = options.get("change_caught_up").is_some_and(|v| v == "1");
                 if !versions.contains(&VERSION) {
                     return Err(bad(ProtoErr::new("P05", format!("versions {versions:?}; this server speaks {VERSION}"))));
                 }
@@ -461,6 +538,12 @@ impl Conn {
                 let mut o = BTreeMap::new();
                 o.insert("compression".to_string(), "none".to_string());
                 o.insert("max_streams".to_string(), self.limits.max_streams.to_string());
+                // What this server does (W0): the names of crate::FEATURES, and the transaction limits.
+                o.insert("features".to_string(), crate::FEATURES.join(","));
+                if let Some((records, bytes)) = self.txn_limits {
+                    o.insert("txn_max_records".to_string(), records.to_string());
+                    o.insert("txn_max_bytes".to_string(), bytes.to_string());
+                }
                 // DL/I read-ahead (spec/dli-programs.md 3.6): offered when the client asks.
                 if options.get("dli_read_ahead").is_some_and(|v| v != "0") {
                     o.insert("dli_read_ahead".to_string(), oliviadb_dli_serve::MAX_READ_AHEAD.to_string());
@@ -473,6 +556,17 @@ impl Conn {
                 // 1: DLI_CALL_GROUP; 2: also DLI_CALL_GROUP_SYNC (spec/dli-programs.md 3.7).
                 if let Some(v) = options.get("dli_call_group").filter(|v| matches!(v.as_str(), "1" | "2")) {
                     o.insert("dli_call_group".into(), v.clone());
+                }
+                // Compact call frames (spec/dli-programs.md 3.9): offered when the client asks.
+                self.dli_compact = options.get("dli_compact").is_some_and(|v| v == "1");
+                if self.dli_compact {
+                    o.insert("dli_compact".into(), "1".into());
+                }
+                if self.change_started {
+                    o.insert("change_started".into(), "1".into());
+                }
+                if self.change_caught_up {
+                    o.insert("change_caught_up".into(), "1".into());
                 }
                 // Independent reads over distinct PCBs (spec/dli-programs.md 3.8).
                 if options.get("dli_call_reads").is_some_and(|v| v == "1") {
@@ -527,6 +621,9 @@ impl Conn {
                 Ok(Act::Run(s, req))
             }
             (Phase::Ready, o) if crate::dli_programs::op::is_request(o) => {
+                if crate::dli_programs::op::is_compact(o) && !self.dli_compact {
+                    return Err(bad(ProtoErr::new("P02", format!("opcode {o:#04x}: HELLO did not offer dli_compact=1"))));
+                }
                 if s == 0 {
                     return Err(bad(ProtoErr::new("P06", "stream 0")));
                 }
@@ -548,7 +645,16 @@ impl Conn {
                 r.end().map_err(bad)?;
                 Ok(Act::Cancel(t))
             }
-            (_, op::HELLO | op::AUTH | op::REQUEST | op::CANCEL) => {
+            (Phase::Ready, op::CREDIT) => {
+                if s == 0 {
+                    return Err(bad(ProtoErr::new("P06", "stream 0")));
+                }
+                let mut r = Rd::new(&f.body);
+                let n = r.varint().map_err(bad)?;
+                r.end().map_err(bad)?;
+                Ok(Act::Credit(s, n))
+            }
+            (_, op::HELLO | op::AUTH | op::REQUEST | op::CANCEL | op::CREDIT) => {
                 Err(bad(ProtoErr::new("P07", format!("opcode {:#04x} in the {:?} phase", f.op, self.phase))))
             }
             (_, o) => Err(bad(ProtoErr::new("P02", format!("opcode {o:#04x}")))),
@@ -561,6 +667,8 @@ fn dli_operation(opcode: u8, body: &[u8]) -> &'static str {
     use oliviadb_dli::Func;
     match opcode {
         DLI_SCHEDULE => "dli.schedule",
+        DLI_CALL_C => "dli.call",
+        DLI_CALL_AHEAD_C => "dli.call_ahead",
         DLI_CALL => match body.get(6..10).and_then(|b| Func::parse(b).or_else(|| Func::parse(&oliviadb_dli::Runtime::EBCDIC.charset.decode(b)))) {
             Some(Func::Gu) => "dli.gu",
             Some(Func::Ghu) => "dli.ghu",
@@ -596,10 +704,12 @@ pub fn request(body: &[u8]) -> Result<Req, ProtoErr> {
     let path = r.str()?.to_string();
     let mut query = r.map()?;
     let body = r.lp()?.to_vec();
+    let on_behalf = query.remove("on-behalf-of");
     r.end()?;
     let (method, prefix) = match route {
         route::GET => ("GET".to_string(), "/v1/aggregates/"),
         route::LOOKUP => ("GET".to_string(), "/v1/lookup/"),
+        route::FIND => ("GET".to_string(), "/v1/find/"),
         route::SEARCH => ("POST".to_string(), "/v1/search/"),
         route::VECTOR_SEARCH => ("POST".to_string(), "/v1/vector-search/"),
         route::TXN => ("POST".to_string(), "/v1/txn"),
@@ -619,7 +729,7 @@ pub fn request(body: &[u8]) -> Result<Req, ProtoErr> {
                 return Err(ProtoErr::new("P04", format!("a proposal request with method {m:?} (GET or POST)")));
             }
             let p = path.trim_matches('/');
-            return Ok(Req { method: m, path: if p.is_empty() { "/v1/proposals".into() } else { format!("/v1/proposals/{p}") }, query, body });
+            return Ok(Req { method: m, path: if p.is_empty() { "/v1/proposals".into() } else { format!("/v1/proposals/{p}") }, query, body, on_behalf });
         }
         route::PROFILE_HOT => {
             if !path.is_empty() || !body.is_empty() {
@@ -638,7 +748,8 @@ pub fn request(body: &[u8]) -> Result<Req, ProtoErr> {
         route::ADMIN_LAYOUTS => ("GET".to_string(), "/v1/admin/layouts"),
         route::AGG_ERASE_SUBJECT => ("POST".to_string(), "/v1/admin/aggregates/erase"),
         route::BATCH_GET => ("POST".to_string(), "/v1/aggregates:batchGet"),
-        route::ADMIN_STATS if path == "types" => return Ok(Req { method: "GET".into(), path: crate::typestats::PATH.into(), query, body }),
+        route::ADMIN_STATS if path == "types" => return Ok(Req { method: "GET".into(), path: crate::typestats::PATH.into(), query, body, on_behalf }),
+        route::ADMIN_STATS if path == "index-advice" => return Ok(Req { method: "GET".into(), path: crate::indexadvice::PATH.into(), query, body, on_behalf }),
         route::ADMIN_STATS => ("GET".to_string(), "/v1/admin/stats"),
         route::ADMIN_CHECK => ("GET".to_string(), "/v1/admin/check"),
         route::ADMIN_REORG => {
@@ -658,7 +769,7 @@ pub fn request(body: &[u8]) -> Result<Req, ProtoErr> {
             if method == "GET" && !body.is_empty() {
                 return Err(ProtoErr::new("P04", "ADMIN_BULK: GET has no body"));
             }
-            return Ok(Req { method, path: target.into(), query, body });
+            return Ok(Req { method, path: target.into(), query, body, on_behalf });
         }
         route::MEMORY_INDEX_PURGE => ("POST".to_string(), "/v1/admin/memory/index/purge"),
         route::SWARM if matches!(path.as_str(), "claim" | "heartbeat" | "release") => ("POST".to_string(), "/v1/swarm/"),
@@ -675,7 +786,7 @@ pub fn request(body: &[u8]) -> Result<Req, ProtoErr> {
         }
         _ => {}
     }
-    Ok(Req { method, path: format!("{prefix}{path}"), query, body })
+    Ok(Req { method, path: format!("{prefix}{path}"), query, body, on_behalf })
 }
 
 // ---- serving ----
@@ -734,6 +845,18 @@ fn run(app: &App, caller: &Caller, r: &Req) -> Result<(u16, crate::native::Reply
 
 /// Run a native REQUEST on the same bounded blocking pool as HTTP. A worker owns the
 /// permit for the full lifetime of the job, even if its caller disconnects.
+/// The version a change position (`agg_V` or `agg_V_i`) is in.
+fn position_version(p: &str) -> Option<u64> {
+    let r = p.strip_prefix("agg_")?;
+    r.split('_').next()?.parse().ok()
+}
+
+/// The version of a position that ends a whole version (`agg_V`); `None` inside one (`agg_V_i`).
+fn position_whole_version(p: &str) -> Option<u64> {
+    let r = p.strip_prefix("agg_")?;
+    if r.contains('_') { None } else { r.parse().ok() }
+}
+
 async fn blocking_request<T: Send + 'static>(app: &App, job: impl FnOnce() -> T + Send + 'static) -> Result<T, Problem> {
     let permit = crate::blocking_slot(app).await?;
     tokio::task::spawn_blocking(move || {
@@ -901,6 +1024,7 @@ where
     let (mut close_sent, mut broken) = (false, false);
     let mut c = Conn::new(limits.clone());
     c.over_capacity = over_capacity;
+    c.txn_limits = app.access.as_ref().map(|a| (a.txn.max_records, a.txn.max_bytes));
     c.dli_pattern = app.dli.as_ref().is_some_and(|d| d.programs.as_ref().is_some_and(|p| p.pattern_bytes != Some(0)));
     let descs = Arc::new(Mutex::new(crate::native::rows::Descs::new(limits.max_descriptors)));
     let done: Arc<Mutex<Vec<u32>>> = Arc::default();
@@ -914,8 +1038,9 @@ where
     let mut partial_since = None;
     'conn: loop {
         // Streams whose answer was sent are no longer in flight.
-        for s in std::mem::take(&mut *done.lock().unwrap()) {
+        for s in std::mem::take(&mut *done.lock_ok()) {
             c.streams.remove(&s);
+            c.credits.remove(&s);
         }
         // Frames already received.
         loop {
@@ -947,7 +1072,24 @@ where
                 Act::Run(s, _) | Act::Dli(s, _, _) => match app.audit_gate() {
                     Ok(()) => act,
                     Err(p) => {
+                        done.lock_ok().push(s);
+                        Act::Send(frame(op::ERROR, s, &error_body(p.status, &p.json())))
+                    }
+                },
+                a => a,
+            };
+            // A request made on behalf of an end user (OliviaDB/oliviadb#332): checked before the
+            // operation; the request, and a stream it opens, run as that user.
+            let mut acting: Option<Caller> = None;
+            let act = match act {
+                Act::Run(s, req) if req.on_behalf.is_some() => match app.acting(c.caller.as_ref().expect("a caller once ready"), req.on_behalf.as_deref()) {
+                    Ok(x) => {
+                        acting = Some(x);
+                        Act::Run(s, req)
+                    }
+                    Err(e) => {
                         done.lock().unwrap().push(s);
+                        let p = Problem::new(e.status, if e.status == 401 { "unauthorized" } else { "forbidden" }, e.why);
                         Act::Send(frame(op::ERROR, s, &error_body(p.status, &p.json())))
                     }
                 },
@@ -982,6 +1124,13 @@ where
                         flag.store(true, Ordering::Relaxed);
                     }
                 }
+                Act::Credit(s, n) => {
+                    // A stream that has ended, or that is not credit-controlled, ignores it: the end
+                    // of a stream and a CREDIT for it cross on the wire.
+                    if let Some(cr) = c.credits.get(&s) {
+                        cr.add(n);
+                    }
+                }
                 Act::Dli(s, o, _) if o == crate::dli_programs::op::DLI_WATCH => {
                     // The session's control stream (spec/dli-programs.md 3.6): open until the
                     // connection ends; DLI_TAKE_BACK frames go out on it.
@@ -992,7 +1141,7 @@ where
                         measured.finish(400);
                         observation.finish(400);
                         let p = Problem::new(400, "invalid-request", "DLI_WATCH on a connection whose HELLO named no dli_session");
-                        done.lock().unwrap().push(s);
+                        done.lock_ok().push(s);
                         obx.push(&frame(op::ERROR, s, &error_body(p.status, &p.json())));
                     } else {
                         control.get_or_insert_with(|| Gauge::enter(&app.metrics.native.controls));
@@ -1005,6 +1154,7 @@ where
                     // that block (lock waits, sync points, writes) run on the blocking pool.
                     let name = dli_operation(o, &body);
                     oliviadb_core::srvcount::add(&oliviadb_core::srvcount::REQUESTS, 1);
+                    oliviadb_core::srvcount::add(&oliviadb_core::srvcount::DLI_BYTES_IN, body.len() as u64);
                     let measured = app.metrics.native.request(name, false);
                     let observation = if app.observe.enabled() {
                         app.observe.request(oliviadb_observe::Protocol::Dli, name, None, false)
@@ -1016,7 +1166,10 @@ where
                     {
                         crate::dli_programs::Now::Done(out) => {
                             let (bytes, status) = match out {
-                                Ok((aop, b)) => (frame(aop, s, &b), 200),
+                                Ok((aop, b)) => {
+                                    oliviadb_core::srvcount::add(&oliviadb_core::srvcount::DLI_BYTES_OUT, b.len() as u64);
+                                    (frame(aop, s, &b), 200)
+                                }
                                 Err(p) => (frame(op::ERROR, s, &error_body(p.status, &p.json())), p.status),
                             };
                             // The request's own clock serves the inline counters too.
@@ -1052,7 +1205,10 @@ where
                         };
                         let out = tokio::task::spawn_blocking(job).await.unwrap_or_else(|e| Err(crate::join_failed(e)));
                         let (bytes, status) = match out {
-                            Ok((aop, b)) => (frame(aop, s, &b), 200),
+                            Ok((aop, b)) => {
+                                oliviadb_core::srvcount::add(&oliviadb_core::srvcount::DLI_BYTES_OUT, b.len() as u64);
+                                (frame(aop, s, &b), 200)
+                            }
                             Err(p) => (frame(op::ERROR, s, &error_body(p.status, &p.json())), p.status),
                         };
                         measured.finish(status);
@@ -1060,7 +1216,7 @@ where
                         if app.audit.is_some() {
                             crate::audit_line(&app, "dli", Some(&caller), "DLI", &format!("dli/{o:#04x}"), status, None, serde_json::Value::Null);
                         }
-                        done.lock().unwrap().push(s);
+                        done.lock_ok().push(s);
                         let _ = tx.send((bytes, false)).await;
                     });
                 }
@@ -1069,7 +1225,7 @@ where
                     // HTTP event stream is.
                     // The same per-principal and server-wide limits as the HTTP event streams: 429
                     // (P09's status, `too-many-requests`) when they are used up; the connection stays.
-                    let slot = match app.stream_slot(c.caller.as_ref().expect("a caller once ready")) {
+                    let slot = match app.stream_slot(&acting.clone().unwrap_or_else(|| c.caller.clone().expect("a caller once ready"))) {
                         Ok(slot) => slot,
                         Err(p) => {
                             app.metrics.native.refused_streams.fetch_add(1, Ordering::Relaxed);
@@ -1078,13 +1234,38 @@ where
                             continue;
                         }
                     };
-                    let (app, caller, tx, done, descs) = (app.clone(), c.caller.clone().expect("a caller once ready"), tx.clone(), done.clone(), descs.clone());
+                    let (app, caller, tx, done, descs) = (
+                        app.clone(),
+                        acting.clone().unwrap_or_else(|| c.caller.clone().expect("a caller once ready")),
+                        tx.clone(),
+                        done.clone(),
+                        descs.clone(),
+                    );
                     let max_frame = limits.max_frame;
                     let cancel = c.streams[&s].clone();
+                    // `credit=N`: the stream sends at most the frames the client grants (spec section 3).
+                    let credit = match req.query.get("credit").map(|x| x.parse::<u64>().ok().filter(|n| *n <= MAX_CREDIT)) {
+                        None => None,
+                        Some(Some(n)) => {
+                            let cr = Arc::new(Credit::new(n));
+                            c.credits.insert(s, cr.clone());
+                            Some(cr)
+                        }
+                        Some(None) => {
+                            let p = Problem::new(400, "invalid-request", "credit: a number of frames, 0 to 4294967295");
+                            c.streams.remove(&s);
+                            obx.push(&frame(op::ERROR, s, &error_body(p.status, &p.json())));
+                            continue;
+                        }
+                    };
                     let mut cred = c.credential.clone();
+                    let started = c.change_started;
+                    let caught_up = c.change_caught_up;
                     let measured = app.metrics.native.request("changes", true);
+                    let stream = app.drain.stream();
                     tokio::spawn(async move {
                         let _slot = slot;
+                        let _open = stream;
                         let observation = crate::observability::native_request(&app, &req.method, &req.path, &req.query);
                         let paths: Vec<String> =
                             req.query.get("path").map(|p| p.split(' ').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default();
@@ -1094,25 +1275,88 @@ where
                                 measured.finish(p.status);
                                 observation.finish(p.status);
                                 crate::audit_line(&app, "native", Some(&caller), &req.method, &req.path, p.status, None, serde_json::Value::Null);
-                                done.lock().unwrap().push(s);
+                                done.lock_ok().push(s);
                                 let _ = tx.send((frame(op::ERROR, s, &error_body(p.status, &p.json())), false)).await;
                                 return;
                             }
                         };
                         let mut pos = req.query.get("from").cloned().unwrap_or_else(|| "now".into());
+                        // CAUGHT_UP (spec section 4, "A bounded read of the backlog"): the head, fixed now, is the
+                        // position `from=now` gives; the marker follows once the stream has delivered up to it.
+                        let mut head: Option<u64> = None;
+                        if caught_up {
+                            let (a, c2, p2) = (app.clone(), caller.clone(), paths.clone());
+                            let at = blocking_request(&app, move || {
+                                a.native.as_ref().filter(|n| !p2.is_empty() && p2.iter().all(|p| n.owns(p))).map(|n| n.changes(&a, &c2, &p2, "now", 1))
+                            })
+                            .await;
+                            // A failure here is reported by the first poll, as for a stream without the option.
+                            head = at.ok().flatten().and_then(|r| r.ok()).and_then(|(_, h)| position_version(&h));
+                        }
+                        // STARTED comes first: until it is sent (the start resolved), the first poll's
+                        // descriptors are held back.
+                        let mut announce = started.then(|| pos.clone());
                         let (status, last) = loop {
                             if cancel.load(Ordering::Relaxed) {
                                 break (499, Some(frame(op::END, s, &[])));
+                            }
+                            // The server drains: the stream ends with the retryable problem and the client
+                            // resumes from the last position it holds (issue 292).
+                            if app.drain.draining() {
+                                let p = crate::shutting_down_problem();
+                                break (503, Some(frame(op::ERROR, s, &error_body(503, &p.json()))));
                             }
                             // The stream ends with the credential it was opened with.
                             if let Some(why) = cred.as_mut().and_then(|k| k.check(&app).err()) {
                                 let p = Problem::new(401, "unauthorized", why.0);
                                 break (401, Some(frame(op::ERROR, s, &error_body(401, &p.json()))));
                             }
+                            // A credit-controlled stream reads the log for at most the frames it may send; with
+                            // none left it keeps its position only and waits (no buffer, no poll).
+                            let mut poll_limit = limit;
+                            if let Some(cr) = &credit {
+                                if cr.available() == 0 {
+                                    app.metrics.native.credit_pauses.fetch_add(1, Ordering::Relaxed);
+                                    let paused = Instant::now();
+                                    let stop = loop {
+                                        if cancel.load(Ordering::Relaxed) {
+                                            break Some((499, Some(frame(op::END, s, &[]))));
+                                        }
+                                        if app.drain.draining() {
+                                            let p = crate::shutting_down_problem();
+                                            break Some((503, Some(frame(op::ERROR, s, &error_body(503, &p.json())))));
+                                        }
+                                        if tx.is_closed() {
+                                            break Some((499, None));
+                                        }
+                                        if paused.elapsed() >= limits.credit_timeout {
+                                            let mut p = Problem::new(
+                                                503,
+                                                "stream-paused",
+                                                format!(
+                                                    "the stream was paused for {} ms without credit; resume from position",
+                                                    limits.credit_timeout.as_millis()
+                                                ),
+                                            )
+                                            .with("position", pos.as_str());
+                                            p.retryable = true;
+                                            break Some((503, Some(frame(op::ERROR, s, &error_body(503, &p.json())))));
+                                        }
+                                        if cr.more_within(Duration::from_millis(100)).await {
+                                            break None;
+                                        }
+                                    };
+                                    if let Some(end) = stop {
+                                        break end;
+                                    }
+                                }
+                                poll_limit = limit.min(usize::try_from(cr.available()).unwrap_or(usize::MAX)).max(1);
+                            }
                             let (a, c2, p2, f2, tx2, ds) = (app.clone(), caller.clone(), paths.clone(), pos.clone(), tx.clone(), descs.clone());
                             let scope = observation.scope();
+                            let hold = announce.is_some();
                             let job = move || {
-                                scope.run(|| -> Result<(Vec<Vec<u8>>, String), Problem> {
+                                scope.run(|| -> Result<PollOut, Problem> {
                                     a.metrics.stream_polls.fetch_add(1, Ordering::Relaxed);
                                     let n = a.native.as_ref().filter(|n| !p2.is_empty() && p2.iter().all(|p| n.owns(p))).ok_or_else(|| {
                                         Problem::new(
@@ -1122,23 +1366,60 @@ where
                                         )
                                     })?;
                                     // Descriptors go out at once, before the CHANGE frames that use them.
-                                    let mut emit = |f: Vec<u8>| tx2.blocking_send((f, false)).is_ok();
+                                    let mut held = vec![];
+                                    let mut emit = |f: Vec<u8>| {
+                                        if hold {
+                                            held.push(f);
+                                            true
+                                        } else {
+                                            tx2.blocking_send((f, false)).is_ok()
+                                        }
+                                    };
                                     let mut out = crate::native::rows::RowsOut::new(s, &ds, max_frame, &mut emit);
-                                    let r = n.changes_rows(&a, &c2, &p2, &f2, limit, &mut out);
+                                    let r = n.changes_rows(&a, &c2, &p2, &f2, poll_limit, &mut out);
                                     out.release();
-                                    r
+                                    r.map(|(recs, next)| (recs, next, held))
                                 })
                             };
                             match blocking_request(&app, job).await.and_then(std::convert::identity) {
-                                Ok((recs, next)) => {
+                                Ok((recs, next, held)) => {
+                                    if let Some(from) = announce.take() {
+                                        // `now` is fixed here: the position of the newest change, before any
+                                        // record; another start is repeated as the request gave it.
+                                        let at = if from == "now" { next.clone() } else { from };
+                                        let mut b = vec![];
+                                        put_lp(&mut b, at.as_bytes());
+                                        let _ = tx.send((frame(op::STARTED, s, &b), false)).await;
+                                        for f in held {
+                                            let _ = tx.send((f, false)).await;
+                                        }
+                                    }
                                     pos = next;
+                                    if let Some(cr) = &credit {
+                                        cr.spend(recs.len() as u64);
+                                    }
                                     for r in &recs {
                                         if tx.send((frame(op::CHANGE, s, r), false)).await.is_err() {
                                             break;
                                         }
                                     }
+                                    if let Some(h) = head {
+                                        // Reached: a poll that found nothing, or a position at or past the head
+                                        // (`agg_V_i` is inside version V, so only a whole version counts).
+                                        let reached = recs.is_empty() || position_whole_version(&pos).is_some_and(|v| v >= h);
+                                        if reached {
+                                            head = None;
+                                            let mut b = vec![];
+                                            put_lp(&mut b, pos.as_bytes());
+                                            let _ = tx.send((frame(op::CAUGHT_UP, s, &b), false)).await;
+                                        }
+                                    }
                                     if recs.is_empty() {
-                                        tokio::time::sleep(app.watch_interval).await;
+                                        // Draining ends the wait at once (the loop's check ends the stream).
+                                        tokio::select! {
+                                            _ = tokio::time::sleep(app.watch_interval) => {}
+                                            _ = app.drain.begun() => {}
+                                        }
                                     }
                                 }
                                 Err(p) => break (p.status, Some(frame(op::ERROR, s, &error_body(p.status, &p.json())))),
@@ -1150,7 +1431,7 @@ where
                         measured.finish(status);
                         observation.finish(status);
                         crate::audit_line(&app, "native", Some(&caller), &req.method, &req.path, status, None, serde_json::Value::Null);
-                        done.lock().unwrap().push(s);
+                        done.lock_ok().push(s);
                         if let Some(last) = last {
                             let _ = tx.send((last, false)).await;
                         }
@@ -1161,12 +1442,20 @@ where
                         // A count or an aggregate is a number, JSON in the answer (spec/native-protocol.md 4.5, 4.7).
                         && !req.query.contains_key("count")
                         && !req.query.contains_key("aggregate")
+                        && !req.query.contains_key("ancestors")
+                        && !req.query.contains_key("descendants")
                         && ((req.method == "GET"
                             && (req.path.starts_with("/v1/aggregates/") || req.path.starts_with("/v1/lookup/") || req.path.starts_with("/v1/dli/")))
                             || (req.method == "POST" && req.path.starts_with("/v1/search/"))) =>
                 {
                     // Reads of the native data plane: answered in row form (spec section 6).
-                    let (app, caller, tx, done, descs) = (app.clone(), c.caller.clone().expect("a caller once ready"), tx.clone(), done.clone(), descs.clone());
+                    let (app, caller, tx, done, descs) = (
+                        app.clone(),
+                        acting.clone().unwrap_or_else(|| c.caller.clone().expect("a caller once ready")),
+                        tx.clone(),
+                        done.clone(),
+                        descs.clone(),
+                    );
                     let cancel = c.streams[&s].clone();
                     let max_frame = limits.max_frame;
                     let measured = app.metrics.native.request(operation(&req.method, &req.path), false);
@@ -1276,14 +1565,15 @@ where
                         if hold > 0 {
                             tokio::time::sleep(Duration::from_millis(hold)).await;
                         }
-                        done.lock().unwrap().push(s);
+                        done.lock_ok().push(s);
                         for f in frames {
                             let _ = tx.send((f, false)).await;
                         }
                     });
                 }
                 Act::Run(s, req) => {
-                    let (app, caller, tx, done) = (app.clone(), c.caller.clone().expect("a caller once ready"), tx.clone(), done.clone());
+                    let (app, caller, tx, done) =
+                        (app.clone(), acting.clone().unwrap_or_else(|| c.caller.clone().expect("a caller once ready")), tx.clone(), done.clone());
                     let cancel = c.streams[&s].clone();
                     let max_frame = limits.max_frame as usize;
                     let measured = app.metrics.native.request(operation(&req.method, &req.path), false);
@@ -1312,7 +1602,7 @@ where
                         measured.finish(status);
                         observation.finish(status);
                         crate::audit_line(&app, "native", Some(&caller), &req.method, &req.path, status, None, serde_json::Value::Null);
-                        done.lock().unwrap().push(s);
+                        done.lock_ok().push(s);
                         let _ = tx.send((bytes, false)).await;
                     });
                 }
@@ -1329,7 +1619,7 @@ where
         let idle_wait = match c.phase {
             // A connection with DL/I programs scheduled is not idle: the programs may compute
             // between their calls for as long as they need (spec/dli-programs.md, 3.3).
-            Phase::Ready if !c.streams.is_empty() || !progs.lock().unwrap().is_empty() => None,
+            Phase::Ready if !c.streams.is_empty() || !progs.lock_ok().is_empty() => None,
             Phase::Ready => Some(limits.idle_timeout),
             _ => Some(limits.handshake_timeout.saturating_sub(started.elapsed())),
         };
@@ -1616,6 +1906,28 @@ mod tests {
         Frame { op: op::REQUEST, flags: 0, stream, body: b }
     }
 
+    /// A request with the `on-behalf-of` parameter: the token is taken out of the query and
+    /// is the request's `on_behalf` (OliviaDB/oliviadb#332).
+    #[test]
+    fn a_request_names_the_end_user_it_is_for() {
+        let mut q = BTreeMap::new();
+        q.insert("on-behalf-of".to_string(), "Bearer a.b.c".to_string());
+        q.insert("limit".to_string(), "5".to_string());
+        let mut b = vec![route::GET];
+        put_lp(&mut b, b"Customer/C1");
+        put_map(&mut b, &q);
+        put_lp(&mut b, b"");
+        let r = request(&b).unwrap();
+        assert_eq!(r.on_behalf.as_deref(), Some("Bearer a.b.c"));
+        assert_eq!(r.query.keys().collect::<Vec<_>>(), ["limit"]);
+        let plain = request(&first_body(get(1, "Customer/C1"))).unwrap();
+        assert_eq!(plain.on_behalf, None);
+    }
+
+    fn first_body(f: Frame) -> Vec<u8> {
+        f.body
+    }
+
     fn step(c: &mut Conn, f: Frame) -> Act {
         c.on_frame(f, &auth, &|| Duration::from_millis(100))
     }
@@ -1699,7 +2011,9 @@ mod tests {
                 assert_eq!(r.u16().unwrap(), 1);
                 r.str().unwrap();
                 assert_eq!(r.u32().unwrap(), 1 << 20);
-                assert_eq!(r.map().unwrap()["compression"], "none", "lz4 asked, none chosen");
+                let o = r.map().unwrap();
+                assert_eq!(o["compression"], "none", "lz4 asked, none chosen");
+                assert_eq!(o["features"], crate::FEATURES.join(","));
             }
             a => panic!("{a:?}"),
         }
@@ -1767,7 +2081,7 @@ mod tests {
         let mem = Arc::new(Memory::open(Config::new(&dir, oliviadb_testkit::key("wire-busy"))).unwrap());
         let mut identity = caller().identity;
         identity.profiles.push(Profile::Admin);
-        let api_keys = vec![ApiKey { id: None, expires_ms: None, sha256: sha256(b"good"), identity, attrs: HashMap::new() }];
+        let api_keys = vec![ApiKey { id: None, expires_ms: None, sha256: sha256(b"good"), identity, attrs: HashMap::new(), act_for: vec![] }];
         let mut app = App::new(oliviadb_mcp::Core::new(mem), AuthConfig { api_keys, jwt: None }, Arc::new(crate::MemoryOnly));
         app.http.max_blocking = 1;
         app.http.blocking_wait = Duration::from_millis(1);
@@ -1810,7 +2124,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oliviadb-wire-{tag}-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let mem = Arc::new(Memory::open(Config::new(&dir, oliviadb_testkit::key(tag))).unwrap());
-        let api_keys = vec![ApiKey { id: None, expires_ms: None, sha256: sha256(b"good"), identity: caller().identity, attrs: HashMap::new() }];
+        let api_keys =
+            vec![ApiKey { id: None, expires_ms: None, sha256: sha256(b"good"), identity: caller().identity, attrs: HashMap::new(), act_for: vec![] }];
         let app = App::new(oliviadb_mcp::Core::new(mem), AuthConfig { api_keys, jwt: None }, Arc::new(crate::MemoryOnly));
         let (mut client, server) = tokio::io::duplex(pipe);
         let task = tokio::spawn(session(Arc::new(app), server, None, limits, false));
@@ -1918,7 +2233,7 @@ mod tests {
 
     #[test]
     fn only_a_commit_may_lose_its_details_to_the_frame_size() {
-        let req = |method: &str, path: &str| Req { method: method.into(), path: path.into(), query: Default::default(), body: vec![] };
+        let req = |method: &str, path: &str| Req { method: method.into(), path: path.into(), query: Default::default(), body: vec![], on_behalf: None };
         assert!(commits(&req("POST", "/v1/txn")));
         assert!(commits(&req("PATCH", "/v1/aggregates/Doc/D1")));
         assert!(commits(&req("PUT", "/v1/aggregates/Doc/D1")));
@@ -1943,6 +2258,7 @@ mod tests {
         let r = mk(route::GET, "Customer/C1", &[("tree", "true"), ("each", "100")], b"").unwrap();
         assert_eq!((r.method.as_str(), r.path.as_str(), r.query["each"].as_str()), ("GET", "/v1/aggregates/Customer/C1", "100"));
         assert_eq!(mk(route::LOOKUP, "card_by_pan", &[("key", "4")], b"").unwrap().path, "/v1/lookup/card_by_pan");
+        assert_eq!(mk(route::FIND, "Customer", &[("by", "email"), ("key", "a@x")], b"").unwrap().path, "/v1/find/Customer");
         assert_eq!(mk(route::TXN, "", &[], b"{}").unwrap().path, "/v1/txn");
         assert_eq!(mk(route::TXN, "x", &[], b"{}").unwrap_err().code, "P04");
         let w = mk(route::WRITE, "Doc/D1", &[("method", "PATCH")], b"{}").unwrap();
@@ -2036,5 +2352,119 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(10), client.read_exact(&mut got)).await.expect("the end of the reply was never sent").unwrap();
         assert!(got == reply);
         writer.await.unwrap().unwrap();
+    }
+
+    /// The transport under the server's TLS stream, logging what is written to it: the
+    /// chunks of each `poll_write` and the flushes.
+    struct Tap {
+        inner: tokio::io::DuplexStream,
+        log: Arc<std::sync::Mutex<(Vec<usize>, Vec<u8>)>>,
+    }
+
+    impl AsyncRead for Tap {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.inner).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for Tap {
+        fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+            let r = std::pin::Pin::new(&mut self.inner).poll_write(cx, buf);
+            if let std::task::Poll::Ready(Ok(n)) = &r {
+                let mut l = self.log.lock().unwrap();
+                l.0.push(*n);
+                l.1.extend_from_slice(&buf[..*n]);
+            }
+            r
+        }
+        fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+        }
+        fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
+    /// The TLS records in `bytes` as (content type, length); the bytes must be whole records.
+    fn tls_records(bytes: &[u8]) -> Vec<(u8, usize)> {
+        let mut at = 0;
+        let mut out = vec![];
+        while at < bytes.len() {
+            assert!(at + 5 <= bytes.len(), "a record header is cut at {at}");
+            let len = u16::from_be_bytes([bytes[at + 3], bytes[at + 4]]) as usize;
+            assert!(at + 5 + len <= bytes.len(), "a record is cut at {at}");
+            out.push((bytes[at], len));
+            at += 5 + len;
+        }
+        out
+    }
+
+    /// Frames reach the network whole (issue #203): the frames queued together are one write to
+    /// the transport and one TLS record (a record holds up to 16 KiB of plaintext, RFC 8446
+    /// 5.1), never one record or one write per header and body. A frame is encoded into one
+    /// buffer (`encode`), so its header and body cannot be separated by a writer; this counts
+    /// what reaches the transport: a writer that split a frame or wrote each frame of a batch on
+    /// its own fails the counts.
+    #[tokio::test]
+    async fn frames_queued_together_are_one_transport_write_and_one_tls_record() {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let server_cfg = crate::tls_config(cert.cert.pem().as_bytes(), cert.signing_key.serialize_pem().as_bytes()).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert.cert.der().clone()).unwrap();
+        let client_cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let (c, s) = tokio::io::duplex(1 << 20);
+        let log = Arc::new(std::sync::Mutex::new((vec![], vec![])));
+        let acceptor = tokio_rustls::TlsAcceptor::from(server_cfg);
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(client_cfg));
+        let (server, client) = tokio::join!(acceptor.accept(Tap { inner: s, log: log.clone() }), connector.connect("localhost".try_into().unwrap(), c));
+        let (mut client, mut server) = (client.unwrap(), server.unwrap());
+        // TLS 1.3 sends the server's last handshake flight with the handshake; what the server
+        // writes from here on is application data.
+        let mark = |log: &Arc<std::sync::Mutex<(Vec<usize>, Vec<u8>)>>| {
+            let mut l = log.lock().unwrap();
+            let r = (l.0.len(), l.1.len());
+            l.0.clear();
+            l.1.clear();
+            r
+        };
+        mark(&log);
+        // Three frames queued together: 4 + 7 + 3000 body bytes.
+        let mut out = Outbox::default();
+        let mut sent = vec![];
+        for (i, n) in [4usize, 7, 3000].into_iter().enumerate() {
+            let f = frame(op::PONG, i as u32 + 1, &vec![i as u8; n]);
+            out.push(&f);
+            sent.extend_from_slice(&f);
+        }
+        out.drain(&mut server).await.unwrap();
+        let (writes, _) = mark(&log);
+        assert_eq!(writes, 1, "one write to the transport for the three frames");
+        // The record bytes are checked on a second batch (the mark cleared the first).
+        for (i, n) in [4usize, 7, 3000].into_iter().enumerate() {
+            out.push(&frame(op::PONG, i as u32 + 1, &vec![i as u8; n]));
+        }
+        out.drain(&mut server).await.unwrap();
+        let bytes = log.lock().unwrap().1.clone();
+        // TLS 1.3 (RFC 8446 5.2): the record holds the plaintext, one content-type byte and a 16-byte tag.
+        assert_eq!(tls_records(&bytes), vec![(23, sent.len() + 1 + 16)], "one application-data record");
+        // A frame of 40 000 bytes is plaintext of 16 384 bytes per record: three records.
+        mark(&log);
+        let big = frame(op::PONG, 9, &vec![1u8; 40_000]);
+        out.push(&big);
+        out.drain(&mut server).await.unwrap();
+        let bytes = log.lock().unwrap().1.clone();
+        assert_eq!(tls_records(&bytes).len(), 3, "40 KB of plaintext is three records of at most 16 KiB");
+        // And all of it arrives, as the frames sent.
+        let mut got = vec![0u8; sent.len() * 2 + big.len()];
+        client.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got[..sent.len()], &sent[..]);
     }
 }

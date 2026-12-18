@@ -23,6 +23,11 @@ struct P {
     spans: Spans,
     /// How many child blocks are open: the parser recurses once per block.
     depth: usize,
+    /// `placement` was read on the field just parsed (see `Self::field`).
+    placed: bool,
+    /// The `ref` fields of child types declared `placement`: (type path, field, position). The reverse index
+    /// of each is added when the schema has been read.
+    placements: Vec<(String, String, (usize, usize))>,
 }
 
 impl P {
@@ -278,7 +283,8 @@ impl P {
             }
             "ref" => {
                 let target = self.ref_path()?;
-                Type::Ref { target, on_delete: self.on_delete()? }
+                let (on_delete, on_erase) = self.ref_rules()?;
+                Type::Ref { target, on_delete, on_erase }
             }
             other => match crate::canon::parse_type_text(other) {
                 Some(t @ (Type::Int { .. } | Type::Date | Type::Timestamp | Type::Bool | Type::Float64 | Type::Text)) => t,
@@ -293,6 +299,35 @@ impl P {
                 }
             },
         })
+    }
+
+    /// `on delete restrict|cascade|keep` and `on erase keep|cascade`, in either order.
+    fn ref_rules(&mut self) -> Res<(OnDelete, OnErase)> {
+        let mut del = None;
+        let mut era = None;
+        while self.eat_word("on") {
+            if self.eat_word("delete") {
+                if del.is_some() {
+                    return self.err("`on delete` given twice");
+                }
+                let w = self.choice(&["restrict", "cascade", "keep"])?;
+                del = OnDelete::from_word(&w);
+            } else if self.eat_word("erase") {
+                if era.is_some() {
+                    return self.err("`on erase` given twice");
+                }
+                if self.is_word("seal") {
+                    return self.err(
+                        "`on erase seal` is not supported: no per-record subject key exists to seal the referring node's fields with; use `on erase cascade` (the referring nodes are erased with the subject) or `on erase keep`",
+                    );
+                }
+                let w = self.choice(&["keep", "cascade"])?;
+                era = OnErase::from_word(&w);
+            } else {
+                return self.expected("'delete' or 'erase'");
+            }
+        }
+        Ok((del.unwrap_or(OnDelete::Restrict), era.unwrap_or_default()))
     }
 
     fn on_delete(&mut self) -> Res<OnDelete> {
@@ -310,7 +345,13 @@ impl P {
         self.p(":")?;
         let ty = self.ty()?;
         let desc = self.eat_word("desc");
-        Ok(KeyPart { name, ty, desc })
+        let auto = if self.eat_word("auto") {
+            self.word("per_parent")?;
+            true
+        } else {
+            false
+        };
+        Ok(KeyPart { name, ty, desc, auto })
     }
 
     fn field(&mut self) -> Res<Field> {
@@ -322,10 +363,13 @@ impl P {
         let name = self.name("a field name")?;
         self.p(":")?;
         let ty = self.ty()?;
-        let mut f = Field { number, name, ty, optional: false, backfill: None, pii: None, label: None, description: None, ims: None };
+        let mut f = Field { number, name, ty, optional: false, backfill: None, auto_time: false, pii: None, label: None, description: None, ims: None };
         loop {
             if self.eat_word("optional") {
                 f.optional = true;
+            } else if self.eat_word("auto") {
+                self.word("commit_time")?;
+                f.auto_time = true;
             } else if self.eat_word("backfill") {
                 f.backfill = Some(self.string("a backfill value in its text form")?);
             } else if self.eat_word("pii") {
@@ -336,6 +380,8 @@ impl P {
                 } else {
                     "personal".into()
                 });
+            } else if self.eat_word("placement") {
+                self.placed = true;
             } else if self.eat_word("description") {
                 f.description = Some(self.string("a description")?);
             } else if self.eat_word("ims") {
@@ -383,6 +429,15 @@ impl P {
             match self.peek().clone() {
                 Tok::Int(_) => {
                     let f = self.field()?;
+                    if std::mem::take(&mut self.placed) {
+                        if agg.is_some() || !matches!(f.ty, Type::Ref { .. }) {
+                            return Err(at(format!(
+                                "{}: `placement` goes on a `ref` field of a child type: it says that the child places the referenced record in this hierarchy",
+                                f.name
+                            )));
+                        }
+                        self.placements.push((path.to_string(), f.name.clone(), (line, col)));
+                    }
                     self.spans.insert(format!("field/{path}/{}", f.name), (line, col));
                     n.fields.push(f);
                 }
@@ -520,15 +575,14 @@ impl P {
             }
             self.p("]")?;
             n.key_format = 2;
-            n.twins = Twins::Duplicate;
+            // A keyed child that says neither `unique` nor `duplicate` is unique, as a root is
+            // (issue 247; before 0.6.0 it was `duplicate`).
+            n.twins = Twins::Unique;
         }
-        let mut said = false;
         loop {
             if self.eat_word("unique") {
-                said = true;
                 n.twins = Twins::Unique;
             } else if self.eat_word("duplicate") {
-                said = true;
                 n.twins = Twins::Duplicate;
             } else if self.is_word("ordered") {
                 if !n.key.is_empty() {
@@ -543,11 +597,6 @@ impl P {
         }
         if n.key.is_empty() && n.twins != Twins::Ordered {
             return self.err(format!("{}: unique or duplicate needs a key [name: type]", n.name));
-        }
-        // A keyed child that says neither is `duplicate` (a repeated key makes a twin): kept for the
-        // warning of `schema check` (`lint::source_warnings`, #247).
-        if !n.key.is_empty() && !said {
-            self.mark(format!("twins-default/{path}"), at);
         }
         self.p("{")?;
         // An aggregate holds at most 254 node types (`oliviadb_core::schema::Schema::new`), and
@@ -607,6 +656,9 @@ impl P {
                     Tok::Int(_) => {
                         let at = self.here();
                         let f = self.field()?;
+                        if std::mem::take(&mut self.placed) {
+                            return Err(SyntaxError { line: at.0, col: at.1, msg: format!("{}: `placement` is not allowed in a case", f.name) });
+                        }
                         self.spans.insert(format!("field/{path}/{}", f.name), at);
                         fields.push(f)
                     }
@@ -638,23 +690,42 @@ impl P {
         let name = self.name("the index name")?;
         self.mark(format!("index/{name}"), at);
         let vector = self.eat_word("vector");
+        let text = !vector && self.eat_word("text");
+        let embeds = vector || text;
         self.word("on")?;
         let on = self.type_path()?;
         self.p("(")?;
         let mut parts = vec![];
         let mut pii = vec![];
         loop {
-            let field = self.name("an indexed field")?;
-            if vector && self.eat_word("pii") {
+            let mut field = self.name("an indexed field")?;
+            let mut func = None;
+            // An expression part: `lower(email)`, `prefix(name, 3)` (spec/schema.md 3).
+            if !embeds && self.eat_p("(") {
+                let fname = field;
+                field = self.name("the field the function takes")?;
+                let arg = if self.eat_p(",") { Some(u32::try_from(self.int("a length")?).or_else(|_| self.err("a length above 255"))?) } else { None };
+                self.p(")")?;
+                func = Some(match crate::ir::IdxFn::from_name(&fname, arg) {
+                    Ok(f) => f,
+                    Err(e) => return self.err(e),
+                });
+            }
+            if embeds && self.eat_word("pii") {
                 pii.push(field.clone());
             }
-            parts.push(IndexPart { field, desc: !vector && self.eat_word("desc") });
+            parts.push(IndexPart { field, desc: !embeds && self.eat_word("desc"), func });
             if !self.eat_p(",") {
                 break;
             }
         }
         self.p(")")?;
-        let mut i = Index { name, on, parts, unique: false, asynchronous: vector, vector: None, ims: None };
+        let mut i = Index { name, on, parts, unique: false, asynchronous: embeds, vector: None, text: None, ims: None, cond: None };
+        if text {
+            let language = if self.eat_word("language") { self.name("a language (en or none)")? } else { "en".to_string() };
+            i.text = Some(TextIndex { language, pii });
+            return Ok(i);
+        }
         if vector {
             let embedder = if self.eat_word("using") {
                 Some(if matches!(self.peek(), Tok::Str(_)) { self.string("an embedder model id")? } else { self.name("an embedder model id")? })
@@ -665,7 +736,12 @@ impl P {
             return Ok(i);
         }
         loop {
-            if self.eat_word("unique") {
+            if self.eat_word("where") {
+                if i.cond.is_some() {
+                    return self.err("a second where condition on one index");
+                }
+                i.cond = Some(self.index_cond()?);
+            } else if self.eat_word("unique") {
                 i.unique = true;
             } else if self.eat_word("async") {
                 i.asynchronous = true;
@@ -676,6 +752,53 @@ impl P {
             }
         }
         Ok(i)
+    }
+
+    fn index_literal(&mut self) -> Res<String> {
+        match self.peek().clone() {
+            Tok::Str(s) => {
+                self.bump();
+                Ok(s)
+            }
+            // `true`, `false` or an enum member.
+            Tok::Ident { text, quoted: false } => {
+                self.bump();
+                Ok(text)
+            }
+            _ => {
+                let n = self.int("a value (a string, a whole number, true, false or an enum member)")?;
+                Ok(n.to_string())
+            }
+        }
+    }
+
+    fn index_cond(&mut self) -> Res<IndexCond> {
+        let field = self.name("a field")?;
+        if self.eat_word("is") {
+            self.word("present")?;
+            return Ok(IndexCond { field, op: IndexOp::Present, values: vec![] });
+        }
+        let op = if self.eat_p("=") {
+            IndexOp::Eq
+        } else if self.eat_p("!=") {
+            IndexOp::Ne
+        } else if self.eat_word("in") {
+            IndexOp::In
+        } else {
+            return self.expected("'=', '!=', 'in' or 'is present'");
+        };
+        let mut values = vec![];
+        if op == IndexOp::In {
+            self.p("(")?;
+            values.push(self.index_literal()?);
+            while self.eat_p(",") {
+                values.push(self.index_literal()?);
+            }
+            self.p(")")?;
+        } else {
+            values.push(self.index_literal()?);
+        }
+        Ok(IndexCond { field, op, values })
     }
 
     fn row_value(&mut self) -> Res<String> {
@@ -825,11 +948,21 @@ impl P {
                     }
                 }
                 "purpose" => p.purpose = Some(self.string("the purpose (a string)")?),
+                "idempotency" => {
+                    if p.idempotency.is_some() {
+                        return self.err(format!("profile {name}: idempotency is declared twice"));
+                    }
+                    self.word("keep")?;
+                    p.idempotency = Some(self.duration()?);
+                }
                 "rows" => {
                     self.mark(format!("rows/{name}/{}", p.rows.len()), (line, col));
                     let on = self.type_path()?;
                     if self.eat_word("all") {
-                        p.rows.push(Rows { on, cond: None });
+                        p.rows.push(Rows { on, cond: None, via: None });
+                    } else if self.eat_word("via") {
+                        let field = self.name("a reference field")?;
+                        p.rows.push(Rows { on, cond: None, via: Some(field) });
                     } else {
                         self.word("where")?;
                         let field = self.name("a field")?;
@@ -852,7 +985,7 @@ impl P {
                         } else {
                             vec![self.row_value()?]
                         };
-                        p.rows.push(Rows { on, cond: Some(RowCond { field, op, values }) });
+                        p.rows.push(Rows { on, cond: Some(RowCond { field, op, values }), via: None });
                     }
                 }
                 "mask" => {
@@ -907,10 +1040,20 @@ impl P {
                         line,
                         col,
                         msg: format!(
-                            "unknown profile statement {other:?} (identity, mode, consistency, txn scope, purpose, rows, mask, pii masked, approve proposals, quota, ims, or a grant: get, list, range, update, insert, delete, lookup, search, watch, propose)"
+                            "unknown profile statement {other:?} (identity, mode, consistency, txn scope, purpose, idempotency, rows, mask, pii masked, approve proposals, quota, ims, or a grant: get, list, range, update, insert, delete, lookup, search, watch, propose)"
                         ),
                     });
                 }
+            }
+        }
+        // No `txn scope` line: a service whose direct writes reach several aggregates is
+        // given `cross` (spec/schema.md 6.2); `txn scope aggregate` keeps it to one.
+        if !txn_seen && p.kind == PrincipalKind::Service {
+            let roots: std::collections::BTreeSet<&str> =
+                p.grants.iter().filter(|g| g.verb.writes() && !g.propose).filter_map(|g| g.path.split('/').next()).collect();
+            if roots.len() > 1 {
+                p.cross_aggregate = true;
+                p.txn_inferred = true;
             }
         }
         Ok(p)
@@ -924,7 +1067,7 @@ pub fn parse(src: &str) -> Result<Schema, SyntaxError> {
 
 /// Parse `.olv` text and say where each element was declared.
 pub fn parse_spans(src: &str) -> Result<(Schema, Spans), SyntaxError> {
-    let mut p = P { t: lex(src)?, i: 0, spans: Spans::new(), depth: 0 };
+    let mut p = P { t: lex(src)?, i: 0, spans: Spans::new(), depth: 0, placed: false, placements: vec![] };
     let mut sc = Schema { name: String::new(), version: 1, aggregates: vec![], indexes: vec![], profiles: vec![] };
     if p.eat_word("schema") {
         sc.name = p.name("the schema's name")?;
@@ -964,6 +1107,27 @@ pub fn parse_spans(src: &str) -> Result<(Schema, Spans), SyntaxError> {
             Tok::Ident { text, quoted: false } if text == "schema" => return p.err("the schema line must come first"),
             _ => return p.expected("aggregate, index or profile"),
         }
+    }
+    // A `placement` field declares the reverse index that finds every place a record is referred to from:
+    // `index Family_Child_person on Family/Child(person)`, the name from the type path and the field.
+    for (path, field, (line, col)) in std::mem::take(&mut p.placements) {
+        let name = format!("{}_{field}", path.replace('/', "_"));
+        if sc.index(&name).is_some() {
+            return Err(SyntaxError { line, col, msg: format!("{field}: the index {name} that `placement` adds is declared by hand too: remove one of them") });
+        }
+        let i = Index {
+            name: name.clone(),
+            on: path,
+            parts: vec![IndexPart { field, desc: false, func: None }],
+            unique: false,
+            asynchronous: false,
+            vector: None,
+            text: None,
+            ims: None,
+            cond: None,
+        };
+        p.spans.insert(format!("index/{name}"), (line, col));
+        sc.indexes.push(i);
     }
     Ok((sc, p.spans))
 }

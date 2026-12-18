@@ -33,3 +33,28 @@ fn an_unknown_profile_is_refused_naming_it() {
     assert!(err.contains("\"memroy\""), "{err}");
     assert!(!d.exists(), "nothing is created before the arguments are checked");
 }
+
+/// Issue 257: `--scopes` is the name of the key scopes, `--profiles` the deprecated alias.
+#[test]
+fn scopes_flag_is_accepted_and_names_the_scope_in_errors() {
+    let d = std::env::temp_dir().join(format!("olv-mcp-cli-scopes-{}", std::process::id()));
+    let a = ["--dir", d.to_str().unwrap(), "--tenant", "t", "--principal", "p"];
+    let mut args = a.to_vec();
+    args.extend(["--scopes", "read,memroy"]);
+    let (code, _, err) = run(&args);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--scopes") && err.contains("key scope") && err.contains("\"memroy\""), "{err}");
+    let mut both = a.to_vec();
+    both.extend(["--scopes", "read", "--profiles", "read"]);
+    let (code, _, err) = run(&both);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("not both"), "{err}");
+    assert!(run(&["--help"]).1.contains("--scopes"));
+    // `write` is the scope that permits writes (the older name `memory` stays accepted).
+    assert!(run(&["--help"]).1.contains("write"));
+    let mut bad = a.to_vec();
+    bad.extend(["--scopes", "read,nope"]);
+    let (code, _, err) = run(&bad);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("read, write, admin"), "{err}");
+}

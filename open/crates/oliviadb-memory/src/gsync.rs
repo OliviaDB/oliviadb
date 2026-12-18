@@ -66,6 +66,11 @@ impl GroupSync {
         })
     }
 
+    /// The newest commit version a finished sync covers (see [`oliviadb_core::gcommit::Group::synced`]).
+    pub fn synced(&self) -> u64 {
+        self.group.synced()
+    }
+
     /// Log syncs so far.
     pub fn syncs(&self) -> u64 {
         self.group.syncs()

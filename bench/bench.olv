@@ -15,7 +15,7 @@ aggregate Customer {
     1 currency: string(3)
     2 balance:  decimal(18,2)
 
-    child Txn [posted: timestamp desc, seq: int32] {
+    child Txn [posted: timestamp desc, seq: int32] unique {
       1 amount:   decimal(18,2)
       2 merchant: string(15)
       3 note:     string(40)

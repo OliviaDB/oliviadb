@@ -459,3 +459,403 @@ fn the_node_type_limit_is_checked_and_deep_nesting_is_refused() {
     ok.push_str(&"}\n".repeat(254));
     assert!(load(&ok).is_ok(), "254 types, 253 deep");
 }
+
+// ---- constructs that never work (issue 258) ----
+
+const TWO: &str = "schema s version 1
+aggregate A {
+  key id: string(4)
+  1 name: string(8)
+}
+profile one for service \"svc\" {
+  get A/{id}
+}
+profile two for service \"svc\" {
+  list A limit 10
+}
+";
+
+/// A second profile for the same principal could never take effect (the first wins, the later grants
+/// answer 403): refused, naming both. The same id for another kind of principal is another principal.
+#[test]
+fn two_profiles_for_one_principal_are_refused() {
+    let e = errs(TWO);
+    assert!(e.iter().any(|m| m.contains("profile two") && m.contains("already has profile one")), "{e:?}");
+    assert!(load(&TWO.replace("profile two for service", "profile two for agent")).is_ok());
+    assert!(load(&TWO.replace("\"svc\" {\n  list", "\"other\" {\n  list")).is_ok());
+}
+
+/// A mask on a key field changes nothing the profile shows (the key is in every path), and a listing
+/// limit above the server's 1000 is capped: both pass, with a warning.
+#[test]
+fn a_mask_on_a_key_and_a_list_limit_above_the_cap_are_warned_of() {
+    let src = "schema s version 1
+aggregate A {
+  key id: string(4)
+  1 name: string(8)
+}
+profile p for service \"svc\" {
+  get A/{id}
+  list A limit 100000
+  mask A.id redact
+}
+";
+    let w = oliviadb_schema::lint::warnings(&load(src).unwrap());
+    assert!(w.iter().any(|m| m.contains("mask A.id has no effect") && m.contains("part of the key")), "{w:?}");
+    assert!(w.iter().any(|m| m.contains("list A limit 100000") && m.contains("at most 1000 nodes")), "{w:?}");
+    let ok = load(&src.replace("100000", "1000").replace("  mask A.id redact\n", "  mask A.name redact\n")).unwrap();
+    assert!(oliviadb_schema::lint::warnings(&ok).is_empty());
+}
+
+// Partial index conditions (issue 217; spec/schema.md 3 and 7): the grammar, the round trip
+// through the formatter and the canonical JSON, and the refusals.
+#[test]
+fn partial_index_condition_round_trips() {
+    let src = "schema o version 1
+aggregate A {
+  key id: string(4)
+  1 s: enum { open = \"O\", closed = \"C\" }
+  2 n: int32
+  3 f: bool
+  4 note: string(5) optional
+}
+index i1 on A(id) where s = open unique
+index i2 on A(id) where s in (open, closed)
+index i3 on A(id) where n != 3
+index i4 on A(id) where f = true
+index i5 on A(id) where note is present async
+";
+    let sc = load(src).unwrap_or_else(|e| panic!("{}", oliviadb_schema::report("partial", &e)));
+    let text = fmt::format(&sc);
+    for l in ["where s = \"open\" unique", "where s in (\"open\", \"closed\")", "where n != 3", "where f = true", "where note is present async"] {
+        assert!(text.contains(l), "{l} in\n{text}");
+    }
+    let again = load(&text).unwrap_or_else(|e| panic!("{}", oliviadb_schema::report("again", &e)));
+    assert_eq!(sc, again);
+    let j = canon::to_json(&sc);
+    assert_eq!(canon::from_json(&j).unwrap(), sc);
+}
+
+#[test]
+fn partial_index_condition_is_checked() {
+    let head = "schema o version 1
+aggregate A {
+  key id: string(4)
+  1 s: enum { open = \"O\", closed = \"C\" }
+  2 t: text
+  3 d: decimal(5,2)
+}
+";
+    for (cond, why) in [("where nope = 1", "not a field"), ("where s = shut", "not a value"), ("where t = \"x\"", "text"), ("where d = 1", "decimal")] {
+        let src = format!("{head}index i on A(id) {cond}\n");
+        assert!(load(&src).is_err(), "{why}: {cond} accepted");
+    }
+    let src = format!("{head}index v vector on A(id) where s = open\n");
+    assert!(load(&src).is_err(), "a vector index with where");
+}
+
+// Expression index parts (issue 218; spec/schema.md 3): the grammar, the round trip through the
+// formatter and the canonical JSON, and the refusals.
+#[test]
+fn expression_index_parts_round_trip() {
+    let src = "schema o version 1
+aggregate A {
+  key id: string(4)
+  1 email: string(40)
+  2 at: timestamp
+  3 on: date
+}
+index i1 on A(lower(email)) unique
+index i2 on A(prefix(email, 3), date(at) desc)
+index i3 on A(year(on), month(at), day(at))
+index i4 on A(upper(trim(email)))
+";
+    // Functions do not nest.
+    assert!(load(src).is_err());
+    let src = src.replace("upper(trim(email))", "trim(email)");
+    let sc = load(&src).unwrap_or_else(|e| panic!("{}", oliviadb_schema::report("expr", &e)));
+    let text = fmt::format(&sc);
+    for l in ["(lower(email)) unique", "(prefix(email, 3), date(at) desc)", "(year(on), month(at), day(at))"] {
+        assert!(text.contains(l), "{l} in\n{text}");
+    }
+    assert_eq!(sc, load(&text).unwrap());
+    let j = canon::to_json(&sc);
+    assert_eq!(canon::from_json(&j).unwrap(), sc);
+    assert!(canon::canonical(&sc).contains(r#"{"arg":3,"field":"email","func":"prefix"}"#), "{}", canon::canonical(&sc));
+}
+
+#[test]
+fn expression_index_parts_are_checked() {
+    let head = "schema o version 1
+aggregate A {
+  key id: string(4)
+  1 email: string(40)
+  2 at: timestamp
+  3 on: date
+  4 n: int32
+  5 t: text
+}
+";
+    for (part, why) in [
+        ("lower(n)", "a string function of an int"),
+        ("lower(t)", "text"),
+        ("date(on)", "date() takes a timestamp"),
+        ("year(email)", "a date function of a string"),
+        ("prefix(email, 0)", "length 0"),
+        ("prefix(email, 256)", "length above 255"),
+        ("prefix(email)", "no length"),
+        ("lower(email, 3)", "a number for lower"),
+        ("lower(nope)", "no such field"),
+        ("round(n)", "no such function"),
+    ] {
+        let src = format!("{head}index i on A({part})\n");
+        assert!(load(&src).is_err(), "{why}: {part} accepted");
+    }
+    let src = format!("{head}index v vector on A(lower(email))\n");
+    assert!(load(&src).is_err(), "a function in a vector index");
+}
+
+// Full-text indexes (issue 220; spec/schema.md 3): the grammar, the round trip through the
+// formatter and the canonical JSON, and the refusals.
+#[test]
+fn text_index_round_trips_and_is_checked() {
+    let head = "schema o version 1
+aggregate A {
+  key id: string(4)
+  1 name: string(40)
+  2 body: text
+  3 n: int32
+  4 email: string(80) pii
+}
+";
+    let src = format!("{head}index t text on A(name, body) language en\n");
+    let sc = load(&src).unwrap();
+    let ix = sc.index("t").unwrap();
+    assert!(ix.text.as_ref().is_some_and(|t| t.language == "en") && ix.asynchronous && ix.vector.is_none() && !ix.ordered());
+    let printed = oliviadb_schema::fmt::format(&sc);
+    assert!(printed.contains("index t text on A(name, body) language en"), "{printed}");
+    assert_eq!(load(&printed).unwrap(), sc);
+    assert_eq!(canon::from_json(&canon::to_json(&sc)).unwrap(), sc);
+    // The language is optional and defaults to en; `none` is the other one.
+    assert_eq!(load(&format!("{head}index t text on A(body)\n")).unwrap().index("t").unwrap().text.as_ref().unwrap().language, "en");
+    assert!(load(&format!("{head}index t text on A(body) language none\n")).is_ok());
+    assert!(load(&format!("{head}index t text on A(email pii)\n")).is_ok());
+    for (decl, why) in [
+        ("index t text on A(n)", "an int field"),
+        ("index t text on A(nope)", "no such field"),
+        ("index t text on A(email)", "personal data without pii"),
+        ("index t text on A(body) language klingon", "unknown language"),
+        ("index t text on A(lower(name))", "a function"),
+        ("index t text on A(name, name)", "a field twice"),
+        ("index t text on A(body desc)", "desc"),
+        ("index t text on A(body) where n = 1", "where"),
+    ] {
+        assert!(load(&format!("{head}{decl}\n")).is_err(), "{why}: {decl} accepted");
+    }
+}
+
+#[test]
+fn auto_key_parts_and_times_round_trip_and_are_checked() {
+    // spec/schema.md 4.11: canonical JSON has "auto": true on the key part and "auto_time": true on the field.
+    let src = "schema s version 1
+aggregate A {
+  key id: string(4)
+  child P [seq: int64 auto per_parent] unique {
+    1 at: timestamp auto commit_time
+  }
+}
+";
+    let sc = load(src).unwrap();
+    let json = canon::canonical(&sc);
+    assert!(json.contains(r#""key":[{"auto":true,"name":"seq","type":"int64"}]"#), "{json}");
+    assert!(json.contains(r#"{"auto_time":true,"name":"at","number":1,"type":"timestamp"}"#), "{json}");
+    assert_eq!(canon::parse_json(&json).unwrap(), sc);
+    assert!(fmt::format(&sc).contains("[seq: int64 auto per_parent]") && fmt::format(&sc).contains("1 at: timestamp auto commit_time"));
+    // Refused: a non-integer part, a part that is not last, a time that is not a timestamp.
+    let e = errs("schema s version 1\naggregate A {\n  key id: string(4)\n  child P [a: int64 auto per_parent, b: int64] unique {\n    1 x: int32\n  }\n}\n");
+    assert!(e.iter().any(|m| m.contains("auto per_parent")), "{e:?}");
+    let e = errs("schema s version 1\naggregate A {\n  key id: string(4) auto per_parent\n  1 x: int32\n}\n");
+    assert!(e.iter().any(|m| m.contains("auto per_parent")), "{e:?}");
+    let e = errs("schema s version 1\naggregate A {\n  key id: string(4)\n  1 x: int32 auto commit_time\n}\n");
+    assert!(e.iter().any(|m| m.contains("auto commit_time")), "{e:?}");
+}
+
+#[test]
+fn a_profile_idempotency_keep_round_trips_and_is_checked() {
+    // spec/schema.md 6.4: canonical JSON member "idempotency", the duration as written.
+    let src = "schema s version 1
+aggregate A {
+  key id: string(4)
+  1 x: int32
+}
+profile p for service \"svc\" {
+  idempotency keep 7d
+  insert A
+}
+";
+    let sc = load(src).unwrap();
+    assert_eq!(sc.profiles[0].idempotency.as_deref(), Some("7d"));
+    let j = canon::canonical(&sc);
+    assert!(j.contains(r#""idempotency":"7d""#), "{j}");
+    assert_eq!(canon::parse_json(&j).unwrap(), sc);
+    assert!(fmt::format(&sc).contains("idempotency keep 7d"));
+    let e = errs(&src.replace("7d", "0s"));
+    assert!(e.iter().any(|m| m.contains("above zero")), "{e:?}");
+}
+
+#[test]
+fn rows_via_round_trips_and_names_a_ref_field_of_a_restricted_type() {
+    // spec/schema.md 6.5: canonical JSON {"on": ..., "via": field}.
+    let src = "schema s version 1
+aggregate C {
+  key id: string(4)
+  1 b: string(4)
+}
+aggregate P {
+  key id: string(4)
+  1 c: ref C
+  2 x: int32
+}
+profile p for service \"svc\" {
+  rows C where b = \"B1\"
+  rows P via c
+  get C/{id}
+  get P/{id}
+}
+";
+    let sc = load(src).unwrap();
+    assert_eq!(sc.profiles[0].rows[1].via.as_deref(), Some("c"));
+    let j = canon::canonical(&sc);
+    assert!(j.contains(r#"{"on":"P","via":"c"}"#), "{j}");
+    assert_eq!(canon::parse_json(&j).unwrap(), sc);
+    assert!(fmt::format(&sc).contains("rows P via c"));
+    let e = errs(&src.replace("via c", "via x"));
+    assert!(e.iter().any(|m| m.contains("is not a ref field")), "{e:?}");
+    let e = errs(&src.replace("  rows C where b = \"B1\"\n", ""));
+    assert!(e.iter().any(|m| m.contains("no rows rule on C")), "{e:?}");
+}
+
+#[test]
+fn on_erase_round_trips_is_left_out_of_the_canonical_form_when_keep_and_seal_is_refused() {
+    // OliviaDB/oliviadb#331: `ref X on delete R on erase cascade`; the default (keep) is not
+    // written, so the canonical form and hash of an existing schema do not change.
+    let src = "schema s version 1
+aggregate C {
+  key id: string(4)
+  subject id
+}
+aggregate P {
+  key id: string(4)
+  1 c: ref C on delete restrict on erase cascade
+}
+";
+    let sc = load(src).unwrap();
+    let j = canon::canonical(&sc);
+    assert!(j.contains(r#""on_erase":"cascade""#), "{j}");
+    assert_eq!(canon::parse_json(&j).unwrap(), sc);
+    let f = fmt::format(&sc);
+    assert!(f.contains("ref C on delete restrict on erase cascade"), "{f}");
+    assert_eq!(load(&f).unwrap(), sc);
+    // The other order, and `on erase` alone.
+    assert_eq!(load(&src.replace("on delete restrict on erase cascade", "on erase cascade on delete restrict")).unwrap(), sc);
+    assert_eq!(load(&src.replace("on delete restrict on erase cascade", "on erase cascade")).unwrap(), sc);
+    let keep = load(&src.replace(" on erase cascade", "")).unwrap();
+    assert!(!canon::canonical(&keep).contains("on_erase"));
+    let e = errs(&src.replace("cascade", "seal"));
+    assert!(e.iter().any(|m| m.contains("on erase seal") && m.contains("not supported")), "{e:?}");
+}
+
+#[test]
+fn on_erase_cascade_needs_a_subject_aggregate_as_target() {
+    let src = "schema s version 1
+aggregate C {
+  key id: string(4)
+}
+aggregate P {
+  key id: string(4)
+  1 c: ref C on erase cascade
+}
+";
+    let e = errs(src);
+    assert!(e.iter().any(|m| m.contains("on erase cascade needs a target aggregate that declares a subject")), "{e:?}");
+    assert!(load(&src.replace("key id: string(4)\n}\naggregate P", "key id: string(4)\n  subject id\n}\naggregate P")).is_ok());
+}
+
+/// A `ref` statement (a relationship without a field) in an aggregate with typed keys is served
+/// with 501 for the whole aggregate: refused when the schema is checked (issue 258). The same
+/// statement in an imported DL/I definition (format 1 keys) is the logical relationship it
+/// stands for and stays.
+#[test]
+fn a_ref_statement_in_a_native_aggregate_is_refused() {
+    let src = "schema s version 1
+aggregate B {
+  key id: string(4)
+  1 name: string(8)
+}
+aggregate A {
+  key id: string(4)
+  ref Rel -> B
+  1 name: string(8)
+}
+";
+    let e = errs(src);
+    assert!(e.iter().any(|m| m.contains("ref statements") && m.contains("declare a ref field")), "{e:?}");
+    let fixed = src.replace("  ref Rel -> B\n", "");
+    assert!(load(&fixed).is_ok());
+}
+
+/// What the language page marks "recorded, not acted on" or "accepted" passes the check with a
+/// warning each: residency, placement, partition, tier, and a group of a native aggregate.
+#[test]
+fn constructs_that_are_recorded_and_not_acted_on_are_warned_of() {
+    let src = "schema s version 1
+aggregate A {
+  key id: string(4)
+  residency eu
+  placement hash(id) buckets 7
+  partition by range(id)
+  1 name: string(8)
+  child C [n: int32] unique {
+    group g1
+    tier cold after 1d
+    1 v: string(4)
+  }
+}
+";
+    let w = oliviadb_schema::lint::warnings(&load(src).unwrap());
+    for needle in
+        ["residency eu is recorded", "placement has no effect", "partition by range has no effect", "tier cold after 1d is recorded", "group g1 has no effect"]
+    {
+        assert!(w.iter().any(|m| m.contains(needle)), "{needle}: {w:?}");
+    }
+}
+
+/// A service profile with no `txn scope` line whose direct writes reach several aggregates is
+/// `cross` (issue 264); `txn scope aggregate` keeps it to one; one aggregate, an agent and a
+/// `propose` grant are not inferred. The formatter writes the scope that applies, so a formatted
+/// schema says it.
+#[test]
+fn txn_scope_cross_is_inferred_from_the_grants() {
+    let head = "schema s version 1
+aggregate A {
+  key k: string(3)
+  1 f: string(2)
+}
+aggregate B {
+  key k: string(3)
+  1 f: string(2)
+}
+";
+    let two = "  update A/{k} fields(f)\n  update B/{k} fields(f)\n";
+    let scope = |body: &str, kind: &str| {
+        let sc = load(&format!("{head}profile p for {kind} \"p\" {{\n{body}}}\n")).unwrap_or_else(|e| panic!("{}", oliviadb_schema::report("t", &e)));
+        (sc.profiles[0].cross_aggregate, sc.profiles[0].txn_inferred)
+    };
+    assert_eq!(scope(two, "service"), (true, true));
+    assert_eq!(scope(&format!("  txn scope aggregate\n{two}"), "service"), (false, false));
+    assert_eq!(scope(&format!("  txn scope cross\n{two}"), "service"), (true, false));
+    assert_eq!(scope("  update A/{k} fields(f)\n  get B/{k}\n", "service"), (false, false));
+    assert_eq!(scope("  get A/{k}\n  get B/{k}\n", "service"), (false, false));
+    let sc = load(&format!("{head}profile p for service \"p\" {{\n{two}}}\n")).unwrap();
+    assert!(fmt::format(&sc).contains("  txn scope cross\n"));
+}

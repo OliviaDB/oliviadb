@@ -289,6 +289,7 @@ fixed (not settings) and hold for the network API, MCP and embedded use alike.
 | Packs kept for `memory_expand`, per principal (tenant and principal) | the newest 256 |
 | Packs kept by one server | 16,384 |
 | Items or namespaces of one agent state page (`limit` of `state_list`, `state_namespaces`, `state_search`) | 1 to 1000 |
+| Keys of one `state_get_many` call | 1 to 100 |
 | Where a page starts (`offset` of `state_namespaces`, `state_search`) | at most 10,000 (deeper pages are read with the cursor `next`) |
 | Components of a search vector (`vector` of `state_search`) | at most 4096 |
 
@@ -440,3 +441,14 @@ result or rerank limit. An HNSW graph may retain an in-memory copy of non-sensit
 vectors and their graph edges. It uses a separate, configurable memory estimate; the
 exact scan limits still apply when the graph is not used. SQL scan and time limits
 also apply to graph traversal.
+
+## 13. Boolean conditions in `where`
+
+A `where` (listing, index lookup, `check` of a transaction; `native-protocol.md` 4.6) holds at most
+**8 levels** of `and`, `or` and `not` nested in one another and at most **64 conditions and
+operators** in all, counting every comparison and every `and`, `or` and `not`. A condition over
+either limit is refused with 422 before any node is read; the limits are not settings.
+
+The `where` and `after` of a write (`native-protocol.md` 4.11) have the same limits, and an operand (a field, `neg`,
+`plus`, `minus`, `coalesce`, a literal inside them) counts as one of the 64 and its nesting as levels. A `scope:
+aggregate` guard reads at most **100 000** nodes of the subtree, else 413 `txn-too-large`.

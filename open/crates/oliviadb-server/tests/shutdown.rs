@@ -25,6 +25,7 @@ async fn start(tag: &str) -> (Arc<App>, std::net::SocketAddr, std::path::PathBuf
         sha256: sha256(b"k"),
         identity: Identity { tenant: "acme".into(), principal: "agent".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: HashMap::new(),
+        act_for: vec![],
     };
     let app = Arc::new(App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![key] }, Arc::new(MemoryOnly)));
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

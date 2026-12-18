@@ -58,10 +58,15 @@ if [ "${1:-}" != "--no-build" ]; then
   case "$(docker inspect -f '{{ index .Config.Labels "org.opencontainers.image.source" }}' "$IMAGE")" in
     https://github.com/*) ;; *) fail "no source label" ;;
   esac
-  # The MCP Registry accepts the image only when this label is the name in server.json.
-  MCP_NAME=$(python3 -c 'import json; print(json.load(open("server.json"))["name"])')
-  [ "$(docker inspect -f '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}' "$IMAGE")" = "$MCP_NAME" ] || fail "MCP server name label is not $MCP_NAME"
-  ok "labels: revision $REV, source, MCP server name"
+  ok "labels: revision $REV, source"
+  # The MCP Registry accepts the stdio image only when this label is the name in server.json
+  # (modelcontextprotocol/registry, docs "Package types", Docker/OCI Images, Ownership Verification).
+  docker build -q -f "$ROOT/docker/mcp.Dockerfile" --build-arg OLIVIADB_REVISION="$REV" -t "$IMAGE-mcp" "$ROOT" >/dev/null
+  MCP_NAME=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$ROOT/server.json")
+  [ "$(docker inspect -f '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}' "$IMAGE-mcp")" = "$MCP_NAME" ] ||
+    fail "MCP server name label of the oliviadb-mcp image is not $MCP_NAME"
+  docker rmi "$IMAGE-mcp" >/dev/null 2>&1 || true
+  ok "label io.modelcontextprotocol.server.name = $MCP_NAME"
 fi
 
 # No tool for fetching or building in the image: no curl, wget, compilers, ssh.
@@ -88,7 +93,7 @@ docker volume create "$VOL" >/dev/null
 start() {
   # The hardened run line of docs/docker.md: only /data (the volume) and /tmp are writable.
   docker run -d --name "$C" --network "$NET" -v "$VOL:/data" --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
-    --cap-drop ALL --security-opt no-new-privileges \
+    --cap-drop ALL --security-opt no-new-privileges --security-opt "seccomp=$ROOT/docker/seccomp-default.json" \
     -e OLIVIADB_DEMO_CUSTOMERS=$CUSTOMERS -e OLIVIADB_DEMO_DAYS=30 "$@" "$IMAGE" >/dev/null
   i=0
   until [ "$(docker inspect -f '{{.State.Health.Status}}' "$C")" = "healthy" ]; do

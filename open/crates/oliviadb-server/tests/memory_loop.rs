@@ -18,6 +18,7 @@ fn key(k: &str, principal: &str, profiles: Vec<Profile>) -> ApiKey {
         sha256: sha256(k.as_bytes()),
         identity: Identity { tenant: "acme".into(), principal: principal.into(), teams: vec![], profiles },
         attrs: HashMap::new(),
+        act_for: vec![],
     }
 }
 
@@ -114,6 +115,11 @@ async fn search_read_and_query_over_http() {
     assert_eq!(st, 200, "{w}");
     assert_eq!(w["episodes"][0]["text"], "Ann lives in Oslo and keeps a gecko.");
     assert_eq!(w["episodes"][1]["text"], "Ann also said the gecko is called Gus.");
+    // Issue 257: `before_count` and `after_count` are the names (`before` and `after` the deprecated aliases).
+    let (st, w2) = post(a, "/v1/memory/read", "key-a", &json!({"thread": "t1", "around": ep, "before_count": 0, "after_count": 1})).await;
+    assert_eq!((st, &w2["episodes"]), (200, &w["episodes"]), "{w2}");
+    let (st, both) = post(a, "/v1/memory/read", "key-a", &json!({"thread": "t1", "around": ep, "after": 1, "after_count": 1})).await;
+    assert_ne!(st, 200, "{both}");
     let (st, _) = post(a, "/v1/memory/read", "key-b", &json!({"thread": "t1", "around": ep})).await;
     assert_eq!(st, 404);
     // SQL over the same memory, the read-only profile included; the other principal's rows never appear.

@@ -114,3 +114,31 @@ fn a_sorted_load_of_input_out_of_key_order_is_refused_and_leaves_the_database_em
     assert_eq!(n, 350);
     assert_eq!(contents(&mut sys).len(), 350);
 }
+
+/// OliviaDB/oliviadb#288: `System::replace_text` (`oliviadb load --replace`) puts a text extract
+/// in place of a database that holds data, all or nothing. The expected contents are those of
+/// the extract's source database (read back from it), and a bad line leaves the target as it was.
+#[test]
+fn replace_text_replaces_a_database_that_holds_data_all_or_nothing() {
+    let mut src = open(10);
+    src.import_database("BANKDB", &mut unload(20, |i| i).as_slice(), Runtime::EBCDIC).unwrap();
+    let mut text = vec![];
+    src.extract_text("BANKDB", u64::MAX, &mut text).unwrap();
+    let want = contents(&mut src);
+
+    let mut dst = open(11);
+    dst.import_database("BANKDB", &mut unload(7, |i| 100 + i).as_slice(), Runtime::EBCDIC).unwrap();
+    let before = contents(&mut dst);
+    assert_ne!(before, want);
+
+    // A damaged last line: nothing is written, the old contents stay.
+    let mut bad = text.clone();
+    bad.extend_from_slice(b"{not json\n");
+    assert!(dst.replace_text(bad.as_slice(), Runtime::EBCDIC).is_err());
+    assert_eq!(contents(&mut dst), before, "a refused replace leaves the database as it was");
+
+    // 20 customers, each a root, 2 notes and 4 lines (what `unload` builds): 7 segments.
+    let (dbd, n) = dst.replace_text(text.as_slice(), Runtime::EBCDIC).unwrap();
+    assert_eq!((dbd.as_str(), n), ("BANKDB", 20 * 7));
+    assert_eq!(contents(&mut dst), want);
+}

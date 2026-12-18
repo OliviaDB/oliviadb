@@ -60,6 +60,7 @@ fn app_at(d: &std::path::Path, schema: &str) -> Arc<App> {
         sha256: sha256(label.as_bytes()),
         identity: Identity { tenant: "t".into(), principal: principal.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: HashMap::new(),
+        act_for: vec![],
     };
     let auth = AuthConfig { jwt: None, api_keys: vec![key("k-svc", "svc"), key("k-lite", "lite")] };
     Arc::new(

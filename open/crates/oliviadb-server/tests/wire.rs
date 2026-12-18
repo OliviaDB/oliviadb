@@ -24,7 +24,7 @@ const SCHEMA: &str = r#"schema w version 1
 aggregate Doc {
   key id: string(4)
   1 title: string(20)
-  child Line [n: int32] { 1 qty: int16 }
+  child Line [n: int32] duplicate { 1 qty: int16 }
 }
 aggregate Person {
   key id: string(4)
@@ -70,6 +70,7 @@ fn build_app(d: &std::path::Path, schema: &str) -> App {
         sha256: sha256(b"k-good"),
         identity: Identity { tenant: "t".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
         attrs: HashMap::new(),
+        act_for: vec![],
     };
     let few = ApiKey {
         id: None,
@@ -77,6 +78,7 @@ fn build_app(d: &std::path::Path, schema: &str) -> App {
         sha256: sha256(b"k-few"),
         identity: Identity { tenant: "t".into(), principal: "svc-few".into(), teams: vec![], profiles: vec![Profile::Read] },
         attrs: [("keep".to_string(), "keep".to_string())].into_iter().collect(),
+        act_for: vec![],
     };
     let more = |label: &str, principal: &str, profile| ApiKey {
         id: None,
@@ -84,6 +86,7 @@ fn build_app(d: &std::path::Path, schema: &str) -> App {
         sha256: sha256(label.as_bytes()),
         identity: Identity { tenant: "t".into(), principal: principal.into(), teams: vec![], profiles: vec![profile] },
         attrs: HashMap::new(),
+        act_for: vec![],
     };
     let auth = AuthConfig { jwt: None, api_keys: vec![key, few, more("k-admin", "operator", Profile::Admin), more("k-memory", "svc", Profile::Memory)] };
     App::new(Core::new(mem), auth, Arc::new(MemoryOnly))
@@ -134,6 +137,10 @@ impl Client {
                 Ok(n) => self.buf.extend_from_slice(&c[..n]),
             }
         }
+    }
+    /// The next frame, or `None` when none arrives within `d` (or the connection closed).
+    async fn recv_within(&mut self, d: std::time::Duration) -> Option<Frame> {
+        tokio::time::timeout(d, self.recv()).await.ok().flatten()
     }
     /// The frames of one result on `stream`, up to its last frame (ROWS without the more
     /// bit, ERROR or END), as bytes; DESCRIBE and UNDESCRIBE frames on it included.
@@ -777,6 +784,23 @@ async fn batch_get_is_the_http_route_in_one_snapshot() {
     assert_eq!(f.op, op::ERROR);
 }
 
+/// FIND (spec native-protocol.md, route 0x15) is the HTTP route `GET /v1/find/{type}`: one handler,
+/// so a type with no index at all is refused with the same 404.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn find_is_the_http_route() {
+    let app = app("find");
+    let a = start(app.clone(), Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    let q = [("by", "title"), ("key", "t")];
+    c.request(1, route::FIND, "Doc", &q, b"").await;
+    let f = c.recv().await.unwrap();
+    assert_eq!(f.op, op::ERROR);
+    let (st, b) = answer(&f);
+    let (hst, hb) = http(&app, "GET", "/v1/find/Doc", &q, b"");
+    assert_eq!((st, hst), (404, 404), "{}", String::from_utf8_lossy(&b));
+    assert_eq!(serde_json::from_slice::<Value>(&b).unwrap()["detail"], serde_json::from_slice::<Value>(&hb).unwrap()["detail"]);
+}
+
 /// A draining server (graceful shutdown, OliviaDB/oliviadb#173) refuses new native requests with
 /// ERROR 503 `shutting-down`, retryable, and a refused write is not applied; a request that
 /// started before the drain is not cut.
@@ -905,8 +929,8 @@ async fn a_tree_cut_at_the_limit_keeps_the_same_nodes_over_http_and_native() {
 aggregate Customer {
   key id: string(4)
   1 name: string(20)
-  child Note [n: int32] { 1 text: string(10) }
-  child Account [n: int32] { 1 bal: int32 }
+  child Note [n: int32] duplicate { 1 text: string(10) }
+  child Account [n: int32] duplicate { 1 bal: int32 }
 }
 profile w for service "svc" {
   get Customer/{id}/**
@@ -981,4 +1005,139 @@ async fn a_descriptor_reaches_the_client_before_another_streams_rows_that_use_it
         first = false;
     }
     oliviadb_server::wire::HOLD_FIRST_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A change stream is acknowledged with STARTED, carrying its fixed start position, before any other
+/// frame of the stream (OliviaDB/oliviadb#379): a write sent after STARTED is on the stream, a write
+/// that was committed before it is not (from `now`). Without HELLO's `change_started` there is no
+/// STARTED.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_stream_is_acknowledged_with_its_start_position() {
+    let app = app("started");
+    let a = start(app.clone(), Limits::default()).await;
+    let mut held = HashMap::new();
+    for offered in [true, false] {
+        let mut c = Client::connect(a).await;
+        let mut b = 1u16.to_be_bytes().to_vec();
+        b.extend_from_slice(&1u16.to_be_bytes());
+        wire::put_map(&mut b, &if offered { BTreeMap::from([("change_started".to_string(), "1".to_string())]) } else { BTreeMap::new() });
+        c.send(op::HELLO, 1, &b).await;
+        let ready = c.recv().await.unwrap();
+        assert_eq!(ready.op, op::READY);
+        // READY repeats the option when the server does it.
+        assert_eq!(ready.body.windows(14).any(|w| w == b"change_started"), offered);
+        assert_eq!(c.auth("k-good").await.op, op::AUTH_OK);
+        let doc = if offered { "Doc/S1" } else { "Doc/S2" };
+        // A write before the stream: from `now` it is not delivered.
+        assert!(matches!(http(&app, "POST", "/v1/aggregates/Doc/S0", &[], b"{\"fields\":{\"title\":\"before\"}}").0, 200 | 201 | 409));
+        c.request(70, route::CHANGES, "", &[("path", "Doc/*"), ("from", "now")], b"").await;
+        if offered {
+            let f = c.recv().await.unwrap();
+            assert_eq!((f.stream, f.op), (70, op::STARTED), "STARTED is the first frame");
+            let mut r = wire::Rd::new(&f.body);
+            let pos = r.str().unwrap().to_string();
+            r.end().unwrap();
+            assert!(pos.starts_with("agg_"), "{pos}");
+        }
+        // The write after the acknowledgement is on the stream; the stream is ordered with it.
+        c.request(71, route::WRITE, doc, &[("method", "POST")], json!({"fields": {"title": "after"}}).to_string().as_bytes()).await;
+        if !offered {
+            // Without the option there is no STARTED, and, as before, no promise about a write made
+            // right after the request (the stream may start after it): read until the write is answered.
+            loop {
+                let f = c.recv().await.unwrap();
+                assert_ne!(f.op, op::STARTED, "STARTED was not offered");
+                if f.stream == 71 {
+                    break;
+                }
+            }
+            c.send(op::CANCEL, 0, &70u32.to_be_bytes()).await;
+            continue;
+        }
+        let rec = loop {
+            let f = c.recv().await.unwrap();
+            if f.stream == 71 {
+                continue;
+            }
+            assert_eq!(f.stream, 70);
+            match f.op {
+                op::DESCRIBE => {
+                    let (id, d) = oliviadb_server::native::rows::decode::describe(&f.body);
+                    held.insert(id, d);
+                }
+                op::CHANGE => break oliviadb_server::native::rows::decode::change(&f.body, &held),
+                other => panic!("frame {other:#x} before the change: STARTED is sent once, first"),
+            }
+        };
+        assert_eq!(rec["path"], doc, "{rec}");
+        c.send(op::CANCEL, 0, &70u32.to_be_bytes()).await;
+    }
+}
+
+/// CAUGHT_UP (spec native-protocol.md 4, "A bounded read of the backlog"): a stream opened `from=start`
+/// delivers the backlog, then says once that it has reached the head fixed at its open, with the position
+/// to resume from; changes made later are delivered without another marker. Without HELLO's
+/// `change_caught_up` there is none. The expected order and the single marker are the spec's text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_stream_says_once_that_it_has_caught_up() {
+    let app = app("caughtup");
+    let a = start(app.clone(), Limits::default()).await;
+    for i in 0..3 {
+        assert!(matches!(http(&app, "POST", &format!("/v1/aggregates/Doc/C{i}"), &[], b"{\"fields\":{\"title\":\"old\"}}").0, 200 | 201 | 409));
+    }
+    for offered in [true, false] {
+        let mut c = Client::connect(a).await;
+        let mut b = 1u16.to_be_bytes().to_vec();
+        b.extend_from_slice(&1u16.to_be_bytes());
+        let mut o = BTreeMap::from([("change_started".to_string(), "1".to_string())]);
+        if offered {
+            o.insert("change_caught_up".to_string(), "1".to_string());
+        }
+        wire::put_map(&mut b, &o);
+        c.send(op::HELLO, 1, &b).await;
+        let ready = c.recv().await.unwrap();
+        assert_eq!(ready.body.windows(16).any(|w| w == b"change_caught_up"), offered);
+        assert_eq!(c.auth("k-good").await.op, op::AUTH_OK);
+        c.request(70, route::CHANGES, "", &[("path", "Doc/*"), ("from", "start")], b"").await;
+        let (mut changes, mut markers) = (0, vec![]);
+        let mut later = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            let Some(f) = c.recv_within(std::time::Duration::from_millis(700)).await else {
+                if !offered || later {
+                    break;
+                }
+                continue;
+            };
+            match f.op {
+                op::CHANGE => changes += 1,
+                op::CAUGHT_UP => {
+                    let mut r = wire::Rd::new(&f.body);
+                    markers.push((changes, r.str().unwrap().to_string()));
+                    if !later {
+                        later = true;
+                        // A change after the marker: delivered, and no second marker.
+                        assert!(matches!(http(&app, "POST", "/v1/aggregates/Doc/C9", &[], b"{\"fields\":{\"title\":\"new\"}}").0, 200 | 201 | 409));
+                    }
+                }
+                _ => {}
+            }
+            if later && changes >= 4 {
+                // Wait a little for a stray second marker.
+                if let Some(f) = c.recv_within(std::time::Duration::from_millis(1500)).await {
+                    assert_ne!(f.op, op::CAUGHT_UP, "one marker per stream");
+                }
+                break;
+            }
+        }
+        if offered {
+            assert_eq!(markers.len(), 1, "{markers:?}");
+            assert_eq!(markers[0].0, 3, "after the three changes of the backlog: {markers:?}");
+            assert!(markers[0].1.starts_with("agg_"), "{markers:?}");
+            assert_eq!(changes, 4, "the change made after the marker is delivered");
+        } else {
+            assert!(markers.is_empty());
+        }
+        c.send(op::CANCEL, 0, &70u32.to_be_bytes()).await;
+    }
 }

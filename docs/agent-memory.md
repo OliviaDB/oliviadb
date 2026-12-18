@@ -9,7 +9,7 @@ version of every fact with two times (when it held, and when memory learned it),
 forget one person completely when the law asks for it.
 
 It is part of every `oliviadb-server`: there is nothing to install or switch on. A key with
-the `memory` profile writes, a key with the `read` profile recalls.
+the `write` scope writes, a key with the `read` profile recalls.
 
 ## What it is for
 
@@ -68,7 +68,7 @@ a record has one of three visibilities, chosen by the writer with `"visibility"`
 
 A fact is retracted by its author, or by a principal with the `admin` profile when it can see
 the fact; anyone else gets the answer a missing fact gets. Profiles decide the calls: `read`
-recalls, expands and navigates; `memory` also writes (remember, correct, retract, feedback,
+recalls, expands and navigates; `write` also writes (remember, correct, retract, feedback,
 watches, agent state); `admin` exports and erases data subjects and maintains the index. Several
 agents sharing a memory is the subject of [Swarm memory](#swarm-memory-many-agents-one-memory).
 
@@ -134,8 +134,8 @@ These steps run on your machine in a few minutes. You need `oliviadb-server` on 
 
 ### 1. Run a server with three keys
 
-One key for the assistant (`read`, `memory`), one for the data protection officer
-(`read`, `memory`, `admin`: it also declares tenant-wide memory settings, such as an attribute with
+One key for the assistant (`read`, `write`), one for the data protection officer
+(`read`, `write`, `admin`: it also declares tenant-wide memory settings, such as an attribute with
 several values), one for a second administrator who confirms erasures (`admin`):
 
 <!-- test: guide-memory/01-run.sh -->
@@ -152,13 +152,13 @@ cat > config.json <<JSON
 {"listen": "127.0.0.1:8443", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [
-  {"sha256": "$(hash assistant)", "tenant": "acme", "principal": "assistant", "profiles": ["read", "memory"]},
-  {"sha256": "$(hash dpo)", "tenant": "acme", "principal": "dpo", "profiles": ["read", "memory", "admin"]},
-  {"sha256": "$(hash security)", "tenant": "acme", "principal": "security", "profiles": ["admin"]}]}
+  {"sha256": "$(hash assistant)", "tenant": "acme", "principal": "assistant", "scopes": ["read", "write"]},
+  {"sha256": "$(hash dpo)", "tenant": "acme", "principal": "dpo", "scopes": ["read", "write", "admin"]},
+  {"sha256": "$(hash security)", "tenant": "acme", "principal": "security", "scopes": ["admin"]}]}
 JSON
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
-until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 # The settings and two helpers every later step reads.
 cat > memory.env <<ENV
 export OLIVIADB_URL=https://localhost:8443 OLIVIADB_CA_FILE=$PWD/server.pem
@@ -196,7 +196,7 @@ cat lyon.json
 | Member | Means |
 |---|---|
 | `step_id` | the agent's step: the same step sent again is not written twice (required) |
-| `thread` | the conversation (required); recall favours the recent episodes of the thread you name |
+| `thread` | the conversation (required); recall favours the recent episodes of the thread you name, and with `thread_only` returns only those (see [Recall](#3-recall)) |
 | `text` | the episode, as said or written |
 | `entities` | who or what the episode is about: memory links the episode to them (and erases it with them) |
 | `facts` | what the agent took from the text: `entity`, `attr`, `value`, optional `valid_from` (ms since 1970). The value must appear in the text |
@@ -236,7 +236,31 @@ feedback counts once, so a repeat answers `already_applied: true` with the first
 nothing, and refs that are not items of the pack are listed in `ignored_refs` and not credited. What memory learns is the sender's own: it changes the ranking of that principal only, and an item is credited once per principal per hour, so `credited` can be lower than the refs sent (an item named again in a later pack within the hour counts for nothing). A few attribute names are folded into one
 (`city`, `home`, `residence`, `lives_in` become `location`; `company`, `workplace`, `works_at`
 become `employer`), so the same fact told in different words stays one fact. `budget` is
-a number of tokens (at least 16); the pack never exceeds it.
+a number of tokens (at least 16); the pack never exceeds it. The pack's `tokens` counts its whole text: the items' own `tokens` add up to it only together with `overhead_tokens`, the tokens no item carries (the pinned prefix, the `## Memory` header and, without an injection guard, the notice that episode text is unchecked). The overhead is part of the budget.
+
+`thread` only ranks: the episodes of the key's other threads stay candidates. Send `"thread_only": true`
+with a `thread` to keep only that thread's episodes in the pack (facts and digests carry no thread and
+are left out; without a `thread` the call is refused). It separates conversations, not end users: the
+facts of a key are shared, so give each end user their own key where they must not see each other's data.
+
+<!-- test: guide-memory/03b-thread-only.sh -->
+```sh
+. ./memory.env
+post /v1/memory/remember '{"step_id": "zed-1", "thread": "thread-red",
+  "text": "Zed ordered a red kettle for the office.", "entities": ["Zed"]}' >/dev/null
+post /v1/memory/remember '{"step_id": "zed-2", "thread": "thread-blue",
+  "text": "Zed ordered a blue kettle for home.", "entities": ["Zed"]}' >/dev/null
+# thread only: this thread's episodes, nothing of the other thread.
+post /v1/memory/recall '{"query": "Which kettle did Zed order?", "thread": "thread-red", "thread_only": true, "budget": 400}' | field text > red.txt
+grep -q 'red kettle' red.txt
+! grep -q 'blue kettle' red.txt
+# Without thread_only the other thread's episode is a candidate too.
+post /v1/memory/recall '{"query": "Which kettle did Zed order?", "thread": "thread-red", "budget": 400}' | field text | grep -q 'blue kettle'
+# thread_only without a thread is refused.
+code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Token $OLIVIADB_KEY" -H 'Content-Type: application/json' \
+  "$OLIVIADB_URL/v1/memory/recall" -d '{"query": "Which kettle?", "thread_only": true}')
+test "$code" = 400 -o "$code" = 422
+```
 
 ### 4. Correct
 
@@ -565,7 +589,7 @@ text), `chars`, `risk`, `entities`, `recorded_ts`; `memory.facts` has `id`, `ent
 `visibility`. The SQL is the one of the [SQL projection](sql.md) (PostgreSQL syntax, the same
 engine), over a view of the caller's own records and the shared ones; `INSERT`, `UPDATE`,
 `DELETE`, DDL and transactions are refused. A statement with `thread = '...'` reads only that
-thread's episodes; any other scan reads at most 100 000 records and runs at most 10 seconds by default (the
+thread's episodes; any other scan reads at most 100 000 records of the table's own kind (`memory.facts` does not count episodes) and runs at most 10 seconds by default (the
 server sets both: `"memory_query": {"scan_rows": 100 to 10 000 000, "timeout_ms": 100 to 120 000}`
 in its configuration, [Limits](limits.md)), then ends with SQLSTATE 54000 or 57014 (add a condition). An answer holds at most 1000 rows
 (`max_rows`, default 100; `truncated` says more existed). Facts are the current ones unless
@@ -576,8 +600,8 @@ word costs well under a millisecond, a window around an episode about a quarter 
 numbers at 100 000 and 1 000 000 episodes are in [Agent memory internals](agent-memory-internals.md#search-and-read).
 
 **On and off.** The three tools are in the `read` profile: a key without `read` cannot call
-them, a key with it can (the SQL needs no setting; its limits are fixed as above). To keep an
-agent from reading the log at all, give it `memory` without `read`. MCP clients are told in the
+them, a key with it can (the SQL needs no setting; its limits are the server's `memory_query` section above). To keep an
+agent from reading the log at all, give it `write` without `read`. MCP clients are told in the
 server's instructions and in the tool descriptions to start every task with `memory_recall` and
 `memory_search` ([MCP: start every task with memory](mcp.md#start-every-task-with-memory)).
 
@@ -711,7 +735,7 @@ heartbeat period. Lease times are read from the server's clock.
 ### Looking at an agent's memory (operators)
 
 An operator who has to see what an agent knows (an incident, a complaint, a review) does not
-borrow the agent's key. A key with the profile `memory_audit` (`"profiles": ["memory_audit"]`, or the
+borrow the agent's key. A key with the profile `memory_audit` (`"scopes": ["memory_audit"]`, or the
 scope `oliviadb.memory_audit` of a token) reads it through a route that is read only:
 
 ```
@@ -758,13 +782,13 @@ cat > config.json <<JSON
 {"listen": "127.0.0.1:8443", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [
-  {"sha256": "$(hash planner)", "tenant": "acme", "principal": "planner", "profiles": ["read", "memory"], "teams": ["support"]},
-  {"sha256": "$(hash scribe)", "tenant": "acme", "principal": "scribe", "profiles": ["read", "memory"], "teams": ["support"]},
-  {"sha256": "$(hash outsider)", "tenant": "acme", "principal": "outsider", "profiles": ["read", "memory"]}]}
+  {"sha256": "$(hash planner)", "tenant": "acme", "principal": "planner", "scopes": ["read", "write"], "teams": ["support"]},
+  {"sha256": "$(hash scribe)", "tenant": "acme", "principal": "scribe", "scopes": ["read", "write"], "teams": ["support"]},
+  {"sha256": "$(hash outsider)", "tenant": "acme", "principal": "outsider", "scopes": ["read", "write"]}]}
 JSON
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
-until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 cat > swarm.env <<ENV
 export OLIVIADB_URL=https://localhost:8443 CURL_CA_BUNDLE=$PWD/server.pem
 ENV
@@ -930,7 +954,7 @@ everyone of the tenant: to keep a record out of it, write it `private` or `team:
 | **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
 | **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
 
-| Framework | Package | What it stores in OliviaDB | Install (0.5.5) |
+| Framework | Package | What it stores in OliviaDB | Install (0.6.0) |
 |---|---|---|---|
 | LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) | PyPI |
 | LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) | PyPI |
@@ -962,6 +986,11 @@ reach the documents marked with a `subject` field and the Mem0-compatible memori
 `user_id` (see [what an erasure reaches](#what-an-erasure-reaches)). Namespace
 components, keys and JSON member names are identifiers, not masked values; keep sensitive
 data out of them. Versions, timestamps and expiry metadata stay visible for admitted items.
+
+A state value comes back with the members of its JSON objects **sorted by name**, at every
+level (written `{"z":1,"a":2,"m":{"y":1,"b":2}}`, read `{"a":2,"m":{"b":2,"y":1},"z":1}`; checked
+with `state/put` and `state/get`): do not compare the text of a document you wrote with the text
+you read back; compare the parsed values. Array order is kept.
 
 HTTP and MCP state reads (including the value returned by `state_update`) show the same
 view. Filters and ranked search use what the caller can see, not raw values or stored
@@ -1019,6 +1048,7 @@ MCP takes the same members):
 | `/v1/admin/subjects/export` | `memory_export_subject` | admin | everything about a person |
 | `/v1/admin/subjects/erase` | `memory_erase_subject` | admin | erase a person (confirmed, above) |
 | `/v1/admin/confirmations/{nonce}` | | admin | GET what waits, POST to confirm |
+| `/v1/admin/memory/aliases` | `memory_add_alias` | admin | make a name another name of an entity (`entity`, `alias`); an alias that names another entity is refused |
 | `/v1/admin/memory/index/purge` | `memory_index_purge` | admin | compact deleted index entries out of the live files |
 | `GET /v1/path?p=ENTITY=<name>[/ATTR=<attr>][?history=true]` | `memory_browse` | read | navigate memory by entity and attribute |
 
@@ -1028,15 +1058,16 @@ The full list with every member: [Network API](network-api.md).
 
 | Setting | Where | Default | Effect |
 |---|---|---|---|
-| profiles `read`, `memory`, `admin` | `api_keys[].profiles` or the token's scopes | | which calls a caller may make (above); a key without `memory` cannot write |
+| profiles `read`, `write`, `admin` | `api_keys[].profiles` or the token's scopes | | which calls a caller may make (above); a key without `write` cannot write |
 | `recall_index_mb` | server configuration | 256 | memory for the recall index's caches, in MiB; answers do not depend on it, only speed |
 | `models` | server configuration | none: lexical search | the built-in models (search by meaning, reranking, injection guard, personal-data detector), or an embedder and reranker behind a service: [Models](models.md) |
 | `public_url` | server configuration | the `listen` address | the address in confirmation links |
 | `cache_mb` | server configuration | 64 MiB per tree | one block cache for all trees |
+| `memory_matching` | server configuration | see below | `match_threshold` (default 0.85: names joined at write time, 1.0 only equal-after-folding names), `dedupe_cos` (0.97: near-duplicates of a recall pack), `identity_attrs` (attributes that tell two entities of one name apart), `attribute_aliases` (`{"employed_by": "employer"}`), `split_large` (true: an episode larger than the budget is shown by its best-matching parts): [deduplication](guide-agent-memory.md#how-deduplication-works-exact-rules-and-thresholds) |
 
 In the container image the same settings are environment variables ([The container
 image](docker.md)). Memory itself cannot be switched off; a server whose keys have neither
-`read` nor `memory` serves no memory calls.
+`read` nor `write` serves no memory calls.
 
 ## Limits and what is not built
 

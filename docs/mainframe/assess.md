@@ -216,13 +216,16 @@ grep '^profile ' plant.olv
 <!-- test: guide-mainframe/11-export.out -->
 ```text
 plant.olv: ok, 2 aggregates, 0 indexes, 2 profiles
+plant.olv: warning: ORDDB: placement has no effect on one node or an HA pair: records stay in key order
 2
 profile ORDPSB for program "ORDPSB" {
 profile RPTPSB for program "RPTPSB" {
 ```
 
 * `--lib lib`: the library directory; `--name plant`: the schema's name.
-* `oliviadb schema check`: the file is valid schema language (`ok`, with what it declares).
+* `oliviadb schema check`: the file is valid schema language (`ok`, with what it declares). The
+  warning is about the HDAM database: its randomizer becomes `placement hash(...)`, which is
+  recorded, and records stay in key order on one node or an HA pair.
 * Each DBD becomes an `aggregate`, each PSB a `profile ... for program`; the export keeps every
   DBD and PSB attribute with no place in the schema language in `ims {...}` members, so
   nothing is lost. The HDAM database keeps its module in `ims aggregate

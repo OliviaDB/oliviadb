@@ -2,7 +2,7 @@
 // The four tasks of spec/sdk-dsl.md section 5 on the whole-schema module of bank.olv, over HTTP
 // and over the native protocol, against the data tests/codegen_ts.rs loads: the same tasks and
 // hand-worked expectations as bank.rs.
-import { Customer, Db, Decimal, Ref, Index, Path, PlainDate, type Account, type Merchant } from "./bank.ts";
+import { Customer, Db, Decimal, Merchant, Ref, Index, Path, PlainDate, type Account, type MerchantKey } from "./bank.ts";
 import { OliviaDbClient } from "@olivia-db/client";
 import { NativeClient } from "@olivia-db/client/native";
 
@@ -32,12 +32,20 @@ async function tasks(db: Db): Promise<unknown> {
   eq(c.kind, { kind: "retail", birthDate: PlainDate.of(1815, 12, 10) }, "kind");
   if (c.kind.kind === "retail") eq(c.kind.birthDate.toString(), "1815-12-10", "birth date");
   eq(c.isTree, true, "isTree");
+  // A path of the same type with another key must not steer a write (OliviaDB/oliviadb#343).
+  eq(Customer.node(c).path.text, "Customer/C1", "node path");
+  try {
+    Customer.node({ ...c, path: "Customer/OTHER" });
+    throw new Error("a model with the path of another customer was accepted");
+  } catch (e) {
+    if (!(e instanceof Error) || e.name !== "RequestRefusedError") throw e;
+  }
   const accounts: Account[] = c.accounts ?? [];
   eq(accounts.map((a) => a.number), ["A1", "A2"], "accounts");
   const a1 = accounts[0];
   eq([a1.currency, a1.status], ["EUR", "open"], "A1");
-  // Newest first (posted desc); the two twins of T1 in their insertion order.
-  eq((a1.txns ?? []).map((t) => t.amount.toString()), ["-12.00", "-4.50", "-3.00"], "amounts");
+  // Newest first (posted desc); the two twins of T1 newest first too (spec/path-keys.md, twins under a desc key).
+  eq((a1.txns ?? []).map((t) => t.amount.toString()), ["-12.00", "-3.00", "-4.50"], "amounts");
   eq(a1.txns![0].merchant.text, "M2", "merchant");
   eq((c.cards ?? []).map((k) => [k.pan, k.account.text]), [["4111111111111111", "A1"]], "cards");
   // A node read leaves the child listings empty and says so.
@@ -55,6 +63,12 @@ async function tasks(db: Db): Promise<unknown> {
   const txns = () => Customer.key("C1").account("A1").txns();
   eq(await db.count(txns()), 3n, "count");
   eq(await db.count(txns(), { where: { merchant: new Ref<Merchant>("M1") } }), 2n, "where count");
+  // A reference gives the typed key of its target, which `get` takes (OliviaDB/oliviadb#344).
+  const t1 = await db.list(txns(), { where: { merchant: new Ref<Merchant>("M1") } });
+  const mk: MerchantKey = t1.nodes[0].merchant.key();
+  eq((await db.get(mk)).id, "M1", "typed key of a reference");
+  eq(mk.toString(), Merchant.key("M1").toString(), "the key is the typed path");
+  eq(t1.nodes[0].merchant.keyParts, ["M1"], "key parts");
   const m2 = await db.list(txns(), { where: { merchant: new Ref<Merchant>("M2") } });
   eq(m2.nodes.map((t) => t.amount.toString()), ["-12.00"], "where");
   const byM1 = Index.txnByMerchantRange("M1");

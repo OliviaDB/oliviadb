@@ -3,6 +3,7 @@
 //! waits for the table writer while holding a memory or DL/I system lock.
 
 use crate::{App, Caller, Problem, dli::Dli};
+use oliviadb_core::sync::MutexExt;
 use oliviadb_core::{Db, ReorgSpace};
 use oliviadb_mcp::Profile;
 use oliviadb_memory::Memory;
@@ -22,7 +23,7 @@ pub(crate) fn handle(app: &App, caller: &Caller, method: &str, query: &BTreeMap<
     }
     let bad = |detail| Problem::new(400, "invalid-request", detail);
     let missing = || Problem::new(404, "not-found", "no such reorg on this server (only the latest job is kept)");
-    let mut latest = app.reorg.0.lock().unwrap();
+    let mut latest = app.reorg.0.lock_ok();
     match method {
         "GET" => {
             if !body.is_empty() || query.keys().any(|k| k != "id") {
@@ -32,7 +33,7 @@ pub(crate) fn handle(app: &App, caller: &Caller, method: &str, query: &BTreeMap<
             if id == Some(0) {
                 return Err(bad("id must be a positive decimal integer"));
             }
-            let report = latest.as_ref().ok_or_else(missing)?.lock().unwrap();
+            let report = latest.as_ref().ok_or_else(missing)?.lock_ok();
             if id.is_some_and(|id| report["id"].as_str().and_then(|s| s.parse().ok()) != Some(id)) {
                 return Err(missing());
             }
@@ -42,7 +43,7 @@ pub(crate) fn handle(app: &App, caller: &Caller, method: &str, query: &BTreeMap<
             if !query.is_empty() || !(body.is_empty() || serde_json::from_slice::<Value>(body).is_ok_and(|v| v.as_object().is_some_and(|v| v.is_empty()))) {
                 return Err(bad("POST reorg accepts an empty body or object and no query parameters"));
             }
-            let id = match latest.as_ref().map(|r| r.lock().unwrap()) {
+            let id = match latest.as_ref().map(|r| r.lock_ok()) {
                 Some(r) if r["state"] == "running" => return Err(Problem::new(409, "conflict", "a reorg is running; inspect the latest job")),
                 Some(r) => r["id"].as_str().unwrap().parse::<u64>().unwrap() + 1,
                 None => 1,
@@ -108,7 +109,7 @@ fn run(report: &Mutex<Value>, mem: &Memory, dli: Option<&Dli>, external_native: 
                 json!({"tree": name, "error": e})
             }
         };
-        let mut r = report.lock().unwrap();
+        let mut r = report.lock_ok();
         r["trees"].as_array_mut().unwrap().push(row);
         r["before_bytes"] = json!(before);
         r["after_bytes"] = json!(after);
@@ -131,7 +132,7 @@ fn run(report: &Mutex<Value>, mem: &Memory, dli: Option<&Dli>, external_native: 
             Err(_) => record("dli/mappings", Err("could not open every configured DL/I mapping; check the store configuration".into())),
         }
     }
-    let mut r = report.lock().unwrap();
+    let mut r = report.lock_ok();
     r["state"] = json!(if failed { "failed" } else { "complete" });
     r["elapsed_ms"] = json!(start.elapsed().as_millis() as u64);
 }

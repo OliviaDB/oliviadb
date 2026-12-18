@@ -120,3 +120,46 @@ impl System {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oliviadb_core::{Options, sim::SimVfs};
+
+    fn system() -> System {
+        System::open(SimVfs::new(5), "ds", Options::tiny()).unwrap()
+    }
+
+    /// A DD never set names the data set of its own name; a set DD names what it was set to
+    /// (or a dummy); clearing forgets every setting (between job steps).
+    #[test]
+    fn clearing_the_dds_returns_them_to_their_own_names() {
+        let mut sys = system();
+        assert_eq!(sys.dd_dataset("IN"), Some("IN".to_string()));
+        sys.set_dd("IN", Some("PROD.IN"));
+        sys.set_dd("OUT", None);
+        assert_eq!(sys.dd_dataset("IN"), Some("PROD.IN".to_string()));
+        assert_eq!(sys.dd_dataset("OUT"), None);
+        sys.clear_dds();
+        assert_eq!(sys.dd_dataset("IN"), Some("IN".to_string()));
+        assert_eq!(sys.dd_dataset("OUT"), Some("OUT".to_string()));
+    }
+
+    /// Replacing a data set's records leaves exactly the new ones, and touches no other data
+    /// set: the records to remove are those of its own namespace only.
+    #[test]
+    fn replacing_records_removes_the_old_ones_of_that_data_set_only() {
+        let mut sys = system();
+        let rec = |s: &str| s.as_bytes().to_vec();
+        sys.put_dataset("A", &[rec("a1"), rec("a2"), rec("a3")]).unwrap();
+        sys.put_dataset("B", &[rec("b1"), rec("b2")]).unwrap();
+        sys.put_dataset("C", &[rec("c1")]).unwrap();
+        sys.put_dataset("A", &[rec("x1")]).unwrap();
+        assert_eq!(sys.dataset("A").unwrap(), vec![rec("x1")]);
+        assert_eq!(sys.dataset("B").unwrap(), vec![rec("b1"), rec("b2")]);
+        assert_eq!(sys.dataset("C").unwrap(), vec![rec("c1")]);
+        sys.put_dataset("B", &[]).unwrap();
+        assert!(sys.dataset("B").unwrap().is_empty());
+        assert_eq!(sys.dataset("C").unwrap(), vec![rec("c1")]);
+    }
+}

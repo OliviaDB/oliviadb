@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The C ABI of the embedded aggregates, called as a C caller does (pointers and lengths). Expected
+//! answers follow from the schema below and the documented routes (docs/network-api.md): a created
+//! node is 201 and reads back, a node that is not there is 404, a field outside the grant is 403.
+
+use oliviadb_embedded_ffi::*;
+use serde_json::{Value, json};
+
+const SCHEMA: &str = r#"schema ledger version 1
+aggregate Account {
+  key id: string(4)
+  1 balance: decimal(9,2)
+  2 owner: string(20)
+}
+profile teller for service "svc" {
+  txn scope cross
+  get Account/{id}
+  insert Account
+  update Account/{id} fields(balance)
+  list Account limit 50
+}
+"#;
+
+fn take(p: *mut u8, n: usize) -> String {
+    let s = unsafe { std::slice::from_raw_parts(p, n) };
+    let t = String::from_utf8(s.to_vec()).unwrap();
+    unsafe { oliviadb_embedded_free(p, n) };
+    t
+}
+
+fn open() -> *mut oliviadb_embedded::Embedded {
+    let (mut e, mut n) = (std::ptr::null_mut(), 0usize);
+    let h = unsafe { oliviadb_embedded_open(SCHEMA.as_ptr(), SCHEMA.len(), &mut e, &mut n) };
+    assert!(!h.is_null());
+    h
+}
+
+fn request(h: *mut oliviadb_embedded::Embedded, tenant: &str, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    let b = body.map(|v| v.to_string()).unwrap_or_default();
+    let (mut st, mut out, mut n) = (0u16, std::ptr::null_mut(), 0usize);
+    let rc = unsafe {
+        oliviadb_embedded_request(
+            h,
+            tenant.as_ptr(),
+            tenant.len(),
+            b"svc".as_ptr(),
+            3,
+            method.as_ptr(),
+            method.len(),
+            path.as_ptr(),
+            path.len(),
+            if b.is_empty() { std::ptr::null() } else { b.as_ptr() },
+            b.len(),
+            &mut st,
+            &mut out,
+            &mut n,
+        )
+    };
+    let t = take(out, n);
+    assert_eq!(rc, 0, "{t}");
+    (st, serde_json::from_str(&t).unwrap())
+}
+
+#[test]
+fn the_version_is_one() {
+    assert_eq!(oliviadb_embedded_abi_version(), 1);
+}
+
+#[test]
+fn a_refused_schema_is_an_error_text_not_a_handle() {
+    let bad = "schema";
+    let (mut e, mut n) = (std::ptr::null_mut(), 0usize);
+    let h = unsafe { oliviadb_embedded_open(bad.as_ptr(), bad.len(), &mut e, &mut n) };
+    assert!(h.is_null());
+    assert!(!take(e, n).is_empty());
+}
+
+#[test]
+fn requests_return_the_status_and_the_document_and_tenants_are_apart() {
+    let h = open();
+    let (mut t1, mut n1) = (std::ptr::null_mut(), 0usize);
+    assert_eq!(unsafe { oliviadb_embedded_fresh_tenant(h, &mut t1, &mut n1) }, 0);
+    let t1 = take(t1, n1);
+    let (mut t2, mut n2) = (std::ptr::null_mut(), 0usize);
+    unsafe { oliviadb_embedded_fresh_tenant(h, &mut t2, &mut n2) };
+    let t2 = take(t2, n2);
+    assert_ne!(t1, t2);
+
+    let (st, _) = request(h, &t1, "POST", "/v1/aggregates/Account/A1", Some(json!({"fields": {"balance": "10.50", "owner": "Ada"}})));
+    assert_eq!(st, 201);
+    let (st, node) = request(h, &t1, "GET", "/v1/aggregates/Account/A1", None);
+    assert_eq!((st, node["fields"]["balance"].as_str()), (200, Some("10.50")), "{node}");
+    // The other tenant does not see it; a refusal has its status and a problem document.
+    let (st, p) = request(h, &t2, "GET", "/v1/aggregates/Account/A1", None);
+    assert_eq!(st, 404, "{p}");
+    assert_eq!(p["status"], 404);
+    let (st, p) = request(h, &t1, "PATCH", "/v1/aggregates/Account/A1", Some(json!({"fields": {"owner": "Bob"}})));
+    assert_eq!(st, 403, "{p}");
+    unsafe { oliviadb_embedded_close(h) };
+}
+
+#[test]
+fn a_body_that_is_not_json_fails_the_call_not_the_process() {
+    let h = open();
+    let (mut st, mut out, mut n) = (0u16, std::ptr::null_mut(), 0usize);
+    let (m, p, b) = ("POST", "/v1/txn", "{not json");
+    let rc = unsafe {
+        oliviadb_embedded_request(
+            h,
+            b"t".as_ptr(),
+            1,
+            b"svc".as_ptr(),
+            3,
+            m.as_ptr(),
+            m.len(),
+            p.as_ptr(),
+            p.len(),
+            b.as_ptr(),
+            b.len(),
+            &mut st,
+            &mut out,
+            &mut n,
+        )
+    };
+    assert_eq!(rc, -1);
+    assert!(take(out, n).contains("not JSON"));
+    unsafe { oliviadb_embedded_close(h) };
+}
+
+#[test]
+fn registry_refuses_stale_and_forged_handles() {
+    use oliviadb_embedded_ffi::registry;
+    let (mut e, mut n) = (std::ptr::null_mut(), 0usize);
+    let p = unsafe { oliviadb_embedded_open(SCHEMA.as_ptr(), SCHEMA.len(), &mut e, &mut n) };
+    let h = registry::add(p);
+    assert!(h > 0);
+    assert!(registry::with(h, |_| 7) == Some(7));
+    assert!(registry::with(h + 1000, |_| 7).is_none(), "a number never given out");
+    assert!(registry::close(h));
+    assert!(registry::with(h, |_| 7).is_none(), "a closed handle");
+    assert!(!registry::close(h), "closing twice does nothing");
+    assert_eq!(registry::add(std::ptr::null_mut()), 0);
+}

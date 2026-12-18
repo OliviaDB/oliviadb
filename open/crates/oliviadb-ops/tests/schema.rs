@@ -182,6 +182,29 @@ fn client_generation() {
     assert_eq!(c, 3);
 }
 
+/// Issue 313: `--lang openapi` writes the typed OpenAPI document of one profile.
+#[test]
+fn openapi_generation() {
+    let d = tmp("openapi");
+    let bank = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../spec/schema/examples/bank.olv");
+    let (c, o) = oliviadb(&["codegen", bank, "--lang", "openapi", "--profile", "teller", "--out", p(&d)]);
+    assert_eq!(c, 0, "{o}");
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join("openapi.json")).unwrap()).unwrap();
+    assert_eq!(doc["openapi"], "3.1.0");
+    // teller: get Customer/{id} fields(name, branch, kind); update Account fields(status); a type
+    // the profile may not read has no document (Note: insert only).
+    let f = &doc["components"]["schemas"]["CustomerFields"];
+    assert_eq!(f["properties"]["kind"]["enum"], serde_json::json!(["retail", "corporate"]), "{f}");
+    assert!(f["properties"].get("tax_id").is_none(), "{f}");
+    let acct = &doc["paths"]["/v1/aggregates/Customer/{id}/Account/{number}"];
+    assert!(acct["get"].is_object() && acct["patch"].is_object() && acct["post"].is_null(), "{acct}");
+    assert!(doc["paths"]["/v1/aggregates/Customer/{id}"]["patch"].is_null());
+    // A profile is required, and an unknown one is refused.
+    let (c, o) = oliviadb(&["codegen", bank, "--lang", "openapi", "--out", p(&d)]);
+    assert_eq!(c, 2, "{o}");
+    assert!(o.contains("--profile NAME is required for --lang openapi"), "{o}");
+}
+
 /// Issue 22: `--help` and `-h` print the usage with exit 0, for the whole program and for a
 /// command; the usage names `codegen` and every `--lang` value of the generators.
 #[test]
@@ -214,7 +237,7 @@ aggregate Doc {
   key id: string(4)
   1 name: string(8)
   2 blob: bytes(100000)
-  child Line [n: int32] { 1 qty: int16 }
+  child Line [n: int32] duplicate { 1 qty: int16 }
 }
 index line_by_qty on Doc/Line(qty) unique async
 profile loader for service "loader" {
@@ -238,16 +261,14 @@ profile boss for service "boss" {
     assert_eq!(c, 0, "{o}");
     for want in [
         "Doc.blob: a fixed width of 100000 bytes",
-        "index line_by_qty: unique async does not check uniqueness",
+        "index line_by_qty: async has no effect on a unique index",
         "profile loader: insert Doc fields(...) has no effect",
         "profile loader: except Doc.id has no effect",
-        "Doc/Line: a keyed child type with neither `unique` nor `duplicate`",
     ] {
         assert!(o.contains(want), "{want} in\n{o}");
     }
     let (c, o) = oliviadb(&["profile", "check", p(&f)]);
     assert_eq!(c, 0, "{o}");
-    assert!(o.contains("warning: 6:3: Doc/Line: a keyed child type with neither"), "{o}");
     assert!(o.contains("scope loader: txn scope cross on (Doc)\n"), "{o}");
     assert!(o.contains("scope agent: txn scope cross max 3 records\n"), "{o}");
     assert!(o.contains("approve boss: approve proposals of agent\n"), "{o}");
@@ -293,8 +314,8 @@ profile app for service "app" {
     assert_eq!(c, 3, "{o}");
 }
 
-/// Issue 253: `--spring` names each root it writes no repository for, with the reason, and still
-/// exits 0 and writes the other files.
+/// Issue 253: `--spring` writes an append-only repository for a profile without `delete` and says
+/// which writes it refuses; it still exits 0 and writes the other files.
 #[test]
 fn codegen_spring_says_which_root_has_no_repository_and_why() {
     let d = tmp("spring-skip");
@@ -318,8 +339,11 @@ profile app for service "app" {
     let out = d.join("java");
     let (c, o) = oliviadb(&["codegen", p(&f), "--lang", "java", "--profile", "app", "--spring", "--out", p(&out)]);
     assert_eq!(c, 0, "{o}");
-    assert!(o.lines().any(|l| l == "--spring: no repository for Shelf: the profile has no `delete` grant on it"), "{o}");
-    assert!(!out.join("com/oliviadb/gen/shop/app/ShelfRepository.java").exists());
+    assert!(
+        o.lines().any(|l| l == "--spring: the repository for Shelf is append-only: the profile has no `delete` grant on it; the writes it lacks are refused by name"),
+        "{o}"
+    );
+    assert!(out.join("com/oliviadb/gen/shop/app/ShelfRepository.java").exists());
     assert!(out.join("com/oliviadb/gen/shop/app/Shelf.java").exists());
     // Without the option nothing is said.
     let (c, o) = oliviadb(&["codegen", p(&f), "--lang", "java", "--profile", "app", "--out", p(&d.join("plain"))]);
@@ -327,26 +351,90 @@ profile app for service "app" {
     assert!(!o.contains("--spring"), "{o}");
 }
 
-/// Issue 247: a keyed child type that says `unique` or `duplicate` has no warning; one that says
-/// neither does, for `schema check` and for `profile check`.
+/// Issue 247: a keyed child type that says neither `unique` nor `duplicate` is unique (it had duplicates
+/// before 0.6.0) and needs no warning; `schema plan` against a deployed `duplicate` one is refused.
 #[test]
-fn a_keyed_child_with_neither_unique_nor_duplicate_is_warned_of_and_one_that_says_is_not() {
+fn a_keyed_child_with_neither_unique_nor_duplicate_is_unique_and_a_plan_from_duplicate_is_refused() {
     let d = tmp("twins");
-    let f = d.join("t.olv");
-    let body = |c1: &str, c2: &str| {
+    let body = |c: &str| {
         format!(
-            "schema t version 1\naggregate Party {{\n  key id: string(4)\n  1 name: string(8)\n  child Entry [posted: timestamp desc, seq: int32] {c1} {{ 1 amount: decimal(18,2) }}\n  child Memo [no: int32] {c2} {{ 1 text: string(8) }}\n}}\n"
+            "schema t version 1\naggregate Party {{\n  key id: string(4)\n  1 name: string(8)\n  child Entry [posted: timestamp desc, seq: int32] {c} {{ 1 amount: decimal(18,2) }}\n}}\n"
         )
     };
-    std::fs::write(&f, body("", "unique")).unwrap();
+    let (old, new) = (d.join("old.olv"), d.join("new.olv"));
+    std::fs::write(&old, body("duplicate")).unwrap();
+    std::fs::write(&new, body("").replace("version 1", "version 2")).unwrap();
     for cmd in ["schema", "profile"] {
-        let (c, o) = oliviadb(&[cmd, "check", p(&f)]);
+        let (c, o) = oliviadb(&[cmd, "check", p(&new)]);
         assert_eq!(c, 0, "{o}");
-        assert!(o.contains("Party/Entry: a keyed child type with neither `unique` nor `duplicate`"), "{cmd}: {o}");
-        assert!(!o.contains("Party/Memo: a keyed child"), "{cmd}: {o}");
+        assert!(!o.contains("keyed child type with neither"), "{cmd}: {o}");
     }
-    std::fs::write(&f, body("unique", "duplicate")).unwrap();
-    let (c, o) = oliviadb(&["schema", "check", p(&f)]);
+    let (c, o) = oliviadb(&["schema", "plan", p(&new), "--against", p(&old)]);
+    assert_ne!(c, 0, "{o}");
+    assert!(o.contains("twins duplicate -> unique") && o.contains("write `duplicate`"), "{o}");
+}
+
+/// Issue 263: `--json` on a command whose output is text is refused (exit 3), not ignored.
+#[test]
+fn json_is_refused_where_the_output_is_text() {
+    let bank = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../spec/schema/examples/bank.olv");
+    for sub in [["schema", "check"], ["profile", "check"], ["schema", "fmt"]] {
+        let (c, _) = oliviadb(&[sub[0], sub[1], "--json", bank]);
+        assert_eq!(c, 3, "{sub:?} --json");
+    }
+}
+
+/// Issue 265: `status --server` with a URL says at once that the DL/I server takes HOST:PORT.
+#[test]
+fn status_with_a_url_names_the_address_form() {
+    let (c, _) = oliviadb(&["status", "--server", "https://localhost:23443"]);
+    assert_eq!(c, 3);
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb")).args(["status", "--server", "https://localhost:23443"]).output().unwrap();
+    let e = String::from_utf8_lossy(&o.stderr);
+    assert!(e.contains("HOST:PORT") && !e.contains("lookup"), "{e}");
+}
+
+/// Issue 263: `COMMAND --help` describes each flag of the command's usage lines and ends with the
+/// exit codes; `oliviadb dli COMMAND` is `oliviadb COMMAND` for the DL/I system's commands.
+#[test]
+fn help_describes_the_flags_and_lists_the_exit_codes() {
+    let (c, o) = oliviadb(&["backup", "--help"]);
     assert_eq!(c, 0, "{o}");
-    assert!(!o.contains("keyed child type with neither"), "{o}");
+    assert!(o.contains("\nflags:\n") && o.contains("--server-dir") && o.contains("all three of its trees"), "{o}");
+    assert!(o.contains("--link ") && o.contains("hard-link"), "{o}");
+    assert!(!o.contains("--timestamp-ms"), "only the flags of the command: {o}");
+    assert!(o.contains("\nexit codes: 0 done;") && o.contains("3 a usage or I/O error"), "{o}");
+    let (c, o) = oliviadb(&["pitr", "restore", "--help"]);
+    assert!(c == 0 && o.contains("--timestamp-ms") && o.contains("give this or --at, not both"), "{o}");
+    // `--out` is not mistaken for `--out-x`; `--at` is found in `--at VERSION` only as a whole word.
+    let (c, o) = oliviadb(&["dli", "status", "--help"]);
+    assert_eq!(c, 0, "{o}");
+    assert!(o.contains("oliviadb status  --server ADDR") && o.contains("address of the DL/I server"), "{o}");
+    let (c, o) = oliviadb(&["dli", "bogus"]);
+    assert_eq!(c, 3, "{o}");
+    assert!(o.contains("oliviadb dli: serve, status"), "{o}");
+}
+
+/// OliviaDB/oliviadb#455: `schema plan` names what a changed profile loses; with
+/// `--fail-on-lost-access` the plan is refused (exit 2) for CI, and `--json` carries the lines.
+#[test]
+fn plan_names_lost_access_and_can_fail_on_it() {
+    let d = tmp("lost");
+    let bank = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../spec/schema/examples/bank.olv")).unwrap();
+    let old = d.join("v3.olv");
+    std::fs::write(&old, &bank).unwrap();
+    let v4 = bank.replace("schema bank version 3", "schema bank version 4").replace("  lookup card_by_pan -> Customer\n", "");
+    let new = d.join("v4.olv");
+    std::fs::write(&new, &v4).unwrap();
+    let (c, o) = oliviadb(&["schema", "plan", p(&new), "--against", p(&old)]);
+    assert_eq!(c, 0, "{o}");
+    assert!(o.contains("warning profile teller: loses lookup card_by_pan\n") && o.ends_with("plan accepted\n"), "{o}");
+    let (c, o) = oliviadb(&["schema", "plan", p(&new), "--against", p(&old), "--fail-on-lost-access"]);
+    assert_eq!(c, 2, "{o}");
+    assert!(o.contains("loses lookup card_by_pan") && o.ends_with("plan refused: access is lost (--fail-on-lost-access)\n"), "{o}");
+    let (c, o) = oliviadb(&["schema", "plan", p(&new), "--against", p(&old), "--json"]);
+    assert_eq!(c, 0, "{o}");
+    assert!(o.contains("\"loses_access\":true") && o.contains("loses lookup card_by_pan"), "{o}");
+    let (c, o) = oliviadb(&["schema", "plan", p(&old), "--against", p(&old), "--fail-on-lost-access"]);
+    assert_eq!((c, o.as_str()), (0, "no changes\nplan accepted\n"));
 }

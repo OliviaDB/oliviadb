@@ -117,7 +117,7 @@ uses `ascii-be` and converts the data in stage 4.
   permissions guard it, and the API key is still checked.
 * **One API key per job.** `api_keys` holds the SHA-256 of each key (`oliviadb-server
   --hash-key KEY`), never the key, with its `tenant`, `principal` and `profiles` (`read` for
-  reads, `memory` for writes, `admin` for operator work). Programs read the key from a file
+  reads, `write` for writes, `admin` for operator work). Programs read the key from a file
   (`OLIVIADB_DLI_KEY_FILE`; it stays out of child processes' environments), readable by the
   job's user only. Keys are replaced without a restart ([rotate keys and
   certificates](../operations.md#rotate-keys-and-certificates)).
@@ -205,11 +205,11 @@ cat > config.json <<EOF2
  "dir": "data", "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [
   {"sha256": "$(oliviadb-server --hash-key "$(cat migration-key)")",
-   "tenant": "plant", "principal": "migration", "profiles": ["admin", "read", "memory"]},
+   "tenant": "plant", "principal": "migration", "scopes": ["admin", "read", "write"]},
   {"sha256": "$(oliviadb-server --hash-key "$(cat batch-key)")",
-   "tenant": "plant", "principal": "batch", "profiles": ["read"]},
+   "tenant": "plant", "principal": "batch", "scopes": ["read"]},
   {"sha256": "$(oliviadb-server --hash-key "$(cat reports-key)")",
-   "tenant": "plant", "principal": "reports", "profiles": ["read"]}],
+   "tenant": "plant", "principal": "reports", "scopes": ["read"]}],
  "dli": {"store": "plant", "library": "lib", "runtime": "ascii-be",
          "databases": {"ORDDB": "orders"},
          "randomizers": {"ORDRAND": "randomizers/libordrand.so"},

@@ -30,7 +30,7 @@ a parent becomes one range read.
 |---|---|---|
 | read a record whole (`tree=true`) | 1 range | 1 point read + 1 range per descendant type and parent: Account (1), Txn (1 per account: 2), Card (1): 5 seeks |
 | list children of one type | 1 seek per child | 1 range |
-| delete a subtree, erase a data subject | 1 range delete | 1 range delete per descendant type and parent (as above) |
+| delete a subtree, erase a data subject | 1 range read and 1 tombstone per node | 1 range read per descendant type and parent (as above) and 1 tombstone per node |
 | insert or update a node | 1 key | 1 key |
 | change stream, backup, replication | unchanged | unchanged |
 

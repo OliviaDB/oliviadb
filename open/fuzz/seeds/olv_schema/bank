@@ -25,7 +25,7 @@ aggregate Customer {
     2 balance:  decimal(18,2)
     3 status:   enum { open = "O", closed = "C" } "Account status"
 
-    child Txn [posted: timestamp desc, seq: int32] {   // newest first
+    child Txn [posted: timestamp desc, seq: int32] unique {   // newest first
       1 amount:   decimal(18,2)
       2 merchant: ref Merchant on delete restrict
       3 note:     text

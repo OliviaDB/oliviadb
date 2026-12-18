@@ -76,6 +76,26 @@ curl -fsS "$OLIVIADB_URL/v1/aggregates/Shelf/s1?tree=true" -H "Authorization: To
 curl -fsS "$OLIVIADB_URL/v1/aggregates/Shelf/s1/Book?limit=10" -H "Authorization: Token $OLIVIADB_KEY"
 ```
 
+## Tree reads: levels, ancestors, descendants
+
+`depth=N` with `tree=true` reads N levels below the node (0 is the node alone). `ancestors=true`
+answers the path from the root to a node's parent, root first, each with its fields (a
+breadcrumb). `descendants=true` counts the nodes below a node, in all and by type, without
+reading them out.
+
+<!-- test: http/02b-tree-reads.sh -->
+```sh
+curl -fsS "$OLIVIADB_URL/v1/aggregates/Shelf/s1?tree=true&depth=0" -H "Authorization: Token $OLIVIADB_KEY" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "children" not in d and d["fields"]["label"] == "Kitchen", d'
+curl -fsS "$OLIVIADB_URL/v1/aggregates/Shelf/s1/Book/9780000000017?ancestors=true" -H "Authorization: Token $OLIVIADB_KEY" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert [a["path"] for a in d["ancestors"]] == ["Shelf/s1"] and d["ancestors"][0]["fields"]["label"] == "Kitchen", d'
+curl -fsS "$OLIVIADB_URL/v1/aggregates/Shelf/s1?descendants=true" -H "Authorization: Token $OLIVIADB_KEY" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["count"] == 2 and d["by_type"] == {"Book": 1, "Log": 1} and d["complete"], d'
+```
+
+The count is bounded (1,000,000 nodes examined; `complete` is false past that), skips what the
+profile may not see, and costs one pass over the keys of the subtree. The specification is `spec/native-protocol.md` 4.8.
+
 ## Update, lookup, search
 
 <!-- test: http/03-update-lookup-search.sh -->

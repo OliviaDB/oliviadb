@@ -72,7 +72,7 @@ the third must fail (plain HTTP on the HTTPS port). The server's log at start sa
 * API keys of 24 random bytes or more (`openssl rand -hex 24`), kept in files of mode 0600 or in your secret store,
   never in a command line, a log or the repository. The configuration holds only the hash (`oliviadb-server --hash-key`).
 * An `id` and an `expires` on **every** key. Alert before expiry ([monitoring](monitoring.md#4-alert-on-the-signals-that-matter)).
-* **Separate keys** for the application (`read`, `memory`) and for operators (`admin`). Give `admin` to as few keys
+* **Separate keys** for the application (`read`, `write`) and for operators (`admin`). Give `admin` to as few keys
   as possible; `memory_audit` (an operator's look at another principal's memory) to even fewer.
 * OAuth tokens (`jwt`) where you have an identity provider: the issuer rotates and revokes, the server follows
   ([install, step 3](install.md#3-keys-or-oauth)). `jwks_url` must be `https://`.
@@ -90,9 +90,9 @@ cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data", "audit_log": "audit.log", "environment": "production",
  "api_keys": [
   {"id": "ops-1", "sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")", "tenant": "acme",
-   "principal": "ops", "profiles": ["read", "admin"], "expires": "2027-12-31T00:00:00Z"},
+   "principal": "ops", "scopes": ["read", "admin"], "expires": "2027-12-31T00:00:00Z"},
   {"id": "app-1", "sha256": "$(oliviadb-server --hash-key "$(cat app-key)")", "tenant": "acme",
-   "principal": "app", "profiles": ["read", "memory"], "expires": "2027-06-30T00:00:00Z"}]}
+   "principal": "app", "scopes": ["read", "write"], "expires": "2027-06-30T00:00:00Z"}]}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
@@ -105,7 +105,7 @@ echo "operator key, /v1/admin/stats:    $(code -H "Authorization: Bearer $(cat o
 python3 - <<'EOF'
 import json
 for k in json.load(open("config.json"))["api_keys"]:
-    print(k["id"], "expires" in k and "has an expiry" or "NO EXPIRY", "| profiles:", ",".join(k["profiles"]))
+    print(k["id"], "expires" in k and "has an expiry" or "NO EXPIRY", "| scopes:", ",".join(k.get("scopes") or k["profiles"]))
 EOF
 ```
 
@@ -114,14 +114,14 @@ application key, /v1/admin/stats: 403
 no key, /v1/admin/stats:          401
 wrong key, /v1/admin/stats:       401
 operator key, /v1/admin/stats:    200
-ops-1 has an expiry | profiles: read,admin
-app-1 has an expiry | profiles: read,memory
+ops-1 has an expiry | scopes: read,admin
+app-1 has an expiry | scopes: read,write
 ```
 
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-operate skill, audit the credentials of our OliviaDB server: read config.json (never print
-    a hash or a key), list every api_keys entry with its id, tenant, principal, profiles and expires, and flag keys without an id
+    a hash or a key), list every api_keys entry with its id, tenant, principal, scopes and expires, and flag keys without an id
     or an expiry, keys with admin or memory_audit, and expiries within 30 days. Check the key files' modes are 0600 and that
     no key appears in the shell history, the unit file, the repository or the process list. Propose changes; do not
     apply them without my approval.
@@ -136,7 +136,7 @@ each caller sees and changes only what its profile grants, with `fields`, `rows 
 change before enforcing it. Set `"cross_txn": false` (image: `OLIVIADB_CROSS_TXN=0`) if no profile needs a transaction across several
 records; `"mcp_data": false` (image: `OLIVIADB_MCP_DATA=0`) to keep native aggregates and DL/I tools out of MCP sessions; `"proposals": false` if you do not use proposals.
 
-**Why.** A key scope (`read`, `memory`) says what kind of call; the access profile says which data. Without profiles a `memory` key
+**Why.** A key scope (`read`, `write`) says what kind of call; the access profile says which data. Without profiles a `write` key
 writes to operational aggregates too (the scope "is not limited to agent memory").
 
 **Verify.** `oliviadb profile check FILE` checks a schema's profiles; the server refuses to start on a profile it cannot enforce

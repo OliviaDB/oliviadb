@@ -205,6 +205,19 @@ impl Native {
         if let (Some(o), Some(x)) = (e.as_object_mut(), extra.as_object()) {
             o.extend(x.clone());
         }
+        if app.audit_proposal_redacted {
+            // `audit_proposal_text: "redacted"`: the free text may hold personal data, as SQL text
+            // may; the log keeps its size and a digest to match it with the proposal.
+            if let Some(o) = e.as_object_mut() {
+                for k in ["reason", "decision", "error"] {
+                    if let Some(Value::String(t)) = o.remove(k) {
+                        let d: String = crate::auth::sha256(t.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+                        o.insert(format!("{k}_bytes"), json!(t.len()));
+                        o.insert(format!("{k}_sha256"), json!(d));
+                    }
+                }
+            }
+        }
         app.audit_txn(e);
     }
 
@@ -213,7 +226,7 @@ impl Native {
     /// `POST /v1/proposals`: `{"reason", "expires_in"?, "ops": [{"op": "insert|update|delete", "path", "fields"...}]}`.
     pub(crate) fn propose(&self, app: &App, caller: &Caller, o: &BTreeMap<String, Json>) -> Result<Value, Problem> {
         self.local_only("proposals")?;
-        need(caller, oliviadb_mcp::Profile::Memory, "a proposal needs the memory scope (oliviadb.memory)")?;
+        need(caller, oliviadb_mcp::Profile::Memory, "a proposal needs the write scope (oliviadb.write)")?;
         let v = self.view(app, caller)?;
         let name = &v.guard.profile.name;
         if !v.guard.profile.grants.iter().any(|g| g.propose) {
@@ -487,7 +500,12 @@ impl Native {
                 let k = agg.key(&tenant, &steps)?;
                 if let Some(s) = src.get(&k)? {
                     match self.open_value(&mut src, agg, &tenant, &k, &s, true)? {
-                        Opened::Fields(f, _) if self.admits(v, &agg.types[ty], &f) => before = Some(f),
+                        Opened::Fields(f, _) => {
+                            if !self.admits(v, &mut src, &agg.types[ty], &f)? {
+                                return Ok(None);
+                            }
+                            before = Some(f)
+                        }
                         _ => return Ok(None),
                     }
                 }
@@ -626,7 +644,7 @@ impl Native {
 
     /// `POST /v1/proposals/{id}/approve`: apply the change set in one transaction.
     pub(crate) fn approve(&self, app: &App, caller: &Caller, id: &str, o: &BTreeMap<String, Json>) -> Result<Value, Problem> {
-        need(caller, oliviadb_mcp::Profile::Memory, "approving needs the memory scope (oliviadb.memory)")?;
+        need(caller, oliviadb_mcp::Profile::Memory, "approving needs the write scope (oliviadb.write)")?;
         let (v, rec) = self.decider(app, caller, id)?;
         if role(&v, &rec) != Some(Role::Approver) {
             return Err(Problem::new(
@@ -719,7 +737,7 @@ impl Native {
 
     /// `POST /v1/proposals/{id}/reject` with `{"reason"}` (required).
     pub(crate) fn reject(&self, app: &App, caller: &Caller, id: &str, o: &BTreeMap<String, Json>) -> Result<Value, Problem> {
-        need(caller, oliviadb_mcp::Profile::Memory, "rejecting needs the memory scope (oliviadb.memory)")?;
+        need(caller, oliviadb_mcp::Profile::Memory, "rejecting needs the write scope (oliviadb.write)")?;
         let (v, rec) = self.decider(app, caller, id)?;
         if role(&v, &rec) != Some(Role::Approver) {
             return Err(Problem::new(
@@ -744,7 +762,7 @@ impl Native {
 
     /// `POST /v1/proposals/{id}/withdraw`: the author takes a pending proposal back.
     pub(crate) fn withdraw(&self, app: &App, caller: &Caller, id: &str, o: &BTreeMap<String, Json>) -> Result<Value, Problem> {
-        need(caller, oliviadb_mcp::Profile::Memory, "withdrawing needs the memory scope (oliviadb.memory)")?;
+        need(caller, oliviadb_mcp::Profile::Memory, "withdrawing needs the write scope (oliviadb.write)")?;
         let (v, rec) = self.decider(app, caller, id)?;
         if role(&v, &rec) != Some(Role::Author) {
             return Err(Problem::new(403, "forbidden", format!("proposal {id}: only its author withdraws it")));

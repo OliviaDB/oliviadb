@@ -20,12 +20,14 @@ pub mod bulk_format;
 pub mod cli;
 pub mod client;
 pub mod demo;
+pub mod dev;
 mod layouts_cmd;
 #[cfg(unix)]
 mod local;
 pub mod migrate_cmd;
 pub mod ndjson_cmd;
 pub mod pitr;
+pub mod s3;
 #[cfg(unix)]
 mod stats_cmd;
 pub mod upgrade;

@@ -50,6 +50,7 @@
 // ring provider is chosen on purpose, so the warning is allowed in this file.
 #![allow(deprecated)]
 
+use oliviadb_core::sync::MutexExt;
 use oliviadb_memory::text::{Embedder, Reranker, TextMasker, apply_mask, unit};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -280,7 +281,7 @@ struct Limiter {
 
 impl Limiter {
     fn take(&self, until: Instant) -> Result<LimitGuard<'_>, String> {
-        let mut f = self.free.lock().unwrap();
+        let mut f = self.free.lock_ok();
         while *f == 0 {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -297,7 +298,7 @@ struct LimitGuard<'a>(&'a Limiter);
 
 impl Drop for LimitGuard<'_> {
     fn drop(&mut self) {
-        *self.0.free.lock().unwrap() += 1;
+        *self.0.free.lock_ok() += 1;
         self.0.cv.notify_one();
     }
 }
@@ -374,10 +375,10 @@ impl Client {
         }
     }
 
-    /// POST `body`, tried again as the block says, all within `budget_ms`; the answer's JSON.
-    fn post(&self, body: &Value) -> Result<Value, Failure> {
+    /// POST `body`, tried again as the block says, all within `budget_ms` of `begun` (the start
+    /// of the whole call, so the batches of one call share the budget); the answer's JSON.
+    fn post(&self, body: &Value, begun: Instant) -> Result<Value, Failure> {
         let bytes = serde_json::to_vec(body).unwrap();
-        let begun = Instant::now();
         let deadline = begun + self.cfg.budget;
         let mut attempt = 0;
         loop {
@@ -428,7 +429,7 @@ impl Client {
             Failure { transient: f.transient, msg: f.msg.replace(&self.cfg.url, &format!("the {} model service", self.what)) }
         });
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-        let mut h = self.health.lock().unwrap();
+        let mut h = self.health.lock_ok();
         h.calls += 1;
         match &r {
             Ok(_) => {
@@ -752,11 +753,11 @@ impl OpenAiEmbedder {
     }
 
     /// One request of the texts (at most `batch`).
-    fn request(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, Failure> {
+    fn request(&self, texts: &[&str], begun: Instant) -> Result<Vec<Vec<f32>>, Failure> {
         let c = &self.client;
         let input: Vec<String> = texts.iter().map(|t| c.outgoing(t)).collect();
         c.note(
-            c.post(&json!({"model": c.cfg.model, "input": input, "encoding_format": "float"}))
+            c.post(&json!({"model": c.cfg.model, "input": input, "encoding_format": "float"}), begun)
                 .and_then(|v| self.vectors(&v, texts.len()).map_err(Failure::lasting)),
         )
     }
@@ -796,7 +797,7 @@ impl OpenAiEmbedder {
     /// answer will not change by itself (a refused key, another number of dimensions);
     /// `Ok(Some(why))`: it did not answer now.
     pub fn probe(&self) -> Result<Option<String>, String> {
-        match self.request(&["OliviaDB embedder check"]) {
+        match self.request(&["OliviaDB embedder check"], Instant::now()) {
             Ok(_) => Ok(None),
             Err(f) if f.transient => Ok(Some(f.msg)),
             Err(f) => Err(f.msg),
@@ -814,7 +815,7 @@ impl Embedder for OpenAiEmbedder {
         &self.id
     }
     fn health(&self) -> Option<oliviadb_memory::text::ModelHealth> {
-        Some(self.client.health.lock().unwrap().clone())
+        Some(self.client.health.lock_ok().clone())
     }
     fn sends_masked(&self) -> bool {
         self.client.cfg.send_masked && self.client.masker.is_some()
@@ -823,15 +824,16 @@ impl Embedder for OpenAiEmbedder {
         self.client.cfg.dims
     }
     fn try_embed(&self, s: &str) -> Result<Vec<f32>, String> {
-        self.request(&[s]).map(|mut v| v.remove(0)).map_err(Failure::text)
+        self.request(&[s], Instant::now()).map(|mut v| v.remove(0)).map_err(Failure::text)
     }
     fn try_embed_query(&self, s: &str) -> Result<Vec<f32>, String> {
         self.try_embed(s)
     }
     fn try_embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
         let mut out = Vec::with_capacity(texts.len());
+        let begun = Instant::now();
         for c in texts.chunks(self.client.cfg.batch) {
-            out.extend(self.request(c).map_err(Failure::text)?);
+            out.extend(self.request(c, begun).map_err(Failure::text)?);
         }
         Ok(out)
     }
@@ -848,11 +850,11 @@ impl CohereReranker {
         Ok(CohereReranker { client: Client::new("reranker", cfg, masker)?, id: cfg.id() })
     }
 
-    fn request(&self, query: &str, passages: &[&str]) -> Result<Vec<f32>, Failure> {
+    fn request(&self, query: &str, passages: &[&str], begun: Instant) -> Result<Vec<f32>, Failure> {
         let c = &self.client;
         let docs: Vec<String> = passages.iter().map(|p| c.outgoing(p)).collect();
         c.note(
-            c.post(&json!({"model": c.cfg.model, "query": c.outgoing(query), "documents": docs, "top_n": passages.len(), "return_documents": false}))
+            c.post(&json!({"model": c.cfg.model, "query": c.outgoing(query), "documents": docs, "top_n": passages.len(), "return_documents": false}), begun)
                 .and_then(|v| self.scores(&v, passages.len())),
         )
     }
@@ -885,12 +887,13 @@ impl Reranker for CohereReranker {
         &self.id
     }
     fn health(&self) -> Option<oliviadb_memory::text::ModelHealth> {
-        Some(self.client.health.lock().unwrap().clone())
+        Some(self.client.health.lock_ok().clone())
     }
     fn try_score(&self, query: &str, passages: &[&str]) -> Result<Vec<f32>, String> {
         let mut out = Vec::with_capacity(passages.len());
+        let begun = Instant::now();
         for c in passages.chunks(self.client.cfg.batch) {
-            out.extend(self.request(query, c).map_err(Failure::text)?);
+            out.extend(self.request(query, c, begun).map_err(Failure::text)?);
         }
         Ok(out)
     }
