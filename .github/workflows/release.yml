@@ -9,10 +9,20 @@ name: release
 on:
   push:
     tags: ["v*.*.*"]
+  # Publish the crates of a release that is already tagged, when the crates job of its tag run
+  # failed part way (crates.io answered 500 after ten crates of 0.6.0). Only the crates job runs;
+  # it checks out the tag and skips the crates whose version crates.io already has.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag whose crates to publish, e.g. v0.6.0"
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
   binaries:
+    if: ${{ github.event_name == 'push' }}
     strategy:
       fail-fast: false
       matrix:
@@ -192,7 +202,7 @@ jobs:
   # --dry-run`), so a graph that does not resolve is found before the tag.
   crates:
     needs: binaries
-    if: ${{ vars.OLIVIADB_CRATES_PUBLISH == 'true' }}
+    if: ${{ !cancelled() && vars.OLIVIADB_CRATES_PUBLISH == 'true' && (needs.binaries.result == 'success' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -201,6 +211,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag || github.ref }}
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
       - name: Publish to crates.io
@@ -210,8 +221,18 @@ jobs:
           # Dependencies first: observe, core; memory, schema, shm, backfill, models (the
           # optional dependency of mcp and server); mcp, dli; dli-serve, dli-view; ops, sql;
           # server; embedded.
+          # A crate whose version crates.io already has is skipped, so a failed run can be repeated
+          # (workflow_dispatch above); a 5xx answer is retried twice after 30 s.
           for c in observe core memory schema shm backfill models mcp engine-dli dli-serve dli-view ops sql server embedded; do
-            cargo publish --locked -p "oliviadb-$c"
+            v=$(cargo metadata --format-version 1 --no-deps --locked | jq -r --arg n "oliviadb-$c" '.packages[] | select(.name==$n) | .version')
+            if curl -fsS -A "oliviadb-release (https://github.com/OliviaDB/oliviadb)" "https://crates.io/api/v1/crates/oliviadb-$c/$v" >/dev/null 2>&1; then
+              echo "oliviadb-$c $v is already on crates.io"; continue
+            fi
+            n=0
+            until cargo publish --locked -p "oliviadb-$c"; do
+              n=$((n+1)); [ "$n" -lt 3 ] || exit 1
+              echo "retrying oliviadb-$c in 30 s"; sleep 30
+            done
           done
 
   # The core image for linux/amd64 and linux/arm64, each built natively on its own runner and
@@ -221,6 +242,7 @@ jobs:
   # OLIVIADB_DOCKERHUB_PUBLISH is "true", with the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN
   # (see RELEASING.md); off until the owner sets it up.
   image:
+    if: ${{ github.event_name == 'push' }}
     strategy:
       fail-fast: true
       matrix:

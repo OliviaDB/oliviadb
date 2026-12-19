@@ -45,6 +45,9 @@ A release is a tag `vX.Y.Z` on `main`. Pushing the tag runs `.github/workflows/r
    crates.io for each crate first (a crate has to exist before that: the first version of each is published
    by hand with `cargo publish -p NAME`, in the order above). CI's `crates-package` job runs `cargo publish
    --dry-run` on the same set on every change, so a dependency that would not resolve is found before the tag.
+   A crate whose version crates.io already has is skipped and a 5xx answer is retried, so when the job fails
+   part way, run the `release` workflow by hand (Actions, Run workflow) with the tag, e.g. `v0.6.0`: only the
+   `crates` job runs, on the tag's sources, and publishes what is missing.
    The DL/I engine crate is `oliviadb-engine-dli` (directory `open/crates/oliviadb-dli`, library name `oliviadb_dli`): the
    crates.io name `oliviadb-dli` is the Rust DL/I client's (repository `OliviaDB/oliviadb-rust`) and must never be published from here;
    `tools/check-open-deps.sh` fails on an open crate with that name.
