@@ -711,7 +711,7 @@ Apache-2.0; the library it loads is licensed separately.
 
 ```toml
 [dependencies]
-oliviadb-dli = "0.5"
+oliviadb-dli = "0.6"
 ```
 
 <!-- test: dli-rust/main.rs -->

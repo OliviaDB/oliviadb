@@ -213,7 +213,7 @@ usable where only `fetch` exists.
 
 ```toml
 [dev-dependencies]
-oliviadb = { version = "0.5", features = ["testing"] }
+oliviadb = { version = "0.6", features = ["testing"] }
 ```
 
 ```rust
@@ -362,7 +362,7 @@ assertEquals(0, db.cli("schema", "check", "/data/schema.olv").getExitCode());
 
   ```toml
   [dev-dependencies]
-  oliviadb-embedded = "0.5"
+  oliviadb-embedded = "0.6"
   ```
 
   <!-- test: testing-embedded/ledger.olv -->

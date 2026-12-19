@@ -16,7 +16,7 @@ keep: use `oliviadb-server` for that.
 
 ```toml
 [dev-dependencies]
-oliviadb-embedded = "0.5"
+oliviadb-embedded = "0.6"
 ```
 
 ```rust
