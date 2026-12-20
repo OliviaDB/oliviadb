@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 215" role="img" aria-labelledby="pitr-title">
+  <title id="pitr-title">Restore a baseline plus retained WAL through the chosen cut, then compare with a reference</title>
+  <defs>
+    <marker id="pitr-arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0 0 L10 4 L0 8 Z" fill="#234867"/></marker>
+  </defs>
+  <g fill="#f1f7fc" stroke="#234867" stroke-width="2">
+    <rect x="16" y="18" width="155" height="58" rx="8"/>
+    <rect x="16" y="118" width="155" height="58" rx="8"/>
+    <rect x="266" y="64" width="195" height="70" rx="8"/>
+    <rect x="563" y="18" width="177" height="58" rx="8"/>
+    <rect x="563" y="118" width="177" height="58" rx="8"/>
+  </g>
+  <g fill="none" stroke="#234867" stroke-width="2" marker-end="url(#pitr-arrow)">
+    <path d="M171 47 H224 V85 H265"/><path d="M171 147 H224 V112 H265"/>
+    <path d="M461 99 H510 V47 H562"/><path d="M651 76 V116"/>
+  </g>
+  <g text-anchor="middle" fill="#17354d" font-family="system-ui,sans-serif" font-size="16">
+    <text x="94" y="53">Checked baseline</text>
+    <text x="94" y="153">Sealed WAL</text>
+    <text x="363" y="96">Replay through cut</text>
+    <text x="363" y="118" font-size="13">Version or UTC millisecond</text>
+    <text x="651" y="53">New directory</text>
+    <text x="651" y="153">Independent reference</text>
+    <text x="651" y="197" font-size="13">Compare visible records</text>
+  </g>
+</svg>
