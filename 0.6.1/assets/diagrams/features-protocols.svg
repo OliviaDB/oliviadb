@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 330" role="img" aria-label="Protocols in the recommended order: the native binary protocol and MCP first, then DL/I, then SQL and HTTP, then the Redis and Mem0 facades, all into one server under the caller&#x27;s access profile"><title>Protocols in the recommended order: the native binary protocol and MCP first, then DL/I, then SQL and HTTP, then the Redis and Mem0 facades, all into one server under the caller&#x27;s access profile</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-s"><rect x="10" y="10" width="250" height="52" rx="6"/>
+<text x="135.0" y="32.5" font-size="13" text-anchor="middle" font-weight="650">1  Native binary protocol</text>
+<text x="135.0" y="48.5" font-size="13" text-anchor="middle">services, typed clients</text>
+</g>
+<g class="d-s"><rect x="10" y="72" width="250" height="52" rx="6"/>
+<text x="135.0" y="94.5" font-size="13" text-anchor="middle" font-weight="650">1  MCP</text>
+<text x="135.0" y="110.5" font-size="13" text-anchor="middle">AI agents, tools</text>
+</g>
+<g class="d-g"><rect x="10" y="134" width="250" height="52" rx="6"/>
+<text x="135.0" y="156.5" font-size="13" text-anchor="middle" font-weight="650">2  DL/I</text>
+<text x="135.0" y="172.5" font-size="13" text-anchor="middle">IMS programs, in process or server</text>
+</g>
+<g class="d-g"><rect x="10" y="196" width="250" height="52" rx="6"/>
+<text x="135.0" y="218.5" font-size="13" text-anchor="middle" font-weight="650">3  SQL and HTTP</text>
+<text x="135.0" y="234.5" font-size="13" text-anchor="middle">psql, BI tools; any language</text>
+</g>
+<g class="d-g"><rect x="10" y="258" width="250" height="52" rx="6"/>
+<text x="135.0" y="280.5" font-size="13" text-anchor="middle" font-weight="650">4  Redis and Mem0 facades</text>
+<text x="135.0" y="296.5" font-size="13" text-anchor="middle">clients written for them</text>
+</g>
+<g class="d-o"><rect x="340" y="10" width="210" height="300" rx="6"/>
+<text x="445.0" y="124.5" font-size="13" text-anchor="middle" font-weight="650">OliviaDB server</text>
+<text x="445.0" y="140.5" font-size="13" text-anchor="middle">one engine, one store</text>
+<text x="445.0" y="156.5" font-size="13" text-anchor="middle"></text>
+<text x="445.0" y="172.5" font-size="13" text-anchor="middle">access profile on every call:</text>
+<text x="445.0" y="188.5" font-size="13" text-anchor="middle">grants, fields, rows,</text>
+<text x="445.0" y="204.5" font-size="13" text-anchor="middle">masks, quotas, audit</text>
+</g>
+<path class="d-l" d="M260,36 L340,36" marker-end="url(#a)"/>
+<path class="d-l" d="M260,98 L340,98" marker-end="url(#a)"/>
+<path class="d-l" d="M260,160 L340,160" marker-end="url(#a)"/>
+<path class="d-l" d="M260,222 L340,222" marker-end="url(#a)"/>
+<path class="d-l" d="M260,284 L340,284" marker-end="url(#a)"/>
+</svg>

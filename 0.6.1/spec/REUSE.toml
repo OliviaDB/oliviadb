@@ -1,0 +1,14 @@
+version = 1
+
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "The OliviaDB Authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# A file that quotes an SPDX tag inside its own text; the tag is not its licence.
+[[annotations]]
+path = "schema/oliviadb-schema.schema.json"
+precedence = "override"
+SPDX-FileCopyrightText = "The OliviaDB Authors"
+SPDX-License-Identifier = "Apache-2.0"

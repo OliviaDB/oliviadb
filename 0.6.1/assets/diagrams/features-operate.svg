@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 299" role="img" aria-label="Operating a server: health and metrics, audit log, backup while writing, change stream sinks, the read-only console"><title>Operating a server: health and metrics, audit log, backup while writing, change stream sinks, the read-only console</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-o"><rect x="195" y="10" width="170" height="100" rx="6"/>
+<text x="280.0" y="48.5" font-size="13" text-anchor="middle" font-weight="650">oliviadb-server</text>
+<text x="280.0" y="64.5" font-size="13" text-anchor="middle">one data directory</text>
+<text x="280.0" y="80.5" font-size="13" text-anchor="middle">keys + master key</text>
+</g>
+<g class="d-g"><rect x="10" y="10" width="150" height="50" rx="6"/>
+<text x="85.0" y="31.5" font-size="13" text-anchor="middle" font-weight="650">/healthz /readyz</text>
+<text x="85.0" y="47.5" font-size="13" text-anchor="middle">load balancer</text>
+</g>
+<g class="d-g"><rect x="10" y="70" width="150" height="50" rx="6"/>
+<text x="85.0" y="91.5" font-size="13" text-anchor="middle" font-weight="650">/metrics</text>
+<text x="85.0" y="107.5" font-size="13" text-anchor="middle">admin profile</text>
+</g>
+<g class="d-g"><rect x="400" y="10" width="150" height="50" rx="6"/>
+<text x="475.0" y="31.5" font-size="13" text-anchor="middle" font-weight="650">audit_log</text>
+<text x="475.0" y="47.5" font-size="13" text-anchor="middle">JSON lines</text>
+</g>
+<g class="d-g"><rect x="400" y="70" width="150" height="50" rx="6"/>
+<text x="475.0" y="91.5" font-size="13" text-anchor="middle" font-weight="650">cdc_sinks</text>
+<text x="475.0" y="107.5" font-size="13" text-anchor="middle">file, resumable</text>
+</g>
+<path class="d-l" d="M160,35 L195,35" marker-end="url(#a)" marker-start="url(#a)"/>
+<path class="d-l" d="M160,95 L195,95" marker-end="url(#a)" marker-start="url(#a)"/>
+<path class="d-l" d="M365,35 L400,35" marker-end="url(#a)"/>
+<path class="d-l" d="M365,95 L400,95" marker-end="url(#a)"/>
+<g class="d-s"><rect x="10" y="170" width="250" height="62" rx="6"/>
+<text x="135.0" y="189.5" font-size="13" text-anchor="middle" font-weight="650">oliviadb backup / restore</text>
+<text x="135.0" y="205.5" font-size="13" text-anchor="middle">while the server writes;</text>
+<text x="135.0" y="221.5" font-size="13" text-anchor="middle">three trees at one version + keys</text>
+</g>
+<g class="d-s"><rect x="300" y="170" width="250" height="62" rx="6"/>
+<text x="425.0" y="189.5" font-size="13" text-anchor="middle" font-weight="650">/console</text>
+<text x="425.0" y="205.5" font-size="13" text-anchor="middle">read-only web page; the key</text>
+<text x="425.0" y="221.5" font-size="13" text-anchor="middle">you type stays in the tab</text>
+</g>
+<path class="d-l" d="M280,110 L280,140 L135,140 L135,170" marker-end="url(#a)" marker-start="url(#a)"/>
+<path class="d-l" d="M280,140 L425,140 L425,170" marker-end="url(#a)"/>
+<text class="d-n" x="10" y="270" font-size="12" text-anchor="start">Limits (connections, request rates, transaction size, watches) are keys of the</text>
+<text class="d-n" x="10" y="287" font-size="12" text-anchor="start">configuration.</text>
+</svg>
