@@ -198,6 +198,9 @@ async fn aggregates_over_mcp_under_each_profile() {
     let f = tool(&app, &teller, "aggregate_find", json!({"type": "Customer/Card", "by": "pan", "key": "4111111111111111"})).await.unwrap();
     assert_eq!(f["index"], "card_by_pan", "{f}");
     assert_eq!(f["results"], v1_results, "find answers as the lookup does");
+    // Issue 597: `by` and `key` also take lists, as the clients' do.
+    let f = tool(&app, &teller, "aggregate_find", json!({"type": "Customer/Card", "by": ["pan"], "key": ["4111111111111111"]})).await.unwrap();
+    assert_eq!(f["results"], v1_results, "a list for by and key");
     assert_eq!(
         tool(&app, &teller, "aggregate_find", json!({"type": "Customer/Card", "by": "nope", "key": "x"})).await.unwrap_err().0,
         422,
@@ -510,6 +513,12 @@ async fn memory_and_state_errors_carry_status_and_problem() {
     let (text, p) = call("state_put", json!({"namespace": ["p"], "key": "d", "value": {"a": 3}, "expected_version": 1})).await;
     assert!(text.starts_with("409 conflict: "), "{text}");
     assert_eq!(p["status"], 409, "{p}");
+    // #553: the conflict names the setting by its current name and carries both numbers as members.
+    let (text, p) = call("state_put", json!({"namespace": ["p"], "key": "d", "value": {"a": 3}, "expected_revision": 99})).await;
+    assert!(text.contains("expected_revision 99, actual revision 2"), "{text}");
+    assert!(!text.contains("expected_version"), "{text}");
+    // Numbers as strings, as every `version` of the API (integers above 2^53 are exact).
+    assert_eq!((&p["expected_revision"], &p["actual_revision"]), (&json!("99"), &json!("2")), "{p}");
 
     let (text, p) = call("memory_assert", json!({"entity": "Ada", "attr": "role", "value": "x", "evidence": "e", "visibility": "team:beta"})).await;
     assert!(text.starts_with("403 forbidden: ") || text.starts_with("422 "), "{text}");
@@ -517,4 +526,63 @@ async fn memory_and_state_errors_carry_status_and_problem() {
 
     let d = rpc(&app, &c, "server/discover", json!({})).await;
     assert_eq!(d["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "oliviadb-server", "{d}");
+}
+
+/// OliviaDB/oliviadb#538: `state_delete` with `all` deletes the documents of exactly one namespace in one
+/// call (counted like `prefix`), leaves the namespaces below it, and is refused with `key` or `prefix`.
+#[tokio::test(flavor = "multi_thread")]
+async fn state_delete_all_takes_exactly_one_namespace() {
+    let app = app("state-delete-all");
+    let c = caller("helper", &[], vec![Profile::Read, Profile::Memory]);
+    for (ns, k) in [(json!(["s", "a"]), "1"), (json!(["s", "a"]), "2"), (json!(["s", "a", "below"]), "1"), (json!(["s", "ab"]), "1")] {
+        tool(&app, &c, "state_put", json!({"namespace": ns, "key": k, "value": {"n": 1}})).await.unwrap();
+    }
+    let r = tool(&app, &c, "state_delete", json!({"namespace": ["s", "a"], "all": true})).await.unwrap();
+    assert_eq!((&r["deleted"], &r["expired_removed"]), (&json!(2), &json!(0)), "{r}");
+    for (ns, left) in [(json!(["s", "a"]), 0), (json!(["s", "a", "below"]), 1), (json!(["s", "ab"]), 1)] {
+        let l = tool(&app, &c, "state_list", json!({"namespace": ns})).await.unwrap();
+        assert_eq!(l["items"].as_array().unwrap().len(), left, "{l}");
+    }
+    for bad in [json!({"namespace": ["s"], "all": true, "key": "1"}), json!({"namespace": ["s"], "all": true, "prefix": true})] {
+        let e = tool(&app, &c, "state_delete", bad).await.unwrap_err();
+        assert_eq!(e.0, 422, "{e:?}");
+    }
+}
+
+/// OliviaDB/oliviadb#550: `state_put` with `items` writes several documents of one namespace in one
+/// transaction: keyed items as a put, keyless ones appended in order; a refused item leaves none of the
+/// call's documents (and does not change one it would have replaced).
+#[tokio::test(flavor = "multi_thread")]
+async fn state_put_items_is_one_transaction() {
+    let app = app("state-put-items");
+    let c = caller("helper", &[], vec![Profile::Read, Profile::Memory]);
+    tool(&app, &c, "state_put", json!({"namespace": ["b"], "key": "old", "value": {"n": 0}})).await.unwrap();
+    let r = tool(
+        &app,
+        &c,
+        "state_put",
+        json!({"namespace": ["b"], "items": [{"key": "old", "value": {"n": 1}}, {"value": {"m": "a"}}, {"value": {"m": "b"}}, {"key": "z", "value": 3}]}),
+    )
+    .await
+    .unwrap();
+    let items = r["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4, "{r}");
+    assert_eq!((items[0]["key"].as_str(), &items[0]["version"]), (Some("old"), &json!(2)), "{r}");
+    assert!(items[1]["key"].as_str().unwrap() < items[2]["key"].as_str().unwrap(), "{r}");
+    let l = tool(&app, &c, "state_list", json!({"namespace": ["b"]})).await.unwrap();
+    assert_eq!(l["items"].as_array().unwrap().len(), 4, "{l}");
+    // An invalid item (a key with a slash-free rule broken: empty key) refuses the whole call.
+    let e = tool(&app, &c, "state_put", json!({"namespace": ["b"], "items": [{"key": "old", "value": {"n": 2}}, {"key": "", "value": 1}]})).await.unwrap_err();
+    assert_eq!(e.0, 422, "{e:?}");
+    let g = tool(&app, &c, "state_get", json!({"namespace": ["b"], "key": "old"})).await.unwrap();
+    assert_eq!(g["value"], json!({"n": 1}), "{g}");
+    // items does not combine with key or value, and is bounded.
+    for bad in [
+        json!({"namespace": ["b"], "key": "k", "items": [{"value": 1}]}),
+        json!({"namespace": ["b"], "items": []}),
+        json!({"namespace": ["b"], "items": [{"key": "k"}]}),
+    ] {
+        let e = tool(&app, &c, "state_put", bad).await.unwrap_err();
+        assert_eq!(e.0, 422, "{e:?}");
+    }
 }

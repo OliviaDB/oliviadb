@@ -43,22 +43,39 @@ impl Native {
                 if !d.allowed {
                     continue;
                 }
-                let shown = |f: &Field| Self::field_shown(&v, agg, ty, &d, &f.name);
+                // A masked field is in the answer (its value masked, so a string), and the schema forbids other members.
+                let shown = |f: &Field| {
+                    Self::field_shown(&v, agg, ty, &d, &f.name) || (Self::granted_field(&d, &f.name) && Self::mask_of(&v, agg, ty, &f.name).is_some())
+                };
+                let schema_of = |f: &Field| {
+                    if Self::mask_of(&v, agg, ty, &f.name).is_some() {
+                        json!({"type": "string", "description": "masked for this profile"})
+                    } else {
+                        type_schema(&f.ty)
+                    }
+                };
                 let mut fields: Vec<(&str, Value, bool)> =
-                    ty.node.fields.iter().filter(|f| shown(f)).map(|f| (f.name.as_str(), type_schema(&f.ty), f.optional)).collect();
+                    ty.node.fields.iter().filter(|f| shown(f)).map(|f| (f.name.as_str(), schema_of(f), f.optional)).collect();
                 // The fields of a variant's cases are present when the discriminator selects the case.
                 for f in ty.node.variants.iter().flat_map(|vr| vr.cases.iter().flat_map(|c| c.fields.iter())).filter(|f| shown(f)) {
                     if !fields.iter().any(|x| x.0 == f.name) {
                         fields.push((f.name.as_str(), type_schema(&f.ty), true));
                     }
                 }
-                let names: Vec<String> = ty.node.fields.iter().filter(|f| shown(f)).map(|f| f.name.clone()).collect();
+                // The fields the profile may change: each one the update grant names (a masked field is not written).
+                let updatable: Vec<&str> = ty
+                    .node
+                    .fields
+                    .iter()
+                    .filter(|f| Self::field_shown(&v, agg, ty, &d, &f.name) && v.guard.check(&gp, &Access::Update { fields: vec![f.name.clone()] }).allowed)
+                    .map(|f| f.name.as_str())
+                    .collect();
                 let doc = TypeDoc {
                     tpath: &ty.tpath,
                     levels: levels(agg, ty),
                     shown: fields,
                     insert: v.guard.check(&gp, &Access::Insert).allowed,
-                    update: !names.is_empty() && v.guard.check(&gp, &Access::Update { fields: names }).allowed,
+                    update: (!updatable.is_empty()).then_some(updatable),
                 };
                 let (template, item, defs) = doc.render(&errors);
                 schemas.extend(defs);

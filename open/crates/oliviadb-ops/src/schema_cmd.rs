@@ -139,8 +139,31 @@ pub fn native_tree(p: &Path) -> std::path::PathBuf {
     if t.is_dir() { t } else { p.to_path_buf() }
 }
 
+/// The tree an offline schema step opens: `native_tree`, except for a directory with nothing in it (or
+/// that does not exist yet), which is a server's data directory-to-be: the step creates the server's
+/// tree (`<dir>/memory/state`) there. A tree made at the directory's root would be a second tree beside
+/// the one the server creates when it first starts on the directory, and the steps recorded in the
+/// first would be unknown to the second (`oliviadb migrate` then applied them again).
+pub fn step_tree(p: &Path) -> std::path::PathBuf {
+    let t = native_tree(p);
+    let vacant = match std::fs::read_dir(p) {
+        Ok(mut d) => d.next().is_none(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    if t == p && vacant { p.join("memory").join("state") } else { t }
+}
+
 pub(crate) fn open_store(p: &Path) -> Result<System, String> {
-    let p = &native_tree(p);
+    let p = &step_tree(p);
+    // The server's tree sits in a memory directory that carries a format mark; a server refuses data of
+    // a directory with none ("no mark (0.4.0 or earlier)"), so a tree made here brings the mark.
+    if p.file_name().is_some_and(|n| n == "state")
+        && !p.exists()
+        && let Some(mem) = p.parent()
+    {
+        std::fs::create_dir_all(mem).map_err(|e| format!("{}: {e}", mem.display()))?;
+        oliviadb_memory::format::open(mem, false).map_err(|e| format!("{}: {e}", mem.display()))?;
+    }
     System::open(OsVfs::arc(), p.to_str().ok_or("path not UTF-8")?, oliviadb_core::Options::default()).map_err(|e| format!("{}: {e}", p.display()))
 }
 
@@ -161,6 +184,22 @@ pub(crate) fn current_deployed(sys: &System, store: &Path) -> Result<Option<Sche
     Ok(match (offline, served) {
         (Some(o), Some(s)) => Some(if o.name == s.name && o.version > s.version { o } else { s }),
         (o, s) => o.or(s),
+    })
+}
+
+/// The node types `old` has and `new` drops of which the store holds no node (OliviaDB/oliviadb#591), the
+/// check the server makes at start; the plan then accepts their removal.
+pub(crate) fn vacant_types(sys: &System, old: &Schema, new: &Schema) -> Result<std::collections::BTreeSet<(String, String)>, String> {
+    let db = sys.db_at(0);
+    oliviadb_schema::plan::vacant_removed_types(old, new, oliviadb_memory::state::NATIVE, &mut |start, end| {
+        let mut it = db.iter(u64::MAX);
+        it.seek(start).map_err(|e| e.to_string())?;
+        let mut out = vec![];
+        while it.valid() && end.is_none_or(|e| it.key() < e) {
+            out.push((it.key().to_vec(), it.value().to_vec()));
+            it.next().map_err(|e| e.to_string())?;
+        }
+        Ok(out)
     })
 }
 
@@ -280,15 +319,24 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
             };
             let store =
                 if sub == "apply" { a.store.clone().ok_or("--store DIR is required")? } else { a.against.clone().ok_or("--against STORE|FILE is required")? };
+            let mut vacant = std::collections::BTreeSet::new();
             let old = if store.is_dir() {
-                deployed(&store, &a.libs, &new.name)?
+                let old = deployed(&store, &a.libs, &new.name)?;
+                vacant = vacant_types(&open_store(&store)?, &old, &new)?;
+                old
             } else {
                 match load(&store)? {
                     Ok(s) => s,
                     Err(e) => return w(out, &e).map(|_| 2),
                 }
             };
-            let p = oliviadb_schema::plan::plan(&old, &new);
+            let mut p = oliviadb_schema::plan::plan_with(&old, &new, &|a, t| vacant.contains(&(a.to_string(), t.to_string())));
+            if !store.is_dir() {
+                // Without the data a removal cannot be told from one that orphans nodes: say what to give.
+                for c in p.changes.iter_mut().filter(|c| c.change.starts_with("removed (its stored nodes would be orphaned)")) {
+                    c.change += "; the plan was made without a store, which it needs to see that no node of the type is stored (--against STORE)";
+                }
+            }
             let obj = |c: &oliviadb_schema::plan::Change| {
                 oliviadb_core::json::Json::Obj(
                     [("what", c.what.as_str()), ("change", c.change.as_str())]

@@ -67,6 +67,18 @@ fn a_plus_key_takes_the_next_counter_value_and_it_is_not_given_again() {
     assert!(e.detail.contains("auto per_parent"), "{}", e.detail);
 }
 
+/// Issue 597: `+` in the path of an update (or delete) is 422 "only for an insert path", not a 403 that names a key
+/// `0` the caller never wrote.
+#[test]
+fn a_plus_in_an_update_or_delete_path_is_422() {
+    let t = t("autokeys-update");
+    for op in [json!({"op": "update", "path": "Account/A1/Posting/+", "fields": {"amount": "1.00"}}), json!({"op": "delete", "path": "Account/A1/Posting/+"})] {
+        let e = t.txn(json!([op])).unwrap_err();
+        assert_eq!(e.status, 422, "{}", e.detail);
+        assert!(e.detail.contains("only for an insert"), "{}", e.detail);
+    }
+}
+
 #[test]
 fn the_counter_of_a_composite_key_runs_per_value_of_the_parts_before_it() {
     let t = t("autocomposite");

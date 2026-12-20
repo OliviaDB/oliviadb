@@ -242,7 +242,9 @@ impl Native {
         }
         let segs: Vec<&str> = val.split('/').collect();
         if segs.len() != types.len() {
-            return Err(inv(format!("{}: a reference to {} names {} level(s) (keys separated by /), {} given", r.field, ta.name, types.len(), segs.len()))
+            // The target is the type the reference names (`ref ../Account`: Account), not the aggregate.
+            let target = types.last().map(|t| ta.types[*t].name.as_str()).unwrap_or(&ta.name);
+            return Err(inv(format!("{}: a reference to {target} names {} level(s) (keys separated by /), {} given", r.field, types.len(), segs.len()))
                 .with("field", r.field.clone()));
         }
         for (t, s) in types.into_iter().zip(segs) {

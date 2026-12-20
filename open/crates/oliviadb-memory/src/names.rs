@@ -17,6 +17,14 @@
 //! often make another real name (Elisa and Elias, Kristen and Kirsten, Brian and Brain), so
 //! the rule joins only where an operator lowers the threshold to 0.80 or less (#601).
 //!
+//! Titles that name different people do not fold away: Mr and Sir are men, Mrs, Ms, Miss and
+//! Dame are women, so `Mr. John Smith` and `Mrs. John Smith` are two names (#602); Dr, Prof and
+//! Mx say nothing, and a title against no title still matches.
+//!
+//! A short form stands for every given name it is common for (Ted: Edward, Theodore; Sam:
+//! Samuel, Samantha), so it matches each of them, and two entities that both match make the
+//! name ambiguous (#603).
+//!
 //! At most one word of a name may differ from the other's by a rule other than the first, and
 //! only names of two words or more are matched by the lower rules; a generational suffix
 //! (Jr, Sr, II, III, IV) is a word of the name, so `John Smith Jr` and `John Smith Sr` stay two
@@ -47,9 +55,11 @@ const NICKNAMES: &[(&str, &str)] = &[
     ("kathy", "katherine"),
     ("katie", "katherine"),
     ("alex", "alexander"),
+    ("alex", "alexandra"),
     ("tom", "thomas"),
     ("tommy", "thomas"),
     ("ted", "edward"),
+    ("ted", "theodore"),
     ("ed", "edward"),
     ("eddie", "edward"),
     ("mike", "michael"),
@@ -61,11 +71,13 @@ const NICKNAMES: &[(&str, &str)] = &[
     ("chris", "christopher"),
     ("nick", "nicholas"),
     ("sam", "samuel"),
+    ("sam", "samantha"),
     ("tony", "anthony"),
     ("andy", "andrew"),
     ("dan", "daniel"),
     ("matt", "matthew"),
     ("pat", "patrick"),
+    ("pat", "patricia"),
     ("sue", "susan"),
     ("jen", "jennifer"),
 ];
@@ -86,6 +98,17 @@ fn fold(c: char) -> char {
         'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' => 'u',
         'ý' | 'ÿ' => 'y',
         'ź' | 'ż' | 'ž' => 'z',
+        // Vietnamese: the Latin letters with a horn and the Latin Extended Additional block U+1EA0..U+1EF9 (a vowel
+        // with one or two marks, `ễ` of `Nguyễn`); the lower-case letters are the odd code points there.
+        'ĩ' => 'i',
+        'ũ' | 'ư' => 'u',
+        'ơ' => 'o',
+        '\u{1EA1}'..='\u{1EB7}' => 'a',
+        '\u{1EB9}'..='\u{1EC7}' => 'e',
+        '\u{1EC9}' | '\u{1ECB}' => 'i',
+        '\u{1ECD}'..='\u{1EE3}' => 'o',
+        '\u{1EE5}'..='\u{1EF1}' => 'u',
+        '\u{1EF3}'..='\u{1EF9}' => 'y',
         c => c,
     }
 }
@@ -94,7 +117,10 @@ fn words_of(s: &str) -> Vec<String> {
     let mut out = vec![];
     let mut cur = String::new();
     for c in s.chars().flat_map(char::to_lowercase) {
-        if c.is_alphanumeric() {
+        if ('\u{300}'..='\u{36f}').contains(&c) {
+            // A combining mark (a name typed as base letter and mark): it belongs to the letter before it.
+            continue;
+        } else if c.is_alphanumeric() {
             cur.push(fold(c));
         } else if c == '\'' || c == '’' {
             continue;
@@ -105,7 +131,23 @@ fn words_of(s: &str) -> Vec<String> {
     if !cur.is_empty() {
         out.push(cur);
     }
+    join_dotted_form(&mut out);
     out
+}
+
+/// A company form written with its letters apart (`L.L.C.`, `S.A.`) is one word at the end of a name: the trailing
+/// run of single letters whose letters together are a company form becomes that form.
+fn join_dotted_form(w: &mut Vec<String>) {
+    for k in [3usize, 2] {
+        if w.len() > k && w[w.len() - k..].iter().all(|x| x.chars().count() == 1) {
+            let joined: String = w[w.len() - k..].concat();
+            if FORMS.contains(&joined.as_str()) {
+                w.truncate(w.len() - k);
+                w.push(joined);
+                return;
+            }
+        }
+    }
 }
 
 /// The words of a name with a title and a trailing company form dropped and "Family, Given"
@@ -131,8 +173,42 @@ fn canon(name: &str) -> Vec<String> {
     w
 }
 
-fn given(w: &str) -> &str {
-    NICKNAMES.iter().find(|(n, _)| *n == w).map_or(w, |(_, g)| g)
+/// The given names a word stands for: those the nickname table lists for it, else the word.
+fn givens(w: &str) -> Vec<&str> {
+    let v: Vec<&str> = NICKNAMES.iter().filter(|(n, _)| *n == w).map(|(_, g)| *g).collect();
+    if v.is_empty() { vec![w] } else { v }
+}
+
+/// Whether two words are one given name or short forms of one.
+fn same_given(p: &str, q: &str) -> bool {
+    let (a, b) = (givens(p), givens(q));
+    a.iter().any(|x| b.contains(x))
+}
+
+/// The sex a title implies: `Some(true)` a man, `Some(false)` a woman, none when the name has
+/// no such title (Dr, Prof and Mx say nothing).
+fn title_sex(name: &str) -> Option<bool> {
+    let w = words_of(name.split(',').next().unwrap_or(name));
+    match w.first().map(String::as_str) {
+        Some("mr" | "sir") if w.len() > 1 => Some(true),
+        Some("mrs" | "ms" | "miss" | "dame") if w.len() > 1 => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether `a` and `b` are the same but for one word, a full given name that is not the
+/// other's (`Jane Smith` and `John Smith`): a name that is already known to be the one cannot
+/// also be the other, however an initial would fit both (#603).
+pub fn conflicts(a: &str, b: &str) -> bool {
+    let (x, y) = (canon(a), canon(b));
+    if x.len() != y.len() || x.len() < 2 {
+        return false;
+    }
+    let d: Vec<usize> = (0..x.len()).filter(|&i| x[i] != y[i]).collect();
+    d.len() == 1 && {
+        let (p, q) = (&x[d[0]], &y[d[0]]);
+        p.chars().count() > 1 && q.chars().count() > 1 && p.chars().chain(q.chars()).all(char::is_alphabetic) && !same_given(p, q) && !swapped(p, q)
+    }
 }
 
 fn swapped(a: &str, b: &str) -> bool {
@@ -144,43 +220,61 @@ fn swapped(a: &str, b: &str) -> bool {
 }
 
 /// How sure the rules are that `a` and `b` name one entity (module documentation).
+#[cfg(test)]
 pub fn name_match(a: &str, b: &str) -> f32 {
+    name_match_rule(a, b).0
+}
+
+/// [`name_match`] and the rule that gave the score: `same` (the same words), `folded` (a title,
+/// a company form or the order "Family, Given"), `nickname`, `initial` or `swapped letters`
+/// (the lowest rule of the name when several words differ), none for no match.
+pub fn name_match_rule(a: &str, b: &str) -> (f32, &'static str) {
     if words_of(a) == words_of(b) {
-        return 1.0;
+        return (1.0, "same");
+    }
+    const NONE: (f32, &str) = (0.0, "");
+    if let (Some(s), Some(t)) = (title_sex(a), title_sex(b))
+        && s != t
+    {
+        return NONE;
     }
     let (x, y) = (canon(a), canon(b));
     if x.is_empty() || y.is_empty() {
-        return 0.0;
+        return NONE;
     }
     if x == y {
-        return 0.98;
+        return (0.98, "folded");
     }
     if x.len() != y.len() || x.len() < 2 {
-        return 0.0;
+        return NONE;
     }
     let mut score = 1.0f32;
+    let mut rule = "same";
     let mut others = 0;
     for (p, q) in x.iter().zip(&y) {
         if p == q {
             continue;
         }
         others += 1;
-        let s = if given(p) == given(q) {
-            0.95
+        let (s, r) = if same_given(p, q) {
+            (0.95, "nickname")
         } else if !p.chars().chain(q.chars()).all(char::is_alphabetic) {
             // A word with a digit is a number or a code (`Person 1`, `Person 19`; `Room 12`,
             // `Room 21`): it names one thing, and no initial or swap rule applies to it.
-            return 0.0;
+            return NONE;
         } else if (p.chars().count() == 1 && q.starts_with(p.as_str())) || (q.chars().count() == 1 && p.starts_with(q.as_str())) {
-            0.90
+            (0.90, "initial")
         } else if swapped(p, q) {
-            0.80
+            (0.80, "swapped letters")
         } else {
-            return 0.0;
+            return NONE;
         };
-        score = score.min(s);
+        if s < score {
+            score = s;
+            rule = r;
+        }
     }
-    if others > 1 { 0.0 } else { score }
+    if others > 1 { NONE } else { (score, rule) }
 }
 
 /// Keys under which a name is filed so that candidates are found without a scan: each word
@@ -190,10 +284,12 @@ pub fn block_keys(name: &str) -> Vec<String> {
     let mut v: Vec<String> = canon(name)
         .iter()
         .filter(|w| w.chars().count() >= 3)
-        .map(|w| {
-            let mut c: Vec<char> = given(w).chars().collect();
-            c.sort_unstable();
-            c.into_iter().collect()
+        .flat_map(|w| {
+            givens(w).into_iter().map(|g| {
+                let mut c: Vec<char> = g.chars().collect();
+                c.sort_unstable();
+                c.into_iter().collect::<String>()
+            })
         })
         .collect();
     v.sort();
@@ -232,6 +328,24 @@ pub fn qualifier_in(text: &str, entity: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// Issue 609. Marks: the Unicode canonical decompositions (UnicodeData.txt) of the Vietnamese letters: `ễ` U+1EC5 is
+    /// `e` U+0302 U+0303, `ă` U+0103 is `a` U+0306, `ơ` U+01A1 `o` U+031B, `ư` U+01B0 `u` U+031B, `ạ` U+1EA1 `a` U+0323. A
+    /// name typed as base letters and combining marks is the same name. A company form written with dotted letters
+    /// is the form.
+    #[test]
+    fn marks_of_vietnamese_and_decomposed_letters_and_dotted_company_forms() {
+        let m = name_match;
+        assert_eq!(m("Nguyễn Văn An", "Nguyen Van An"), 1.0);
+        assert_eq!(m("Lê Hoàng Dũng", "Le Hoang Dung"), 1.0);
+        assert_eq!(m("Phạm Quỳnh Anh", "Pham Quynh Anh"), 1.0);
+        assert_eq!(m("Ng\u{75}y\u{65}\u{302}\u{303}n Van An", "Nguyen Van An"), 1.0);
+        assert_eq!(m("Initech LLC", "Initech, L.L.C."), 1.0);
+        assert_eq!(m("Soylent S.A.", "Soylent"), 0.98);
+        // Single letters that are not a form stay words of the name: initials still match as before.
+        assert_eq!(m("A. G. Smith", "A. G. Smith"), 1.0);
+        assert_eq!(m("Maria S. Lopez", "Maria Lopez"), 0.0);
+    }
+
     #[test]
     fn rules_and_scores() {
         let m = name_match;
@@ -239,6 +353,13 @@ mod tests {
         assert_eq!(m("María Lópeñ", "Maria Lopen"), 1.0);
         assert_eq!(m("Lopez, Maria", "Maria Lopez"), 0.98);
         assert_eq!(m("Dr. Maria Lopez", "Maria Lopez"), 0.98);
+        assert_eq!(m("Dr. Maria Lopez", "Prof. Maria Lopez"), 0.98);
+        assert_eq!(m("Mr. John Smith", "Mrs. John Smith"), 0.0);
+        assert_eq!(m("Mr. Sam Taylor", "Ms. Sam Taylor"), 0.0);
+        assert_eq!(m("Mrs. Ann Lee", "Ms. Ann Lee"), 0.98);
+        assert_eq!(m("Mr. John Smith", "Mr John Smith"), 1.0);
+        assert_eq!(m("Ted Moore", "Theodore Moore"), 0.95);
+        assert_eq!(m("Ted Moore", "Edward Moore"), 0.95);
         assert_eq!(m("Acme Corp", "Acme, Inc."), 0.98);
         assert_eq!(m("Acme Corporation", "Acme Corp"), 0.98);
         assert_eq!(m("Bob Weber", "Robert Weber"), 0.95);
@@ -264,11 +385,22 @@ mod tests {
     }
 
     #[test]
+    fn a_full_given_name_that_is_not_the_other() {
+        assert!(conflicts("Jane Smithe", "John Smithe"));
+        assert!(!conflicts("Jane Smithe", "J. Smithe"));
+        assert!(!conflicts("Bob Weber", "Robert Weber"));
+        assert!(!conflicts("Maria Lopez", "Maria Lpoez"));
+        assert!(!conflicts("Jane Smithe", "Jane Smithe"));
+        assert!(!conflicts("Jane Smithe", "John Smythe"));
+    }
+
+    #[test]
     fn candidates_are_found_by_key() {
         let k = |n: &str| block_keys(n);
         let share = |a: &str, b: &str| k(a).iter().any(|x| k(b).contains(x));
         assert!(share("Maria Lopez", "Maria Lpoez"));
         assert!(share("Bob Weber", "Robert Weber"));
+        assert!(share("Ted Moore", "Theodore Moore") && share("Ted Moore", "Edward Moore"));
         assert!(share("M. Lopez", "Maria Lopez"));
         assert!(!share("Maria Lopez", "Pedro Garcia"));
     }

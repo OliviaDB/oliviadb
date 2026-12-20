@@ -8,15 +8,15 @@ What the DL/I engine's tests exercise, by access method and by logical relations
 
 | call | HSAM | SHSAM | HISAM | SHISAM | HDAM | HIDAM | INDEX | GSAM |
 |---|---|---|---|---|---|---|---|---|
-| GU | 19 | 9 | 9 | 0 | 22 | 149 | 5 | 20 |
-| GHU | 19 | 9 | 9 | 0 | 18 | 132 | 3 | 20 |
-| GN | 19 | 9 | 9 | 0 | 22 | 108 | 3 | 20 |
+| GU | 19 | 9 | 9 | 0 | 22 | 151 | 5 | 20 |
+| GHU | 19 | 9 | 9 | 0 | 18 | 134 | 3 | 20 |
+| GN | 19 | 9 | 9 | 0 | 22 | 110 | 3 | 20 |
 | GHN | 10 | 0 | 0 | 0 | 4 | 50 | 0 | 0 |
 | GNP | 19 | 9 | 9 | 0 | 22 | 79 | 0 | 9 |
 | GHNP | 0 | 0 | 0 | 0 | 0 | 34 | 0 | 0 |
-| ISRT | 19 | 9 | 9 | 0 | 22 | 151 | 5 | 20 |
-| REPL | 19 | 9 | 9 | 0 | 18 | 105 | 3 | 9 |
-| DLET | 19 | 9 | 9 | 0 | 18 | 112 | 3 | 20 |
+| ISRT | 19 | 9 | 9 | 0 | 22 | 153 | 5 | 20 |
+| REPL | 19 | 9 | 9 | 0 | 18 | 107 | 3 | 9 |
+| DLET | 19 | 9 | 9 | 0 | 18 | 114 | 3 | 20 |
 | FLD | 0 | 0 | 0 | 0 | 2 | 2 | 4 | 0 |
 | CHKP | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 |
 | XRST | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 11 |
@@ -27,7 +27,7 @@ What the DL/I engine's tests exercise, by access method and by logical relations
 | SYNC | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 11 |
 | INQY | 0 | 0 | 0 | 0 | 14 | 14 | 0 | 0 |
 | STAT | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 |
-| test files | 2 | 1 | 1 | 0 | 5 | 38 | 4 | 2 |
+| test files | 2 | 1 | 1 | 0 | 5 | 39 | 4 | 2 |
 
 ## Logical relationships
 
@@ -85,6 +85,7 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `multiple_positioning.rs` | 10 | HSAM, HIDAM | Multiple positioning (PCB POS=M), from IMS 15.5 Application Programming, chapter 15, |
 | `ops_scenarios.rs` | 5 | HIDAM | IMS operational scenarios (OliviaDB/oliviadb#370): the maintenance patterns a user brings from |
 | `positional_model.rs` | 2 | HIDAM | Call sequences against a reference model, with the position the calls establish: seeded |
+| `procopt_matrix.rs` | 2 | HIDAM | Processing options of a PCB, one letter at a time (G, I, R, D, A, GP and L) and a segment |
 | `qualified_gu_after_delete.rs` | 2 | HIDAM | Regression for issue #365: a GU qualified on the root key that names a dependent |
 | `replace.rs` | 6 | HIDAM | `System::replace_records`: replacing the contents of a database is all or nothing. |
 | `replica_insert_rules.rs` | 1 | HIDAM | The replica's applier and the insert rule of twins without a unique sequence field |
@@ -93,10 +94,10 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `shared_calls.rs` | 2 | HIDAM | Retrieval calls made with the system shared ([`Program::call_shared`]), as a host that |
 | `short_io_area.rs` | 1 | HIDAM | An ISRT or REPL whose I/O area is shorter than the segment: status AO, "I/O error" |
 | `sim.rs` | 1 | HIDAM | Deterministic simulation of DL/I programs over simulated storage: seeded random |
-| `sparse_index.rs` | 5 | HIDAM, INDEX | Sparse secondary indexes from a DBD as partial indexes (OliviaDB/oliviadb#217). |
+| `sparse_index.rs` | 6 | HIDAM, INDEX | Sparse secondary indexes from a DBD as partial indexes (OliviaDB/oliviadb#217). |
 | `stat.rs` | 7 | HIDAM | STAT and SNAP. Expected results from the IMS 15.5 manuals (printed pages): |
 | `status_coverage.rs` | 11 | HIDAM, GSAM | Status codes that docs/dli-coverage.md lists as produced and no other test asserts. |
-| `streaming_load.rs` | 3 | HIDAM | The streaming loader (`System::import_database_with`, `load_text_with`): memory holds one |
+| `streaming_load.rs` | 5 | HIDAM | The streaming loader (`System::import_database_with`, `load_text_with`): memory holds one |
 | `sync_point_syncs.rs` | 2 | HIDAM | What a program's sync point costs in file syncs (issue #210). A sync point must make the |
 | `system_calls.rs` | 5 | HIDAM | System service calls in a batch region, expected results from the manuals: |
 | `twin_delete_work.rs` | 3 | HIDAM | Regression for issue #12: iterator work counts include keys skipped by MVCC |

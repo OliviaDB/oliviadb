@@ -307,7 +307,7 @@ keep besides facts and episodes (conversation items, graph checkpoints, key-valu
 documents with vectors). An item is (namespace path, key) → JSON value with a version
 (a counter of its writes; compare-and-set, 0 = only if absent), creation and update times and an
 optional TTL; private to its principal unless written with tenant visibility. Listing in
-key order either way and after a key; `append` writes under a fresh increasing key;
+key order either way and after a key; `append` writes under a fresh increasing key; `state_put` with `items` (`StateStore::put_many`) writes up to 1,000 documents of a namespace, keyed or appended, in one `transact` (all or none);
 namespaces under a prefix with suffix and depth; search under a namespace prefix with
 filters (`$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in` on fields) and ranking by a
 query (BM25 and the embedder, fused) or by a vector given with the items. Values are
@@ -361,7 +361,7 @@ first locks everything the previous one read or wrote (all at once, so pessimist
 transactions do not deadlock each other) and so completes unless it reads something new.
 A lock not granted within `TxPolicy::lock_timeout` (5 s), or no completion within
 `max_attempts` (10), is `Error::Busy`, retryable. Not for DL/I: programs keep program
-isolation and the lock manager (docs/status.md). Tests: `oliviadb-core/tests/otx.rs`.
+isolation and the lock manager (docs/engineering-notes.md). Tests: `oliviadb-core/tests/otx.rs`.
 
 Open: what a DL/I program gets when a lock wait times out (status code or abnormal end)
 is to be taken from the IMS messages and codes documentation and is not decided; DL/I

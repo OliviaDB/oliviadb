@@ -864,3 +864,60 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_exportRecords<'l>(
         arr
     })
 }
+
+/// `oliviadb_export`: write database `dbd` to the unload file `path`; the segment count, or -1
+/// with `lastError`. Not in client mode.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_exportDatabase<'l>(
+    mut e: EnvUnowned<'l>,
+    _c: JClass<'l>,
+    sys: jlong,
+    dbd: JString<'l>,
+    path: JString<'l>,
+) -> jlong {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
+    with(&mut e, |env| {
+        let (Some(d), Some(p)) = (cstr(env, &dbd), cstr(env, &path)) else { return -1 };
+        unsafe { oliviadb_export(sys as *mut OliviaDbSystem, d.as_ptr(), p.as_ptr()) }
+    })
+}
+
+/// `oliviadb_import`: load the unload file `path` into database `dbd` (`runtime` is the
+/// character set of the images); the segment count, or -1 with `lastError`. Not in client mode.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_importDatabase<'l>(
+    mut e: EnvUnowned<'l>,
+    _c: JClass<'l>,
+    sys: jlong,
+    dbd: JString<'l>,
+    path: JString<'l>,
+    runtime: jint,
+) -> jlong {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
+    with(&mut e, |env| {
+        let (Some(d), Some(p)) = (cstr(env, &dbd), cstr(env, &path)) else { return -1 };
+        unsafe { oliviadb_import(sys as *mut OliviaDbSystem, d.as_ptr(), p.as_ptr(), runtime) }
+    })
+}
+
+/// `oliviadb_load_hd_unload`: load database `dbd` from an HD Reorganization Unload data set
+/// (records with their RDWs) held in `data`; the segment count, or -1 with `lastError` (also
+/// when the library has no extension that loads such data sets). Not in client mode.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_loadHdUnload<'l>(
+    mut e: EnvUnowned<'l>,
+    _c: JClass<'l>,
+    sys: jlong,
+    dbd: JString<'l>,
+    data: JByteArray<'l>,
+    runtime: jint,
+) -> jlong {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
+    with(&mut e, |env| {
+        let (Some(d), Some(b)) = (cstr(env, &dbd), bytes(env, &data)) else { return -1 };
+        unsafe { oliviadb_load_hd_unload(sys as *mut OliviaDbSystem, d.as_ptr(), b.as_ptr() as *const c_void, b.len(), runtime) }
+    })
+}

@@ -171,11 +171,12 @@ fn completion_by_context() {
     assert!(!ls.contains(&"child".to_string()), "{ls:?}");
     let get = c.as_array().unwrap().iter().find(|i| i["label"] == "get").unwrap();
     assert_eq!(get["detail"], "IMS: PCB + SENSEG + PROCOPT G");
-    // Line 1 (between statements): the top level.
+    // Line 1 (between statements): the top level; the file has its schema line already (#553).
     let ls = labels(&l.at("textDocument/completion", 1, 0));
-    for w in ["schema", "aggregate", "index", "profile"] {
+    for w in ["aggregate", "index", "profile"] {
         assert!(ls.contains(&w.to_string()), "{w} not in {ls:?}");
     }
+    assert!(!ls.contains(&"schema".to_string()), "{ls:?}");
     assert!(!ls.contains(&"get".to_string()));
     // After a field's colon: the types.
     l.set(&SHOP.replace("  1 name: string(20)\n", "  1 name: string(20)\n  2 qty: \n"), false);
@@ -328,4 +329,14 @@ fn keywords_have_hover_and_completion_detail_and_the_top_level_offers_declaratio
     // Inside a profile the names are still offered (grant paths).
     let items = l.at("textDocument/completion", 11, 7);
     assert!(items.as_array().unwrap().iter().any(|i| i["label"] == "A"), "{items}");
+    // Issue 553: the file already has its schema line, so `schema` is not offered again; a file
+    // without one is offered it.
+    assert!(!labels.contains(&"schema"), "{labels:?}");
+    l.set("schema s version 1\n\n", false);
+    let items = l.at("textDocument/completion", 1, 0);
+    let labels: Vec<&str> = items.as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap()).collect();
+    assert!(labels.contains(&"aggregate") && labels.contains(&"index") && labels.contains(&"profile") && !labels.contains(&"schema"), "{labels:?}");
+    l.set("\n", false);
+    let items = l.at("textDocument/completion", 0, 0);
+    assert!(items.as_array().unwrap().iter().any(|i| i["label"] == "schema"), "{items}");
 }

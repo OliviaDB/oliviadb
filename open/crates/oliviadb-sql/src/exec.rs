@@ -225,51 +225,55 @@ fn refs(e: &Expr, sc: &Scope, out: &mut Vec<usize>) -> Result<(), String> {
     Ok(())
 }
 
-/// An expression with every column reference `f` binds replaced (outer references of a
+/// A select with every column reference `f` binds replaced (outer references of a
 /// subquery become values).
-fn subst(e: &Expr, f: &dyn Fn(&Option<String>, &str) -> Option<Val>) -> Expr {
-    let b = |x: &Expr| Box::new(subst(x, f));
+fn subst_select(s: &Select, f: &dyn Fn(&Option<String>, &str) -> Option<Val>) -> Select {
+    map_leaves_select(s, &|x| match x {
+        Expr::Col(q, n) => f(q, n).map(Expr::Lit),
+        _ => None,
+    })
+}
+
+/// An expression with every leaf (column, literal, parameter) that `g` answers for replaced.
+fn map_leaves(e: &Expr, g: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
+    let b = |x: &Expr| Box::new(map_leaves(x, g));
     match e {
-        Expr::Col(q, n) => match f(q, n) {
-            Some(v) => Expr::Lit(v),
-            None => e.clone(),
-        },
-        Expr::Lit(_) | Expr::Param(_) => e.clone(),
+        Expr::Col(..) | Expr::Lit(_) | Expr::Param(_) => g(e).unwrap_or_else(|| e.clone()),
         Expr::Bin(o, x, y) => Expr::Bin(o.clone(), b(x), b(y)),
         Expr::Not(x) => Expr::Not(b(x)),
         Expr::Neg(x) => Expr::Neg(b(x)),
         Expr::IsNull(x, n) => Expr::IsNull(b(x), *n),
-        Expr::In(x, l, n) => Expr::In(b(x), l.iter().map(|y| subst(y, f)).collect(), *n),
+        Expr::In(x, l, n) => Expr::In(b(x), l.iter().map(|y| map_leaves(y, g)).collect(), *n),
         Expr::Like(x, y, n, c) => Expr::Like(b(x), b(y), *n, *c),
         Expr::Between(x, y, z, n) => Expr::Between(b(x), b(y), b(z), *n),
-        Expr::Func(n, a, d, st) => Expr::Func(n.clone(), a.iter().map(|y| subst(y, f)).collect(), *d, *st),
+        Expr::Func(n, a, d, st) => Expr::Func(n.clone(), a.iter().map(|y| map_leaves(y, g)).collect(), *d, *st),
         Expr::Cast(x, t) => Expr::Cast(b(x), t.clone()),
         Expr::Case(x, arms, el) => {
-            Expr::Case(x.as_ref().map(|x| b(x)), arms.iter().map(|(p, q)| (subst(p, f), subst(q, f))).collect(), el.as_ref().map(|x| b(x)))
+            Expr::Case(x.as_ref().map(|x| b(x)), arms.iter().map(|(p, q)| (map_leaves(p, g), map_leaves(q, g))).collect(), el.as_ref().map(|x| b(x)))
         }
-        Expr::Sub(q) => Expr::Sub(Box::new(subst_select(q, f))),
-        Expr::Exists(q) => Expr::Exists(Box::new(subst_select(q, f))),
-        Expr::InSub(x, q, n) => Expr::InSub(b(x), Box::new(subst_select(q, f)), *n),
-        Expr::RowNumber(p, o) => Expr::RowNumber(p.iter().map(|y| subst(y, f)).collect(), o.iter().map(|(y, d)| (subst(y, f), *d)).collect()),
+        Expr::Sub(q) => Expr::Sub(Box::new(map_leaves_select(q, g))),
+        Expr::Exists(q) => Expr::Exists(Box::new(map_leaves_select(q, g))),
+        Expr::InSub(x, q, n) => Expr::InSub(b(x), Box::new(map_leaves_select(q, g)), *n),
+        Expr::RowNumber(p, o) => Expr::RowNumber(p.iter().map(|y| map_leaves(y, g)).collect(), o.iter().map(|(y, d)| (map_leaves(y, g), *d)).collect()),
     }
 }
 
-fn subst_select(s: &Select, f: &dyn Fn(&Option<String>, &str) -> Option<Val>) -> Select {
+fn map_leaves_select(s: &Select, g: &dyn Fn(&Expr) -> Option<Expr>) -> Select {
     let mut s = s.clone();
     for it in s.items.iter_mut() {
         if let Item::Expr(e, _) = it {
-            *e = subst(e, f);
+            *e = map_leaves(e, g);
         }
     }
     for fi in s.from.iter_mut() {
         if let Some((_, Some(e))) = &mut fi.join {
-            *e = subst(e, f);
+            *e = map_leaves(e, g);
         }
     }
-    s.where_ = s.where_.as_ref().map(|e| subst(e, f));
-    s.having = s.having.as_ref().map(|e| subst(e, f));
-    s.group_by = s.group_by.iter().map(|e| subst(e, f)).collect();
-    s.order = s.order.iter().map(|(e, d)| (subst(e, f), *d)).collect();
+    s.where_ = s.where_.as_ref().map(|e| map_leaves(e, g));
+    s.having = s.having.as_ref().map(|e| map_leaves(e, g));
+    s.group_by = s.group_by.iter().map(|e| map_leaves(e, g)).collect();
+    s.order = s.order.iter().map(|(e, d)| (map_leaves(e, g), *d)).collect();
     s
 }
 
@@ -636,6 +640,22 @@ impl Ctx<'_> {
                 }
                 v => v,
             },
+            // A timestamp with time zone becomes a date, or text, in the session's time zone
+            // (PostgreSQL 16 documentation, 8.5.3 "Time Zones").
+            Expr::Cast(a, ty)
+                if matches!(ty.as_str(), "date" | "text" | "varchar" | "char" | "bpchar" | "character") && self.sty(a) == Some(SqlType::Timestamptz) =>
+            {
+                let v = self.eval(a)?;
+                if v.is_null() {
+                    return Ok(Val::Null);
+                }
+                let us = crate::datetime::parse_timestamptz(&v.as_text().unwrap_or_default())?;
+                if ty == "date" {
+                    Val::Text(crate::datetime::fmt_date(crate::datetime::zoned_date(us)))
+                } else {
+                    Val::Text(crate::datetime::fmt_timestamptz_zoned(us))
+                }
+            }
             Expr::Cast(a, ty) => cast(self.eval(a)?, ty)?,
             Expr::Case(base, arms, els) => {
                 let b = match base {
@@ -845,6 +865,29 @@ impl Ctx<'_> {
     fn coerce(&self, a: &Expr, b: &Expr, x: Val, y: Val) -> Result<(Val, Val), String> {
         let (ta, tb) = (self.sty(a), self.sty(b));
         let unknown = |e: &Expr, v: &Val| matches!(e, Expr::Lit(_) | Expr::Param(_)) && matches!(v, Val::Text(_));
+        // `x::regclass` is an object id of a relation (PostgreSQL 16 documentation, 8.19 "Object Identifier Types"):
+        // against a number it compares as that id; alone it shows as the name.
+        let is_reg = |e: &Expr| matches!(e, Expr::Cast(_, t) if t == "regclass");
+        let reg = |v: &Val| -> Result<Val, String> {
+            let Val::Text(n) = v else { return Ok(v.clone()) };
+            let n = n.trim_matches('"');
+            let found = self.session.tables.iter().find_map(|t| {
+                if t.qualified() == n || t.name == n {
+                    Some(t.oid as i64)
+                } else if format!("{}.{}_pkey", t.schema, t.name) == n || format!("{}_pkey", t.name) == n {
+                    Some(t.oid as i64 + 1)
+                } else {
+                    None
+                }
+            });
+            found.map(Val::Int).ok_or_else(|| format!("42P01:relation \"{n}\" does not exist"))
+        };
+        if is_reg(a) && matches!(y, Val::Int(_) | Val::Num(_)) {
+            return Ok((reg(&x)?, y));
+        }
+        if is_reg(b) && matches!(x, Val::Int(_) | Val::Num(_)) {
+            return Ok((x, reg(&y)?));
+        }
         Ok(match (ta, tb) {
             (Some(SqlType::Interval), _) if unknown(b, &y) => (x, cast(y, "interval")?),
             (_, Some(SqlType::Interval)) if unknown(a, &x) => (cast(x, "interval")?, y),
@@ -861,8 +904,42 @@ impl Ctx<'_> {
     fn func(&self, name: &str, args: &[Expr], distinct: bool, star: bool) -> Result<Val, String> {
         if is_agg(name) {
             let Some(group) = self.group else { return Err(format!("42803:aggregate function {name} is not allowed here")) };
-            let mut vals = vec![];
+            // The hidden trailing arguments of the parser: `__filter(cond)` (FILTER (WHERE cond)) and
+            // `__aggorder(expr, desc)` (ORDER BY inside the call); PostgreSQL 16 documentation, 4.2.7.
+            let is_hidden = |e: &Expr, n: &str| matches!(e, Expr::Func(f, ..) if f == n);
+            let filter = args.iter().find(|e| is_hidden(e, "__filter"));
+            let orders: Vec<(&Expr, bool)> = args
+                .iter()
+                .filter_map(|e| match e {
+                    Expr::Func(f, a, ..) if f == "__aggorder" => Some((&a[0], matches!(a[1], Expr::Lit(Val::Bool(true))))),
+                    _ => None,
+                })
+                .collect();
+            let args = &args[..args.iter().position(|e| is_hidden(e, "__filter") || is_hidden(e, "__aggorder")).unwrap_or(args.len())];
+            let mut rows: Vec<(Vec<Val>, &Vec<Val>)> = vec![];
             for r in group {
+                let c = Ctx { sc: self.sc, row: r, group: None, params: self.params, session: self.session };
+                if let Some(Expr::Func(_, f, ..)) = filter
+                    && c.eval(&f[0])?.truth() != Some(true)
+                {
+                    continue;
+                }
+                let keys = orders.iter().map(|(e, _)| c.eval(e)).collect::<Result<Vec<_>, _>>()?;
+                rows.push((keys, r));
+            }
+            if !orders.is_empty() {
+                rows.sort_by(|a, b| {
+                    for (i, (_, desc)) in orders.iter().enumerate() {
+                        let o = a.0[i].sort_cmp(&b.0[i]);
+                        if o != Ordering::Equal {
+                            return if *desc { o.reverse() } else { o };
+                        }
+                    }
+                    Ordering::Equal
+                });
+            }
+            let mut vals = vec![];
+            for (_, r) in &rows {
                 let c = Ctx { sc: self.sc, row: r, group: None, params: self.params, session: self.session };
                 if star {
                     vals.push(Val::Int(1));
@@ -902,17 +979,35 @@ impl Ctx<'_> {
                     if vals.is_empty() {
                         return Ok(Val::Null);
                     }
+                    let aty = args.first().and_then(|a| self.sty(a));
+                    // sum of an interval is an interval (PostgreSQL 16 documentation, 9.21 "Aggregate Functions":
+                    // sum takes smallint, int, bigint, real, double precision, numeric or interval).
+                    if name == "sum" && aty == Some(SqlType::Interval) {
+                        let mut t = crate::interval::Interval { months: 0, days: 0, micros: 0 };
+                        for v in &vals {
+                            t = t.plus(interval_of(v)?)?;
+                        }
+                        return Ok(Val::Text(t.text()));
+                    }
                     let n = vals.len();
                     let mut s = Dec { m: 0, s: 0 };
                     for v in &vals {
                         s = s.plus(num(v)?.unwrap()).ok_or("22003:numeric value out of range")?;
                     }
-                    if name == "sum" { Val::Num(s) } else { Val::Num(s.divide(Dec { m: n as i128, s: 0 }, s.s.clamp(16, 20)).ok_or("22003:out of range")?) }
+                    // sum of a smallint or int is a bigint (9.21), so integer division follows it; past
+                    // the range of a bigint it fails with 22003.
+                    if name == "sum" && matches!(aty, Some(SqlType::Int2 | SqlType::Int4)) {
+                        Val::Int(s.to_i64().ok_or("22003:bigint out of range")?)
+                    } else if name == "sum" {
+                        Val::Num(s)
+                    } else {
+                        Val::Num(s.divide(Dec { m: n as i128, s: 0 }, s.s.clamp(16, 20)).ok_or("22003:out of range")?)
+                    }
                 }
                 "bool_and" | "every" => Val::Bool(vals.iter().all(|v| v.truth() == Some(true))),
                 "bool_or" => Val::Bool(vals.iter().any(|v| v.truth() == Some(true))),
                 "string_agg" => {
-                    let c = Ctx { sc: self.sc, row: group.first().map_or(&[][..], |r| r), group: None, params: self.params, session: self.session };
+                    let c = Ctx { sc: self.sc, row: rows.first().map_or(&[][..], |r| r.1), group: None, params: self.params, session: self.session };
                     let sep = match args.get(1) {
                         Some(e) => c.eval(e)?.as_text().unwrap_or_default(),
                         None => String::new(),
@@ -933,21 +1028,21 @@ impl Ctx<'_> {
         if name == "array_lit" {
             return Ok(Val::Text(array_text(&a)));
         }
-        if name == "any" {
+        if name == "any" || name == "all" {
             let (o, x, arr) = (a[0].as_text().unwrap_or_default(), &a[1], a[2].as_text().unwrap_or_default());
             if x.is_null() || a[2].is_null() {
                 return Ok(Val::Null);
             }
             let items: Vec<Val> = array_elements(&arr).into_iter().map(Val::Text).collect();
-            let hit = items.iter().any(|y| match (o.as_str(), x.compare(y)) {
+            let holds = |y: &Val| match (o.as_str(), x.compare(y)) {
                 ("=", Some(Ordering::Equal)) => true,
                 ("<>", Some(c)) => c != Ordering::Equal,
                 ("<", Some(Ordering::Less)) | (">", Some(Ordering::Greater)) => true,
                 ("<=", Some(c)) => c != Ordering::Greater,
                 (">=", Some(c)) => c != Ordering::Less,
                 _ => false,
-            });
-            return Ok(Val::Bool(hit));
+            };
+            return Ok(Val::Bool(if name == "any" { items.iter().any(holds) } else { items.iter().all(holds) }));
         }
         if name == "array_to_string" {
             return Ok(match (a.first().and_then(|v| v.as_text()), a.get(1).and_then(|v| v.as_text())) {
@@ -1080,15 +1175,20 @@ impl Ctx<'_> {
                 [Val::Null, _] | [_, Val::Null] => Val::Null,
                 [f, t] => {
                     let us = crate::datetime::parse_timestamptz(&t.as_text().unwrap_or_default())?;
-                    Val::Text(crate::datetime::fmt_timestamptz(crate::datetime::trunc(&f.as_text().unwrap_or_default().to_lowercase(), us)?))
+                    Val::Text(crate::datetime::fmt_timestamptz(crate::datetime::trunc_zoned(&f.as_text().unwrap_or_default().to_lowercase(), us)?))
                 }
                 _ => return Err("0A000:date_trunc(field, timestamp) is supported; the time zone argument is not".into()),
             },
             "extract" | "date_part" => match a.as_slice() {
                 [Val::Null, _] | [_, Val::Null] => Val::Null,
+                [f, t] if args.get(1).is_some_and(|e| self.sty(e) == Some(SqlType::Interval)) => {
+                    let (m, sc) = interval_of(t)?.extract(&f.as_text().unwrap_or_default().to_lowercase())?;
+                    let d = Dec { m, s: sc };
+                    if name == "extract" { Val::Num(d) } else { Val::Float(d.to_f64()) }
+                }
                 [f, t] => {
                     let us = crate::datetime::parse_timestamptz(&t.as_text().unwrap_or_default())?;
-                    let (m, sc) = crate::datetime::extract(&f.as_text().unwrap_or_default().to_lowercase(), us)?;
+                    let (m, sc) = crate::datetime::extract_zoned(&f.as_text().unwrap_or_default().to_lowercase(), us)?;
                     let d = Dec { m, s: sc };
                     // extract returns numeric, date_part double precision (PostgreSQL 16, 9.9.1).
                     if name == "extract" { Val::Num(d) } else { Val::Float(d.to_f64()) }
@@ -1448,7 +1548,26 @@ impl Session {
             return Err("25P02:current transaction is aborted, commands ignored until end of transaction block".into());
         }
         let write = matches!(st, Stmt::Insert(_) | Stmt::Update(_) | Stmt::Delete(_));
-        let r = self.run_one(st, params);
+        let zone = self.vars.get("oliviadb.tz").map_or(crate::datetime::Zone::Utc, |k| crate::datetime::Zone::from_key(k));
+        crate::datetime::set_zone(zone.clone());
+        let r = self.run_one(st, params).map(|o| match o {
+            // Timestamps with time zone are shown in the session's zone.
+            Outcome::Rows(mut rs) if zone != crate::datetime::Zone::Utc => {
+                for (i, (_, ty)) in rs.cols.clone().iter().enumerate() {
+                    if *ty == SqlType::Timestamptz {
+                        for row in rs.rows.iter_mut() {
+                            if let Some(Val::Text(t)) = row.get(i)
+                                && let Ok(us) = crate::datetime::parse_timestamptz(t)
+                            {
+                                row[i] = Val::Text(crate::datetime::fmt_timestamptz_zoned(us));
+                            }
+                        }
+                    }
+                }
+                Outcome::Rows(rs)
+            }
+            o => o,
+        });
         match (&r, self.in_txn) {
             (Err(_), true) => {
                 self.failed = true;
@@ -1504,6 +1623,40 @@ impl Session {
                     {
                         return Err("25006:the SQL projection is read-only".into());
                     }
+                    // PostgreSQL 16 documentation, 20.11.2 "Locale and Formatting" (TimeZone) and SET
+                    // ("SET TIME ZONE"): a name of the IANA database or an offset; anything else is
+                    // 22023 (invalid_parameter_value). The projection applies the zone to what reads it.
+                    ("timezone", Some(v)) => {
+                        let v = v.trim_matches('\'');
+                        let v = if v.starts_with(['+', '-']) { v.replace(' ', "") } else { v.to_string() };
+                        let v = v.as_str();
+                        let z = crate::datetime::Zone::parse_setting(v).ok_or_else(|| format!("22023:invalid value for parameter \"TimeZone\": \"{v}\""))?;
+                        self.vars.insert("timezone".into(), z.show());
+                        self.vars.insert("oliviadb.tz".into(), z.key());
+                    }
+                    ("timezone", None) => {
+                        self.vars.remove("timezone");
+                        self.vars.remove("oliviadb.tz");
+                    }
+                    // Only UTF8 is spoken; any other name of PostgreSQL's table is accepted as before
+                    // (drivers set it at connect), an unknown one is 22023 (documentation 24.3.1).
+                    ("client_encoding", Some(v)) => {
+                        let v = v.trim_matches('\'');
+                        if !crate::encodings::known(v) {
+                            return Err(format!("22023:invalid value for parameter \"client_encoding\": \"{v}\""));
+                        }
+                        self.vars.insert(n, v.to_string());
+                    }
+                    // The output styles other than postgres are not written: a client that sets one
+                    // and parses by it would misread every interval, so it is refused (documentation
+                    // 20.11.2, IntervalStyle; docs/sql.md).
+                    ("intervalstyle", Some(v)) if !v.trim_matches('\'').eq_ignore_ascii_case("postgres") => {
+                        let v = v.trim_matches('\'');
+                        if ["sql_standard", "iso_8601", "postgres_verbose"].iter().any(|k| k.eq_ignore_ascii_case(v)) {
+                            return Err(format!("0A000:IntervalStyle {v} is not supported by the SQL projection; intervals are written in the postgres style"));
+                        }
+                        return Err(format!("22023:invalid value for parameter \"IntervalStyle\": \"{v}\""));
+                    }
                     ("statement_timeout", Some(v)) => {
                         let ms: u64 = v
                             .trim_matches('\'')
@@ -1515,6 +1668,9 @@ impl Session {
                     }
                     (_, Some(v)) => {
                         self.vars.insert(n, v.trim_matches('\'').to_string());
+                    }
+                    ("all", None) => {
+                        self.vars.clear();
                     }
                     (_, None) => {
                         self.vars.remove(&n);
@@ -2686,6 +2842,26 @@ impl Session {
                 walk(on, &mut set, types);
             }
         }
+        // `timestamp - $1` / `timestamp + $1`: an unknown-type operand of a timestamp is an
+        // interval (PostgreSQL 16 documentation, 10.2 "Operators": the unknown literal or
+        // parameter takes the type the operator with a known operand accepts; `now() - '30 days'`).
+        fn arith(e: &Expr, ex: &Session, sc: &Scope, types: &mut [u32]) {
+            if let Expr::Bin(o, a, b) = e
+                && matches!(o.as_str(), "+" | "-")
+                && let (Some(t), Expr::Param(n)) = (ex.static_type(a, sc), &**b)
+                && matches!(t, SqlType::Timestamp | SqlType::Timestamptz)
+                && let Some(slot) = n.checked_sub(1).and_then(|i| types.get_mut(i))
+                && *slot == 0
+            {
+                *slot = SqlType::Interval.oid();
+            }
+            for c in children(e) {
+                arith(c, ex, sc, types);
+            }
+        }
+        for e in s.where_.iter().chain(s.having.iter()).chain(s.items.iter().filter_map(|i| if let Item::Expr(e, _) = i { Some(e) } else { None })) {
+            arith(e, self, &sc, types);
+        }
         for e in s.limit.iter().chain(s.offset.iter()) {
             if let Expr::Param(n) = e
                 && let Some(slot) = n.checked_sub(1).and_then(|i| types.get_mut(i))
@@ -2694,6 +2870,23 @@ impl Session {
                 *slot = SqlType::Int8.oid();
             }
         }
+    }
+
+    /// A parameter of type interval is read as one: the statement with `$n::interval` where
+    /// the client gave (or the inference found) oid 1186, so that arithmetic and comparison
+    /// see the type PostgreSQL's Parse gives the parameter.
+    pub fn bind_param_types(&self, st: Stmt, types: &[u32]) -> Stmt {
+        let Stmt::Select(s) = st else { return st };
+        if !types.contains(&SqlType::Interval.oid()) {
+            return Stmt::Select(s);
+        }
+        let g = |x: &Expr| match x {
+            Expr::Param(n) if n.checked_sub(1).and_then(|i| types.get(i)) == Some(&SqlType::Interval.oid()) => {
+                Some(Expr::Cast(Box::new(x.clone()), "interval".into()))
+            }
+            _ => None,
+        };
+        Stmt::Select(Box::new(map_leaves_select(&s, &g)))
     }
 
     /// The type an expression has by the types of what it is made of, without reading rows:
@@ -2730,6 +2923,7 @@ impl Session {
                 "length" | "char_length" | "octet_length" | "character_length" => SqlType::Int4,
                 "sum" => match args.first().and_then(st) {
                     Some(SqlType::Int2 | SqlType::Int4) => SqlType::Int8,
+                    Some(SqlType::Interval) => SqlType::Interval,
                     Some(SqlType::Float8) => SqlType::Float8,
                     _ => SqlType::Numeric(0, 0),
                 },

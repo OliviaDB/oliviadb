@@ -175,6 +175,11 @@ fn recall_can_be_limited_to_one_thread() {
     assert!(texts(&own).contains("4711"), "{own}");
     let r = call(&s, "memory_recall", json!({"query": "pin", "thread_only": true}));
     assert!(text(&r).contains("thread_only needs a thread"), "{r}");
+    // Issue 609: an empty thread is no thread, and a flag that is not a boolean is refused, not read as true.
+    let r = call(&s, "memory_recall", json!({"query": "pin", "thread": "", "thread_only": true}));
+    assert!(text(&r).contains("thread_only needs a thread"), "{r}");
+    let r = call(&s, "memory_recall", json!({"query": "pin", "thread": "user-a", "thread_only": "yes"}));
+    assert!(text(&r).contains("thread_only: true or false"), "{r}");
 }
 
 /// Issue 71: at a small budget a worse item that fits is not taken in place of the best
@@ -529,4 +534,33 @@ fn reading_a_watch_collects_its_events_without_a_poll_or_a_stream() {
     let ev = events(&s, &uri);
     let changes: Vec<&str> = ev.iter().map(|x| x["change"].as_str().unwrap()).collect();
     assert_eq!(changes, ["new", "supersede"], "{ev:?}");
+}
+
+/// #605: the answer of memory_remember and memory_assert names the entity a name was joined
+/// to and the rule, in `matched` and in the text a model reads.
+#[test]
+fn remember_and_assert_say_that_a_name_was_joined() {
+    let e = env("joined605");
+    let s = agent(&e, "claude", &[]);
+    let w = call(
+        &s,
+        "memory_remember",
+        json!({"step_id": "k1", "thread": "t", "text": "Katherine Hales lives in Oslo.", "entities": ["Katherine Hales"], "facts": [{"entity": "Katherine Hales", "attr": "city", "value": "Oslo"}]}),
+    );
+    assert_eq!(sc(&w)["matched"], json!([]), "{w}");
+    let w = call(
+        &s,
+        "memory_remember",
+        json!({"step_id": "k2", "thread": "t", "text": "Kathy Hales lives in Bergen.", "entities": ["Kathy Hales"], "facts": [{"entity": "Kathy Hales", "attr": "city", "value": "Bergen"}]}),
+    );
+    let m = &sc(&w)["matched"];
+    assert_eq!(
+        (m[0]["name"].as_str(), m[0]["entity"].as_str(), m[0]["rule"].as_str()),
+        (Some("Kathy Hales"), Some("Katherine Hales"), Some("nickname")),
+        "{w}"
+    );
+    assert!(text(&w).contains("Kathy Hales was filed under Katherine Hales"), "{w}");
+    let a = call(&s, "memory_assert", json!({"entity": "Katie Hales", "attr": "city", "value": "Bergen", "evidence": "e"}));
+    assert_eq!(sc(&a)["matched"][0]["entity"], json!("Katherine Hales"), "{a}");
+    assert!(text(&a).contains("Katie Hales was filed under Katherine Hales"), "{a}");
 }

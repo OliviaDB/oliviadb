@@ -39,13 +39,23 @@ python3 tools/api_parity_test.py
 python3 tools/artifacthub_test.py
 python3 tools/docs_snippets_test.py
 python3 tools/api_parity.py
+step "agent skills: budget, names that exist"
+python3 tools/check_skills_test.py
+python3 tools/check_skills.py
 step "docs name the current release image"
 python3 tools/check_version_refs.py
 step "editions table reviewed for this release"
 python3 tools/check_editions_reviewed_test.py
 python3 tools/check_editions_reviewed.py
+step "status page generated for this release"
+python3 tools/status_test.py
+python3 tools/status.py
 step "image entrypoint"
 python3 tools/docker-entrypoint-test.py
+step "CardDemo IMS demo scripts"
+bash -n tools/carddemo-ims/run.sh
+bash -n tools/carddemo-ims/demo.sh
+python3 tools/carddemo-ims/gen_data_test.py
 step "release smoke scripts"
 bash tools/release-smoke/selftest.sh
 step "release sbom"

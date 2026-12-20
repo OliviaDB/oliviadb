@@ -49,9 +49,11 @@ Properties"](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 
 ## Add it to your build
 
-Maven Central, the version of your OliviaDB release (Java 17 or later, Spring Boot 4.2). On Spring Boot 3.x the application stops at start with
-a message that names the version it runs and the one the starter needs (there is no Boot 3
-variant; the client and the generated `Db` class work without the starter):
+Maven Central, the version of your OliviaDB release (Java 17 or later, Spring Boot 4.2). For Spring Boot 3.5 use the artifact ids
+`oliviadb-spring-boot3-starter`, `oliviadb-spring-boot3-starter-test` and `spring-data-oliviadb-boot3` (the same sources and
+packages; supported versions and the upgrade note are in the Java SDK's `docs/spring-boot-versions.md`). An application on the
+wrong line of Spring Boot, or on a Spring Boot older than 3.5, stops at start with a message that names the version it runs
+and the artifact it needs (the client and the generated `Db` class work without the starter):
 
 ```xml
 <dependency>
@@ -367,8 +369,12 @@ public class Inventory {
         this.parts = parts;
     }
 
-    /** The stock list is read lazily, in the unit of work that read the part: inside this method. */
-    @Transactional(readOnly = true)
+    /**
+     * The stock list is read lazily, in the unit of work that read the part: inside this method.
+     * With the typed client in the same application a plain @Transactional is the typed client's
+     * manager, so the DL/I side names its own.
+     */
+    @Transactional(transactionManager = "transactionManager", readOnly = true)
     public long onHand(String part) {
         return parts.findById(part).orElseThrow().stock().stream().mapToLong(Parts.Stock::quantity).sum();
     }
@@ -541,10 +547,13 @@ Stop the server with `kill $(cat oliviadb.pid)`.
 ## Transactions
 
 * **One manager per side.** With only the typed client, `aggregateTransactionManager` is the
-  application's transaction manager and a plain `@Transactional` uses it. With DL/I in process
-  too, the DL/I manager (bean `transactionManager`) is the default: plain `@Transactional` and
-  the Spring Data repositories use it, and the typed client's transactions are named,
-  `@Transactional("aggregateTransactionManager")`.
+  application's transaction manager and a plain `@Transactional` uses it. With only DL/I in
+  process, the DL/I manager (bean `transactionManager`) is. With both in one application (as in
+  this guide) an unqualified `@Transactional` gets `aggregateTransactionManager`, so a DL/I
+  method names its manager, `@Transactional("transactionManager")` (this guide's `Inventory`
+  does), and the typed client's transactions need no name. Set
+  `oliviadb.client.primary-transaction-manager=dli` to make the DL/I manager the default
+  instead (the 0.5 choice; OliviaDB/oliviadb#260).
 * **What a transaction holds.** The template's writes inside the method are sent together at
   commit: all or none. A write of the template inside the other manager's transaction, or in a
   read-only one, is refused instead of being sent on its own. What one transaction may write is
@@ -859,7 +868,7 @@ Reference, Service Connections](https://docs.spring.io/spring-boot/reference/tes
 class ShopTest {
     @Container
     @ServiceConnection
-    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.1")
+    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.4")
             .withSchema(Path.of("src/main/resources/shop.olv"))
             .withKey("app", Map.of());
 }

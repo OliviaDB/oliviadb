@@ -692,6 +692,46 @@ async fn expressions_over_literals_have_their_own_types() {
     assert!(err(&mut s, "COPY (SELECT 1) TO STDOUT").starts_with("0A000:"));
 }
 
+/// Row-value comparisons, as Hibernate 6 writes the id of a node with a composite key (issue 656):
+/// `(a, b) = (?, ?)`, `(a, b) IN ((?, ?))`, `<>` and the orders answer what the same comparisons
+/// of the parts answer (PostgreSQL 16 documentation, 9.25.5 "Row and Array Comparisons"), the
+/// equalities read the key as the equalities of the parts do, and parameters bind as in the parts.
+#[tokio::test(flavor = "multi_thread")]
+async fn row_value_comparisons_read_composite_keys() {
+    let (a, app) = start("rowvalues").await;
+    load(a).await;
+    let mut s = session(&app, "svc-admin", &[], None);
+    let n = |s: &mut Session, w: &str| rows(s, &format!("SELECT number FROM customer.account a WHERE {w} ORDER BY number"));
+    assert_eq!(n(&mut s, "(a.customer_id, a.number) = ('C1', 'A1')"), [t(&["A1"])]);
+    assert_eq!(n(&mut s, "(a.customer_id, a.number) IN (('C1', 'A1'))"), [t(&["A1"])]);
+    assert_eq!(n(&mut s, "(a.customer_id, a.number) IN (('C1', 'A1'), ('C2', 'B9'), ('C3', 'Z'))"), [t(&["A1"]), t(&["B9"])]);
+    assert_eq!(n(&mut s, "(a.customer_id, a.number) = ('C1', 'B9')"), Vec::<Vec<Option<String>>>::new());
+    assert_eq!(n(&mut s, "(a.customer_id, a.number) <> ('C1', 'A1')"), [t(&["B9"])]);
+    assert_eq!(n(&mut s, "(a.customer_id, a.number) NOT IN (('C1', 'A1'))"), [t(&["B9"])]);
+    // Keyset paging over the composite key.
+    assert_eq!(n(&mut s, "(a.customer_id, a.number) > ('C1', 'A1')"), [t(&["B9"])]);
+    assert_eq!(n(&mut s, "(a.customer_id, a.number) >= ('C1', 'A1')"), [t(&["A1"]), t(&["B9"])]);
+    assert_eq!(n(&mut s, "(a.customer_id, a.number) < ('C2', 'A')"), [t(&["A1"])]);
+    // The one-row form reads the account by its key, as the AND form of the parts does.
+    let q = "SELECT balance FROM customer.account a WHERE ";
+    let by_and = rows(&mut s, &format!("{q}a.customer_id = 'C1' AND a.number = 'A1'"));
+    let and_read = s.last_read.get();
+    let by_row = rows(&mut s, &format!("{q}(a.customer_id, a.number) = ('C1', 'A1')"));
+    assert_eq!((by_row, s.last_read.get()), (by_and, and_read));
+    // Parameters, as the driver binds them.
+    let p = |a: &str, b: &str| vec![Val::Text(a.into()), Val::Text(b.into())];
+    assert_eq!(
+        run_params(&mut s, "SELECT number FROM customer.account a WHERE (a.customer_id, a.number) in (($1, $2))", &p("C1", "A1")).unwrap(),
+        [t(&["A1"])]
+    );
+    assert_eq!(run_params(&mut s, "SELECT number FROM customer.account a WHERE (a.customer_id, a.number)=($1, $2)", &p("C2", "B9")).unwrap(), [t(&["B9"])]);
+    // The child of a child: the key of a transaction is (customer, account, posted, seq).
+    assert_eq!(rows(&mut s, "SELECT count(*) FROM customer.txn x WHERE (x.customer_id, x.account_number) = ('C1', 'A1')"), [t(&["2"])]);
+    // Rows of unequal length, and a row against a value, are refused.
+    assert!(err(&mut s, "SELECT number FROM customer.account a WHERE (a.customer_id, a.number) = ('C1')").starts_with("42601:"));
+    assert!(err(&mut s, "SELECT number FROM customer.account a WHERE (a.customer_id, a.number) = ('C1', 'A1', 'x')").starts_with("42601:"));
+}
+
 /// Parameters the client left untyped get the type of the column they are compared with, so a
 /// driver sends a `datetime`, a `date` or a `Decimal` in that type, in binary for numeric, date
 /// and timestamptz (issue 142; PostgreSQL's Parse: "a parameter data type ... left unspecified
@@ -749,13 +789,17 @@ async fn psql_and_jdbc_catalog_queries_answer() {
     assert_eq!(rows(&mut s, &fixture("psql16_df.sql", &oid)), Vec::<Vec<Option<String>>>::new());
     // \dT, \dx and \dp (OliviaDB/oliviadb#278; the queries are those of psql's describe.c,
     // PostgreSQL REL_16_STABLE: describeTypes, listExtensions, permissionsList). No user
-    // types, no extensions, no privileges granted (the projection has no GRANT): the table
-    // is listed with an empty access list.
+    // types, no extensions; the projection is read-only, so the owner holds SELECT and nothing
+    // else: the table is listed with the access list `oliviadb=r/oliviadb` (PostgreSQL 16, 5.8
+    // "Privileges": `r` is SELECT; OliviaDB/oliviadb#619).
     let dt = rows(&mut s, &fixture("psql16_dT.sql", &oid));
     assert!(dt.is_empty(), "{dt:?}");
     assert_eq!(rows(&mut s, &fixture("psql16_dx.sql", &oid)), Vec::<Vec<Option<String>>>::new());
     let dp = rows(&mut s, &fixture("psql16_dp.sql", &oid));
-    assert!(dp.iter().any(|r| r[1].as_deref() == Some("account") && r[2].as_deref() == Some("table") && r[3].as_deref() == Some("")), "{dp:?}");
+    assert!(
+        dp.iter().any(|r| r[1].as_deref() == Some("account") && r[2].as_deref() == Some("table") && r[3].as_deref() == Some("oliviadb=r/oliviadb")),
+        "{dp:?}"
+    );
     // \d+: the head row (relkind r, an index, no checks), the column list, the index.
     let head = rows(&mut s, &fixture("psql16_d_head.sql", &oid));
     assert_eq!(head.len(), 1, "{head:?}");
@@ -806,6 +850,15 @@ async fn psqlodbc_catalog_function_queries_answer() {
     assert_eq!(fk[0][9..12].to_vec(), t(&["3", "0", "account_parent_fkey"]));
     let q = fixture("psqlodbc_foreign_keys_of_fk.sql", "0").replace("'order'", "'account'");
     assert_eq!(rows(&mut s, &q), fk);
+    // psqlodbc 18.00.0009 (OliviaDB/oliviadb#616): the same statements with the functions
+    // schema-qualified (`pg_catalog.generate_series(pg_catalog.array_lower(...`) and a NULL
+    // catalog name, written as its `PGAPI_ForeignKeys_new` builds them (info.c of the tag
+    // REL-18_00_0009); the rows are the driver 17's.
+    assert_eq!(rows(&mut s, &fixture("psqlodbc18_foreign_keys_of_pk.sql", "0")).len(), 1);
+    let q = fixture("psqlodbc18_foreign_keys_of_fk.sql", "0").replace("'order'", "'account'");
+    let fk18 = rows(&mut s, &q);
+    assert_eq!(fk18.len(), 1, "{fk18:?}");
+    assert_eq!(fk18[0][1..], fk[0][1..]);
     // SQLStatistics: the primary key's index row; indkey and indoption are int2vector (oid 22),
     // the type the driver binds them by.
     let st = rows(&mut s, &fixture("psqlodbc_statistics.sql", "0"));
@@ -817,8 +870,9 @@ async fn psqlodbc_catalog_function_queries_answer() {
     assert_eq!(st[0][9].as_deref(), Some("0"));
     assert!(rows(&mut s, &fixture("psqlodbc_procedure_columns.sql", "0")).is_empty());
     let cp = rows(&mut s, &fixture("psqlodbc_column_privileges.sql", "0"));
-    assert_eq!(cp.len(), 4 * 4, "{cp:?}");
-    assert_eq!(cp[0], t(&["oliviadb", "customer", "customer", "id", "oliviadb", "oliviadb", "INSERT", "YES"]));
+    // One row per column and privilege: the owner holds SELECT only, not grantable (#619).
+    assert_eq!(cp.len(), 4, "{cp:?}");
+    assert_eq!(cp[0], t(&["oliviadb", "customer", "customer", "id", "oliviadb", "oliviadb", "SELECT", "NO"]));
 }
 
 /// Statements ETL and BI drivers send at connect or for table lists (issue 181): pgJDBC's
@@ -907,11 +961,15 @@ async fn pgjdbc_metadata_calls_answer() {
     let best = sec("best row identifier");
     assert_eq!(best.len(), 2, "{best:?}");
     assert!(best[0].starts_with("1|customer_id|") && best[1].starts_with("1|number|"), "{best:?}");
-    // The projection defines no functions or procedures (pg_proc is empty), and no GRANT
-    // (relacl and attacl are an empty list: nothing is granted to anyone through SQL; access is
-    // by the profile): the four calls answer with no rows, not with 42601 or 42703.
-    for name in ["functions", "procedures", "table privileges", "column privileges"] {
+    // The projection defines no functions or procedures (pg_proc is empty): the two calls answer with no rows,
+    // not with 42601 or 42703. It is read-only, so the owner holds SELECT and nothing else (relacl and attacl are
+    // `{oliviadb=r/oliviadb}`, PostgreSQL 16, 5.8; OliviaDB/oliviadb#619): the privilege calls answer SELECT rows only.
+    for name in ["functions", "procedures"] {
         assert_eq!(sec(name), Vec::<&str>::new(), "{name}: {out}");
+    }
+    for name in ["table privileges", "column privileges"] {
+        let rows = sec(name);
+        assert!(!rows.is_empty() && rows.iter().all(|l| l.contains("|SELECT|")), "{name}: {out}");
     }
 }
 

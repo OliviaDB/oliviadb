@@ -466,7 +466,7 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let ty = self.scalar(&tpath, &f.name, &f.ty, false);
-            out.push(FieldDef { name: f.name.clone(), ty, required: !all_optional && base.contains(f.name.as_str()), doc: type_doc(&f.ty) });
+            out.push(FieldDef { name: f.name.clone(), ty, required: !all_optional && !f.optional && base.contains(f.name.as_str()), doc: type_doc(&f.ty) });
         }
         out
     }

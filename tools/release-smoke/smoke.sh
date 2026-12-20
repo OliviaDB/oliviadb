@@ -160,6 +160,10 @@ step_release() {
   if [ -z "$LOCAL" ] && command -v gh >/dev/null; then run release-attestation gh attestation verify "oliviadb-v$VERSION-$TARGET.tar.gz" --repo OliviaDB/oliviadb; fi
   tar -xzf "oliviadb-v$VERSION-$TARGET.tar.gz" || { fail "release-extract"; return; }
   run release-lsp-version sh -c "'$REL/oliviadb-lsp' --version | grep -qx 'oliviadb-lsp $VERSION'"
+  # The DL/I program tools (docs/dli-run.md); dlirun is not in the musl archives.
+  run release-dlipp sh -c "'$REL/oliviadb-dlipp' 2>&1 | grep -q '^usage: oliviadb-dlipp'; test -x '$REL/oliviadb-dlipp'"
+  run release-cobc sh -c "'$REL/oliviadb-cobc' 2>&1 | grep -q '^usage: oliviadb-cobc'; test -x '$REL/oliviadb-cobc'"
+  case "$TARGET" in *musl*) ;; *) run release-dlirun sh -c "'$REL/oliviadb-dlirun' 2>&1 | grep -q '^usage: oliviadb-dlirun'; test -x '$REL/oliviadb-dlirun'" ;; esac
   run release-hash-key "$REL/oliviadb-server" --hash-key smoke
   run release-scram sh -c "echo smoke | '$REL/oliviadb-sql-server' --scram | grep -q '^SCRAM-SHA-256'"
   run release-schema-check "$REL/oliviadb" schema check "$HERE/bank.olv"
@@ -565,7 +569,15 @@ step_bulk() {
   b "PSBNAME=OPSVIEW" ops.psb
   # The two scripts start a server each and write oliviadb.pid; the aggregate one first.
   run bulk-aggregates env PATH="$REL:$PATH" sh -eu 01-bulk.sh
-  [ -f oliviadb.pid ] && { kill "$(cat oliviadb.pid)"; wait "$(cat oliviadb.pid)" 2>/dev/null; rm -f oliviadb.pid; }
+  # The server was started by the script's own shell, so it is not this shell's child: `wait`
+  # returns at once. Poll until the process is gone (it drains for up to 30 s), else the next
+  # server finds the store still open.
+  if [ -f oliviadb.pid ]; then
+    local sp i
+    sp=$(cat oliviadb.pid); kill "$sp" 2>/dev/null
+    for i in $(seq 200); do kill -0 "$sp" 2>/dev/null || break; sleep 0.2; done
+    rm -f oliviadb.pid
+  fi
   # The DL/I one: ims-unload export, convert, a load of the unload refused (the segments exist).
   run bulk-dli-ims-unload env PATH="$REL:$PATH" sh -eu 02-bulk-ims.sh
   [ -f oliviadb.pid ] && kill "$(cat oliviadb.pid)"

@@ -290,6 +290,7 @@ fixed (not settings) and hold for the network API, MCP and embedded use alike.
 | Packs kept by one server | 16,384 |
 | Items or namespaces of one agent state page (`limit` of `state_list`, `state_namespaces`, `state_search`) | 1 to 1000 |
 | Keys of one `state_get_many` call | 1 to 100 |
+| Items of one `state_put` call with `items` | 1 to 1,000 |
 | Where a page starts (`offset` of `state_namespaces`, `state_search`) | at most 10,000 (deeper pages are read with the cursor `next`) |
 | Components of a search vector (`vector` of `state_search`) | at most 4096 |
 

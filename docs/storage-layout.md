@@ -134,7 +134,8 @@ occurrence of the second, whatever the sequence fields say. Twins of a type are 
 with many large twins starts far into the record, in a later block.
 
 `oliviadb check` reports it for every physical database, from the stored data, beside the integrity findings (read only; the
-same section is in the JSON report and in `GET /v1/admin/check`). From a test database of two records (one with 1 HIST, one
+same section is in the JSON report, and in `GET /v1/admin/check` of a server with a `dli` section: its `databases` list
+the DL/I databases with their locality, and the report holds the server's trees and the DL/I stores together). From a test database of two records (one with 1 HIST, one
 with 100) and a 512-byte block:
 
 ```text
@@ -147,6 +148,10 @@ database ACCTDB: 105 segments, 0 index entries, 0 logical-link entries
 INFO locality-order store 0 ACCTDB: segment NOTE begins on average 3214 bytes into a record (block size 512) because HIST and its dependents, declared before it under ACCT, take 3181 bytes per record; declare NOTE before HIST if programs read it often
 ```
 
+- **The reorder the advice asks for** is an unload and a load under the changed declaration: `oliviadb unload` the
+  database, declare the type before the one that pushes it back, and `oliviadb load --unsorted` the extract (the default
+  sorted load refuses an extract that is not in key order under the new hierarchic order). The check then reports the
+  type near the start of the record and the finding is gone.
 - **Record bytes against the block size.** The bytes of a record are its stored entries (key and value of each segment, before
   block compression), counted from the root to its last dependent. "Blocks needed" is the least number of data blocks that
   many bytes occupy (`ceil(bytes / block size)`); a record also touches one more block when it does not start at a block

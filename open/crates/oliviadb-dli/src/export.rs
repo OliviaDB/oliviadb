@@ -219,7 +219,7 @@ impl System {
         let bad = |line: usize, what: String| Error::Invalid(format!("text extract line {line}: {what}"));
         let mut lines = inp.lines().enumerate();
         let (_, first) = lines.next().ok_or_else(|| Error::Invalid("text extract: empty".into()))?;
-        let first = first.map_err(|e| Error::Invalid(format!("text extract: {e}")))?;
+        let first = first.map_err(text_read_error)?;
         let h = Json::parse(&first).map_err(|e| bad(1, e.to_string()))?;
         if h.get("oliviadb_extract").and_then(|v| v.as_int()) != Some(1) {
             return Err(bad(1, "not an OliviaDB text extract (no oliviadb_extract:1 header)".into()));
@@ -236,7 +236,7 @@ impl System {
         let mut count = 0u64;
         for (i, l) in lines {
             let n = i + 1;
-            let l = l.map_err(|e| Error::Invalid(format!("text extract: {e}")))?;
+            let l = l.map_err(text_read_error)?;
             if l.trim().is_empty() {
                 continue;
             }
@@ -277,6 +277,16 @@ impl System {
                     }
                     (None, None) => return Err(bad(n, format!("{name}: neither a layout nor data"))),
                 };
+                // The length a store holds (`oliviadb check`, `bad-length`): the DBD's BYTES, or for a
+                // variable-length segment the size field and at most the maximum
+                // (OliviaDB/oliviadb#612: an image of another length was loaded without a word).
+                if seg.is_variable() {
+                    if data.len() < 2 || data.len() > seg.bytes {
+                        return Err(bad(n, format!("segment {name} holds {} bytes, the DBD allows 2 to {}", data.len(), seg.bytes)));
+                    }
+                } else if data.len() != seg.bytes {
+                    return Err(bad(n, format!("segment {name} holds {} bytes, the DBD says {}", data.len(), seg.bytes)));
+                }
                 recs.push((si, data));
                 metas.push(oliviadb_core::meta::Meta { layout: lix.map_or(0, |x| table[x].0), variant: (variant != 0).then_some(variant) });
                 count += 1;
@@ -308,5 +318,14 @@ impl System {
             return Err(Error::Invalid(format!("text extract: {count} segments read, {n} loaded")));
         }
         Ok((dbd, n, stats))
+    }
+}
+
+/// A line of a text extract that cannot be read: bytes that are no UTF-8 text are refused as data; a
+/// failure of the operating system is an I/O error, not a refusal (issue 613).
+fn text_read_error(e: std::io::Error) -> Error {
+    match e.kind() {
+        std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof => Error::Invalid(format!("text extract: {e}")),
+        _ => Error::Engine(oliviadb_core::Error::Io(e)),
     }
 }

@@ -246,6 +246,14 @@ fn every_entity_of_a_name_is_in_export_and_erasure() {
     assert!(m.subject_scope("t", "Ada Foxe").unwrap().contains("2 entities"));
     assert_eq!(facts_of(&m, "Ada Foxe [1990-02-02]"), vec![("date_of_birth".to_string(), "1990-02-02".to_string())]);
     assert_eq!(facts_of(&m, "Ada Foxe [1980-01-01]"), vec![("date_of_birth".to_string(), "1980-01-01".to_string())]);
+    // The confirmation of one of them says it takes that one only (the owner's re-check of 600).
+    let scope = m.subject_scope("t", "Ada Foxe [1990-02-02]").unwrap();
+    assert!(scope.contains("one of 2 entities named Ada Foxe") && scope.contains("only that one"), "{scope}");
+    assert!(!scope.contains("another name"), "{scope}");
+    // A value no entity of that name has is a wrong value, not an entity without facts.
+    let v = Viewer { tenant: "t".into(), principal: "p".into(), teams: vec![] };
+    assert!(m.entity_facts(&v, "Ada Foxe [1970-01-01]", None, false).is_err());
+    assert!(m.entity_facts(&v, "Nobody Known", None, false).unwrap().is_empty());
     // One of them alone.
     let rep = erase_ok(&m, "Ada Foxe [1990-02-02]");
     assert_eq!(rep.entities.len(), 1);
@@ -256,5 +264,114 @@ fn every_entity_of_a_name_is_in_export_and_erasure() {
     assert_eq!(rep.entities.len(), 2);
     assert!(m.export_subject("t", "Ada Foxe").is_err());
     assert!(!m.has_subject("t", "Ada Foxe").unwrap());
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// OliviaDB/oliviadb#602: titles that imply different people are not folded away (Mr is a man,
+/// Mrs, Ms and Miss are women: common usage); a title against no title, and titles that do not
+/// say (Dr, Prof), still match.
+#[test]
+fn titles_that_name_different_people_are_not_folded() {
+    let (m, d) = mem("titles", None);
+    assert_eq!(lives(&m, "Mr. John Smith", "Oslo"), "New");
+    assert_eq!(lives(&m, "Mrs. John Smith", "Oslo"), "New", "Mr and Mrs are two people");
+    assert_eq!(lives(&m, "Mr. Sam Taylor", "Oslo"), "New");
+    assert_eq!(lives(&m, "Ms. Sam Taylor", "Rome"), "New", "not a Supersede of Mr. Sam Taylor's city");
+    assert_eq!(lives(&m, "Mr. Sam Taylor", "Oslo"), "Reinforce");
+    assert_eq!(lives(&m, "Mrs. Ann Lee", "Oslo"), "New");
+    assert_eq!(lives(&m, "Ms. Ann Lee", "Oslo"), "Reinforce", "Mrs and Ms may be one woman");
+    assert_eq!(lives(&m, "Dr. Maria Lopez", "Oslo"), "New");
+    assert_eq!(lives(&m, "Maria Lopez", "Oslo"), "Reinforce", "a title against no title keeps the rule");
+    assert_eq!(lives(&m, "Prof. Maria Lopez", "Oslo"), "Reinforce");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// OliviaDB/oliviadb#603: a name that matches an entity only through an initial is not a match
+/// when the entity is known under a different full given name, whatever the order of the
+/// writes; a short form common to two given names (Ted: Edward, Theodore) is ambiguous.
+#[test]
+fn the_one_entity_guard_does_not_depend_on_the_order_of_the_writes() {
+    for (tag, order) in [("a", ["J. Smithe", "John Smithe", "Jane Smithe"]), ("b", ["John Smithe", "J. Smithe", "Jane Smithe"])] {
+        let (m, d) = mem(&format!("guard-{tag}"), None);
+        let got: Vec<String> = order.iter().map(|n| lives(&m, n, "Oslo")).collect();
+        // John and Jane are never one entity: Jane is New, and the first two are one entity.
+        assert_eq!(got, ["New", "Reinforce", "New"], "{order:?}");
+        assert_eq!(lives(&m, "Jane Smithe", "Rome"), "Supersede", "Jane keeps her own city: {order:?}");
+        assert_eq!(lives(&m, "John Smithe", "Oslo"), "Reinforce", "John's city is untouched: {order:?}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+    let (m, d) = mem("ted", None);
+    assert_eq!(lives(&m, "Theodore Moore", "Oslo"), "New");
+    assert_eq!(lives(&m, "Edward Moore", "Rome"), "New");
+    assert_eq!(lives(&m, "Ted Moore", "Bergen"), "New", "Ted is short for either: no join");
+    assert_eq!(lives(&m, "Theodore Moore", "Oslo"), "Reinforce");
+    assert_eq!(lives(&m, "Edward Moore", "Rome"), "Reinforce");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// #603: the names an entity was joined under are kept, so the guard holds after a reopen.
+#[test]
+fn the_names_of_an_entity_guard_a_join_after_a_reopen() {
+    let (m, d) = mem("guard-reopen", None);
+    assert_eq!(lives(&m, "J. Smithe", "Oslo"), "New");
+    assert_eq!(lives(&m, "John Smithe", "Oslo"), "Reinforce");
+    drop(m);
+    let m = open(&d, None);
+    assert_eq!(lives(&m, "Jane Smithe", "Oslo"), "New");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// #604: an alias route that takes an empty name, the entity's own name or a name of thousands
+/// of characters is refused (names are at most 512 bytes, as an entity or attribute of a claim);
+/// nothing is created by a refused call.
+#[test]
+fn add_alias_refuses_empty_own_and_overlong_names() {
+    let (m, d) = mem("alias-checks", None);
+    assert_eq!(lives(&m, "Brian Cole", "Oslo"), "New");
+    for (entity, alias) in [("Brian Cole", ""), ("Brian Cole", "   "), ("", "X"), ("  ", "X"), ("Brian Cole", "Brian Cole"), ("Brian Cole", " brian  cole. ")] {
+        let e = m.add_alias("t", entity, alias).unwrap_err();
+        assert!(matches!(e, MemError::Invalid(_)), "{entity:?} / {alias:?}: {e}");
+    }
+    let long = "x".repeat(5000);
+    assert!(matches!(m.add_alias("t", "Brian Cole", &long), Err(MemError::Invalid(_))));
+    assert!(matches!(m.add_alias("t", &long, "B. Cole"), Err(MemError::Invalid(_))));
+    // the entity's own name by another alias of it is fine, and a refused call left no entity behind
+    m.add_alias("t", "Brian Cole", "B. Cole").unwrap();
+    m.add_alias("t", "B. Cole", "B. Cole").unwrap_err();
+    assert_eq!(lives(&m, "B. Cole", "Oslo"), "Reinforce");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// #605: the answer of a write names the entity a new name was joined to and the rule, so an
+/// agent can tell the user "filed under Katherine Hales" and report a wrong join.
+#[test]
+fn a_remember_answer_says_that_its_name_was_joined() {
+    let (m, d) = mem("matched", None);
+    let write = |step: &str, name: &str, city: &str| {
+        m.remember(&Remember {
+            tenant: "t".into(),
+            principal: "p".into(),
+            thread: "main".into(),
+            step_id: step.into(),
+            text: format!("{name} lives in {city}."),
+            at_ms: Some(1_700_000_000_000),
+            entities: vec![name.into()],
+            claims: vec![ClaimIn { entity: name.into(), attr: "city".into(), value: city.into(), valid_from: None, inferred: false }],
+            durability: Durability::Session,
+            visibility: Visibility::Tenant,
+        })
+        .unwrap()
+    };
+    let first = write("k1", "Katherine Hales", "Oslo");
+    assert!(first.matched.is_empty(), "a new entity joins nothing: {:?}", first.matched);
+    let second = write("k2", "Kathy Hales", "Bergen");
+    assert_eq!(second.matched.len(), 1, "{:?}", second.matched);
+    let j = &second.matched[0];
+    assert_eq!((j.name.as_str(), j.entity.as_str(), j.rule.as_str()), ("Kathy Hales", "Katherine Hales", "nickname"));
+    assert!((j.score - 0.95).abs() < 1e-6, "{}", j.score);
+    // the same name again is the alias now: no join to report
+    assert!(write("k3", "Kathy Hales", "Bergen").matched.is_empty());
+    // an initial, with its rule
+    assert_eq!(write("k4", "K. Hales", "Bergen").matched[0].rule, "initial");
     let _ = std::fs::remove_dir_all(d);
 }

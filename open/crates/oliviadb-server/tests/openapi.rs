@@ -24,3 +24,25 @@ fn openapi_is_current() {
         "openapi/oliviadb-api.openapi.json is stale: OLIVIADB_WRITE_OPENAPI=1 cargo test -p oliviadb-server --test openapi"
     );
 }
+
+/// Issue 590: every array schema of the document has `items` (a generator drops a response whose array has none).
+#[test]
+fn every_array_schema_has_items() {
+    fn walk(v: &serde_json::Value, path: &str, bad: &mut Vec<String>) {
+        match v {
+            serde_json::Value::Object(o) => {
+                if o.get("type").and_then(|t| t.as_str()) == Some("array") && !o.contains_key("items") {
+                    bad.push(path.to_string());
+                }
+                for (k, x) in o {
+                    walk(x, &format!("{path}/{k}"), bad);
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().enumerate().for_each(|(i, x)| walk(x, &format!("{path}/{i}"), bad)),
+            _ => {}
+        }
+    }
+    let mut bad = vec![];
+    walk(&oliviadb_server::openapi::document(), "", &mut bad);
+    assert!(bad.is_empty(), "array schemas without items: {bad:#?}");
+}

@@ -86,6 +86,8 @@ It prints three answers (your versions and layout id differ):
   read the record as it was then).
 * `curl -f` turns an HTTP error into a non-zero exit code; leave it out to see the error's JSON.
 
+Header conditions (`If-Match`, `If-None-Match`) are for node routes: `POST /v1/txn` answers 422 when it carries one (its guards are the `unchanged`, `check` and `if_version` operations), so a transaction is never applied under a condition it ignores.
+
 ### Read, look up, search and follow changes
 
 With the same schema and variables, make a single transaction on the shelf above.
@@ -193,7 +195,9 @@ carries them: decimals, dates and bytes as strings, enum members by name, a 64-b
 decimal string; an `optional` field may be `null`) and `<Type>Node`, and the operations of the type's path
 (`GET`, and `POST` or `PATCH` when the profile grants insert or update) with them. A `.` stands for the `/`
 of a type path in a name (`Shelf.BookFields`). A type, field or operation your profile does not grant is
-not in it, so two profiles get two documents.
+not in it, so two profiles get two documents. A field the profile reads through a `mask` is in `<Type>Fields`
+as a string (the mask changes the value, not the member). `PATCH` takes the fields the update grant names,
+not every field of the type; an `optional` field is never `required` and accepts `null`, in both documents.
 
 Without a running server, `oliviadb codegen FILE --lang openapi --profile NAME --out DIR` writes the typed part for
 one profile of a schema file as `DIR/openapi.json`: the same `<Type>Fields` and `<Type>Node` schemas and the
@@ -250,11 +254,11 @@ is not limited to agent memory. A key with only `read` reads.
 | `GET`, `POST /v1/admin/confirmations/{nonce}` | the confirmation URL of an erasure (`<public_url>/v1/admin/confirmations/<nonce>`, `public_url` in the configuration, default the listen address): GET shows the waiting request, POST confirms it; another principal than the one that asked (403 for that one), 404 when unknown, expired or used | admin |
 | `POST /v1/admin/memory/aliases` | `memory_add_alias` (`entity`, `alias`): make a name another name of an entity (created when new); an alias that already names another entity is refused | admin |
 | `POST /v1/admin/memory/index/purge` | `memory_index_purge`: flush and full compaction of the memory trees (spec `memory-index.md`, "Erasure") | admin |
-| `POST /v1/state/put`, `/update`, `/append`, `/delete`, `/get`, `/get_many`, `/list`, `/namespaces`, `/search` | [agent state](agent-memory.md#agent-state): namespaced JSON documents (`state_*` tools; `/get_many` takes `namespace` and 1 to 100 `keys` and answers `items`, one entry per key in the order asked, `null` where there is none, each read on its own and not as one snapshot; `/search` takes `lexical` (BM25 only, no embedder), `min_score` and `only_matches`, see [MCP](mcp.md#searching-agent-state)); a tenant-visible item is read under each caller's masks; only its creator deletes it, and only its creator changes it unless it is `"shared": true` and the change is conditional on its version (403 `forbidden` otherwise) | memory (writes) / read |
+| `POST /v1/state/put` (with `items`, up to 1,000 documents of one namespace in one transaction: all stored or none, an item without `key` appended under a fresh increasing key as `/append` does; answers `items`, one `{key, version}` per item in order; not with `key`, `value` or the other single-document arguments), `/update`, `/append`, `/delete`, `/get`, `/get_many`, `/list`, `/namespaces`, `/search` | [agent state](agent-memory.md#agent-state): namespaced JSON documents (`state_*` tools; `/get_many` takes `namespace` and 1 to 100 `keys` and answers `items`, one entry per key in the order asked, `null` where there is none, each read on its own and not as one snapshot; `/search` takes `lexical` (BM25 only, no embedder), `min_score` and `only_matches`, see [MCP](mcp.md#searching-agent-state)); a tenant-visible item is read under each caller's masks; only its creator deletes it, and only its creator changes it unless it is `"shared": true` and the change is conditional on its version (403 `forbidden` otherwise) | memory (writes) / read |
 | `GET /v1/path?p=` | the path language (memory and layer 1, `?as_of=`, pages) | read |
 | `GET /v1/data/catalog`, `POST /v1/data/recall` | layer-1 catalog and search | read |
 | `POST /v1/watches`, `GET /v1/watches/{id}`, `GET /v1/watches/{id}/events` | watches; events as SSE (`id:` position, resume with `Last-Event-ID`) | memory / read |
-| `GET /v1/changes?path=&from=&limit=` | the change stream (CDC) of layer 1, of native aggregates or of agent memory (`path=MEMORY`) under the paths: a JSON batch, or SSE with `Accept: text/event-stream` (`id:` position, resume with `Last-Event-ID`); see "Change stream" | read |
+| `GET /v1/changes?path=&from=&limit=` | the change stream (CDC) of layer 1, of native aggregates or of agent memory (`path=MEMORY`) under the paths: a JSON batch, or SSE with `Accept: text/event-stream` (`id:` position, resume with `Last-Event-ID`); see "Change stream"; a parameter other than these and `traceparent` (`shape`, `credit`, a misspelling) is 400 | read |
 | `GET /v1/aggregates/<path>` | native aggregates (every route of the native aggregates, `/v1/dli`, `/v1/path`, `/v1/data/catalog`, `/v1/admin/stats`, `/v1/admin/check` and `/v1/admin/hot` refuses an unknown query parameter the same way, writes take none, and so do the memory and state routes (`POST /v1/memory/recall?bogus=1`, `POST /v1/state/get?bogus=1`: 400); `traceparent` and `profile` are read everywhere they apply; the Mem0-compatible routes follow their own API; a query parameter the route does not take, such as a misspelled `limt` or `offset`, is refused with 400 `invalid-request` naming it, member `parameter`): a node, a listing (`limit`, `after`, `prefix`), `?as_of=`, `?tree=true`; see "Native aggregates" | read |
 | `POST`, `PUT`, `PATCH`, `DELETE /v1/aggregates/<path>`, `POST /v1/txn` | native aggregates: insert, update, delete, several writes as one transaction | memory |
 | `POST /v1/aggregates:batchGet` (also `:batch-get`) | native aggregates: up to 100 nodes in one snapshot, one item per path with its own status (`aggregate_batch_get`; native route `BATCH_GET`); see "Several nodes at once" below | read |
@@ -338,10 +342,12 @@ confirmed) instead of writing the episode twice.
 Listings, `batchGet`, `lookup`, `find` and the memory `facts/list` name their collection `nodes`,
 `results` and `facts`. `?shape=v2` (or `Accept: application/vnd.oliviadb.v2+json`) answers the same
 data under one member, `items`, with `next` where the route pages; a lookup's `root` is `node`. The
-default is the old shape, with a `Deprecation: true` header. `shape` is accepted on those routes only;
+default is the old shape, with a `Deprecation: true` header. `shape` is accepted on those routes only (the `GET /v1/aggregates/{path}` route is one of them whatever
+the path ends with: on a node read, a tree or a count, which have no collection to name, it is read and
+changes nothing, as `Accept` does; `GET /v1/changes` refuses it as any other parameter);
 any value but `v1` and `v2` is 422. Over the native protocol the request parameter `shape` does the
-same for FIND, BATCH_GET and the facts request (an answer sent as JSON); the row form of GET and LOOKUP
-is not shaped. See [moving to 0.6](migration-0.6.md).
+same for FIND, BATCH_GET and the facts request (an answer sent as JSON). A GET listing or a LOOKUP that
+gives `shape` is answered as JSON in the shape asked for, not in row form, as one that gives `count` is. See [moving to 0.6](migration-0.6.md).
 
 ## Authentication
 
@@ -360,7 +366,10 @@ is not shaped. See [moving to 0.6](migration-0.6.md).
 * TLS 1.3 only (rustls); plain HTTP is refused unless the listener is on loopback.
 * A credential that does not authenticate is answered (401) after a back-off per client
   address: 100 ms, doubling per further failure up to 5 s, forgotten after 10 minutes
-  without one (shared with the native protocol's listener).
+  without one (shared with the native protocol's listener). A successful authentication does not
+  reset the count, and clients behind one address (a NAT, a reverse proxy, Docker Desktop's port
+  publishing) share it, so a test suite that tries wrong keys can wait up to 5 s per 401 for 10
+  minutes. A request with a correct key is not delayed.
 * Audit: one JSON line per request (identity, user, method, route, status,
   `traceparent`, which is echoed).
 
@@ -537,12 +546,13 @@ stream is caught up; a full one means ask again from its `position`.
 (no `id:`): the position the stream starts after, with `now` resolved to the newest change. A write
 sent after `started` is on the stream; one committed before it is not (from `now`). On the native
 protocol the same is the STARTED frame, sent when HELLO offered `change_started=1` and READY repeated it.
+On the native protocol `limit` is the size of one read of the log, as here, and does not end or bound the stream: it goes on until the client cancels (`credit` bounds the frames sent, CAUGHT_UP marks the end of the backlog; spec `native-protocol.md` 3).
 
 **Reading the backlog and stopping.** On the native protocol, HELLO with `change_caught_up=1` (the server
 lists `watch.caught-up` in `GET /v1/capabilities`) makes a CHANGES stream send one CAUGHT_UP frame, with the
 position to resume from, once it has delivered every change up to the newest change at the time the stream
 opened. A client that wants a bounded read of the backlog closes the stream at CAUGHT_UP; changes made after
-the stream opened do not postpone it, and a stream that ended on `limit` or credit has none (spec
+the stream opened do not postpone it, and a stream that the client cancelled, or whose credit ran out first, has none (spec
 `native-protocol.md` 4, "A bounded read of the backlog"). Over HTTP a batch shorter than `limit` is the same signal.
 
 For a native aggregate, pass a path prefix or use `*` in a key position, for example
@@ -693,7 +703,7 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   limit), `after` (the `next` of the previous page, or the key of any node of the listing), `prefix` (the first key parts), `to`
   (through these first key parts: the listing ends before the first node whose first key
   parts sort after them in listing order, so `after` and `to` together read a key range, a
-  week of transactions for instance). `?as_of=<version>` reads as of a version when the profile says `as_of allowed`. A version is the commit time in milliseconds since 1970 shifted left by 16 bits, with a counter in the low bits (`(ms << 16) | 0xFFFF` is the newest version at or before the millisecond `ms`): a version whose time has passed with no commit since is answered with the newest state (the state at that time), and only a version of a time still to come is 412 `not-yet-visible`; a version older than the history kept is 410. **`as_of` also takes an RFC 3339 time** (`as_of=2026-11-30T23:59:59Z`, with an offset or `Z`; the same in `batchGet`'s `as_of`, in a listing and in SQL `AS OF TIMESTAMP`, which also takes a parameter `$1`): the server converts it to the newest version of its millisecond, so "as of 23:59:59" is what a reader saw then, and a time that has passed with no commit since is the newest state. A time still to come is 412 `not-yet-visible` with `retryable: true`, a problem type of its own (not `precondition-failed`): ask again once it has passed. Text that is neither digits nor a time is 400. The `version` of a `batchGet` answer is a string, as in every other answer.
+  week of transactions for instance). `?as_of=<version>` reads as of a version when the profile says `as_of allowed`. A version is the commit time in milliseconds since 1970 shifted left by 16 bits, with a counter in the low bits (`(ms << 16) | 0xFFFF` is the newest version at or before the millisecond `ms`): a version whose time has passed with no commit since is answered with the newest state (the state at that time), and only a version of a time still to come is 412 `not-yet-visible`; a version older than the history kept is 410. **`as_of` also takes an RFC 3339 time** (`as_of=2026-11-30T23:59:59Z`, with an offset or `Z`; the same in `batchGet`'s `as_of`, in a listing and in SQL `AS OF TIMESTAMP`, which also takes a parameter `$1`): the server converts it to the newest version of its millisecond, so "as of 23:59:59" is what a reader saw then, and a time that has passed with no commit since is the newest state. A time still to come is 412 `not-yet-visible` with `retryable: true`, a problem type of its own (not `precondition-failed`): ask again once it has passed. The server first waits for the moment to arrive on its own clock, at most one second, so a client's "now" a few milliseconds ahead of the server's clock gets the newest state on the native protocol as well as over HTTP. Text that is neither digits nor a time is 400. The `version` of a `batchGet` answer is a string, as in every other answer.
   **`next` is the text of the last key shown**, in the form the path uses for that level
   (key parts separated by commas, percent-encoded; `~<ordinal>` for an ordered twin, such as
   `~04`; `<key>~<ordinal>` for a twin with a key), and `null` when the listing ended. It is a
@@ -814,7 +824,7 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   "Keys and times the server assigns"): the answer's `path` has the value; a refused transaction
   takes none, and a field declared `auto commit_time` is written with the server's time, one value
   for the whole transaction (422 when the request gives it).
-  `"idempotency_key"` in the body of `POST /v1/txn` (1 to 255 characters; the profile must say
+  `"idempotency_key"` in the body of `POST /v1/txn` (1 to 255 characters, counted as characters, not bytes of UTF-8; the profile must say
   `idempotency keep <duration>`, else 422) makes a repeat of the request within that time answer the
   stored `results` with `"replayed": true` and write nothing; the first answer has `"replayed": false`;
   the same key with another request is 409 `idempotency-conflict` (schema-language.md, "Idempotency
@@ -1110,7 +1120,10 @@ With a `dli` section in the configuration, `oliviadb-server` serves DL/I databas
   ([agent data](agent-data.md), "Agent PSBs"). A principal without a view gets 403; a database
   no PCB names, a segment type no SENSEG names, and a segment outside the ROWS predicates are
   not found (404). Fields outside SENFLD are left out; MASK fields show their mask. PDATA is
-  refused at start.
+  refused at start. With `mapping`, SENFLD and MASK name fields of the copybook (a card number
+  masked to its last four digits for an agent, `MASK ... FIELD=PA-CARD-NUM,HOW=(PARTIAL,4)`) on
+  HTTP, MCP (`dli_read`), the native protocol and SQL alike; DL/I programs keep the bytes their
+  own PSB grants ([agent data](agent-data.md), "Agent PSBs").
 * `randomizers` (optional): the installation's randomizing modules for HDAM and PHDAM
   databases, `{"MODULE": "lib/libmodule.so"}` with the module name of the DBD's `RMNAME=` (or
   `*` for every module not named) and a shared library that exports `oliviadb_randomizer`, or

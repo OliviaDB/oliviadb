@@ -36,6 +36,8 @@ pub const PROTOCOL: &str = "2026-07-28";
 /// The longest life a watch can be given with `expires_ms`: 30 days.
 /// The most keys of one `state_get_many` call.
 pub const STATE_GET_MANY_MAX: usize = 100;
+/// Items of one `state_put` call that carries `items` (one transaction).
+pub const STATE_PUT_MANY_MAX: usize = 1000;
 
 pub const MAX_WATCH_EXPIRY_MS: u64 = 30 * 24 * 3600 * 1000;
 
@@ -498,6 +500,21 @@ pub const REFUSED_BY_PROFILE: &str = "refused by access profile";
 
 use oliviadb_memory::crypto::{b64url as b64, unb64url as unb64};
 
+/// The names of a write that matching joined to an existing entity, for the structured answer
+/// (`matched`: name, entity, rule, score; OliviaDB/oliviadb#605).
+fn joined_json(j: &[oliviadb_memory::NameJoin]) -> Value {
+    Value::Array(j.iter().map(|x| json!({"name": x.name, "entity": x.entity, "rule": x.rule, "score": x.score})).collect())
+}
+
+/// The sentence of the text answer that says a name was filed under another entity's name.
+fn joined_text(j: &[oliviadb_memory::NameJoin]) -> String {
+    j.iter()
+        .map(|x| {
+            format!(". {} was filed under {} ({}, score {:.2}); if that is wrong, memory_remove_alias takes the name back", x.name, x.entity, x.rule, x.score)
+        })
+        .collect()
+}
+
 fn text_result(text: String, structured: Value) -> Value {
     json!({"resultType": "complete", "content": [{"type": "text", "text": text}], "structuredContent": structured})
 }
@@ -652,6 +669,16 @@ pub fn time_arg(v: &Value) -> Option<u64> {
 }
 
 /// An unsigned integer argument given as a number or as a decimal string.
+/// A boolean argument: absent or null is false, anything but true and false is an error (a string `"yes"` was read
+/// as true by some flags and as false by others; issue 609).
+fn flag_arg(a: &Value, k: &str) -> Result<bool, String> {
+    match &a[k] {
+        Value::Null => Ok(false),
+        Value::Bool(b) => Ok(*b),
+        _ => Err(format!("{k}: true or false")),
+    }
+}
+
 pub fn u64_arg(v: &Value) -> Option<u64> {
     v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))
 }
@@ -862,7 +889,7 @@ impl Server {
                 Profile::Read,
                 json!({"name": "memory_recall", "title": "Recall context", "description": "Call this first in every task, with the task as the query: assemble what memory knows (facts, past episodes, standing policies) within a token budget. It is a ranked digest; for an exact detail or the original wording use memory_search and memory_read. Items carry refs like [m12]; cite them in answers and pass the pack handle to memory_feedback.",
                 "inputSchema": obj(json!({"query": {"type": "string"}, "budget": {"type": "integer", "minimum": 16}, "thread": {"type": "string"}, "alternatives": {"type": "boolean"}, "valid_at": {"type": ["integer", "string"], "description": "ms since epoch: what held then"}, "known_at": {"type": ["integer", "string"], "description": "transaction time: what memory knew then (a number or its decimal string)"}, "min_ts": {"type": ["integer", "string"], "description": "a wts from an earlier write (a number or its decimal string)"}, "already": {"type": "array", "items": {"type": "string"}}, "min_score": {"type": "number"}, "only_matches": {"type": "boolean"}, "thread_only": {"type": "boolean"}}), &["query"]),
-                "outputSchema": obj(json!({"pack": {"type": "string"}, "tokens": {"type": "integer"}, "overhead_tokens": {"type": "integer"}, "prefix_hash": {"type": "string"}, "items": {"type": "array"}}), &["pack", "tokens", "items"]),
+                "outputSchema": obj(json!({"pack": {"type": "string"}, "tokens": {"type": "integer"}, "overhead_tokens": {"type": "integer"}, "prefix_hash": {"type": "string"}, "items": {"type": "array", "items": schema_recall_item()}}), &["pack", "tokens", "items"]),
                 "annotations": ann(true, false, true)}),
             ),
             (
@@ -883,7 +910,7 @@ impl Server {
                 Profile::Read,
                 json!({"name": "memory_query", "title": "Query memory with SQL", "description": "Read-only SQL (SELECT or EXPLAIN) over your memory as two tables: memory.episodes (id, thread, at, at_ms, principal, visibility, body, chars, risk, entities, recorded_ts: the verbatim log) and memory.facts (id, entity, attr, value, valid_from, valid_to, recorded_ts, status, trust, confidence, author, visibility). Use it for what search cannot do: counts, groupings, lists in order, joins of facts with episodes, \"every decision in thread X this week\". You see your own records and those shared with you, with your profile's masks; writes are refused (use memory_remember). A condition thread = '...' reads only that thread; other scans are bounded by a row limit (100000 rows scanned) and a time limit. The SQL is a read-only subset of PostgreSQL: one SELECT (or EXPLAIN) with DISTINCT, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT/OFFSET, joins (INNER, LEFT, CROSS), EXISTS subqueries, IN lists, CASE, casts, the aggregates count, sum, min, max, avg and the usual scalar functions; LIKE and ILIKE patterns up to 4000 characters, regular expressions (~, ~*, !~, !~*) up to 2000 characters. Not supported, and refused with a syntax error: WITH (common table expressions), SIMILAR TO (use ~ with a regular expression), VALUES and TABLE as statements, and every statement that writes. trust and confidence are single precision numbers shown as the other tools show them (0.6).",
                 "inputSchema": obj(json!({"sql": {"type": "string", "description": "one SELECT statement, PostgreSQL syntax"}, "max_rows": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "rows to return (default 100)"}, "known_at": {"type": ["integer", "string"], "description": "read memory as it was known at this transaction time"}, "valid_at": {"type": ["integer", "string"], "description": "facts that held at this moment (default now)"}}), &["sql"]),
-                "outputSchema": obj(json!({"columns": {"type": "array", "items": obj(json!({"name": {"type": "string"}, "type": {"type": "string"}}), &["name", "type"])}, "rows": {"type": "array", "items": {"type": "array"}}, "row_count": {"type": "integer"}, "truncated": {"type": "boolean"}}), &["columns", "rows", "row_count", "truncated"]),
+                "outputSchema": obj(json!({"columns": {"type": "array", "items": obj(json!({"name": {"type": "string"}, "type": {"type": "string"}}), &["name", "type"])}, "rows": {"type": "array", "items": {"type": "array", "items": {}, "description": "one row: a cell for each column, any JSON value"}}, "row_count": {"type": "integer"}, "truncated": {"type": "boolean"}}), &["columns", "rows", "row_count", "truncated"]),
                 "annotations": ann(true, false, true)}),
             ),
             (
@@ -936,13 +963,13 @@ impl Server {
                 Profile::Read,
                 json!({"name": "memory_list_facts", "title": "List your facts", "description": "Page through the facts you wrote yourself (never other principals' records), oldest first, to review or clean your memory. Filter by entity name prefix, attribute, status (active by default; superseded, disputed, retracted or any) and the time the fact holds from. Pass the answer's next as cursor for the following page.",
                 "inputSchema": obj(json!({"entity_prefix": {"type": "string"}, "attr": {"type": "string"}, "status": {"enum": ["active", "superseded", "disputed", "retracted", "any"]}, "since": {"type": ["integer", "string"]}, "until": {"type": ["integer", "string"]}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}, "cursor": {"type": "string"}}), &[]),
-                "outputSchema": obj(json!({"facts": {"type": "array"}, "next": {"type": ["string", "null"]}}), &["facts", "next"]), "annotations": ann(true, false, true)}),
+                "outputSchema": obj(json!({"facts": {"type": "array", "items": schema_own_record(false)}, "next": {"type": ["string", "null"]}}), &["facts", "next"]), "annotations": ann(true, false, true)}),
             ),
             (
                 Profile::Read,
                 json!({"name": "memory_list_episodes", "title": "List your episodes", "description": "Page through the episodes you wrote yourself across all threads (never other principals'), oldest first, each with a preview of its text (read the whole conversation with memory_read). Filter by thread, entity name prefix, status (active by default, retracted or any) and time. Pass the answer's next as cursor for the following page. Retract a wrong one with memory_episode_retract.",
                 "inputSchema": obj(json!({"thread": {"type": "string"}, "entity_prefix": {"type": "string"}, "status": {"enum": ["active", "retracted", "any"]}, "since": {"type": ["integer", "string"]}, "until": {"type": ["integer", "string"]}, "include_untrusted": {"type": "boolean"}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}, "cursor": {"type": "string"}}), &[]),
-                "outputSchema": obj(json!({"episodes": {"type": "array"}, "next": {"type": ["string", "null"]}}), &["episodes", "next"]), "annotations": ann(true, false, true)}),
+                "outputSchema": obj(json!({"episodes": {"type": "array", "items": schema_own_record(true)}, "next": {"type": ["string", "null"]}}), &["episodes", "next"]), "annotations": ann(true, false, true)}),
             ),
             (
                 Profile::Read,
@@ -963,7 +990,7 @@ impl Server {
             (
                 Profile::Read,
                 json!({"name": "memory_watch_list", "title": "List your watches", "description": "Your own watches: URI, what they watch, how long until they expire. resources/list lists the same URIs.",
-                "inputSchema": obj(json!({}), &[]), "outputSchema": obj(json!({"watches": {"type": "array"}}), &["watches"]), "annotations": ann(true, false, true)}),
+                "inputSchema": obj(json!({}), &[]), "outputSchema": obj(json!({"watches": {"type": "array", "items": schema_watch_entry()}}), &["watches"]), "annotations": ann(true, false, true)}),
             ),
             (
                 Profile::Admin,
@@ -1014,7 +1041,9 @@ impl Server {
                 Profile::Memory,
                 json!({"name": "state_put", "title": "Write agent state", "description": "Write a JSON document under a namespace path and key (conversation items, checkpoints, key-value state). Optional TTL, compare-and-set on the version (0: only if absent), fields to index for search (or false), a vector, tenant visibility (an item of the tenant is changed and deleted by the principal that created it; with shared, others change it with expected_version).",
                 "inputSchema": obj(json!({"namespace": ns.clone(), "key": {"type": "string"}, "value": {}, "ttl_ms": {"type": "integer", "minimum": 1}, "expected_revision": {"type": ["integer", "string"]}, "expected_version": {"type": ["integer", "string"]},
-                    "index": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"const": false}]}, "vector": {"type": "array", "items": {"type": "number"}}, "visibility": {"enum": ["private", "tenant"]}, "shared": {"type": "boolean"}}), &["namespace", "key", "value"]),
+                    "index": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"const": false}]}, "vector": {"type": "array", "items": {"type": "number"}}, "visibility": {"enum": ["private", "tenant"]}, "shared": {"type": "boolean"},
+                    "items": {"type": "array", "minItems": 1, "maxItems": STATE_PUT_MANY_MAX, "description": "several documents of the namespace written in one transaction (all or nothing), instead of key and value; an item with no key is appended under a fresh key as state_append does",
+                        "items": {"type": "object", "properties": {"key": {"type": "string"}, "value": {}, "ttl_ms": {"type": "integer", "minimum": 1}, "index": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"const": false}]}, "vector": {"type": "array", "items": {"type": "number"}}}, "required": ["value"], "additionalProperties": false}}}), &["namespace"]),
                 "annotations": ann(false, false, true)}),
             ),
             (
@@ -1034,7 +1063,7 @@ impl Server {
             (
                 Profile::Memory,
                 json!({"name": "state_delete", "title": "Delete agent state", "description": "Delete one document, or with prefix=true every document under the namespace path.",
-                "inputSchema": obj(json!({"namespace": ns.clone(), "key": {"type": "string"}, "prefix": {"type": "boolean"}}), &["namespace"]),
+                "inputSchema": obj(json!({"namespace": ns.clone(), "key": {"type": "string"}, "prefix": {"type": "boolean"}, "all": {"type": "boolean"}}), &["namespace"]),
                 "annotations": ann(false, true, true)}),
             ),
             (
@@ -1053,7 +1082,7 @@ impl Server {
                 Profile::Read,
                 json!({"name": "state_list", "title": "List agent state", "description": "Documents of one namespace in key order (reverse=true: newest keys first), at most limit (1 to 1000). The answer's next is the cursor of the following page (null: the last page): pass it as after to read on; it reads every document exactly once while others write. after may also be a key (the older form).",
                 "inputSchema": obj(json!({"namespace": ns.clone(), "after": {"type": "string", "description": "the next of the previous page (a cursor), or a key to list after (before, reversed)"}, "limit": {"type": "integer", "minimum": 1, "maximum": 1000}, "reverse": {"type": "boolean"}}), &["namespace"]),
-                "outputSchema": obj(json!({"items": {"type": "array"}, "next": {"type": ["string", "null"], "description": "the cursor of the next page, for after; null on the last page"}}), &["items", "next"]),
+                "outputSchema": obj(json!({"items": {"type": "array", "items": schema_state_item()}, "next": {"type": ["string", "null"], "description": "the cursor of the next page, for after; null on the last page"}}), &["items", "next"]),
                 "annotations": ann(true, false, true)}),
             ),
             (
@@ -1067,7 +1096,7 @@ impl Server {
                 Profile::Read,
                 json!({"name": "state_search", "title": "Search agent state", "description": "Documents under a namespace prefix matching a filter (field: value, or {$eq,$ne,$gt,$gte,$lt,$lte,$in,$nin,$exists,$contains,$icontains,$has: value}; $and, $or, $not over sub-filters), ranked by a text query (semantic=true: by embedder cosine only; lexical=true: by BM25 word matching only) or a vector when given, else in namespace and key order; at most limit (1 to 1000). The answer's next is the cursor of the following page (null: the last page): pass it as after to read on; offset (at most 10000) is kept for small searches.",
                 "inputSchema": obj(json!({"namespace_prefix": ns.clone(), "query": {"type": "string"}, "semantic": {"type": "boolean"}, "lexical": {"type": "boolean"}, "min_score": {"type": "number"}, "only_matches": {"type": "boolean"}, "vector": {"type": "array", "items": {"type": "number"}}, "filter": {"type": "object"}, "limit": {"type": "integer", "minimum": 1, "maximum": 1000}, "offset": {"type": "integer", "minimum": 0, "maximum": 10000}, "after": {"type": "string", "description": "the next of the previous page (a cursor; offset must then be 0)"}}), &["namespace_prefix"]),
-                "outputSchema": obj(json!({"items": {"type": "array"}, "next": {"type": ["string", "null"], "description": "the cursor of the next page, for after; null on the last page"}}), &["items", "next"]),
+                "outputSchema": obj(json!({"items": {"type": "array", "items": schema_state_item()}, "next": {"type": ["string", "null"], "description": "the cursor of the next page, for after; null on the last page"}}), &["items", "next"]),
                 "annotations": ann(true, false, true)}),
             ),
         ]
@@ -1089,7 +1118,7 @@ impl Server {
                 Profile::Read,
                 json!({"name": "data_recall", "title": "Search operational data", "description": "Search the system-of-record data you may see and return the best records within a token budget, each with its path (read it with memory_browse). Items carry refs like [d3].",
                 "inputSchema": obj(json!({"query": {"type": "string"}, "budget": {"type": "integer", "minimum": 16}, "collection": {"type": "string"}}), &["query"]),
-                "outputSchema": obj(json!({"tokens": {"type": "integer"}, "items": {"type": "array"}}), &["tokens", "items"]),
+                "outputSchema": obj(json!({"tokens": {"type": "integer"}, "items": {"type": "array", "items": {"type": "object", "properties": {"ref": {"type": "string"}, "path": {"type": "string"}, "tokens": {"type": "integer"}}, "required": ["ref", "path", "tokens"]}}}), &["tokens", "items"]),
                 "annotations": ann(true, false, true)}),
             ),
             (
@@ -1667,6 +1696,18 @@ impl Server {
         } else {
             a
         };
+        // Issue 688: a name list that is not an array of strings was read as the root namespace
+        // (a string, a number, an object, null) or lost its non-string elements. Refuse it.
+        for k in ["namespace", "namespace_prefix", "prefix", "suffix"] {
+            match a.get(k) {
+                None => {}
+                Some(Value::Null) if k != "namespace" => {}
+                // state_delete's `prefix` is a flag (delete the whole subtree), not a name list.
+                Some(Value::Bool(_)) if k == "prefix" && name == "state_delete" => {}
+                Some(Value::Array(x)) if x.iter().all(Value::is_string) => {}
+                Some(v) => return Err(format!("{k} must be a list of strings (for example [\"support\", \"prefs\"]), not {v}")),
+            }
+        }
         let strs = |k: &str| -> Vec<String> { a[k].as_array().map(|x| x.iter().filter_map(|y| y.as_str().map(String::from)).collect()).unwrap_or_default() };
         // Agent state is private or tenant-wide; team visibility is for episodes and facts. Any
         // other value is an error, not a silent private write.
@@ -1702,6 +1743,43 @@ impl Server {
         // it stands (saturated), not wrapped.
         let count = |a: &Value, k: &str, default: usize| a[k].as_u64().map_or(default, |n| usize::try_from(n).unwrap_or(usize::MAX));
         let r = match name {
+            "state_put" if a.get("items").is_some() => {
+                // Several documents in one transaction (#550).
+                if ["key", "value", "ttl_ms", "expected_version", "index", "vector"].iter().any(|k| a.get(*k).is_some_and(|v| !v.is_null())) {
+                    return Err("state_put: items is not combined with key, value, ttl_ms, expected_revision, index or vector (give them per item)".into());
+                }
+                let list = a["items"].as_array().ok_or("items: an array of {key?, value, ttl_ms?, index?, vector?}")?;
+                if list.is_empty() || list.len() > STATE_PUT_MANY_MAX {
+                    return Err(format!("items: 1 to {STATE_PUT_MANY_MAX} items per call, got {}", list.len()));
+                }
+                let base = put();
+                let mut batch = Vec::with_capacity(list.len());
+                for (i, it) in list.iter().enumerate() {
+                    let o = it.as_object().ok_or_else(|| format!("items[{i}]: an object"))?;
+                    if let Some(k) = o.keys().find(|k| !matches!(k.as_str(), "key" | "value" | "ttl_ms" | "index" | "vector")) {
+                        return Err(format!("items[{i}]: unknown field {k}"));
+                    }
+                    let value = o.get("value").cloned().ok_or_else(|| format!("items[{i}]: missing value"))?;
+                    let key = match o.get("key") {
+                        None | Some(Value::Null) => None,
+                        Some(Value::String(k)) => Some(k.clone()),
+                        Some(_) => return Err(format!("items[{i}]: key is a string")),
+                    };
+                    let one = Put {
+                        ttl_ms: it["ttl_ms"].as_u64(),
+                        index: match &it["index"] {
+                            Value::Bool(false) => Some(vec![]),
+                            Value::Array(x) => Some(x.iter().filter_map(|y| y.as_str().map(String::from)).collect()),
+                            _ => None,
+                        },
+                        vector: it["vector"].as_array().map(|x| x.iter().filter_map(|y| y.as_f64().map(|f| f as f32)).collect()),
+                        ..base.clone()
+                    };
+                    batch.push((key, value, one));
+                }
+                let done = st.put_many(t, p, &ns, &batch, private_only).map_err(|e| e.to_string())?;
+                json!({"items": done.iter().map(|(k, v)| json!({"key": k, "version": v})).collect::<Vec<_>>()})
+            }
             "state_put" => {
                 let ver = st.put(t, p, &ns, &key()?, a.get("value").cloned().ok_or("missing argument value")?, &put()).map_err(|e| e.to_string())?;
                 json!({"version": ver})
@@ -1736,7 +1814,14 @@ impl Server {
                 json!({"key": k, "version": ver})
             }
             "state_delete" => {
-                if a["prefix"] == json!(true) {
+                if a["all"] == json!(true) {
+                    // Every document of exactly this namespace, in one write (#538).
+                    if a["prefix"] == json!(true) || !a["key"].is_null() {
+                        return Err("state_delete: all is not combined with key or prefix".into());
+                    }
+                    let (live, expired) = st.delete_namespace_counted(t, p, &ns).map_err(|e| e.to_string())?;
+                    json!({"deleted": live, "expired_removed": expired})
+                } else if a["prefix"] == json!(true) {
                     {
                         let (live, expired) = st.delete_prefix_counted(t, p, &ns, false).map_err(|e| e.to_string())?;
                         json!({"deleted": live, "expired_removed": expired})
@@ -1801,7 +1886,7 @@ impl Server {
                         x => Some(x.as_f64().ok_or("min_score: a number")? as f32),
                     },
                     only_matches: a["only_matches"] == json!(true),
-                    lexical: a["lexical"] == json!(true),
+                    lexical: flag_arg(a, "lexical")?,
                 };
                 let pg = self.state_view(private_only)?.search_page(&q, s(a, "after")).map_err(|e| e.to_string())?;
                 let mut out = paged(items(pg.items), pg.next);
@@ -2091,8 +2176,8 @@ impl Server {
                         Value::Null => None,
                         x => Some(x.as_f64().ok_or("min_score: a number")? as f32),
                     },
-                    only_matches: a["only_matches"] == json!(true),
-                    thread_only: a["thread_only"] == json!(true),
+                    only_matches: flag_arg(a, "only_matches")?,
+                    thread_only: flag_arg(a, "thread_only")?,
                 };
                 let p = self.core.mem.recall_as_with(&q, &self.policy, &self.user, &opts).map_err(|e| e.to_string())?;
                 let who = format!("{}/{}", self.tenant, self.principal);
@@ -2138,6 +2223,11 @@ impl Server {
                     let note = "min_score is on the log-sum scale, where scores are usually negative (about -4 weak to -2 strong): a minimum of 0 or more leaves nothing. Recall without min_score and read the scores first.";
                     structured["notice"] = json!(note);
                     text += &format!("({note})\n");
+                }
+                if p.deduped > 0 {
+                    // Items left out as near-duplicates of better ones (#608).
+                    structured["deduped"] = json!(p.deduped);
+                    text += &format!("({} near-duplicate item(s) left out; set dedupe_cos in memory_matching higher to keep more)\n", p.deduped);
                 }
                 if let Some(n) = p.needs_budget {
                     // Say why the pack is empty: the best item is larger than the budget.
@@ -2374,28 +2464,30 @@ impl Server {
                         Some(json!({"entity": c.entity, "attr": attr, "version": v}))
                     })
                     .collect();
+                let matched = joined_json(&res.matched);
                 Ok(text_result(
                     format!(
-                        "remembered episode {} (wts {}){}: {d}{}{}",
+                        "remembered episode {} (wts {}){}: {d}{}{}{}",
                         res.episode,
                         res.wts,
                         if res.replayed { ", repeated step" } else { "" },
                         if versions.is_empty() { String::new() } else { format!(" versions {}", Value::Array(versions.clone())) },
+                        joined_text(&res.matched),
                         if res.flagged {
                             ". Flagged by the injection guard as possible prompt injection: the text is kept, but recall withholds it until a reader expands it on purpose"
                         } else {
                             ""
                         }
                     ),
-                    json!({"episode": res.episode, "wts": res.wts, "decisions": d, "replayed": res.replayed, "versions": versions, "flagged": res.flagged}),
+                    json!({"episode": res.episode, "wts": res.wts, "decisions": d, "replayed": res.replayed, "versions": versions, "flagged": res.flagged, "matched": matched}),
                 ))
             }
             "memory_assert" => {
                 let vis = self.visibility_arg(a)?;
-                let (d, ts) = self
+                let (d, ts, joins) = self
                     .core
                     .mem
-                    .assert_fact_as(
+                    .assert_fact_joined(
                         &self.tenant,
                         &self.principal,
                         &req("entity")?,
@@ -2418,7 +2510,10 @@ impl Server {
                 // The attribute's version after this write: pass it as expected_version to
                 // change the attribute only if nothing else decided on it meanwhile.
                 let version = self.core.mem.version_in(&self.tenant, &req("entity")?, &attr, &vis, &self.principal).map_err(|e| e.to_string())?;
-                Ok(text_result(format!("{dv} at {wts_text}, version {version}"), json!({"decision": dv, "wts": wts, "attr": attr, "version": version})))
+                Ok(text_result(
+                    format!("{dv} at {wts_text}, version {version}{}", joined_text(&joins)),
+                    json!({"decision": dv, "wts": wts, "attr": attr, "version": version, "matched": joined_json(&joins)}),
+                ))
             }
             "memory_feedback" => {
                 let h = self.open_handle("pk", &req("pack")?).ok_or("invalid or expired pack handle")?;
@@ -2666,7 +2761,12 @@ impl Server {
             "memory_remove_alias" => {
                 let (entity, alias) = (req("entity")?, req("alias")?);
                 self.core.mem.remove_alias(&self.tenant, &entity, &alias).map_err(|e| e.to_string())?;
-                Ok(text_result(format!("{alias} is no longer a name of {entity}"), json!({"entity": entity, "alias": alias, "removed": true})))
+                Ok(text_result(
+                    format!(
+                        "{alias} is no longer a name of {entity}. What was written while it was a name stays with {entity}: memory keeps no record of which name a claim came in under, so retract the facts that belong to another person"
+                    ),
+                    json!({"entity": entity, "alias": alias, "removed": true, "facts_stay": true}),
+                ))
             }
             "memory_erase_subject" => {
                 let entity = req("entity")?;
@@ -2967,6 +3067,9 @@ fn describe_params(tool: &mut Value) {
             | ("state_list", "namespace") => "the namespace path: a list of names, like directories",
             ("state_put", "key") | ("state_update", "key") | ("state_delete", "key") | ("state_get", "key") => "the document's key within the namespace",
             ("state_get_many", "keys") => "the documents' keys within the namespace (1 to 100)",
+            ("state_put", "items") => {
+                "several documents of the namespace written in one transaction (all or nothing), instead of key and value; an item with no key is appended under a fresh key as state_append does"
+            }
             ("state_put", "value") | ("state_append", "value") => "the JSON document (any JSON value)",
             ("state_put", "ttl_ms") | ("state_append", "ttl_ms") => {
                 "expire the document this many ms after it is written; an expired document reads as not found"
@@ -3005,6 +3108,9 @@ fn describe_params(tool: &mut Value) {
                 "which of your teams, when you are in several (visibility team)"
             }
             ("swarm_heartbeat", "epoch") | ("swarm_release", "epoch") => "the epoch swarm_claim answered: the claim you hold",
+            ("state_delete", "all") => {
+                "true: delete every document of exactly this namespace, not those of the namespaces below it, in one write (all or nothing); not with key or prefix; counted as for prefix"
+            }
             ("state_delete", "prefix") => {
                 "true: delete every document under the namespace path; the answer counts live documents as deleted and expired ones as expired_removed"
             }
@@ -3084,6 +3190,59 @@ fn edit_distance(a: &str, b: &str) -> usize {
 
 /// Issue 257: a state answer's `version` (the document counter) is also given as `revision`, at
 /// the top and in `items`; `version` stays as the deprecated name for one release.
+/// A fact of a recall item (`PackFact`).
+fn schema_pack_fact() -> Value {
+    json!({"type": "object", "properties": {"id": {"type": "integer"}, "entity": {"type": "string"}, "attr": {"type": "string"}, "value": {"type": "string"},
+        "scope": {"type": "string", "description": "private, team:<name> or tenant"}, "version": {"type": "integer"}}, "required": ["id", "entity", "attr", "value", "scope"]})
+}
+
+/// An item of the `memory_recall` pack: what the handler builds for each (`ref`, `kind`, `tokens`, `score`, `text`,
+/// and `facts`, `superseded_by`, `trust`, `withheld` where they apply).
+fn schema_recall_item() -> Value {
+    json!({"type": "object", "properties": {
+        "ref": {"type": "string", "description": "the reference to cite, such as m3"},
+        "kind": {"enum": ["claim", "episode", "digest"]}, "tokens": {"type": "integer"}, "score": {"type": "number"}, "text": {"type": "string"},
+        "facts": {"type": "array", "items": schema_pack_fact(), "description": "the facts of a claim or digest item"},
+        "superseded_by": {"type": "array", "items": schema_pack_fact(), "description": "an episode whose facts were replaced: the facts that replaced them"},
+        "trust": {"enum": ["unchecked"], "description": "an episode on a server with no injection guard"},
+        "withheld": {"type": "boolean", "description": "the guard flagged the text: it is not here (memory_expand shows it)"}},
+        "required": ["ref", "kind", "tokens", "score", "text"]})
+}
+
+/// A record of `memory_list_facts` (`episode` false) or `memory_list_episodes`, as `own_records` writes it.
+fn schema_own_record(episode: bool) -> Value {
+    let mut p = json!({"id": {"type": "integer"}, "status": {"enum": ["active", "superseded", "disputed", "retracted"]}, "reason": {"type": "string", "description": "of a retraction"},
+        "scope": {"type": "string"}, "recorded_ts": {"type": "integer"}});
+    let mut req = vec!["id", "status", "scope", "recorded_ts", "kind"];
+    if episode {
+        let o = json!({"kind": {"enum": ["episode"]}, "thread": {"type": "string"}, "at_ms": {"type": "integer"}, "entities": {"type": "array", "items": {"type": "string"}},
+            "text": {"type": "string"}, "truncated": {"type": "boolean"}, "untrusted": {"type": "boolean"}, "trust": {"enum": ["unchecked"]}});
+        p.as_object_mut().unwrap().extend(o.as_object().unwrap().clone());
+        req.extend(["thread", "at_ms", "entities", "text"]);
+    } else {
+        let o = json!({"kind": {"enum": ["fact"]}, "entity": {"type": "string"}, "attr": {"type": "string"}, "value": {"type": "string"},
+            "valid_from": {"type": "integer"}, "valid_to": {"type": ["integer", "null"]}, "trust": {"type": "number"}});
+        p.as_object_mut().unwrap().extend(o.as_object().unwrap().clone());
+        req.extend(["entity", "attr", "value", "valid_from", "valid_to", "trust"]);
+    }
+    json!({"type": "object", "properties": p, "required": req})
+}
+
+/// A document of agent state as `Item::to_json` writes it (`revision` mirrors `version`).
+fn schema_state_item() -> Value {
+    json!({"type": "object", "properties": {"namespace": {"type": "array", "items": {"type": "string"}}, "key": {"type": "string"}, "value": {},
+        "version": {"type": "integer"}, "revision": {"type": "integer"}, "created_ms": {"type": "integer"}, "updated_ms": {"type": "integer"},
+        "expires_ms": {"type": "integer"}, "visibility": {"type": "string"}, "score": {"type": "number", "description": "search results only"}},
+        "required": ["namespace", "key", "value", "version", "created_ms", "updated_ms", "visibility"]})
+}
+
+/// An entry of the watch list (`memory_list_watches`).
+fn schema_watch_entry() -> Value {
+    json!({"type": "object", "properties": {"uri": {"type": "string"}, "entities": {"type": "array", "items": {"type": "string"}}, "paths": {"type": "array", "items": {"type": "string"}},
+        "idle_expires_in_ms": {"type": "integer"}, "expires_in_ms": {"type": "integer"}, "events": {"type": "integer", "description": "how many events it holds"}},
+        "required": ["uri", "entities", "paths", "idle_expires_in_ms", "events"]})
+}
+
 fn mirror_revision(v: &mut Value) {
     if let Some(x) = v.get("version").cloned() {
         v["revision"] = x;

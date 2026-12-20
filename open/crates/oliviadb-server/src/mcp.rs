@@ -456,8 +456,8 @@ fn definition(t: &Tool) -> Value {
         "aggregate_find" => (
             "Find nodes by a field",
             "Ask a native node type by the value of its fields and let the server choose the index (a synchronous index of the type whose leading parts are those fields; 422 no-index when there is none, never a scan). The answer is the lookup's, `index` names the index used: GET /v1/find/{type}.",
-            json!({"type": s("the node type's path, as the schema writes it (Customer, Customer/Account)"), "by": s("the field(s) the type is asked by, separated by commas"),
-                   "key": s("the value(s) of the fields in by, separated by commas, each percent-encoded"), "limit": int("at most this many results"),
+            json!({"type": s("the node type's path, as the schema writes it (Customer, Customer/Account)"), "by": s("the field(s) the type is asked by, separated by commas (or a list of names)"),
+                   "key": s("the value(s) of the fields in by, separated by commas, each percent-encoded (or a list of values, which the server encodes)"), "limit": int("at most this many results"),
                    "from": s("the index parts after those of key, from these (inclusive), comma-separated"), "to": s("the index parts after those of key, through these (inclusive)"),
                    "prefix": s("instead of from/to: the next part is a string that starts with this"), "after": s("continue behind the next of an earlier answer"),
                    "count": flag("answer {count, next, scanned, version} for at most limit hits instead of the results")}),
@@ -781,6 +781,20 @@ impl DataTools {
                     Value::String(s) => s.clone(),
                     Value::Number(n) => n.to_string(),
                     Value::Bool(b) => b.to_string(),
+                    // `by` and `key` of a find or a lookup also take a list, as the clients' do (issue 597): the parts are
+                    // joined with commas, each key part percent-encoded.
+                    Value::Array(items)
+                        if matches!(k.as_str(), "by" | "key") && matches!(t.name, "aggregate_find" | "aggregate_lookup") && !items.is_empty() =>
+                    {
+                        let part = |x: &Value| match x {
+                            Value::String(s) => Ok(s.clone()),
+                            Value::Number(n) => Ok(n.to_string()),
+                            Value::Bool(b) => Ok(b.to_string()),
+                            _ => Err(bad(format!("{}: argument {k}: a list of strings, numbers or booleans", t.name))),
+                        };
+                        let parts = items.iter().map(part).collect::<Result<Vec<_>, _>>()?;
+                        if k == "key" { parts.iter().map(|p| crate::native::pct_encode(p)).collect::<Vec<_>>().join(",") } else { parts.join(",") }
+                    }
                     Value::Object(_) if k == "where" => v.to_string(),
                     _ => return Err(bad(format!("{}: argument {k}: a string, number or boolean", t.name))),
                 };

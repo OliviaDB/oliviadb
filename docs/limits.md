@@ -162,7 +162,7 @@ A value that would silently wrap is refused with an error naming it.
 | Versions | HLC: 48 bits of milliseconds since 1970 (until about the year 10 889), 16-bit counter that carries into the milliseconds | `open/crates/oliviadb-core/src/clock.rs` | |
 | LSM levels per tree | 7 (default options) | `open/crates/oliviadb-core/src/db.rs` | |
 | Trees (LSM) per node | no limit in the code; measured with 4 000 (`docs/memory-model.md`); open table files capped at 1 024 per node by default | `docs/memory-model.md` | the design's 1-4 thousand ranges per node is a target, not a tested bound |
-| Lock wait | no timeout (waits are cooperative, deadlocks are detected) | `docs/status.md`, "What is open" | a lock timeout (design: section on transactions) |
+| Lock wait | no timeout (waits are cooperative, deadlocks are detected) | `docs/engineering-notes.md`, "What is open" | a lock timeout (design: section on transactions) |
 | Network API request body | 1 MiB (HTTP 413 above) | `open/crates/oliviadb-server/src/lib.rs` (`MAX_BODY`) | |
 | Network API connections and deadlines | 1 024 connections, 256 from one client address (0: none); TLS handshake 10 s, request head 10 s, body 60 s (then 408 `request-timeout`), 60 s without a request in flight; over a connection limit the connection is closed at once. Server configuration `http_limits` (`max_connections`, `max_connections_per_address`, `handshake_timeout_ms`, `header_timeout_ms`, `body_timeout_ms`, `idle_timeout_ms`); the Redis facade takes the connection limits and the handshake deadline | `open/crates/oliviadb-server/src/limits.rs`, spec `server-limits.md` 8 | |
 | Network API request rates and work at a time | 20 000 requests a second from one client address (bursts of 40 000) and 10 000 of one caller (bursts of 20 000), logged at start, then 429 `rate-limited` with `Retry-After` and `retry-after-ms`; 256 requests worked on at a time, a request waiting more than 5 s for a place gets 503 `busy`. `http_limits` keys `requests_per_second_per_address`, `burst_per_address`, `requests_per_second_per_caller`, `burst_per_caller` (0: no limit), `max_blocking`, `blocking_wait_ms` | `open/crates/oliviadb-server/src/limits.rs`, spec `server-limits.md` 8 | |
@@ -219,16 +219,22 @@ well). The programs keep their symbol names (stripping them would give 23.4 MB a
 panic backtrace would name no function); separate symbol files as release assets are not made: the
 programs carry no DWARF, so a symbol file would only repeat the names. The Spring Boot starter still
 depends on the DL/I library (its template, transaction manager and metrics use its classes): an
-aggregate-only starter is a change of the Java repository, open.
+aggregate-only starter is a change of the Java repository, open. The same holds for `spring-data-oliviadb`:
+it depends on `oliviadb-dli-mapping` and through it on `oliviadb-dli` (11.15 MB jar with the four native
+libraries in 0.6.1), because its repositories, template and mapping are the DL/I ones; an application that
+uses only typed aggregates through Spring Data still receives the DL/I engine. Splitting the aggregate
+repositories from the DL/I ones into two modules is the open design (issue 274).
 
 The release builds without debug info (`debug = 0`, `strip = "debuginfo"` in the workspace
 `Cargo.toml`; the release workflow fails an ELF file that carries it or is over 60 MB). Measured on a
 macOS arm64 host with the release profile (thin LTO), `liboliviadb_dli_jni.dylib` is **4.4 MB** built
 alone and **5.2 MB** built with the other release packages in one `cargo build` (feature unification
 adds about 0.7 MB). The macOS libraries of a release are built on Linux with `cargo zigbuild`
-(`tools/macos/cross-build.sh`) and were measured at 17 to 19 MB (issue 274, 0.5.5): the extra size is
-not from the Rust profile or from the packages built together, so it comes from that cross
-link. **Open:** link the macOS JNI library on a macOS host or find what the zig link keeps
+(`tools/macos/cross-build.sh`). They were 17 to 19 MB in 0.5.5 (issue 274); since 0.5.5 the exports are only
+the C interface (133 symbols in the JNI library, 93 in `liboliviadb_dli.dylib`, against 11,635 and 1,786), and
+in 0.6.1 the JNI library is 7.6 MB (aarch64) and 8.9 MB (x86_64), still above the 4.4 MB of the same library
+built on a macOS host: the rest of the extra size is not from the Rust profile or from the packages built
+together, so it comes from that cross link. **Open:** link the macOS JNI library on a macOS host or find what the zig link keeps
 (`-Wl,-dead_strip` is passed); until then the size check of the release workflow (60 MB) does not catch it.
 
 ### Open: designs the audit asks for

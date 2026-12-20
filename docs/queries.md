@@ -75,8 +75,8 @@ curl -fsS -G "$OLIVIADB_URL/v1/aggregates/Shelf/s1/Book" -H "Authorization: Toke
 
 `order=desc` lists in reverse key order, so the newest N of a counter-keyed listing is
 `?order=desc&limit=20` (no read of the counter, no key arithmetic); `next` continues behind the last node
-returned. `from=KEY` (inclusive) starts the listing at that key, or stops a descending one there.
-`group_by=FIELD[,FIELD]` with `count=true` or `aggregate` counts and totals per distinct value
+returned. `from=KEY` (inclusive) starts the listing at that key, or stops a descending one there. `to=KEY` (inclusive) ends an ascending listing there and, with `order=desc`, starts the descending listing there (it is the upper bound, so the newest N up to a key is `?order=desc&to=KEY&limit=N`).
+`group_by=FIELD[,FIELD]`, with or without `count=true` or `aggregate` (it counts by itself), counts and totals per distinct value
 (`groups: [{"key": {"kind": "fee"}, "count": 3, "aggregate": {...}}]`): the totals of a month per kind
 are one request. Like every filtered read it is one page (`limit` nodes examined); the groups of a longer
 listing are merged by key over the pages.

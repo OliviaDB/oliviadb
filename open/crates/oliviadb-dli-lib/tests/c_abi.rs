@@ -341,7 +341,15 @@ fn gnucobol_calls_need_no_argument_count() {
     let crate_dir = Path::new(oliviadb_dli_ffi::SOURCE_DIR);
     let lib = lib_dir();
     let want = "ISRT   \nISRT   \nISRT   \nGU      K002second          \nGU   GE\nGU      K002second          \nGN      K003third           \nGN   GB\nDLET   \nGU   GE\n";
-    for variant in ["nocount", "withcount"] {
+    // Units of work backed out and gone on from in one process (OliviaDB/oliviadb#663): an ISRT
+    // that is backed out is not found by the GU after it (GE), a later unit's ISRT is accepted
+    // (blank status), and what it inserted is read back.
+    let backout = "ISRT   \nGU   GE\nISRT   \nISRT   \nGU      K003third           \n";
+    // RETURN-CODE after calls that end in GE (OliviaDB/oliviadb#665): IMS's COBOL interface
+    // routine does not return the status as its result (Application Programming, IMS 15.1,
+    // chapter 11, C language example note 8), so a GnuCOBOL program's RETURN-CODE stays 0.
+    let retcode = "GU GE RC +000000000\nGU GE RC +000000000\n";
+    for (variant, want) in [("nocount", want), ("withcount", want), ("backout", backout), ("retcode", retcode), ("reschedule", "ISRT   \nISRT   \nISRT   \n")] {
         let d = tmp(variant);
         let exe = executable(&d, "prog");
         let st = Command::new("cobc")

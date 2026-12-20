@@ -222,6 +222,7 @@ fn dli_app() -> &'static Arc<oliviadb_server::App> {
             runtime: oliviadb_dli::Runtime::ASCII_BE,
             views: vec![],
             randomizers: vec![],
+            mapping: None,
             programs: Some(ProgramsConfig {
                 unix: None,
                 lock_timeout: Some(std::time::Duration::from_millis(10)),

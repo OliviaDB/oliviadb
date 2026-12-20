@@ -2,7 +2,7 @@
 //! A scheduled program: its PSB, the state of each PCB (position, parentage, hold) and
 //! its unit of work. Calls follow the IMS "Application Programming APIs" manual; where
 //! the manual leaves behaviour open, the comment at the code says what OliviaDB does (see
-//! `docs/status.md` for what is covered and what is not).
+//! `docs/engineering-notes.md` for what is covered and what is not).
 //!
 //! Database calls (GU, GN, GNP, GHU, GHN, GHNP, ISRT, REPL, DLET) run against the view a
 //! PCB defines ([`crate::view`]): command codes C, D, F, L, N, P, Q, U, V and `-`, path
@@ -1055,10 +1055,14 @@ impl Program {
 
     /// Bytes of I/O area a call on `pcb` may read or write (a path through every
     /// segment of the view; system service calls take their lengths from their
-    /// arguments).
+    /// arguments). A GSAM PCB has no segments: its I/O area is a record, at most RECORD=
+    /// bytes (Application Programming, IMS 15.5, "GSAM record formats", p.287: a fixed-length
+    /// record is the I/O area's first RECORD= bytes, a variable- or undefined-length one at most
+    /// RECORD= bytes with its length).
     pub fn io_size(&self, pcb: PcbRef) -> usize {
         match pcb {
             PcbRef::Io => 0,
+            PcbRef::Db(i) if self.pcbs.get(i).is_some_and(|p| p.gsam.is_some()) => self.pcbs[i].gsam.as_ref().map_or(0, |g| g.record),
             PcbRef::Db(i) => self.pcbs.get(i).map_or(0, |p| p.vtypes.iter().map(|v| v.user.as_ref().map_or(v.bytes, |u| u.len)).sum()),
         }
     }

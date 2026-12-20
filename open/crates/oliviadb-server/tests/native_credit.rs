@@ -299,3 +299,61 @@ async fn started_is_sent_whatever_the_credit() {
     let got = c.take_changes(3, 1).await;
     assert!(String::from_utf8_lossy(&got[0].body).contains("d1"), "{:?}", String::from_utf8_lossy(&got[0].body));
 }
+
+/// OliviaDB/oliviadb#597 (spec/native-protocol.md 3, `limit`): on a CHANGES stream `limit` is the size of one
+/// read of the log, as the batch of `GET /v1/changes`; it neither ends nor bounds the stream. Five documents
+/// were written, `limit=2` without credit: all five frames come (and a later write too); a value outside 1 to
+/// 1000 is refused with 422, as over HTTP. The counts are the documents the test wrote.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn limit_is_the_size_of_a_read_and_does_not_bound_the_stream() {
+    let app = app("limit");
+    let a = serve(app.clone(), Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    for id in ["d1", "d2", "d3", "d4", "d5"] {
+        write(&app, id);
+    }
+    c.changes(3, &[("path", "Doc/*"), ("from", "start"), ("limit", "2")]).await;
+    assert_eq!(c.take_changes(3, 5).await.len(), 5, "limit=2 did not bound the stream");
+    write(&app, "d6");
+    assert_eq!(c.take_changes(3, 1).await.len(), 1, "the stream goes on after limit frames");
+    for bad in ["0", "1001", "x"] {
+        c.changes(5, &[("path", "Doc/*"), ("from", "start"), ("limit", bad)]).await;
+        let f = loop {
+            let f = c.recv().await.expect("an answer");
+            if f.stream == 5 {
+                break f;
+            }
+        };
+        assert_eq!(f.op, op::ERROR, "limit={bad}");
+        let (status, p) = error_problem(&f);
+        assert_eq!(status, 422, "limit={bad}: {p}");
+    }
+}
+
+/// The `position` of a CHANGE frame body (`cflags:u8 position:str ...`, spec/native-protocol.md 6.2).
+fn change_position(body: &[u8]) -> String {
+    // A position is a few bytes: its length is one varint byte.
+    let len = body[1] as usize;
+    assert!(len < 0x80);
+    String::from_utf8(body[2..2 + len].to_vec()).unwrap()
+}
+
+/// `from` as a position starts the stream after it (spec/native-protocol.md 4, "Starting a change stream": STARTED
+/// carries "the position the stream starts after"): the change whose position is given is not delivered again, so a
+/// consumer that resumes from the position of the last change it handled sees each change once (issue 577).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_a_position_starts_after_the_change_at_that_position() {
+    let app = app("exclusive");
+    let a = serve(app.clone(), Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    for id in ["e1", "e2", "e3", "e4"] {
+        write(&app, id);
+    }
+    c.changes(3, &[("path", "Doc/*"), ("from", "start"), ("credit", "10")]).await;
+    let all = c.take_changes(3, 4).await;
+    let positions: Vec<String> = all.iter().map(|f| change_position(&f.body)).collect();
+    c.changes(5, &[("path", "Doc/*"), ("from", &positions[1]), ("credit", "10")]).await;
+    let rest = c.take_changes(5, 2).await;
+    assert_eq!(rest.iter().map(|f| change_position(&f.body)).collect::<Vec<_>>(), positions[2..], "the change at the position is not sent again");
+    c.silent(5, Duration::from_millis(200)).await;
+}

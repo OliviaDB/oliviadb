@@ -51,6 +51,8 @@ extra_css:
   - assets/extra.css
 extra_javascript:
   - assets/diagram-zoom.js
+  # On an older or development version, a notice with a link to the same page in latest.
+  - assets/version-banner.js
 extra:
   version:
     provider: mike
@@ -158,10 +160,18 @@ nav:
   - Legacy & DL/I:
       - Overview: legacy.md
       - "Start: a COBOL DL/I program": dli-quickstart.md
+      - "Run a DL/I program: dlirun and dlipp": dli-run.md
+      - "Example: AWS CardDemo's IMS module": carddemo-ims.md
+      - "Sample: an IMS estate for conversion tools": dli-sample.md
+      - "GnuCOBOL: how CALL CBLTDLI is resolved": dli-gnucobol.md
+      - "Unit tests with COBOL Check": cobol-check.md
+      - "opensource COBOL 4J": cobol4j.md
+      - "Mainframe files with Cobrix": cobrix.md
       - Status code coverage: dli-coverage.md
       - Compatibility matrix: dli-compat-matrix.md
       - Conformance mutation score: conformance-mutation.md
       - Semantic catalog from COBOL: semantic-catalog.md
+      - "Java records from DBD, PSB and copybooks": dli-codegen-java.md
       - Embedding the DL/I layer: integration.md
       - DL/I API by language: dli-api-by-language.md
       - "Fast Path and HALDB (Enterprise)": fastpath-haldb.md
@@ -215,6 +225,7 @@ nav:
       - "Distributed: multi-Raft plan (Enterprise)": multi-raft.md
       - Designs considered: considered.md
       - Status: status.md
+      - Engineering notes: engineering-notes.md
   - Release notes: release-notes.md
 exclude_docs: |
   requirements.txt

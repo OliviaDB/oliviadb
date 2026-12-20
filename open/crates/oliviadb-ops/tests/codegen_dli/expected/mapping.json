@@ -1,0 +1,343 @@
+{
+  "databases": [
+    {
+      "dbd": "AUTHDB",
+      "segments": [
+        {
+          "bytes": 60,
+          "copybook": {
+            "member": "AUTSUM.cpy",
+            "record": ""
+          },
+          "fields": [
+            {
+              "dbd_name": "ACCTID",
+              "encoding": "packed",
+              "labels": [],
+              "length": 6,
+              "name": "SUM-ACCT-ID",
+              "offset": 0,
+              "origin": "copybook",
+              "scale": 0,
+              "signed": true,
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "zoned",
+              "labels": [],
+              "length": 9,
+              "name": "SUM-CUST-ID",
+              "offset": 6,
+              "origin": "copybook",
+              "scale": 0,
+              "signed": false,
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "char",
+              "labels": [
+                [
+                  "O",
+                  "SUM-OPEN"
+                ],
+                [
+                  "C",
+                  "SUM-CLOSED"
+                ]
+              ],
+              "length": 1,
+              "name": "SUM-STATUS",
+              "offset": 15,
+              "origin": "copybook",
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "char",
+              "labels": [],
+              "length": 2,
+              "name": "SUM-FLAG(1)",
+              "offset": 16,
+              "origin": "copybook",
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "char",
+              "labels": [],
+              "length": 2,
+              "name": "SUM-FLAG(2)",
+              "offset": 18,
+              "origin": "copybook",
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "char",
+              "labels": [],
+              "length": 2,
+              "name": "SUM-FLAG(3)",
+              "offset": 20,
+              "origin": "copybook",
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "packed",
+              "labels": [],
+              "length": 5,
+              "name": "SUM-LIMIT",
+              "offset": 22,
+              "origin": "copybook",
+              "scale": 2,
+              "signed": true,
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "binary",
+              "labels": [],
+              "length": 2,
+              "name": "SUM-COUNT",
+              "offset": 27,
+              "origin": "copybook",
+              "scale": 0,
+              "signed": true,
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "binary",
+              "labels": [],
+              "length": 4,
+              "name": "SUM-TOTAL",
+              "offset": 29,
+              "origin": "copybook",
+              "scale": 0,
+              "signed": true,
+              "when": null
+            }
+          ],
+          "key": "ACCTID",
+          "name": "AUTSUM",
+          "parent": null,
+          "unique": true
+        },
+        {
+          "bytes": 80,
+          "copybook": {
+            "member": "AUTDTL.cpy",
+            "record": ""
+          },
+          "fields": [
+            {
+              "dbd_name": null,
+              "encoding": "hex",
+              "labels": [],
+              "length": 8,
+              "name": "AUTKEY",
+              "offset": 0,
+              "origin": "dbd",
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "packed",
+              "labels": [],
+              "length": 3,
+              "name": "DTL-DATE",
+              "offset": 0,
+              "origin": "copybook",
+              "scale": 0,
+              "signed": true,
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "packed",
+              "labels": [],
+              "length": 5,
+              "name": "DTL-TIME",
+              "offset": 3,
+              "origin": "copybook",
+              "scale": 0,
+              "signed": true,
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "char",
+              "labels": [],
+              "length": 1,
+              "name": "DTL-KIND",
+              "offset": 8,
+              "origin": "copybook",
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "packed",
+              "labels": [],
+              "length": 5,
+              "name": "DTL-AMOUNT",
+              "offset": 9,
+              "origin": "copybook",
+              "scale": 2,
+              "signed": true,
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "char",
+              "labels": [],
+              "length": 6,
+              "name": "DTL-CARD-BIN",
+              "offset": 14,
+              "origin": "copybook",
+              "when": {
+                "field": "DTL-KIND",
+                "values": [
+                  "C"
+                ]
+              }
+            },
+            {
+              "dbd_name": null,
+              "encoding": "char",
+              "labels": [],
+              "length": 16,
+              "name": "DTL-CARD-TEXT",
+              "offset": 14,
+              "origin": "copybook",
+              "when": null
+            },
+            {
+              "dbd_name": null,
+              "encoding": "char",
+              "labels": [],
+              "length": 10,
+              "name": "DTL-CARD-REST",
+              "offset": 20,
+              "origin": "copybook",
+              "when": {
+                "field": "DTL-KIND",
+                "values": [
+                  "C"
+                ]
+              }
+            },
+            {
+              "dbd_name": null,
+              "encoding": "char",
+              "labels": [],
+              "length": 30,
+              "name": "DTL-MERCHANT",
+              "offset": 30,
+              "origin": "copybook",
+              "when": null
+            }
+          ],
+          "key": "AUTKEY",
+          "name": "AUTDTL",
+          "parent": "AUTSUM",
+          "unique": true
+        },
+        {
+          "bytes": 20,
+          "copybook": null,
+          "fields": [
+            {
+              "dbd_name": null,
+              "encoding": "char",
+              "labels": [],
+              "length": 20,
+              "name": "NOTETXT",
+              "offset": 0,
+              "origin": "dbd",
+              "when": null
+            }
+          ],
+          "key": null,
+          "name": "AUTNOTE",
+          "parent": "AUTSUM",
+          "unique": false
+        }
+      ]
+    }
+  ],
+  "psbs": [
+    {
+      "lang": "COBOL",
+      "name": "AUTRD",
+      "pcbs": [
+        {
+          "dbd": "AUTHDB",
+          "procopt": "G",
+          "segments": [
+            {
+              "fields": [],
+              "name": "AUTSUM",
+              "operations": [
+                "get"
+              ],
+              "procopt": "G"
+            },
+            {
+              "fields": [],
+              "name": "AUTDTL",
+              "operations": [
+                "get"
+              ],
+              "procopt": "G"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "lang": "COBOL",
+      "name": "AUTUPD",
+      "pcbs": [
+        {
+          "dbd": "AUTHDB",
+          "procopt": "G",
+          "segments": [
+            {
+              "fields": [],
+              "name": "AUTSUM",
+              "operations": [
+                "get",
+                "replace",
+                "insert",
+                "delete"
+              ],
+              "procopt": "A"
+            },
+            {
+              "fields": [],
+              "name": "AUTDTL",
+              "operations": [
+                "get",
+                "insert"
+              ],
+              "procopt": "GI"
+            },
+            {
+              "fields": [],
+              "name": "AUTNOTE",
+              "operations": [
+                "get",
+                "replace",
+                "delete"
+              ],
+              "procopt": "GRD"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "schema": "oliviadb-dli-mapping/1"
+}

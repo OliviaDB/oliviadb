@@ -141,3 +141,40 @@ fn registry_refuses_stale_and_forged_handles() {
     assert!(!registry::close(h), "closing twice does nothing");
     assert_eq!(registry::add(std::ptr::null_mut()), 0);
 }
+
+/// OliviaDB/oliviadb#623: bytes that are not UTF-8 in the body, the tenant or the path are refused by name
+/// (return -1 and a message), not turned into an empty text that answers "unexpected end". The bytes are
+/// `ff fe`, which are not UTF-8 (RFC 3629, section 3: 0xFF and 0xFE never occur).
+#[test]
+fn text_that_is_not_utf8_is_refused_by_name() {
+    let h = open();
+    for (field, bad_tenant, bad_body, bad_path) in
+        [("the request body", false, true, false), ("the tenant", true, false, false), ("the path", false, false, true)]
+    {
+        let bad = [0xffu8, 0xfe];
+        let (tenant, body, path): (&[u8], &[u8], &[u8]) =
+            (if bad_tenant { &bad } else { b"t1" }, if bad_body { &bad } else { b"{}" }, if bad_path { &bad } else { b"/v1/aggregates/Account" });
+        let (mut st, mut out, mut n) = (0u16, std::ptr::null_mut(), 0usize);
+        let rc = unsafe {
+            oliviadb_embedded_request(
+                h,
+                tenant.as_ptr(),
+                tenant.len(),
+                b"svc".as_ptr(),
+                3,
+                b"POST".as_ptr(),
+                4,
+                path.as_ptr(),
+                path.len(),
+                body.as_ptr(),
+                body.len(),
+                &mut st,
+                &mut out,
+                &mut n,
+            )
+        };
+        assert_eq!(rc, -1);
+        assert_eq!(take(out, n), format!("{field} is not UTF-8"));
+    }
+    unsafe { oliviadb_embedded_close(h) };
+}

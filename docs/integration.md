@@ -275,7 +275,12 @@ name its DBDs use, before the database is first used:
   input reads DD1 and output rewrites DD2; an HSAM load writes DD2, other HSAM PCBs read DD1.
   Settings apply to programs scheduled afterwards.
 * **Unload and reload.** `oliviadb_export(sys, dbd, path)` and `oliviadb_import(sys, dbd, path,
-  runtime)` in the portable format of `spec/unload-format.md`.
+  runtime)` in the portable format of `spec/unload-format.md`. A load takes the sorted bulk path
+  into an empty database; into a database whose segments were deleted it is refused with an error
+  that names the deleted keys (tombstones), since the deleted keys would hide the loaded segments.
+  Java: `OliviaDbSystem.exportDatabase`, `importDatabase` and `loadHdUnload` (JNI `exportDatabase`,
+  `importDatabase`, `loadHdUnload`); `loadHdUnload` fails with an error that names the call in a
+  library without the Enterprise extension.
 
 The Rust API has the same: `System::map_database`, `System::set_resolver`,
 `System::export_database` / `import_database`, `System::set_dd` / `clear_dds` /
@@ -705,6 +710,9 @@ stores and runs the calls (`spec/dli-programs.md`; the server's side: [the netwo
 API](network-api.md), "DL/I programs"). The programs do not change: the library sends their
 calls to the server when told to.
 
+The `OLIVIADB_DLI_*` variables below fill every setting the connect options (the JSON object of
+`oliviadb_connect`, `Library.connect()` in Python) do not give; an option wins over its variable.
+
 | setting | meaning |
 |---|---|
 | `OLIVIADB_DLI_SERVER` | `host:port` (the native protocol over TLS, ALPN `oliviadb/1`) or `unix:/path` (a Unix socket of the server's host) |
@@ -895,6 +903,15 @@ Use individual calls when the next member's inputs depend on the mutation's feed
 there is application work between calls, or the program must make a commit point.
 The group API requires client mode and a server that negotiates the feature. Group sizes,
 response and connection-loss rules are in [DL/I programs §3.7](spec/dli-programs.md#37-ordered-database-call-groups).
+
+## C ABI version 21: unit tests of programs
+
+`oliviadb_test_schedule(dir, library, psb, runtime)`, `oliviadb_test_reset()` and
+`oliviadb_test_end()` serve a test framework that runs the program under test in one process, case
+after case: schedule once on a store, back out between cases, close at the end. What each does and
+a COBOL Check run that uses them: [Unit tests with COBOL Check](cobol-check.md). They are plain
+C entries, so a `CALL` from COBOL reaches them like any other; they are not wrapped in the Python and
+Java bindings, whose own tests use the engine API.
 
 ## C ABI version 20: replace a whole database in one call
 

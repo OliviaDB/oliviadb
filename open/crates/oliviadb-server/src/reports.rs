@@ -21,6 +21,46 @@ fn each(mem: &Memory, f: impl Fn(&str, &Db) -> Value) -> Vec<Value> {
     vec![mem.with_tree(true, |d| f("durable", d)), mem.with_tree(false, |d| f("session", d)), mem.state.with_tree(|d| f("state", d))]
 }
 
+/// Add the DL/I databases' check (`System::check`: the databases, their record locality and the
+/// cross checks) to the storage report `v`, as `oliviadb check --store` prints it: the stores
+/// are listed after the server's trees, `databases` are the DL/I databases, the findings are
+/// merged and `result` / `exit_code` are the worse of the two (OliviaDB/oliviadb#436).
+pub fn merge_dli_check(v: &mut Value, dli: &Value) {
+    let rank = |r: &str| match r {
+        "error" => 3,
+        "warning" => 2,
+        "info" => 1,
+        _ => 0,
+    };
+    let Value::Object(o) = v else { return };
+    let offset = o.get("stores").and_then(Value::as_array).map_or(0, Vec::len);
+    if let Some(s) = dli["stores"].as_array()
+        && let Some(a) = o.entry("stores").or_insert(json!([])).as_array_mut()
+    {
+        a.extend(s.iter().cloned());
+    }
+    o.insert("databases".into(), dli["databases"].clone());
+    if let Some(f) = dli["findings"].as_array() {
+        let fs = o.entry("findings").or_insert(json!([]));
+        for x in f {
+            let mut x = x.clone();
+            if let Some(i) = x["store"].as_u64() {
+                x["store"] = json!(i as usize + offset);
+            }
+            if let Some(a) = fs.as_array_mut() {
+                a.push(x);
+            }
+        }
+    }
+    let (a, b) = (o["result"].as_str().unwrap_or("clean").to_string(), dli["result"].as_str().unwrap_or("clean").to_string());
+    let worse = if rank(&b) > rank(&a) { b } else { a };
+    o.insert("result".into(), json!(worse));
+    let code = o["exit_code"].as_i64().unwrap_or(0).max(dli["exit_code"].as_i64().unwrap_or(0));
+    o.insert("exit_code".into(), json!(code));
+    let sup = o["suppressed"].as_u64().unwrap_or(0) + dli["suppressed"].as_u64().unwrap_or(0);
+    o.insert("suppressed".into(), json!(sup));
+}
+
 /// The report `name` of the server's storage, `None` for an unknown name. The shapes are
 /// those of the DL/I layer's reports (`oliviadb check --json`: `version`, `result`,
 /// `exit_code`, `stores`, `findings` with the code `storage`, docs/operations.md), so one
@@ -72,14 +112,17 @@ pub fn storage_report(mem: &Memory, name: &str) -> Option<Value> {
                 let frozen =
                     d.frozen().map(|f| json!({"kind": format!("{:?}", f.kind).to_lowercase(), "detail": f.detail, "at_millis": f.at_millis, "count": f.count}));
                 json!({"tree": t, "last_version": big(d.last_ts()), "gc_watermark": big(d.gc_watermark()), "frozen": frozen,
+                       "memtable_bytes": d.diagnostics().memtable_bytes,
                        "commits": s.commits, "flushes": s.flushes, "compactions": s.compactions,
                        "bytes_logged": s.bytes_logged, "bytes_flushed": s.bytes_flushed, "bytes_compacted": s.bytes_compacted,
                        "block_cache": {"hits": hits, "misses": misses}})
             });
+            let (mem_used, mem_budget) = mem.memtable_node();
             let txs = mem.state.tx_stats();
             let sum = |k: &str| trees.iter().map(|t| t["block_cache"][k].as_u64().unwrap_or(0)).sum::<u64>();
             Some(json!({"version": trees[0]["last_version"].clone(), "frozen": trees.iter().any(|t| !t["frozen"].is_null()),
                         "block_cache": {"hits": sum("hits"), "misses": sum("misses")}, "trees": trees,
+                        "memtable": {"used_bytes": mem_used, "budget_bytes": mem_budget},
                         "transactions": {"transactions": txs.transactions, "attempts": txs.attempts, "pessimistic_attempts": txs.pessimistic_attempts, "failed": txs.failed},
                         "models": mem.model_health().into_iter().map(|(role, h)| (role.to_string(), json!({
                             "id": h.model, "calls": h.calls, "failures": h.failures, "consecutive_failures": h.consecutive_failures,

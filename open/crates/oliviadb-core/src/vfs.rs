@@ -147,6 +147,11 @@ pub fn disable_sync() {
     NO_SYNC.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// Whether [`disable_sync`] was called in this process (for tests and diagnostics).
+pub fn sync_disabled() -> bool {
+    no_sync()
+}
+
 fn no_sync() -> bool {
     NO_SYNC.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -161,6 +166,64 @@ impl OsVfs {
     }
 }
 
+/// The operating system's file system without any sync, for the stores opened through it
+/// only: unlike [`disable_sync`] (the whole process), another store opened through
+/// [`OsVfs`] in the same process keeps syncing. A commit is durable in the operating
+/// system's cache only; for data that is thrown away (an embedded test store), never for
+/// data that must be kept.
+#[derive(Default, Debug, Clone, Copy)]
+pub struct UnsyncedOsVfs;
+
+impl UnsyncedOsVfs {
+    pub fn arc() -> Arc<dyn Vfs> {
+        Arc::new(UnsyncedOsVfs)
+    }
+}
+
+/// The one implementation behind [`OsVfs`] and [`UnsyncedOsVfs`].
+struct Os {
+    nosync: bool,
+}
+
+macro_rules! delegate_vfs {
+    ($t:ty, $nosync:expr) => {
+        impl Vfs for $t {
+            fn create(&self, path: &str) -> Result<Box<dyn VFile>> {
+                Os { nosync: $nosync }.create(path)
+            }
+            fn open(&self, path: &str) -> Result<Box<dyn VFile>> {
+                Os { nosync: $nosync }.open(path)
+            }
+            fn exists(&self, path: &str) -> bool {
+                Os { nosync: $nosync }.exists(path)
+            }
+            fn remove(&self, path: &str) -> Result<()> {
+                Os { nosync: $nosync }.remove(path)
+            }
+            fn rename(&self, from: &str, to: &str) -> Result<()> {
+                Os { nosync: $nosync }.rename(from, to)
+            }
+            fn list(&self, dir: &str) -> Result<Vec<String>> {
+                Os { nosync: $nosync }.list(dir)
+            }
+            fn mkdir_all(&self, dir: &str) -> Result<()> {
+                Os { nosync: $nosync }.mkdir_all(dir)
+            }
+            fn sync_dir(&self, dir: &str) -> Result<()> {
+                Os { nosync: $nosync }.sync_dir(dir)
+            }
+            fn lock_store(&self, dir: &str) -> Result<StoreLock> {
+                Os { nosync: $nosync }.lock_store(dir)
+            }
+            fn link_or_copy(&self, from: &str, to: &str) -> Result<()> {
+                Os { nosync: $nosync }.link_or_copy(from, to)
+            }
+        }
+    };
+}
+delegate_vfs!(OsVfs, false);
+delegate_vfs!(UnsyncedOsVfs, true);
+
 // VFS names use slashes even on Windows. The Win32 extended-length namespace (e.g.
 // a path returned by canonicalize) does not translate them to backslashes.
 fn os_path(path: &str) -> std::borrow::Cow<'_, str> {
@@ -172,6 +235,8 @@ fn os_path(path: &str) -> std::borrow::Cow<'_, str> {
 }
 
 struct OsFile {
+    /// This file is never synced (the store was opened with [`UnsyncedOsVfs`]).
+    nosync: bool,
     f: std::fs::File,
     len: u64,
     /// The file's size on disk when it is preallocated (at least `len`), and the step it
@@ -227,14 +292,15 @@ impl VFile for OsFile {
         Ok(())
     }
     fn sync(&mut self) -> Result<()> {
-        if no_sync() {
+        if self.nosync || no_sync() {
             return Ok(());
         }
         Ok(self.f.sync_data()?)
     }
     fn syncer(&self) -> Option<Syncer> {
         let f = self.f.try_clone().ok()?;
-        Some(Box::new(move || if no_sync() { Ok(()) } else { Ok(f.sync_data()?) }))
+        let nosync = self.nosync;
+        Some(Box::new(move || if nosync || no_sync() { Ok(()) } else { Ok(f.sync_data()?) }))
     }
     fn truncate(&mut self, len: u64) -> Result<()> {
         use std::io::{Seek, SeekFrom};
@@ -275,7 +341,7 @@ impl OsFile {
             self.f.write_all_at(&zeros[..n], at)?;
             at += n as u64;
         }
-        if !no_sync() {
+        if !(self.nosync || no_sync()) {
             self.f.sync_all()?;
         }
         self.cap = want;
@@ -328,7 +394,7 @@ fn try_lock_store(file: &std::fs::File) -> std::result::Result<(), std::fs::TryL
     if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION) { Err(TryLockError::WouldBlock) } else { Err(TryLockError::Error(error)) }
 }
 
-impl Vfs for OsVfs {
+impl Vfs for Os {
     fn link_or_copy(&self, from: &str, to: &str) -> Result<()> {
         match std::fs::hard_link(os_path(from).as_ref(), os_path(to).as_ref()) {
             Ok(()) => Ok(()),
@@ -337,13 +403,13 @@ impl Vfs for OsVfs {
     }
     fn create(&self, path: &str) -> Result<Box<dyn VFile>> {
         let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(os_path(path).as_ref())?;
-        Ok(Box::new(OsFile { f, len: 0, cap: 0, step: 0 }))
+        Ok(Box::new(OsFile { nosync: self.nosync, f, len: 0, cap: 0, step: 0 }))
     }
     fn open(&self, path: &str) -> Result<Box<dyn VFile>> {
         use std::io::{Seek, SeekFrom};
         let mut f = std::fs::OpenOptions::new().read(true).write(true).open(os_path(path).as_ref())?;
         let len = f.seek(SeekFrom::End(0))?;
-        Ok(Box::new(OsFile { f, len, cap: len, step: 0 }))
+        Ok(Box::new(OsFile { nosync: self.nosync, f, len, cap: len, step: 0 }))
     }
     fn exists(&self, path: &str) -> bool {
         std::path::Path::new(os_path(path).as_ref()).exists()
@@ -369,7 +435,7 @@ impl Vfs for OsVfs {
     }
     fn sync_dir(&self, dir: &str) -> Result<()> {
         #[cfg(unix)]
-        if !no_sync() {
+        if !(self.nosync || no_sync()) {
             std::fs::File::open(dir)?.sync_all()?;
         }
         #[cfg(not(unix))]

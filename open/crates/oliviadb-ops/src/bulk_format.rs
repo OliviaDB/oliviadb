@@ -18,6 +18,21 @@ use std::sync::Arc;
 
 const HEADER: [&str; 2] = ["path", "fields"];
 const PARQUET_SCHEMA: &str = "message oliviadb_bulk { REQUIRED BINARY path (UTF8); REQUIRED BINARY fields (UTF8); }";
+/// Whether `fields` are the two columns `path` and `fields`, in that order, each REQUIRED BINARY that is
+/// UTF-8 text: annotated `UTF8` (the converted type this crate writes) or `STRING` (the logical type
+/// that Apache Spark and parquet-mr write, which also carries `UTF8`). Parquet Format, "Logical Types".
+fn has_bulk_columns(fields: &[parquet::schema::types::TypePtr]) -> bool {
+    use parquet::basic::{ConvertedType, LogicalType, Repetition, Type as Physical};
+    fields.len() == 2
+        && fields.iter().zip(HEADER).all(|(f, name)| {
+            f.is_primitive()
+                && f.name() == name
+                && f.get_physical_type() == Physical::BYTE_ARRAY
+                && f.get_basic_info().repetition() == Repetition::REQUIRED
+                && (f.get_basic_info().converted_type() == ConvertedType::UTF8 || matches!(f.get_basic_info().logical_type_ref(), Some(LogicalType::String)))
+        })
+}
+
 const MAX_LINE: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -116,8 +131,7 @@ pub fn read(format: Format, file: File) -> Result<Box<dyn Iterator<Item = Result
         }
         Format::Parquet => {
             let reader = SerializedFileReader::new(file).map_err(err)?;
-            let expected = parse_message_type(PARQUET_SCHEMA).map_err(err)?;
-            if reader.metadata().file_metadata().schema().get_fields() != expected.get_fields() {
+            if !has_bulk_columns(reader.metadata().file_metadata().schema().get_fields()) {
                 return Err("Parquet must have required UTF-8 columns path and fields, in that order".into());
             }
             let rows = RowIter::from_file_into(Box::new(reader));
@@ -267,6 +281,45 @@ mod tests {
                 assert_eq!(read_path(format, &path).unwrap().collect::<Result<Vec<_>, _>>().unwrap(), records);
             }
         }
+    }
+
+    /// A file as Apache Spark writes it (`required binary path (STRING)`: the logical type STRING, snappy
+    /// compression), which a load must accept as it accepts this crate's own `(UTF8)` columns. The schema
+    /// text is the one Spark 3.5 printed for a DataFrame with two non-nullable string columns.
+    #[test]
+    fn parquet_with_string_logical_type_is_read() {
+        use parquet::data_type::ByteArray;
+        let schema = Arc::new(parse_message_type("message spark_schema { required binary path (STRING); required binary fields (STRING); }").unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("spark.parquet");
+        let props = Arc::new(WriterProperties::builder().set_compression(Compression::SNAPPY).build());
+        let mut writer = SerializedFileWriter::new(File::create(&path).unwrap(), schema, props).unwrap();
+        let mut group = writer.next_row_group().unwrap();
+        for values in [["Part/P1", "Part/P2"], ["{\"a\":\"1\"}", "{}"]] {
+            let mut col = group.next_column().unwrap().unwrap();
+            let data: Vec<ByteArray> = values.iter().map(|v| ByteArray::from(*v)).collect();
+            col.typed::<ByteArrayType>().write_batch(&data, None, None).unwrap();
+            col.close().unwrap();
+        }
+        group.close().unwrap();
+        writer.close().unwrap();
+        let rows = read_path(Format::Parquet, &path).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(serde_json::to_value(&rows[0]).unwrap(), json!({"path":"Part/P1","fields":{"a":"1"}}));
+        // Other columns are still refused.
+        let other = Arc::new(parse_message_type("message m { optional binary path (STRING); required binary fields (STRING); }").unwrap());
+        let p2 = temp.path().join("optional.parquet");
+        let mut w = SerializedFileWriter::new(File::create(&p2).unwrap(), other, Arc::new(WriterProperties::builder().build())).unwrap();
+        let mut g = w.next_row_group().unwrap();
+        let mut c = g.next_column().unwrap().unwrap();
+        c.typed::<ByteArrayType>().write_batch(&[ByteArray::from("Part/P1")], Some(&[1]), None).unwrap();
+        c.close().unwrap();
+        let mut c = g.next_column().unwrap().unwrap();
+        c.typed::<ByteArrayType>().write_batch(&[ByteArray::from("{}")], None, None).unwrap();
+        c.close().unwrap();
+        g.close().unwrap();
+        w.close().unwrap();
+        assert!(read_path(Format::Parquet, &p2).err().unwrap().to_string().contains("required UTF-8 columns"));
     }
 
     #[test]

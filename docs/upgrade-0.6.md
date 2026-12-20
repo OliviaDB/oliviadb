@@ -160,10 +160,31 @@ The key scope `memory` permitted every write, to aggregates as well as to agent 
 
 A request that gives both names of one setting is refused, with the status of the call: `state_put` with `expected_revision` and
 `expected_version` answers 409 (`give expected_revision or its deprecated alias expected_version, not both`; the
-detail of a version conflict that follows always says `expected_version`, whichever name was sent), and `memory_read` with
+detail of a version conflict that follows names `expected_revision` and the actual revision, whichever name was sent, and the problem document has them as the members `expected_revision` and `actual_revision`), and `memory_read` with
 `before` and `before_count` answers 422. `state_update` and `state_delete` take neither name.
 
 What to do: change `memory` to `write` in your key configuration when you next edit it; read `revision` instead of `version` from state answers. The OpenAPI document lists the scope `oliviadb.write`; a token that carries `oliviadb.memory` is still accepted.
+
+## LangGraph.js: threads written by 0.6.0
+
+`@olivia-db/langgraph` 0.6.1 gives a fork its own channel versions, so a fork no longer overwrites the original branch.
+A thread written by 0.6.0 keeps integer versions, so it cannot be forked: the `put` of a fork is refused with
+`LegacyThreadForkError` (reading and continuing work). Start a new thread to use time travel on it
+([LangGraph.js](framework-adapters/langgraph.md#langgraph-js-checkpointer)).
+
+## Rolling back from 0.6.1 with lz4 tables
+
+`compression: "lz4"` in the configuration (or `OLIVIADB_TABLE_COMPRESSION=lz4`) writes tables in format 4. A
+0.6.0 server cannot read them, and its message reads like damage, not like a version problem:
+
+```
+oliviadb-server WARNING: the last orderly stop was by version 0.6.1; this is 0.6.0
+oliviadb-server: fatal: memory: invalid: agent state: engine: corruption: table 18: bad magic
+```
+
+The data is healthy: do not restore a backup or run repairs over it. Start 0.6.1 again with `compression`
+`none` (compaction rewrites the tables in format 3 over time) or keep running 0.6.1. A value that is not a
+codec (`zstd` is reserved, not offered) stops the start; the start log says `table compression: lz4 (from ...)`.
 
 ## Rolling back to 0.5.x
 
@@ -245,7 +266,7 @@ Before 0.6.0 a profile with no `txn scope` line was `aggregate`: a transaction t
 
 What to do:
 
-1. Run `oliviadb profile check schema.olv`: each inferred scope is listed as `scope NAME: txn scope cross (inferred ...)`.
+1. Run `oliviadb profile check schema.olv`: each inferred scope is listed as `profile NAME: txn scope cross (inferred ...)`.
 2. A profile that must stay to one aggregate record: write `txn scope aggregate`. A profile that should bound its transactions, or write more than 16 records at once: write `txn scope cross max N records on (A, B)`.
 3. A server with `"cross_txn": false` is not affected: it keeps an inferred scope at `aggregate` and starts (an explicit `txn scope cross` still keeps it from starting).
 

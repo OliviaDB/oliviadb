@@ -23,3 +23,17 @@ fn server_json_agrees_with_the_image_and_the_version() {
     let dockerfile = std::fs::read_to_string(root().join("docker/mcp.Dockerfile")).unwrap();
     assert!(dockerfile.contains(&format!("LABEL io.modelcontextprotocol.server.name=\"{name}\"")), "the image label is the name of server.json");
 }
+
+/// Issue 553: the registry entry and the image's entry point use the 0.6 names (`OLIVIADB_SCOPES`,
+/// scope `write`), with `OLIVIADB_PROFILES` kept as the alias.
+#[test]
+fn the_registry_entry_names_the_scopes_variable() {
+    let j: Value = serde_json::from_str(&std::fs::read_to_string(root().join("server.json")).unwrap()).unwrap();
+    let vars = j["packages"][0]["environmentVariables"].as_array().unwrap();
+    let v = vars.iter().find(|v| v["name"] == "OLIVIADB_SCOPES").expect("OLIVIADB_SCOPES is listed");
+    let d = v["description"].as_str().unwrap();
+    assert!(d.contains("read, write, admin, memory_audit (default read,write)") && !d.contains("memory,") && d.contains("OLIVIADB_PROFILES"), "{d}");
+    assert!(vars.iter().all(|v| v["name"] != "OLIVIADB_PROFILES"));
+    let e = std::fs::read_to_string(root().join("docker/mcp-entrypoint.sh")).unwrap();
+    assert!(e.contains("--scopes \"${OLIVIADB_SCOPES:-${OLIVIADB_PROFILES:-read,write}}\""), "{e}");
+}

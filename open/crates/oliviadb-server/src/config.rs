@@ -74,8 +74,8 @@
 //! blocking settings also apply to native REQUEST frames), each
 //! optional, defaults in spec/server-limits.md 8 (1024 connections, 256 from one address, 0 for
 //! none; 10 s for the TLS handshake and for a request's head, 60 s for its body, 60 s without a
-//! request in flight; 1000 requests a second from one address with bursts of 2000, 500 of one
-//! caller with bursts of 1000, 0 for none; 256 requests worked on at a time, a 5 s wait).
+//! request in flight; 20000 requests a second from one address with bursts of 40000, 10000 of
+//! one caller with bursts of 20000, 0 for none; 256 requests worked on at a time, a 5 s wait).
 //!
 //! `shutdown_grace_ms` (optional, default 30000): how long SIGTERM and SIGINT wait for the requests
 //! in work before the process exits (`drain`: new requests get 503 `shutting-down`, retryable;
@@ -134,7 +134,7 @@
 //!
 //! `audit_proposal_text` (optional, `"full"` default or `"redacted"`): `redacted` keeps the free
 //! text of proposals (reason, decision, error) out of the audit log and writes its length and
-//! SHA-256 instead, as SQL statement text is kept out (docs/proposals.md).
+//! keyed digest (HMAC-SHA-256) instead, as SQL statement text is kept out (docs/proposals.md).
 //!
 //! `cdc_sinks` (optional): file sinks of the change stream (`crate::cdc`), each
 //! `{"tenant": T, "principal": P, "paths": [...], "file": F, "from": "start"|"now",
@@ -235,6 +235,9 @@ pub struct Config {
     pub cdc_sinks: Vec<(crate::cdc::FileSink, std::time::Duration)>,
     /// One block cache for the trees, in bytes (`cache_mb`).
     pub cache_bytes: Option<usize>,
+    /// `compression`: how data blocks of tables are stored (`none` or `lz4`); `None`: the
+    /// environment variable `OLIVIADB_TABLE_COMPRESSION`, else `none` (see `table_compression`).
+    pub compression: Option<oliviadb_core::table::Codec>,
     /// `memtable_mb`: one memtable budget for every tree of the process, in bytes; `None`:
     /// no shared budget (each tree flushes at its own size).
     pub memtable_bytes: Option<usize>,
@@ -370,7 +373,49 @@ pub fn with_key_profiles(keys: &Value, schema: Option<&Path>) -> Result<Value, S
     Ok(Value::Array(out))
 }
 
+/// A path made absolute for a comparison: the deepest existing ancestor with symbolic links resolved, then the
+/// rest as written (`.` and `..` folded), so that a directory that does not exist yet is placed where it will be.
+fn resolve_path(p: &Path) -> PathBuf {
+    let mut rest = vec![];
+    let mut cur = p.to_path_buf();
+    let mut head = loop {
+        match std::fs::canonicalize(&cur) {
+            Ok(c) => break c,
+            Err(_) => match (cur.file_name().map(|n| n.to_owned()), cur.parent().map(Path::to_path_buf)) {
+                (Some(n), Some(par)) => {
+                    rest.push(n);
+                    cur = par;
+                }
+                _ => break cur,
+            },
+        }
+    };
+    for n in rest.into_iter().rev() {
+        if n == ".." {
+            head.pop();
+        } else if n != "." {
+            head.push(n);
+        }
+    }
+    head
+}
+
 impl Config {
+    /// The codec of the tables this process writes and where it came from: `compression` of the
+    /// configuration, else `OLIVIADB_TABLE_COMPRESSION` (a value that is no codec is refused,
+    /// not taken as `none`), else the default `none`. Sets the process default; the start log
+    /// names the result.
+    pub fn table_compression(&self) -> Result<(oliviadb_core::table::Codec, &'static str), String> {
+        use oliviadb_core::table::Codec;
+        let (c, from) = match (self.compression, Codec::from_env()?) {
+            (Some(c), _) => (c, "the configuration"),
+            (None, Some(c)) => (c, "OLIVIADB_TABLE_COMPRESSION"),
+            (None, None) => (Codec::None, "the default"),
+        };
+        Codec::set_process_default(c);
+        Ok((c, from))
+    }
+
     /// The node every tree of the process shares: one block cache of `cache_mb` (built once,
     /// not once per store) and one memtable budget of `memtable_mb`, so that a tree flushes
     /// early when the trees together hold more than the budget (`Db` flushes a tree that holds at
@@ -490,6 +535,22 @@ impl MemoryMatching {
                 .collect::<Result<Vec<_>, _>>()?,
             _ => return Err("memory_matching.attribute_aliases: an object {alias: attribute}".into()),
         };
+        // An alias is applied once (docs/guide-agent-memory.md): a chain, a cycle or a remap of a built-in
+        // canonical name would move or swap facts silently, so they are refused here (issue 609).
+        let canon: Vec<(String, String, &str)> =
+            attribute_aliases.iter().map(|(k, t)| (oliviadb_memory::canonical_attr(k), oliviadb_memory::canonical_attr(t), k.as_str())).collect();
+        for (from, to, k) in &canon {
+            if matches!(from.as_str(), "employer" | "location") {
+                return Err(format!(
+                    "memory_matching.attribute_aliases.{k}: a built-in name of the attribute {from}; its facts cannot be moved to another attribute"
+                ));
+            }
+            if canon.iter().any(|(f2, _, _)| f2 == to && f2 != from) {
+                return Err(format!(
+                    "memory_matching.attribute_aliases.{k}: its target {to} is itself an alias (a chain or a cycle); map each alias straight to the name to keep"
+                ));
+            }
+        }
         let split_large = match &v["split_large"] {
             Value::Null => None,
             Value::Bool(b) => Some(*b),
@@ -500,8 +561,8 @@ impl MemoryMatching {
             Value::Null => None,
             x => Some(
                 x.as_f64()
-                    .filter(|f| f.is_finite() && *f >= 0.0)
-                    .ok_or("memory_matching.match_threshold: a number from 0 up (1 matches case, spacing and punctuation only, above 1 only the exact alias)")?
+                    .filter(|f| f.is_finite() && *f > 0.0)
+                    .ok_or("memory_matching.match_threshold: a number above 0 (1 matches case, spacing and punctuation only, above 1 only the exact alias; 0 would join any two names)")?
                     as f32,
             ),
         };
@@ -669,6 +730,7 @@ fn check_config_types(v: &Value) -> Result<(), String> {
             ("views", Obj),
             ("randomizers", Obj),
             ("programs", Obj),
+            ("mapping", Str("a path")),
         ],
     )?;
     check_types(&v["dli"]["programs"], "dli.programs", &[("unix", Str("a path")), ("grants", Obj)])?;
@@ -691,6 +753,7 @@ fn refuse_unknown_keys(v: &Value) -> Result<(), String> {
             "schema",
             "environment",
             "cache_mb",
+            "compression",
             "memtable_mb",
             "recall_index_mb",
             "upgrade_backup",
@@ -790,7 +853,7 @@ fn refuse_unknown_keys(v: &Value) -> Result<(), String> {
     refuse_unknown(&v["watch_limits"], "watch_limits", &["max_per_principal", "max_total", "max_events", "max_targets", "idle_ms"])?;
     refuse_unknown(&v["stream_limits"], "stream_limits", &["max_total", "max_per_principal"])?;
     refuse_unknown(&v["txn_limits"], "txn_limits", &["default_records", "max_records", "max_bytes"])?;
-    refuse_unknown(&v["dli"], "dli", &["store", "library", "databases", "runtime", "views", "randomizers", "programs"])?;
+    refuse_unknown(&v["dli"], "dli", &["store", "library", "databases", "runtime", "views", "randomizers", "programs", "mapping"])?;
     refuse_unknown(&v["dli"]["programs"], "dli.programs", &["unix", "lock_timeout_s", "record_prefetch_bytes", "pattern_bytes", "grants"])?;
     Ok(())
 }
@@ -893,6 +956,12 @@ impl Config {
         let cache_bytes = match &v["cache_mb"] {
             Value::Null => None,
             c => Some(c.as_u64().filter(|&m| (1..=1 << 20).contains(&m)).ok_or("cache_mb: a number of MiB from 1")? as usize * (1 << 20)),
+        };
+        let compression = match &v["compression"] {
+            Value::Null => None,
+            c => {
+                Some(oliviadb_core::table::Codec::parse_named(c.as_str().ok_or("compression: \"none\" or \"lz4\"")?).map_err(|e| format!("compression: {e}"))?)
+            }
         };
         let memtable_bytes = match &v["memtable_mb"] {
             Value::Null => None,
@@ -1071,9 +1140,7 @@ impl Config {
         let pitr_archive = match &v["pitr_archive"] {
             Value::Null => None,
             Value::Object(o) => {
-                if let Some(k) = o.keys().find(|k| !matches!(k.as_str(), "baseline" | "out" | "interval_secs" | "s3")) {
-                    return Err(format!("pitr_archive: unknown field {k}"));
-                }
+                refuse_unknown(&v["pitr_archive"], "pitr_archive", &["baseline", "out", "interval_secs", "s3"])?;
                 let dir = |k: &str| o.get(k).and_then(Value::as_str).filter(|p| !p.is_empty()).map(rel).ok_or_else(|| format!("pitr_archive.{k}: a directory"));
                 let interval = match o.get("interval_secs") {
                     None => 60,
@@ -1082,9 +1149,7 @@ impl Config {
                 let s3 = match o.get("s3") {
                     None | Some(Value::Null) => None,
                     Some(Value::Object(m)) => {
-                        if let Some(k) = m.keys().find(|k| !matches!(k.as_str(), "url" | "endpoint" | "region")) {
-                            return Err(format!("pitr_archive.s3: unknown field {k}"));
-                        }
+                        refuse_unknown(&v["pitr_archive"]["s3"], "pitr_archive.s3", &["url", "endpoint", "region"])?;
                         let t = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                         if !t("url").starts_with("s3://") {
                             return Err("pitr_archive.s3.url: s3://BUCKET[/PREFIX]".into());
@@ -1093,7 +1158,18 @@ impl Config {
                     }
                     Some(_) => return Err("pitr_archive.s3: an object".into()),
                 };
-                Some(crate::pitr::ArchivePlan { baseline: dir("baseline")?, out: dir("out")?, interval: std::time::Duration::from_secs(interval), s3 })
+                let plan = crate::pitr::ArchivePlan { baseline: dir("baseline")?, out: dir("out")?, interval: std::time::Duration::from_secs(interval), s3 };
+                // runbooks/pitr.md: the archive and the baseline are on separate storage, outside the server directory
+                // (issue 594; `POST /v1/admin/pitr/begin` refuses the same).
+                if let Some(server_dir) = v["dir"].as_str().filter(|d| *d != MEMORY_DIR).map(rel) {
+                    let server_dir = resolve_path(&server_dir);
+                    for (k, p) in [("baseline", &plan.baseline), ("out", &plan.out)] {
+                        if resolve_path(p).starts_with(&server_dir) {
+                            return Err(format!("pitr_archive.{k}: must be outside the server directory"));
+                        }
+                    }
+                }
+                Some(plan)
             }
             _ => return Err("pitr_archive: an object".into()),
         };
@@ -1196,6 +1272,7 @@ impl Config {
             audit_proposal_redacted,
             memory_query,
             cache_bytes,
+            compression,
             memtable_bytes,
             recall_index_bytes,
             upgrade_backup: s("upgrade_backup").map(|p| rel(&p)),
@@ -1327,8 +1404,8 @@ mod tests {
         assert_eq!(mc.identity_attrs, vec!["badge".to_string()]);
         assert_eq!(mc.attribute_aliases, vec![("employed_by".to_string(), "employer".to_string())]);
         for (bad, says) in [
-            (r#"{"match_threshold": -1}"#, "memory_matching.match_threshold: a number from 0 up"),
-            (r#"{"match_threshold": "high"}"#, "memory_matching.match_threshold: a number from 0 up"),
+            (r#"{"match_threshold": -1}"#, "memory_matching.match_threshold: a number above 0"),
+            (r#"{"match_threshold": "high"}"#, "memory_matching.match_threshold: a number above 0"),
             (r#"{"dedupe_cos": "high"}"#, "memory_matching.dedupe_cos: a number from 0 to 1"),
             (r#"{"identity_attrs": "badge"}"#, "memory_matching.identity_attrs"),
             (r#"{"attribute_aliases": {"a": 1}}"#, "memory_matching.attribute_aliases.a"),
@@ -1351,6 +1428,15 @@ mod tests {
             Config::load(&p)
         };
         assert!(load(r#"{"dir": "x"}"#).unwrap().pitr_archive.is_none());
+        // Issue 594: the archive and the baseline are outside the server directory.
+        for (cfg, key) in [
+            (r#"{"dir": "/cfgx/data", "pitr_archive": {"baseline": "/cfgx/base", "out": "/cfgx/data/arch"}}"#, "pitr_archive.out"),
+            (r#"{"dir": "/cfgx/data", "pitr_archive": {"baseline": "/cfgx/data/../data/base", "out": "/cfgx/arch"}}"#, "pitr_archive.baseline"),
+        ] {
+            let e = load(cfg).err().expect("refused");
+            assert_eq!(e, format!("{key}: must be outside the server directory"), "{cfg}");
+        }
+        assert!(load(r#"{"dir": "/cfgx/data", "pitr_archive": {"baseline": "/cfgx/base", "out": "/cfgx/database-arch"}}"#).is_ok());
         let c = load(r#"{"dir": "x", "pitr_archive": {"baseline": "/b", "out": "arch", "s3": {"url": "s3://bk/pre", "endpoint": "http://h:9000"}}}"#).unwrap();
         let plan = c.pitr_archive.unwrap();
         assert_eq!((plan.interval.as_secs(), plan.baseline), (60, std::path::PathBuf::from("/b")));
@@ -1360,12 +1446,26 @@ mod tests {
             (r#"{"out": "a"}"#, "pitr_archive.baseline"),
             (r#"{"baseline": "b", "out": "a", "interval_secs": 1}"#, "interval_secs"),
             (r#"{"baseline": "b", "out": "a", "s3": {"url": "http://x"}}"#, "s3.url"),
-            (r#"{"baseline": "b", "out": "a", "bucket": "x"}"#, "unknown field bucket"),
+            (r#"{"baseline": "b", "out": "a", "bucket": "x"}"#, "pitr_archive.bucket: unknown configuration key (valid: baseline, out, interval_secs, s3)"),
+            // Issue 598: the same format as every other section, for the s3 block too.
+            (r#"{"baseline": "b", "out": "a", "interval_sec": 30}"#, "pitr_archive.interval_sec: unknown configuration key"),
+            (r#"{"baseline": "b", "out": "a", "s3": {"url": "s3://b", "bukcet": 1}}"#, "pitr_archive.s3.bukcet: unknown configuration key"),
         ] {
             let e = load(&format!(r#"{{"dir": "x", "pitr_archive": {bad}}}"#)).err().expect("refused");
             assert!(e.contains(says), "{e}");
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn dli_mapping_is_a_path() {
+        // `dli.mapping` (oliviadb codegen java --emit-json) is read from the section.
+        let base = Path::new("/cfgm");
+        let ok = serde_json::json!({"dir": "x", "dli": {"store": "s", "library": "l", "views": {"p": "v.psb"}, "mapping": "m.json"}});
+        assert!(Config::from_value(base, ok).is_ok());
+        let bad = serde_json::json!({"dir": "x", "dli": {"store": "s", "library": "l", "views": {"p": "v.psb"}, "mapping": 5}});
+        let e = Config::from_value(base, bad).err().expect("refused");
+        assert!(e.contains("dli.mapping"), "{e}");
     }
 
     #[test]
@@ -1439,6 +1539,27 @@ mod tests {
         std::fs::write(&p, r#"{"dir": "x", "upgrade_format": "yes"}"#).unwrap();
         assert!(Config::load(&p).err().expect("refused").contains("upgrade_format: true or false"));
         assert!(load(r#", "upgrade_backup": "/b", "upgrade_without_backup": true"#).unwrap_err().contains("exclude each other"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Issue 441: the engine option `compression` is a configuration key; a value that is no
+    /// codec is refused (zstd is reserved), not taken as `none`.
+    #[test]
+    fn compression_key() {
+        use oliviadb_core::table::Codec;
+        let d = std::env::temp_dir().join(format!("oliviadb-config-compression-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let load = |extra: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x"{extra}}}"#)).unwrap();
+            Config::load(&p).map(|c| c.compression)
+        };
+        assert_eq!(load(""), Ok(None));
+        assert_eq!(load(r#", "compression": "lz4""#), Ok(Some(Codec::Lz4)));
+        assert_eq!(load(r#", "compression": "none""#), Ok(Some(Codec::None)));
+        assert!(load(r#", "compression": "zstd""#).unwrap_err().contains("reserved"));
+        assert!(load(r#", "compression": "lz5""#).unwrap_err().contains("not a codec"));
+        assert!(load(r#", "compression": 4"#).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -240,7 +240,7 @@ impl std::fmt::Display for StateError {
         match self {
             StateError::Engine(e) => write!(f, "engine: {e}"),
             StateError::Invalid(m) => write!(f, "{m}"),
-            StateError::Conflict { expected, actual } => write!(f, "version conflict: expected_version {expected}, actual {actual}"),
+            StateError::Conflict { expected, actual } => write!(f, "version conflict: expected_revision {expected}, actual revision {actual}"),
             StateError::Unavailable(m) => write!(f, "unavailable, retry: {m}"),
             StateError::Unconfirmed { version, reason } => write!(f, "{}", crate::memory::unconfirmed_text(*version, reason)),
             StateError::Forbidden(m) => write!(f, "forbidden: {m}"),
@@ -325,6 +325,10 @@ struct Space {
     keys: HashMap<u64, Vec<u8>>,
     bm25: Bm25,
     vecs: VecIndex,
+    /// Per namespace (its bytes in the key), how many indexed items hold a vector of each
+    /// length: a write of another length than the namespace's is refused, a search by a vector
+    /// of another length is refused (#549).
+    dims: HashMap<Vec<u8>, HashMap<usize, usize>>,
 }
 
 pub struct StateStore {
@@ -547,6 +551,14 @@ fn item_key(tenant: &str, scope: &str, ns: &[String], key: &str) -> Vec<u8> {
     k
 }
 
+/// The namespace bytes of a stored item key (the part between the scope prefix and the key mark).
+fn key_ns(k: &[u8]) -> Option<&[u8]> {
+    let (_, _, rest) = StateStore::owner(k)?;
+    let rest = k.get(rest..)?;
+    let m = rest.iter().position(|&b| b == KEY_MARK)?;
+    Some(&rest[..m])
+}
+
 /// (namespace, key) from the part of a stored key after the scope prefix.
 fn split_rest(rest: &[u8]) -> Option<(Vec<String>, String)> {
     let m = rest.iter().position(|&b| b == KEY_MARK)?;
@@ -690,7 +702,18 @@ fn matches(value: &Value, filter: &BTreeMap<String, Value>) -> bool {
 
 impl StateStore {
     pub fn open(dir: &str, keys: Arc<KeyStore>, embedder: Arc<dyn Embedder>, clock: Arc<dyn Clock>) -> Result<StateStore> {
-        let db = Db::open(OsVfs::arc(), dir, Options { sync: false, log_prealloc: oliviadb_core::db::LOG_PREALLOC, ..Options::point_reads() }, clock.clone())?;
+        StateStore::open_on(OsVfs::arc(), dir, keys, embedder, clock)
+    }
+
+    /// [`StateStore::open`] on a given file system (the embedded store's unsynced one).
+    pub fn open_on(
+        vfs: Arc<dyn oliviadb_core::vfs::Vfs>,
+        dir: &str,
+        keys: Arc<KeyStore>,
+        embedder: Arc<dyn Embedder>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<StateStore> {
+        let db = Db::open(vfs, dir, Options { sync: false, log_prealloc: oliviadb_core::db::LOG_PREALLOC, ..Options::point_reads() }, clock.clone())?;
         StateStore::open_with_db(db, keys, embedder, clock, None)
     }
 
@@ -1021,6 +1044,9 @@ impl StateStore {
         }
         {
             let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::VectorIndex);
+            if let Some(ns) = key_ns(k) {
+                *s.dims.entry(ns.to_vec()).or_default().entry(v.len()).or_default() += 1;
+            }
             s.vecs.add(id, v);
         }
         s.ids.insert(k.to_vec(), id);
@@ -1028,13 +1054,58 @@ impl StateStore {
     }
 
     fn remove_index(s: &mut Space, id: u64) {
-        s.keys.remove(&id);
+        let removed = s.keys.remove(&id);
         {
             let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::Bm25Index);
             s.bm25.remove(id);
         }
         let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::VectorIndex);
+        if let (Some(len), Some(ns)) = (s.vecs.get(id).map(<[f32]>::len), removed.as_deref().and_then(key_ns).map(<[u8]>::to_vec))
+            && let Some(m) = s.dims.get_mut(&ns)
+        {
+            if let Some(c) = m.get_mut(&len) {
+                *c -= 1;
+                if *c == 0 {
+                    m.remove(&len);
+                }
+            }
+            if m.is_empty() {
+                s.dims.remove(&ns);
+            }
+        }
         s.vecs.remove(id);
+    }
+
+    /// Refuse a vector of `len` components for the item `k` when the other items of its
+    /// namespace hold vectors of another length (an overwrite of the item itself does not
+    /// count): cosine is defined between vectors of one length, and a score between others
+    /// is meaningless (#549).
+    fn check_vector_len(&self, tenant: &str, scope: &str, k: &[u8], len: usize) -> Result<()> {
+        let sp = self.spaces.read_ok();
+        let Some(space) = sp.get(&(tenant.to_string(), scope.to_string())) else { return Ok(()) };
+        let Some(m) = key_ns(k).and_then(|ns| space.dims.get(ns)) else { return Ok(()) };
+        let own = space.ids.get(k).and_then(|id| space.vecs.get(*id)).map(<[f32]>::len);
+        for (&l, &c) in m {
+            let others = c - usize::from(own == Some(l));
+            if others > 0 && l != len {
+                return Err(StateError::Invalid(format!(
+                    "the vector has {len} components, but the vectors already in this namespace have {l} components (all vectors of a namespace have one length; write the new ones to another namespace)"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The components of the vector an item written with `opt` will be indexed with.
+    fn vector_len(&self, value: &Value, opt: &Put) -> Option<usize> {
+        if opt.index.as_ref().is_some_and(|f| f.is_empty()) {
+            return None;
+        }
+        match &opt.vector {
+            Some(v) => Some(v.len()),
+            None if text_of(value, &opt.index).trim().is_empty() => None,
+            None => Some(self.embedder.dims()),
+        }
     }
 
     fn unindex(&self, tenant: &str, scope: &str, k: &[u8]) {
@@ -1127,6 +1198,9 @@ impl StateStore {
             return Err(StateError::Conflict { expected: exp, actual: cur });
         }
         let (owner, shared) = Self::owner_of(old.as_ref(), opt, principal, ns, key)?;
+        if let Some(len) = self.vector_len(&value, opt) {
+            self.check_vector_len(tenant, scope, &k, len)?;
+        }
         let rec = Rec {
             value,
             created: old.as_ref().map_or(now, |o| o.created),
@@ -1189,6 +1263,63 @@ impl StateStore {
             match self.put(tenant, principal, ns, &key, value.clone(), &Put { expected_version: Some(0), ..opt.clone() }) {
                 Ok(v) => return Ok((key, v)),
                 Err(StateError::Conflict { expected: 0, .. }) if attempts < 1000 => {
+                    attempts += 1;
+                    if attempts > 8 {
+                        std::thread::yield_now();
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Write several items of one namespace as one transaction: all are stored or none (#550). An
+    /// item with a key is written as [`StateStore::put`] writes it; one without is appended as
+    /// [`StateStore::append`] does, under a fresh key greater than every key of the namespace and
+    /// than the keys the earlier items of the call got. Returns each item's (key, version) in the
+    /// order given. `private_only`: the append looks at the caller's own items alone.
+    pub fn put_many(
+        &self,
+        tenant: &str,
+        principal: &str,
+        ns: &[String],
+        items: &[(Option<String>, Value, Put)],
+        private_only: bool,
+    ) -> Result<Vec<(String, u64)>> {
+        check_part(tenant, "tenant")?;
+        if is_claims_ns(ns) {
+            return Err(claims_refused(ns));
+        }
+        let scopes = Self::scopes(principal);
+        let mut attempts = 0u32;
+        loop {
+            // Appended keys are the picked floor and the numbers after it; a writer that took one of them
+            // first makes the transaction a conflict on an absent key, and the call looks again.
+            let floor = if items.iter().any(|i| i.0.is_none()) {
+                let last = self.list_n(tenant, &scopes[..if private_only { 1 } else { 2 }], ns, None, 1, true)?;
+                last.first().and_then(|i| i.key.parse::<u64>().ok()).map_or(0, |n| n + 1).max(self.now() * 1000)
+            } else {
+                0
+            };
+            let res = self.transact(tenant, principal, TxPolicy::default(), |tx| {
+                let mut out = Vec::with_capacity(items.len());
+                let mut n = floor;
+                for (key, value, opt) in items {
+                    match key {
+                        Some(k) => out.push((k.clone(), tx.put(ns, k, value.clone(), opt)?)),
+                        None => {
+                            let k = format!("{n:020}");
+                            n += 1;
+                            let v = tx.put(ns, &k, value.clone(), &Put { expected_version: Some(0), ..opt.clone() })?;
+                            out.push((k, v));
+                        }
+                    }
+                }
+                Ok(out)
+            });
+            match res {
+                Ok((out, _)) => return Ok(out),
+                Err(StateError::Conflict { expected: 0, .. }) if floor > 0 && attempts < 1000 => {
                     attempts += 1;
                     if attempts > 8 {
                         std::thread::yield_now();
@@ -1359,6 +1490,19 @@ impl StateStore {
     /// and is not listed, so it is not counted as deleted; it stays on disk until something
     /// deletes it (this call does) or the store is compacted.
     pub fn delete_prefix_counted(&self, tenant: &str, principal: &str, prefix: &[String], tenant_too: bool) -> Result<(usize, usize)> {
+        self.delete_under(tenant, principal, prefix, tenant_too, false)
+    }
+
+    /// Delete every item of exactly this namespace (the principal's own), and none of the namespaces
+    /// below it, in one write; counted as [`StateStore::delete_prefix_counted`] counts (#538).
+    pub fn delete_namespace_counted(&self, tenant: &str, principal: &str, ns: &[String]) -> Result<(usize, usize)> {
+        if is_claims_ns(ns) {
+            return Err(claims_refused(ns));
+        }
+        self.delete_under(tenant, principal, ns, false, true)
+    }
+
+    fn delete_under(&self, tenant: &str, principal: &str, prefix: &[String], tenant_too: bool, exact: bool) -> Result<(usize, usize)> {
         self.admit()?;
         let _writing = self.writing();
         // A prefix that reaches the claims is not deleted in the tenant's scope (the caller's own
@@ -1373,6 +1517,10 @@ impl StateStore {
         for scope in scopes {
             let mut p = scope_prefix(tenant, scope);
             p.extend(ns_bytes(prefix));
+            if exact {
+                // The key mark follows the namespace directly: the namespaces below it have more names first.
+                p.push(KEY_MARK);
+            }
             let found: Vec<(Vec<u8>, bool)> = {
                 let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
                 let mut it = db.iter(u64::MAX);
@@ -2016,8 +2164,23 @@ impl StateStore {
                             lexical.insert(id);
                         }
                     }
-                    let mut by_vec: Vec<(u64, f32)> =
-                        space.keys.keys().filter(|&&id| inside(id)).filter_map(|&id| space.vecs.get(id).map(|v| (id, cosine(v, &qv)))).collect();
+                    let mut by_vec: Vec<(u64, f32)> = vec![];
+                    for &id in space.keys.keys().filter(|&&id| inside(id)) {
+                        let Some(v) = space.vecs.get(id) else { continue };
+                        if v.len() != qv.len() {
+                            // A text query ranks these by their words alone; a vector or a
+                            // meaning query has no score for them (#549).
+                            if s.vector.is_some() || s.semantic {
+                                return Err(StateError::Invalid(format!(
+                                    "the query vector has {} components, but a stored vector in this prefix has {} components (compare vectors of one length only)",
+                                    qv.len(),
+                                    v.len()
+                                )));
+                            }
+                            continue;
+                        }
+                        by_vec.push((id, cosine(v, &qv)));
+                    }
                     by_vec.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
                     for (r, (id, sim)) in by_vec.into_iter().enumerate() {
                         let e = fused.entry(id).or_default();
@@ -2198,6 +2361,9 @@ impl StateTx<'_, '_, '_> {
             return Err(StateError::Conflict { expected: exp, actual: cur });
         }
         let (owner, shared) = StateStore::owner_of(old.as_ref(), opt, self.principal, ns, key)?;
+        if let Some(len) = self.store.vector_len(&value, opt) {
+            self.store.check_vector_len(self.tenant, &scope, &k, len)?;
+        }
         let emb = self.store.emb_for(&value, opt)?;
         let rec = Rec {
             value,

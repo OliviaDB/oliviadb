@@ -17,8 +17,9 @@ person. Nothing to write in the agent: the tools describe themselves.
   profile grants writes, changes) the data described by an OliviaDB schema (DDL) and reads the
   data described by a DBD/PSB, under its access profile or view PSB, exactly as the network
   API and the native protocol serve them to it ([Data of the server](#data-of-the-server)).
-* **Agents over replicated IMS data** (Enterprise): the same tools read IMS databases replicated
-  into OliviaDB through an agent PSB ([Agent data access](agent-data.md)).
+* **Agents over IMS data**: `dli_read` reads the DL/I databases the server serves under the caller's view
+  PSB (open core); search, watches and catalog navigation over a replica of IMS databases are Enterprise
+  ([Agent data access](agent-data.md#open-core-and-enterprise)).
 
 ## How it works
 
@@ -43,7 +44,7 @@ Two servers speak MCP, and they do **not** offer the same tools:
   callers, each identified by its API key or OAuth token, beside the REST routes that do the
   same. The key scopes of the caller select from **55** tools in all (the [table of all tools](#all-tools) lists them; one server with a schema, access profiles and an app, an admin and an agent key offers 50 of them together): those of the
   stdio server (with `memory_query`; `data_recall` and `data_watch` only where the server serves
-  DL/I data, with `dli_read`) plus the data tools `aggregate_*`,
+  an agent view of a replica (Enterprise), and `dli_read` where it serves DL/I data) plus the data tools `aggregate_*`,
   `dli_read` (`read`; `aggregate_txn` needs `write`), the `proposal_*` tools (`read` lists and
   gets, `write` submits, withdraws, approves and rejects, each as the caller's grants allow) and
   the `admin_*` tools (`admin`).
@@ -261,7 +262,7 @@ details; remember decisions with `memory_remember`.* The three retrieval tools a
 | read | `memory_watch_list` (your watches, with the time left) | read-only, idempotent |
 | read | `state_get`, `state_get_many` (up to 100 keys of one namespace in one call: one entry per key in the order asked, null where there is none; each read on its own, not one snapshot; a value is shown with its own version in `state_get`, `state_list` and `state_search`, also while another write to the key is in flight, so two compare-and-set writers that read together cannot both win), `state_list`, `state_namespaces`, `state_search` (agent state: one document; a namespace in key order; namespaces under a prefix; filter and ranked search; the three lists answer `next`, an opaque cursor, to pass back as `after`) | read-only, idempotent |
 | memory | `swarm_claim`, `swarm_heartbeat`, `swarm_release` (task claims of a swarm: one lease holder per task, an epoch that grows at each new holder, [docs/agent-memory.md](agent-memory.md#task-claims)), `state_put` (a JSON document under a namespace and key; TTL, `expected_version`, `index`, `vector`, `visibility`), `state_append` (a fresh key above every key of the namespace), `state_update` (operations applied atomically) | not destructive |
-| memory | `state_delete` (one document, or every document under a namespace with `prefix`) | destructive |
+| memory | `state_delete` (one document; every document of exactly one namespace, in one write, with `all`; or every document under a namespace with `prefix`) | destructive |
 | admin | `memory_export_subject` | read-only |
 | admin | `memory_erase_subject` (needs out-of-band confirmation; `purge`: then the recall index's purge) | destructive |
 | admin | `memory_add_alias` (`entity`, `alias`: another name of an entity; an alias that names another entity is refused) | not destructive, idempotent |
@@ -280,7 +281,7 @@ completion offers only catalogue names (path types), never values.
 Generated from the tool definitions of the code, so that this table cannot drift (the test
 `mcp::tests::tool_table_in_docs` of `oliviadb-server` fails when it does). Which of them a
 key is offered depends on its key scopes and on the server: `memory_query` needs the SQL engine;
-`data_recall`, `data_watch` and `dli_read` need DL/I data (a `dli` section);
+`dli_read` needs DL/I data (a `dli` section); `data_recall` and `data_watch` need an agent view of an IMS replica (Enterprise, `oliviadb-agent-server`);
 `aggregate_vector_search` needs a vector index; `admin_type_stats` needs a schema;
 `proposal_*` need access profiles with `propose` grants (or `approve proposals of`);
 `profile_hot` needs the hot-key profile switched on; the `admin_*` tools need the `admin`
@@ -346,12 +347,12 @@ with the same input hash).
 | `proposal_submit` | write | `expires_in`, `ops*`[`add, fields, op*, path*, position`], `reason*` | not destructive |
 | `proposal_withdraw` | write | `id*`, `reason` | destructive |
 | `state_append` | write | `index`, `namespace*`, `shared`, `ttl_ms`, `value*`, `visibility` | not destructive |
-| `state_delete` | write | `key`, `namespace*`, `prefix` | destructive, idempotent |
+| `state_delete` | write | `all`, `key`, `namespace*`, `prefix` | destructive, idempotent |
 | `state_get` | read | `key*`, `namespace*` | read-only, idempotent |
 | `state_get_many` | read | `keys*`, `namespace*` | read-only, idempotent |
 | `state_list` | read | `after`, `limit`, `namespace*`, `reverse` | read-only, idempotent |
 | `state_namespaces` | read | `after`, `limit`, `max_depth`, `offset`, `prefix`, `suffix` | read-only, idempotent |
-| `state_put` | write | `expected_revision`, `expected_version`, `index`, `key*`, `namespace*`, `shared`, `ttl_ms`, `value*`, `vector`, `visibility` | not destructive, idempotent |
+| `state_put` | write | `expected_revision`, `expected_version`, `index`, `items`[`index, key, ttl_ms, value*, vector`], `key`, `namespace*`, `shared`, `ttl_ms`, `value`, `vector`, `visibility` | not destructive, idempotent |
 | `state_search` | read | `after`, `filter`, `lexical`, `limit`, `min_score`, `namespace_prefix*`, `offset`, `only_matches`, `query`, `semantic`, `vector` | read-only, idempotent |
 | `state_update` | write | `create`, `create_parents`, `key*`, `namespace*`, `ops*`[`by, op*, path, value`], `shared`, `visibility` | not destructive |
 | `swarm_claim` | write | `lease_ms`, `task*`, `team`, `visibility` | not destructive |
@@ -359,6 +360,8 @@ with the same input hash).
 | `swarm_release` | write | `epoch*`, `task*`, `team`, `visibility` | not destructive, idempotent |
 
 <!-- tool-table:end -->
+
+`explain` on `aggregate_txn` (admin only, as on the read tools) takes `stats` alone: the answer carries the request's statistics, and the transaction is **applied** as without it; there is no dry run, and `plan` exists on the read tools only (`profile` is the deprecated name of the same argument).
 
 ### Results, ids and names
 
@@ -854,8 +857,8 @@ memory in the volume `/data`), for clients that start an MCP server from an imag
 
 ```sh
 docker run -i --rm -v oliviadb-mcp-data:/data \
-  -e OLIVIADB_TENANT=acme -e OLIVIADB_PRINCIPAL=agent-a -e OLIVIADB_PROFILES=read,write \
-  ghcr.io/oliviadb/oliviadb-mcp:0.6.1
+  -e OLIVIADB_TENANT=acme -e OLIVIADB_PRINCIPAL=agent-a -e OLIVIADB_SCOPES=read,write \
+  ghcr.io/oliviadb/oliviadb-mcp:0.6.4
 ```
 
 The tenant, the principal and the key scopes come from the three variables (defaults `demo`, `agent`,

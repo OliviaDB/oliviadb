@@ -132,7 +132,10 @@ async fn a_baseline_a_shipped_log_and_a_restore_without_stopping_the_server() {
     assert_eq!(st, 200, "{answer}");
     assert_eq!(answer["trees"].as_array().unwrap().len(), 3);
     assert_eq!(call(a, "POST", "/v1/admin/pitr/begin", admin, Some(&begin(&base))).await.0, 409);
-    assert_eq!(call(a, "POST", "/v1/admin/pitr/begin", admin, Some(&begin(&root.join("second")))).await.0, 500, "retention is already on");
+    let (st, _, again) = call(a, "POST", "/v1/admin/pitr/begin", admin, Some(&begin(&root.join("second")))).await;
+    // Issue 595: retention already on is 409, and the problem names no path of the server.
+    assert_eq!(st, 409, "retention is already on: {again}");
+    assert!(!again["detail"].as_str().unwrap().contains(dir.to_str().unwrap()), "{again}");
     let inv = Inventory { server: Some(dir.clone()), ..Inventory::default() };
     let log = root.join("log");
     mem.remember(&rem("s3", "Ann Lee", "Nice")).unwrap();
@@ -235,7 +238,8 @@ async fn the_scheduled_archive_ships_uploads_and_reports_its_lag() {
     spawn_archive(&app, dir.clone(), plan(200)).unwrap();
     mem.remember(&rem("s1", "Ann Lee", "Nice")).unwrap();
     let t0 = std::time::Instant::now();
-    while app.pitr_archive.successes() < 2 {
+    // One cycle ships the write; the next ones find nothing new and are skipped (#598).
+    while app.pitr_archive.successes() < 1 || app.pitr_archive.skipped() < 1 {
         assert!(t0.elapsed().as_secs() < 60, "the schedule did not run: {}", app.pitr_archive.last_error());
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
@@ -244,7 +248,12 @@ async fn the_scheduled_archive_ships_uploads_and_reports_its_lag() {
     assert!(lag < 10.0, "{text}");
     assert!(text.contains("oliviadb_pitr_archive_runs_total{result=\"ok\"}"), "{text}");
     // What was shipped restores to the state at the last cut.
-    let v: u64 = text.lines().find_map(|l| l.strip_prefix("oliviadb_pitr_archive_version ")).unwrap().parse().unwrap();
+    // Issue 596: the exact version is in a label (a float64 sample cannot hold it), its time is a gauge.
+    assert!(!text.contains("oliviadb_pitr_archive_version "), "{text}");
+    let info = text.lines().find(|l| l.starts_with("oliviadb_pitr_archive_info{version=\"")).unwrap();
+    let v: u64 = info["oliviadb_pitr_archive_info{version=\"".len()..].split('"').next().unwrap().parse().unwrap();
+    let ts: u64 = text.lines().find_map(|l| l.strip_prefix("oliviadb_pitr_archive_version_timestamp_seconds ")).unwrap().parse().unwrap();
+    assert_eq!(ts, (v >> 16) / 1000, "{text}");
     let r = root.join("r");
     pitr::restore(&base, &out, &r, v, Some(&dir)).unwrap();
     assert_eq!(city(&open_server(&r), "Ann Lee"), vec!["Nice".to_string()]);
@@ -273,4 +282,72 @@ async fn the_scheduled_archive_ships_uploads_and_reports_its_lag() {
     assert_eq!(archive_once(&app, &dir, &plan(200), Some(&Down)).unwrap_err(), "down");
     drop(mem);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// OliviaDB/oliviadb#598: an idle server ships nothing every interval. The archive directory (what
+/// the test lists) does not grow while nothing is written, and the next write is shipped.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_server_skips_the_archive_cycle() {
+    use oliviadb_server::pitr::{ArchivePlan, spawn_archive};
+    let root = tmp();
+    let dir = root.join("data");
+    let mem = Arc::new(open_server(&dir));
+    mem.remember(&rem("s0", "Ann Lee", "Lyon")).unwrap();
+    let auth = AuthConfig { jwt: None, api_keys: vec![key("key-admin", vec![Profile::Read, Profile::Memory, Profile::Admin])] };
+    let app = Arc::new(App::new(Core::new(mem.clone()), auth, Arc::new(MemoryOnly)));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(app.clone(), l, None));
+    let admin = Some("Token key-admin");
+    let base = root.join("base");
+    assert_eq!(call(a, "POST", "/v1/admin/pitr/begin", admin, Some(&json!({"out": base.to_str().unwrap()}))).await.0, 200);
+    let out = root.join("out");
+    spawn_archive(&app, dir.clone(), ArchivePlan { baseline: base.clone(), out: out.clone(), interval: std::time::Duration::from_millis(150), s3: None })
+        .unwrap();
+    let wait = |what: &'static str, done: Box<dyn Fn() -> bool>| async move {
+        let t0 = std::time::Instant::now();
+        while !done() {
+            assert!(t0.elapsed().as_secs() < 60, "{what}");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    let list = |p: &Path| -> Vec<String> {
+        let mut v: Vec<String> = walk(p);
+        v.sort();
+        v
+    };
+    let st = app.pitr_archive.clone();
+    let s2 = st.clone();
+    wait("the first cycle did not run", Box::new(move || s2.successes() >= 1)).await;
+    let s2 = st.clone();
+    wait("no cycle was skipped on an idle server", Box::new(move || s2.skipped() >= 2)).await;
+    let before = list(&out);
+    let (ok, skipped) = (st.successes(), st.skipped());
+    let s2 = st.clone();
+    wait("the idle cycles stopped", Box::new(move || s2.skipped() >= skipped + 2)).await;
+    assert_eq!(st.successes(), ok, "an idle cycle shipped");
+    assert_eq!(list(&out), before, "the archive grew with no writes");
+    let text = call(a, "GET", "/metrics", admin, None).await.2.as_str().unwrap_or_default().to_string();
+    assert!(text.contains("oliviadb_pitr_archive_runs_total{result=\"skipped\"}"), "{text}");
+    // A write is shipped by the next cycle.
+    mem.remember(&rem("s1", "Ann Lee", "Nice")).unwrap();
+    let s2 = st.clone();
+    wait("the write was not shipped", Box::new(move || s2.successes() > ok)).await;
+    drop(mem);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn walk(p: &Path) -> Vec<String> {
+    let mut v = vec![];
+    if let Ok(rd) = std::fs::read_dir(p) {
+        for e in rd.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                v.extend(walk(&path));
+            } else {
+                v.push(format!("{} {}", path.display(), e.metadata().map(|m| m.len()).unwrap_or(0)));
+            }
+        }
+    }
+    v
 }

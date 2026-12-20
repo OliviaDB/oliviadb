@@ -1528,6 +1528,48 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "jiff-tzdb",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+]
+
+[[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "jiff-tzdb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
+
+[[package]]
 name = "jni"
 version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1958,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-backfill"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "oliviadb-core",
  "rustls",
@@ -1969,7 +2011,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-bench"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -1987,7 +2029,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-core"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "lz4_flex",
  "oliviadb-observe",
@@ -1995,7 +2037,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-ffi"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "oliviadb-core",
  "oliviadb-engine-dli",
@@ -2007,7 +2049,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-jni"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "jni",
  "oliviadb-core",
@@ -2022,7 +2064,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-lib"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "oliviadb-core",
  "oliviadb-dli-ffi",
@@ -2038,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-serve"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "libc",
  "oliviadb-core",
@@ -2049,7 +2091,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-view"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "oliviadb-core",
  "oliviadb-engine-dli",
@@ -2059,8 +2101,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oliviadb-dlipp"
+version = "0.6.4"
+dependencies = [
+ "oliviadb-engine-dli",
+ "tempfile",
+]
+
+[[package]]
+name = "oliviadb-dlirun"
+version = "0.6.4"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "oliviadb-embedded"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "oliviadb-core",
  "oliviadb-mcp",
@@ -2073,15 +2130,16 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-embedded-ffi"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
+ "libc",
  "oliviadb-embedded",
  "serde_json",
 ]
 
 [[package]]
 name = "oliviadb-embedded-jni"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "jni",
  "oliviadb-embedded-ffi",
@@ -2089,14 +2147,14 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-embedded-node"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "oliviadb-embedded-ffi",
 ]
 
 [[package]]
 name = "oliviadb-engine-dli"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "oliviadb-core",
  "oliviadb-observe",
@@ -2106,7 +2164,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-fuzzing"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "oliviadb-core",
  "oliviadb-engine-dli",
@@ -2120,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-lsp"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "oliviadb-schema",
  "serde_json",
@@ -2128,7 +2186,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-mcp"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "jsonschema",
  "oliviadb-core",
@@ -2142,7 +2200,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-memory"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.4",
@@ -2159,7 +2217,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-memory-model"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.4",
@@ -2172,7 +2230,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-models"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -2185,7 +2243,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-observe"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
@@ -2196,7 +2254,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-ops"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "csv",
  "getrandom 0.4.4",
@@ -2224,11 +2282,11 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-raft"
-version = "0.6.1"
+version = "0.6.4"
 
 [[package]]
 name = "oliviadb-raftlog"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "oliviadb-core",
  "oliviadb-raft",
@@ -2236,7 +2294,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-schema"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "oliviadb-core",
  "serde_json",
@@ -2244,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-server"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -2281,7 +2339,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-shm"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "libc",
  "oliviadb-core",
@@ -2289,16 +2347,17 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-sim"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "oliviadb-core",
 ]
 
 [[package]]
 name = "oliviadb-sql"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "hmac",
+ "jiff",
  "oliviadb-core",
  "oliviadb-dli-serve",
  "oliviadb-dli-view",
@@ -2314,7 +2373,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-testkit"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "sha2",
 ]
@@ -2593,6 +2652,15 @@ name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+
+[[package]]
+name = "portable-atomic-util"
+version = "0.2.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
+dependencies = [
+ "portable-atomic",
+]
 
 [[package]]
 name = "postgres-protocol"

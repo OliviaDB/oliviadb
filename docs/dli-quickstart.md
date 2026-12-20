@@ -22,7 +22,7 @@ when you would do this: [Legacy & DL/I](legacy.md).
   you unpacked and put it on `PATH`:
 
     ```sh
-    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.1-x86_64-unknown-linux-gnu
+    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.4-x86_64-unknown-linux-gnu
     export PATH=$OLIVIADB_HOME:$PATH
     ```
 
@@ -132,6 +132,17 @@ tell needs the count first in every call, the optional parmcount of IMS; see
 level returns GA ("IMS crossed a hierarchic boundary into a higher level"), the end of the
 database GB (IMS 15.5 Messages and Codes, Volume 4, Chapter 9 "DL/I status codes", GA
 p.157).
+
+The status is in the PCB, as in IMS: IMS's COBOL interface routine does not return it as a
+result (of the C routine `ctdli` the manual says: "Unlike the COBOL, PL/I, and Pascal interface
+routines, ctdli also returns the status code as its result"; IMS 15.1 Application Programming,
+chapter 11, C language example, note 8). GnuCOBOL stores the integer a called routine returns in
+`RETURN-CODE`, so a `CALL 'CBLTDLI'` from COBOL returns 0 for a status code, and `RETURN-CODE`
+is not changed into the two status characters as a number. What the manual leaves open is what
+the COBOL routine returns instead (register 15 is not described for it); only `CBLTDLI` is
+changed, `CEETDLI`, `ASMTDLI` and `AIBTDLI` keep returning the status. C callers get the status
+as the result, as `ctdli` does. Several units of work in one process (a call of a C function
+that runs `oliviadb_backout` between them) work with calls that carry no count.
 
 <!-- test: guide-dli/PARTPGM.cbl -->
 ```cobol
@@ -533,6 +544,8 @@ ordinary read-ahead of a GU is the unqualified GNPs of the record walk, and the 
 result only to the call of the step it belongs to (0.6.0 answered it with the record walk, and
 a qualified GNP was given the segments of other types).
 
+A variable fills every setting the connect options do not give (also when options are passed, as the Python `Library.connect()` always does); an option wins over its variable.
+
 | Switch | Where | Effect |
 |---|---|---|
 | `OLIVIADB_DLI_COMPACT=0` / `1` | library (also the connect option `compact`) | `0`: do not ask for the compact call frames: every call sends its mask and areas whole. `1`: ask for them on a Unix socket or loopback address too, where the library does not by itself |
@@ -594,6 +607,7 @@ API](network-api.md#dli-programs)):
 | `databases` | none | databases kept in stores of their own: `{"DBD": "directory"}` |
 | `views` | none | read access over HTTP and the native protocol: `{"principal": "view.psb"}` |
 | `randomizers` | none: an HDAM or PHDAM database is refused, naming its module | the installation's randomizing modules: `{"MODULE": "lib.so"}` (the module name of the DBD's `RMNAME=`, or `*` for every module not named, to a shared library that exports `oliviadb_randomizer`), or `"OLVHASH1"` for OliviaDB's own; see [HDAM and PHDAM root order](integration.md#hdam-and-phdam-root-order-your-own-randomizing-routine) |
+| `mapping` | none | the segment mapping of [`oliviadb codegen java --emit-json`](dli-codegen-java.md#the-server-shows-every-field): answers show every field of the copybooks, not only the DBD's `FIELD`s |
 | `programs.grants` | required with `programs` | `{"principal": ["PSB", ...]}`: who may schedule which PSB |
 | `programs.unix` | none | a Unix socket for programs on the server's host |
 | `programs.record_prefetch_bytes` | 262144 | the most bytes of a database record sent with the answer of a GU (0: none) |
@@ -635,6 +649,7 @@ added: [embedding the DL/I layer](integration.md#c-abi-versions).
 | 18 | `oliviadb_call_group_sync` (such a group closed by a commit point, client mode) |
 | 19 | `oliviadb_call_reads` (independent GU, GN or GNP through distinct database PCBs in one request, client mode) |
 | 20 | `oliviadb_replace_records` (a whole database's content in one atomic step, or only checked), `oliviadb_export_records` (its segments in hierarchic sequence) |
+| 21 | `oliviadb_test_schedule`, `oliviadb_test_reset`, `oliviadb_test_end` (unit tests of programs: [COBOL Check](cobol-check.md)) |
 
 ## The same calls from C, Rust, Java and Python
 
@@ -759,7 +774,7 @@ prints.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-dli</artifactId>
-  <version>0.6.1</version>
+  <version>0.6.4</version>
 </dependency>
 ```
 
@@ -769,8 +784,8 @@ classes alone and on that platform's library, each its own classifier of the sam
 library on the class path whichever jar holds it:
 
 ```xml
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.1</version><classifier>slim</classifier></dependency>
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.1</version><classifier>linux-x86_64</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.4</version><classifier>slim</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.4</version><classifier>linux-x86_64</classifier></dependency>
 ```
 
 <!-- test: dli-java/Main.java -->

@@ -162,8 +162,13 @@ key for this (section 54.2.8). Here the stream id names the request.
 * Authentication failures: after a failed AUTH the server waits before it answers, 100 ms
   doubling per further failure from the same address up to 5 s (the count drops after 10
   minutes without a failure), and closes the connection after the third failure on it.
-  The HTTP listener has no such back-off today. It gets the same one in the same change,
-  so the two front ends do not differ in what a guesser can try.
+  The HTTP listener applies the same back-off and shares the count with this listener, so the
+  two front ends do not differ in what a guesser can try. A successful authentication does not
+  reset the count. Clients behind one address (a NAT, a reverse proxy, Docker Desktop's port
+  publishing) share it: after a few wrong keys, every later wrong key from that address waits
+  up to 5 s until 10 minutes pass without a failure; a request with a correct key is not
+  delayed. The answer to a failed AUTH is ERROR 401 with the problem type
+  `https://olivia-db.com/problems/unauthorized` (the type HTTP uses) and the code `P12`.
 * A frame header that announces a length above `max_frame` is answered with ERROR 413 and
   the connection closes without reading the body.
 
@@ -186,6 +191,12 @@ stream are limited by credit, as HTTP/2's WINDOW_UPDATE (RFC 9113, 5.2) and Reac
   stream is as before: frames are pushed as they are found and TCP's back-pressure is the only
   limit (a slow reader of the connection also slows every other stream of it).
 * A frame is one CHANGE record, so a record's descriptor frames (DESCRIBE) are not counted.
+* **`limit`** (1 to 1000, default 100; another value or not a number is 422 `invalid-request` naming the
+  maximum, as over HTTP) is the size of one read of the change log, the batch of `GET /v1/changes`. It does
+  not end the stream and does not bound the number of CHANGE frames: a stream goes on until CANCEL, the
+  server's end or an error, whatever `limit` is (with `credit=3` and `limit=2` the stream sends three CHANGE
+  frames in two reads; without credit it sends every change after `from`, then waits for new ones). A client
+  that wants a bounded read uses CAUGHT_UP (section 4) or `credit`.
 * **A paused stream costs no buffer.** With no credit the server does not read the change log
   for that stream: it keeps the stream's position only, and reads from there when credit comes.
   It never holds more than one batch of records for a stream (at most `limit`, and at most the
@@ -217,8 +228,8 @@ byte for byte.
 
 | route | HTTP twin | answer |
 |---|---|---|
-| `0x01 GET` | `GET /v1/aggregates/{path}` (a node; `tree=true`, `each=N`, `as_of`; a listing: `limit`, `after`, `from`, `prefix`, `to`, `where`, `order`, `group_by`; `count`, `aggregate`: JSON, sections 4.6 and 4.7) | ROWS |
-| `0x02 LOOKUP` | `GET /v1/lookup/{index}` (`key`, `from`, `to`, `prefix`, `after`, `limit`; `count`: JSON, section 4.5) | ROWS (section 6.1) |
+| `0x01 GET` | `GET /v1/aggregates/{path}` (a node; `tree=true`, `each=N`, `as_of`; a listing: `limit`, `after`, `from`, `prefix`, `to`, `where`, `order`, `group_by`; `count`, `aggregate`: JSON, sections 4.6 and 4.7; `shape`: JSON, `v1` or `v2` as over HTTP) | ROWS |
+| `0x02 LOOKUP` | `GET /v1/lookup/{index}` (`key`, `from`, `to`, `prefix`, `after`, `limit`; `count`: JSON, section 4.5; `shape`: JSON) | ROWS (section 6.1) |
 | `0x03 SEARCH` | `POST /v1/search/{aggregate}` | ROWS (section 6.1) |
 | `0x04 TXN` | `POST /v1/txn` | JSON (the commit's version and results) |
 | `0x05 WRITE` | `POST`/`PUT`/`PATCH`/`DELETE /v1/aggregates/{path}` (`params` `method`) | JSON |
@@ -676,7 +687,9 @@ including that millisecond. The server converts; a client may do the same arithm
   time; so does a version of such a time. The newest state is also the answer for a time inside the
   last millisecond that was committed.
 * **A time still to come** is 412 with the problem type `not-yet-visible` and `retryable` true: asking
-  again once the time has passed succeeds. It is a different problem type from `precondition-failed`
+  again once the time has passed succeeds. The server first waits for the moment to arrive on its own
+  clock, for at most one second, so a client's "now" that is a few milliseconds ahead of the server's
+  clock is answered with the newest state; a moment further ahead than that is the 412. It is a different problem type from `precondition-failed`
   (a failed `check`, `unchanged` or version condition), and a client maps the two to different
   errors by the type, not by the status.
 * A time or version older than the history kept is 410; text that is neither a version nor a time
@@ -705,8 +718,8 @@ position `from=now` would give, when it opens the stream, and sends CAUGHT_UP, o
 delivered every change up to the head, or a read of the log finds nothing after its position. CAUGHT_UP comes
 after the CHANGE frames it covers and carries the position to resume from: a CHANGES request with
 `from` = that position receives exactly the changes after it. Changes committed after the head was fixed
-are delivered as before, before or after CAUGHT_UP, and do not postpone it. A stream whose `limit` or
-credit stopped the client early has no CAUGHT_UP: a client tells exhaustion from truncation by whether it
+are delivered as before, before or after CAUGHT_UP, and do not postpone it. A stream that the client
+cancelled, or whose credit ran out before the head, has no CAUGHT_UP: a client tells exhaustion from truncation by whether it
 received CAUGHT_UP. The server sends it once per stream; a consumer that needs another marker opens a
 new stream from the position. A server that was not offered `change_caught_up=1`, or that does not
 list `watch.caught-up` (4.12), sends none; a client that needs the marker checks the capability first and
@@ -784,11 +797,10 @@ A client learns what the server does before it uses an option an older server wo
 same: `features` (the names, comma separated) and `txn_max_records`, `txn_max_bytes`. `limits` has
 `txn_max_records`, `txn_max_bytes` (what one transaction may write: 413 `txn-too-large` over them) and
 `txn_default_records`. Names of this version: `txn.conditions` (`where`, `after`, operands, 4.11),
-`txn.aggregate-version` (`scope: aggregate`), `txn.returning`, `errors.provenance`
+`txn.idempotency` (`idempotency_key` in the body of a transaction, or the request parameter `idempotency-key`: a repeat of the same request answers the first answer, across HTTP and the native protocol and after a restart; another body under the key is 409), `txn.aggregate-version` (`scope: aggregate`), `txn.returning`, `errors.provenance`
 (`op_index`, `reason`), `versions.string` (4.10), `watch.start-ack` (STARTED, section 3), `watch.caught-up` (CAUGHT_UP, section 4), `list.from`,
 `list.desc` (4.6), `asof.time` (4.10), `limits`. A name that is not in the list is not offered; a client of
-a newer version ignores names it does not know. Not offered yet: idempotency of a transaction, a guard that
-names a field of another node.
+a newer version ignores names it does not know. Not offered yet: a guard that names a field of another node.
 
 ## 5. Type descriptors
 

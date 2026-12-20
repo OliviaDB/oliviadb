@@ -31,7 +31,7 @@ ephemeral server also runs without Docker: see [An ephemeral server](#an-ephemer
 
 ## What you need
 
-Docker (or a compatible daemon) and an image of the server, `ghcr.io/oliviadb/oliviadb:0.6.1`
+Docker (or a compatible daemon) and an image of the server, `ghcr.io/oliviadb/oliviadb:0.6.4`
 or one you built ([Docker](docker.md)). The libraries below run the image's `oliviadb-server`
 with a configuration of their own, so the image's start variables (`OLIVIADB_*`) do not apply.
 
@@ -49,7 +49,7 @@ a client of each protocol per principal, `restartWith(schema)`, `cli(...)` and `
 
 ```java
 @Container
-static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.1")
+static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.4")
         .withSchema(Path.of("src/main/resources/ledger.olv"))
         .withKey("teller", Map.of())                       // principal, attributes
         .withKey("support", Map.of("branch", "B1"));
@@ -123,7 +123,7 @@ from oliviadb.testing import OliviaDbContainer
 class LedgerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.db = OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.1", schema="ledger.olv",
+        cls.db = OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.4", schema="ledger.olv",
                                    keys={"teller": {}, "support": {"branch": "B1"}}).start()
 
     @classmethod
@@ -180,7 +180,7 @@ with session.http() as http, session.connect() as native: ...
 ```ts
 import { OliviaDbContainer } from "@olivia-db/client/testing";
 
-const db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.1", { schema: "ledger.olv" });
+const db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.4", { schema: "ledger.olv" });
 db.addKey("teller");
 db.addKey("support", { attrs: { branch: "B1" } });
 await db.start();
@@ -225,7 +225,7 @@ oliviadb = { version = "0.6", features = ["testing"] }
 ```rust
 use oliviadb::testing::OliviaDbContainer;
 
-let mut db = OliviaDbContainer::new("ghcr.io/oliviadb/oliviadb:0.6.1").schema("ledger.olv");
+let mut db = OliviaDbContainer::new("ghcr.io/oliviadb/oliviadb:0.6.4").schema("ledger.olv");
 db.add_key("teller")?;
 db.add_key_with("support", &[("branch", "B1")], &["read", "memory"])?;
 db.start()?;                       // keys are configuration: give them before start
@@ -256,6 +256,15 @@ let native = srv.connect()?;
 The container is removed when `db` is dropped. For a test binary with many tests, start it once
 (`std::sync::OnceLock`) and keep it for the process: a `static` is not dropped, so call `stop()`
 from the last test or let the daemon's cleanup remove it.
+
+## Port ranges
+
+`OliviaDbServer` (Java `ports(from, to)`, Python `port_range=(from, to)`, TypeScript `portRange: { from, to }`, Rust
+`port_range(from, to)`) takes **both bounds as candidates**: a range of two ports, `(18590, 18591)`, starts a server
+(HTTP on one, the native port on the other); a range of one port cannot, and the error says how many ports are needed.
+The ranges of the Docker `OliviaDbContainer` stay half-open, `[from, to)`, as their own documentation says. The server's
+ports are chosen free by a probe that is closed before the server binds, so two CI jobs that pick from the same range at
+the same moment can still meet on a port: give each job its own range.
 
 ## An ephemeral server
 

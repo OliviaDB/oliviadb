@@ -125,3 +125,80 @@ fn intervals_order_group_and_aggregate_as_they_compare() {
     assert_eq!(rows(&mut s, "SELECT DISTINCT x FROM (VALUES (interval '1 day'), (interval '24 hours')) v(x)"), [["1 day"]]);
     assert_eq!(rows(&mut s, "SELECT count(DISTINCT x) FROM (VALUES (interval '1 day'), (interval '24 hours'), (interval '2 days')) v(x)"), [["2"]]);
 }
+
+/// Issue #615: pgJDBC looks the OID of a RowDescription column up in `pg_type`; a type the
+/// projection sends must have its row. Expected: PostgreSQL 16 documentation, 53.65 "pg_type"
+/// and Table 8.1 / `pg_type.dat` for the oids (interval 1186, _interval 1187, name 19).
+#[test]
+fn pg_type_has_a_row_for_every_type_sent() {
+    use oliviadb_sql::value::SqlType;
+    let mut s = session("pgtype");
+    for (oid, name) in [(1186, "interval"), (1187, "_interval"), (19, "name"), (1114, "timestamp"), (22, "int2vector")] {
+        assert_eq!(one(&mut s, &format!("SELECT typname FROM pg_catalog.pg_type WHERE oid = {oid}")), name);
+    }
+    assert_eq!(one(&mut s, "SELECT typelem FROM pg_catalog.pg_type WHERE typname = '_interval'"), "1186");
+    assert_eq!(one(&mut s, "SELECT typarray FROM pg_catalog.pg_type WHERE typname = 'interval'"), "1187");
+    for ty in [
+        SqlType::Bool,
+        SqlType::Int2,
+        SqlType::Int4,
+        SqlType::Int8,
+        SqlType::Numeric(0, 0),
+        SqlType::Varchar(0),
+        SqlType::Bpchar(0),
+        SqlType::Text,
+        SqlType::Bytea,
+        SqlType::Date,
+        SqlType::Timestamptz,
+        SqlType::Timestamp,
+        SqlType::Float8,
+        SqlType::Interval,
+        SqlType::Int2Vector,
+    ] {
+        assert_eq!(one(&mut s, &format!("SELECT typname FROM pg_catalog.pg_type WHERE oid = {}", ty.oid())), ty.typname(), "{ty:?}");
+    }
+}
+
+/// Runs a statement the way the wire does: Parse (type inference, the types the client gave),
+/// then Bind with the values (binary ones decoded by the type).
+fn run_typed(s: &mut oliviadb_sql::exec::Session, q: &str, given: &[u32], vals: &[(&[u8], bool)]) -> Result<String, String> {
+    use oliviadb_sql::value::{Val, param_binary};
+    let mut types = given.to_vec();
+    types.resize(vals.len(), 0);
+    let st = s.parse(q)?;
+    s.infer_param_types(&st, &mut types);
+    let st = s.bind_param_types(st, &types);
+    let params: Vec<Val> = vals
+        .iter()
+        .enumerate()
+        .map(|(i, (raw, bin))| if *bin { param_binary(types[i], raw).unwrap() } else { Val::Text(String::from_utf8(raw.to_vec()).unwrap()) })
+        .collect();
+    match s.run(&st, &params)? {
+        oliviadb_sql::exec::Outcome::Rows(rs) => Ok(rs.rows[0][0].as_text().unwrap_or_else(|| "NULL".into())),
+        _ => Err("no rows".into()),
+    }
+}
+
+/// Issue #617: a parameter of type interval (oid 1186) in binary format is the `interval_recv`
+/// layout (time int64 microseconds, days int32, months int32; PostgreSQL 16 `timestamp.c`),
+/// and an untyped parameter that is subtracted from or added to a timestamp is an interval
+/// (documentation 10.2 "Operators", `now() - '30 days'`).
+#[test]
+fn interval_parameters_in_binary_and_untyped() {
+    let mut s = session("param");
+    let mut b = 7_200_000_000i64.to_be_bytes().to_vec(); // 2 hours
+    b.extend(1i32.to_be_bytes()); // 1 day
+    b.extend(0i32.to_be_bytes());
+    let q = "SELECT timestamptz '2026-01-31 10:00:00+00' - $1";
+    assert_eq!(run_typed(&mut s, q, &[1186], &[(&b, true)]).unwrap(), "2026-01-30 08:00:00+00");
+    // The comparison the issue runs: psycopg sends the timedelta in binary with the oid.
+    let q = "SELECT now() - $1 > timestamptz '2000-01-01 00:00:00+00'";
+    assert_eq!(run_typed(&mut s, q, &[1186], &[(&b, true)]).unwrap(), "t");
+    // Untyped text, no cast.
+    let q = "SELECT timestamptz '2026-01-31 10:00:00+00' - $1";
+    assert_eq!(run_typed(&mut s, q, &[], &[(b"30 days", false)]).unwrap(), "2026-01-01 10:00:00+00");
+    let q = "SELECT now() - $1 > timestamptz '2000-01-01 00:00:00+00'";
+    assert_eq!(run_typed(&mut s, q, &[], &[(b"30 days", false)]).unwrap(), "t");
+    // A wrong length is refused, naming the type.
+    assert!(oliviadb_sql::value::param_binary(1186, &b[..8]).is_err());
+}

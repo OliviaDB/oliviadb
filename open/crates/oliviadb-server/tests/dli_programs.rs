@@ -97,6 +97,7 @@ fn app_pattern(d: &Path, lock_timeout: Option<Duration>, pattern_bytes: Option<u
         runtime: oliviadb_dli::Runtime::ASCII_BE,
         views: vec![("viewer".into(), d.join("view.psb"))],
         randomizers: vec![],
+        mapping: None,
         programs: Some(ProgramsConfig { unix: None, lock_timeout, grants, pattern_bytes, ..Default::default() }),
     };
     let dli = Dli::open(&cfg).unwrap();

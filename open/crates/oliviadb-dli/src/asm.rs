@@ -56,6 +56,8 @@ pub struct Statement {
     pub op: String,
     /// Positional operands have no keyword.
     pub operands: Vec<(Option<String>, Value)>,
+    /// The operand text as written, with its quotes (the parsed values are without them).
+    pub raw_ops: String,
 }
 
 impl Statement {
@@ -65,6 +67,30 @@ impl Statement {
 
     pub fn word(&self, kw: &str) -> Option<&str> {
         self.get(kw).and_then(|v| v.word())
+    }
+
+    /// The text of keyword operand `kw` as written (`C'N'`, quotes kept), up to the comma that ends it.
+    pub fn raw(&self, kw: &str) -> Option<String> {
+        let (mut depth, mut q) = (0usize, false);
+        let mut start = 0;
+        let ops = &self.raw_ops;
+        let mut found: Option<usize> = None;
+        for (i, c) in ops.char_indices() {
+            match c {
+                '\'' => q = !q,
+                '(' if !q => depth += 1,
+                ')' if !q => depth = depth.saturating_sub(1),
+                ',' if !q && depth == 0 => {
+                    if let Some(f) = found {
+                        return Some(ops[f..i].to_string());
+                    }
+                    start = i + 1;
+                }
+                '=' if !q && depth == 0 && found.is_none() && ops[start..i].eq_ignore_ascii_case(kw) => found = Some(i + 1),
+                _ => {}
+            }
+        }
+        found.map(|f| ops[f..].to_string())
     }
 
     pub fn positional(&self, i: usize) -> Option<&Value> {
@@ -230,7 +256,7 @@ fn statement(line: usize, text: &str) -> Result<Statement, ParseError> {
             p += 1;
         }
     }
-    Ok(Statement { line, label, op: op.to_ascii_uppercase(), operands })
+    Ok(Statement { line, label, op: op.to_ascii_uppercase(), operands, raw_ops: ops.to_string() })
 }
 
 fn operand(c: &[char], p: &mut usize) -> Result<(Option<String>, Value), String> {

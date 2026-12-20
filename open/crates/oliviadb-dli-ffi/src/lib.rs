@@ -803,10 +803,19 @@ fn host_cobol_argc() -> i32 {
 /// passed is never read, not even copied (a variadic caller with few arguments pushed nothing
 /// there).
 unsafe fn gather(arg0: *mut c_void, rt: Runtime, next: &mut dyn FnMut() -> *mut c_void) -> Vec<*mut c_void> {
+    unsafe { gather_from(arg0, rt, next) }.0
+}
+
+/// [`gather`], and whether the call is a COBOL `CALL` of the process's COBOL run time: no count
+/// was set with `oliviadb_set_argc` and the run time's count of the last `CALL` is the one of
+/// this call (the count came from it, or equals the parmcount plus the parmcount itself).
+unsafe fn gather_from(arg0: *mut c_void, rt: Runtime, next: &mut dyn FnMut() -> *mut c_void) -> (Vec<*mut c_void>, bool) {
     let mut v: Vec<*mut c_void> = vec![];
     let explicit = ARGC.with(|a| a.replace(-1));
+    let mut cobol = false;
     match unsafe { parmcount(arg0, rt) } {
         Some(n) => {
+            cobol = explicit <= 0 && host_cobol_argc() == (n + 1) as i32;
             for _ in 0..n.min(MAX_ARGS) {
                 v.push(next());
             }
@@ -819,6 +828,7 @@ unsafe fn gather(arg0: *mut c_void, rt: Runtime, next: &mut dyn FnMut() -> *mut 
                     v.push(next());
                 }
             } else if hosted > 0 {
+                cobol = true;
                 for _ in 1..(hosted as usize).min(MAX_ARGS) {
                     v.push(next());
                 }
@@ -833,7 +843,20 @@ unsafe fn gather(arg0: *mut c_void, rt: Runtime, next: &mut dyn FnMut() -> *mut 
             }
         }
     }
-    v
+    (v, cobol)
+}
+
+/// What a COBOL `CALL 'CBLTDLI'` gets back. IMS's COBOL interface routine does not return the
+/// status code as its result: of the C routine ctdli the manual says "Unlike the COBOL, PL/I, and
+/// Pascal interface routines, ctdli also returns the status code as its result" (IMS 15.1,
+/// Application Programming, chapter 11 "Writing your application programs for IMS DB", the
+/// C language example, note 8; https://www.ibm.com/docs/en/SSEPH2_15.1.0/pdf/IMS_15_Application_Programming.pdf).
+/// The manual does not say what else the COBOL routine returns, so a status (the two characters
+/// as a number, which GnuCOBOL would store in RETURN-CODE) is returned as 0 to a COBOL caller;
+/// the failures that are not statuses (-1, -2, -3) are returned as they are. A C caller gets the
+/// result unchanged.
+fn cobol_result(cobol: bool, r: c_int) -> c_int {
+    if cobol && r > 0 { 0 } else { r }
 }
 
 /// The DL/I entry points (C ABI 13). Each has two forms:
@@ -893,8 +916,8 @@ unsafe fn cbltdli_body(arg0: *mut c_void, next: &mut dyn FnMut() -> *mut c_void)
         set_error("CBLTDLI: no current program (oliviadb_set_current)");
         return -1;
     };
-    let v = unsafe { gather(arg0, p.prog.rt, next) };
-    unsafe { dispatch(p, &v) }
+    let (v, cobol) = unsafe { gather_from(arg0, p.prog.rt, next) };
+    cobol_result(cobol, unsafe { dispatch(p, &v) })
 }
 dli_entry!(CBLTDLI, oliviadb_CBLTDLI_va, cbltdli_body);
 
@@ -1995,7 +2018,8 @@ pub extern "C" fn oliviadb_abi_version() -> c_int {
     // 19: oliviadb_call_reads (independent GU/GN/GNP through distinct database PCBs, one request).
     // 20: oliviadb_replace_records (a whole database's content in one atomic step, or only checked),
     // oliviadb_export_records (its segments in hierarchic sequence).
-    20
+    // 21: oliviadb_test_schedule, oliviadb_test_reset, oliviadb_test_end (unit tests of programs).
+    21
 }
 
 /// ABI 8. The extensions this library has, as bits: 1 Fast Path (DEDB, MSDB), 2 HALDB,
@@ -2856,6 +2880,89 @@ pub unsafe extern "C" fn oliviadb_backout(prog: *mut OliviaDbProgram) -> c_int {
         };
     }
     p.prog.backout(&mut p.sys.sys.write().unwrap());
+    0
+}
+
+/// The test system of `oliviadb_test_schedule`: the store directory, the system and the program
+/// that is scheduled now (addresses kept as integers: the state is process wide).
+struct TestState {
+    dir: String,
+    sys: usize,
+    prog: usize,
+}
+
+static TEST_STATE: std::sync::Mutex<Option<TestState>> = std::sync::Mutex::new(None);
+
+/// ABI 21. For unit tests of programs (a COBOL test framework that runs the program under test in
+/// one process: test cases run one after the other, and each must start on the data the test
+/// suite put in the store). Opens the store `dir` (once: the same `dir` again reuses the open
+/// system; `sync` is off, a test does not need durability), reads the DBD and PSB sources of
+/// `library` into it (NULL: none), ends the program that an earlier call scheduled (its changes
+/// are discarded), schedules `psb` with the data representation `runtime` (as
+/// `oliviadb_schedule`), makes it the program that this thread's `CBLTDLI` calls go to and
+/// returns it (`oliviadb_pcb_address` gives its PCBs). NULL on error (`oliviadb_last_error`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_test_schedule(dir: *const c_char, library: *const c_char, psb: *const c_char, rt: c_int) -> *mut OliviaDbProgram {
+    if dir.is_null() || psb.is_null() {
+        set_error("oliviadb_test_schedule: no directory or no PSB");
+        return std::ptr::null_mut();
+    }
+    let d = unsafe { CStr::from_ptr(dir) }.to_string_lossy().into_owned();
+    let mut g = TEST_STATE.lock().unwrap();
+    if let Some(st) = g.as_mut() {
+        if st.prog != 0 {
+            unsafe { oliviadb_abort(st.prog as *mut OliviaDbProgram) };
+            st.prog = 0;
+        }
+        if st.dir != d {
+            unsafe { oliviadb_close(st.sys as *mut OliviaDbSystem) };
+            *g = None;
+        }
+    }
+    if g.is_none() {
+        let sys = unsafe { oliviadb_open(dir, 0) };
+        if sys.is_null() {
+            return std::ptr::null_mut();
+        }
+        if !library.is_null() && unsafe { oliviadb_load_library(sys, library) } != 0 {
+            unsafe { oliviadb_close(sys) };
+            return std::ptr::null_mut();
+        }
+        *g = Some(TestState { dir: d, sys: sys as usize, prog: 0 });
+    }
+    let st = g.as_mut().unwrap();
+    let prog = unsafe { oliviadb_schedule(st.sys as *mut OliviaDbSystem, psb, rt) };
+    if prog.is_null() {
+        return prog;
+    }
+    st.prog = prog as usize;
+    unsafe { oliviadb_set_current(prog) };
+    prog
+}
+
+/// ABI 21. Between test cases: backs out everything the program of `oliviadb_test_schedule` changed
+/// since it was scheduled (or since the last reset) and sets every PCB's position back to the
+/// start of its database, with a blank status, so the next test case sees the data as the suite
+/// loaded it. Nothing is committed. 0, or -1 when no test program is scheduled.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_test_reset() -> c_int {
+    let g = TEST_STATE.lock().unwrap();
+    let Some(st) = g.as_ref().filter(|s| s.prog != 0) else {
+        set_error("oliviadb_test_reset: no test program is scheduled (oliviadb_test_schedule)");
+        return -1;
+    };
+    unsafe { oliviadb_backout(st.prog as *mut OliviaDbProgram) }
+}
+
+/// ABI 21. Ends the test program (its changes are discarded) and closes the test system. 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_test_end() -> c_int {
+    if let Some(st) = TEST_STATE.lock().unwrap().take() {
+        if st.prog != 0 {
+            unsafe { oliviadb_abort(st.prog as *mut OliviaDbProgram) };
+        }
+        unsafe { oliviadb_close(st.sys as *mut OliviaDbSystem) };
+    }
     0
 }
 

@@ -159,12 +159,9 @@ java oliviadb_dataset_write ! not wrapped yet (gap)
 java oliviadb_dataset_write_v ! not wrapped yet (gap)
 java oliviadb_declare_compression_only ! not wrapped yet (gap)
 java oliviadb_dli_call ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
-java oliviadb_export ! not wrapped yet (gap)
 java oliviadb_export_layouts ! not wrapped yet (gap)
 java oliviadb_extensions ! not wrapped yet (gap)
 java oliviadb_from_ebcdic ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
-java oliviadb_import ! not wrapped yet (gap)
-java oliviadb_load_hd_unload ! not wrapped yet (gap)
 java oliviadb_load_msdbinit ! not wrapped yet (gap)
 java oliviadb_local_backout ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 java oliviadb_local_call ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
@@ -194,3 +191,9 @@ java oliviadb_set_resolver ! registers a C callback or caller-owned buffer; no c
 java oliviadb_set_unavailable ! not wrapped yet (gap)
 java oliviadb_to_ebcdic ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 engine pitr_trees ! engine accessor or building block that hands out Rust types (PitrTrees over &mut Db); used by the online baseline of oliviadb pitr begin --server, not a library entry point for C hosts
+python oliviadb_test_end ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
+java oliviadb_test_end ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
+python oliviadb_test_reset ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
+java oliviadb_test_reset ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
+python oliviadb_test_schedule ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
+java oliviadb_test_schedule ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API

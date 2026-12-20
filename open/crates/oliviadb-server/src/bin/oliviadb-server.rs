@@ -301,6 +301,7 @@ fn memory_config(cfg: &Config) -> Result<MemConfig, String> {
         oliviadb_server::elog!("oliviadb-server: {l}")
     })?;
     mc.allow_format_upgrade = true;
+    cfg.table_compression()?;
     mc.cache_bytes = cfg.cache_bytes;
     mc.node = cfg.process_node();
     if let Some(b) = cfg.recall_index_bytes {
@@ -370,6 +371,16 @@ fn main() {
     if let Some(m) = &cfg.models {
         oliviadb_server::elog!("oliviadb-server: {}", m.summary());
     }
+    let (codec, from) = cfg.table_compression().unwrap_or_else(|e| die(e));
+    oliviadb_server::elog!(
+        "oliviadb-server: table compression: {} (from {from}){}",
+        codec.name(),
+        if codec == oliviadb_core::table::Codec::Lz4 {
+            "; a tree that holds a format 4 table cannot be opened by 0.6.0 or earlier (docs/upgrade-0.6.md)"
+        } else {
+            ""
+        }
+    );
     for n in last_stop_notes(&cfg.dir) {
         oliviadb_server::elog!("oliviadb-server WARNING: {n}");
     }
@@ -394,9 +405,16 @@ fn main() {
     let clean_stop = std::fs::remove_file(clean_marker(&cfg.dir)).is_ok();
     if (rec.commits > 0 && !clean_stop) || rec.bytes_cut > 0 {
         oliviadb_server::elog!(
-            "oliviadb-server: recovered {} commits from the write-ahead log after a stop that did not flush{}",
+            "oliviadb-server: recovered {} commits from the write-ahead log after a stop that did not flush{}{}",
             rec.commits,
-            if rec.bytes_cut > 0 { format!("; {} bytes of an incomplete last record were cut (never acknowledged)", rec.bytes_cut) } else { String::new() }
+            if rec.bytes_cut > 0 { format!("; {} bytes of an incomplete last record were cut (never acknowledged)", rec.bytes_cut) } else { String::new() },
+            // No marker is also what a start of an older version leaves: it takes the marker away,
+            // even when it then fails (OliviaDB/oliviadb#598).
+            if clean_stop {
+                ""
+            } else {
+                " (the directory has no marker of an orderly stop: the last stop was not orderly, or an older server version started on this directory after it and removed the marker)"
+            }
         );
     }
     let access = cfg.access_profiles().unwrap_or_else(|e| die(e));
@@ -419,6 +437,12 @@ fn main() {
     app.mcp_data_off = cfg.mcp_data_off.iter().cloned().collect();
     app.proposals = cfg.proposals;
     app.audit_proposal_redacted = cfg.audit_proposal_redacted;
+    if cfg.audit_proposal_redacted {
+        // The digest key of redacted proposal text: derived from the master key, so it is stable
+        // across restarts and is not in the audit log (OliviaDB/oliviadb#598).
+        let master = KeyStore::master_from_file(&cfg.dir.join("master.key")).unwrap_or_else(|e| die(format!("master key: {e}")));
+        app.audit_digest_key = oliviadb_memory::crypto::hmac(&master, b"oliviadb audit proposal text digest");
+    }
     app.memory_query = cfg.memory_query.clone();
     app.mcp_origin = oliviadb_server::mcp::origin_from_public_url(&cfg.public_url);
     if let Some(p) = &cfg.audit_log {
@@ -573,6 +597,10 @@ fn main() {
             tokio::spawn(async move { oliviadb_server::wire::serve_unix(app, l, limits).await.unwrap_or_else(|e| die(format!("DL/I Unix listener: {e}"))) });
         }
         let l = tokio::net::TcpListener::bind(&cfg.listen).await.unwrap_or_else(|e| die(format!("{}: {e}", cfg.listen)));
+        // Refused here, before "listening" is said: `serve` refuses it too, but only after the line.
+        if tls.is_none() && !l.local_addr().unwrap().ip().is_loopback() {
+            die(format!("{}: plain HTTP is only served on a loopback address; configure TLS", l.local_addr().unwrap()));
+        }
         oliviadb_server::elog!(
             "oliviadb-server listening on {} ({})",
             l.local_addr().unwrap(),

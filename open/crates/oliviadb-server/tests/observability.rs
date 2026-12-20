@@ -160,6 +160,20 @@ async fn requests(app: &Arc<App>) {
     assert_eq!(status, 200);
     assert!(write["error"].is_null() && write["result"]["isError"] != true, "{write}");
 
+    // Issue 609: `explain` of `aggregate_txn` is the request statistics, and the transaction is applied (the tool is a write
+    // tool whatever it is asked to explain).
+    let body = json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
+        "_meta": {"io.modelcontextprotocol/protocolVersion": oliviadb_server::mcp::PROTOCOL},
+        "name": "aggregate_txn", "arguments": {"explain": "stats", "ops": [{"op": "insert", "path": "Doc/EXPLAINED", "fields": {"title": "kept"}}]}
+    }})
+    .to_string();
+    let meta = format!("mcp-protocol-version: {}\r\nmcp-method: tools/call\r\nmcp-name: aggregate_txn\r\n", oliviadb_server::mcp::PROTOCOL);
+    let (status, txn) = http(at, "POST", "/mcp", TOKEN, &meta, &body).await;
+    assert!(status == 200 && txn["error"].is_null() && txn["result"]["isError"] != true, "{txn}");
+    assert!(txn["result"]["structuredContent"]["stats"].is_object(), "{txn}");
+    let (status, node) = http(at, "GET", "/v1/aggregates/Doc/EXPLAINED", TOKEN, "", "").await;
+    assert_eq!(status, 200, "the explained transaction was applied: {node}");
+
     let (mut client, session) = wire_client(app).await;
     let mut req = vec![route::GET];
     wire::put_lp(&mut req, mcp_path.as_bytes());

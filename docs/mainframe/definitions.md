@@ -170,7 +170,7 @@ curl -fsS --cacert server.pem https://localhost:8443/readyz; echo
 
 <!-- test: guide-mainframe/30-definitions.out -->
 ```text
-oliviadb load: invalid: DBD ORDDB: randomizing module ORDRAND is not registered: register the installation's module under that name (or OLVHASH1 under "*" to accept a different order of roots)
+oliviadb load: DBD ORDDB: randomizing module ORDRAND is not registered: register the installation's module under that name (or OLVHASH1 under "*" to accept a different order of roots)
 oliviadb-server DL/I databases, read only, held exclusively: ORDDB, PARTDB
 {"status":"ok"}
 ```

@@ -19,39 +19,133 @@ pub struct Expanded {
     pub origins: Vec<Origin>,
     /// Members that could not be found.
     pub missing: Vec<String>,
+    /// COPY statements that could not be read (the member and the line, with the reason).
+    pub errors: Vec<String>,
     /// The text of each member read, by name, as the library gave it.
     pub members: std::collections::BTreeMap<String, String>,
 }
 
+/// The quote character of a literal that is still open at the end of `s`, if any.
+fn open_literal(s: &str) -> Option<char> {
+    let mut q: Option<char> = None;
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        match q {
+            Some(o) if c == o => q = None,
+            Some(_) => {}
+            None if c == '\'' || c == '"' => q = Some(c),
+            // A floating comment (`*>`) ends the text of the line (Enterprise COBOL Language
+            // Reference, "Floating comment indicators").
+            None if c == '*' && it.peek() == Some(&'>') => break,
+            None => {}
+        }
+    }
+    q
+}
+
+/// `s` without a floating comment (`*>` to the end of the line) outside literals.
+fn strip_floating(s: &str) -> String {
+    let mut q: Option<char> = None;
+    let cs: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        match q {
+            Some(o) if c == o => q = None,
+            Some(_) => {}
+            None if c == '\'' || c == '"' => q = Some(c),
+            None if c == '*' && cs.get(i + 1) == Some(&'>') => return cs[..i].iter().collect(),
+            None => {}
+        }
+        i += 1;
+    }
+    s.to_string()
+}
+
+/// Whether `src` is free-form: a `>>SOURCE FORMAT` directive says so; without one the text is
+/// fixed-form while every line has an indicator (blank, `*`, `/`, `-`, `D`) in column 7 or is
+/// shorter than that (Enterprise COBOL Language Reference, "Reference format" and
+/// "SOURCE FORMAT" compiler-directing statement).
+fn is_free(src: &str) -> bool {
+    for raw in src.lines() {
+        let t = raw.trim().to_ascii_uppercase();
+        if t.starts_with(">>") || raw.get(6..).is_some_and(|r| r.trim_start().starts_with(">>")) {
+            let d = t.trim_start_matches(|c: char| c != '>');
+            if d.starts_with(">>") && d.contains("SOURCE") {
+                return d.contains("FREE");
+            }
+        }
+    }
+    !src.lines().all(|raw| {
+        let cs: Vec<char> = raw.chars().collect();
+        cs.len() < 7 || matches!(cs[6], ' ' | '*' | '/' | '-' | 'D' | 'd')
+    })
+}
+
 /// The program text of fixed-form source: columns 8-72; comment and debugging lines
 /// become empty lines; a continuation line (`-` in column 7) is joined to the line
-/// before it (a continued literal resumes after its quote).
+/// before it. A literal left open at column 72 continues with the characters after the
+/// quote that opens the continuation line, the blanks up to column 72 being part of it; a
+/// word continues after a blank (Language Reference, "Continuation lines"). Free-form text
+/// (see `is_free`) is the lines as they are, floating comments removed.
 fn reduce(src: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
+    let mut free = is_free(src);
     for raw in src.lines() {
         let chars: Vec<char> = raw.chars().collect();
+        // Compiler-directing statement >>SOURCE FORMAT.
+        let dir_text: String = if free { raw.trim().to_string() } else { chars.iter().skip(7).collect::<String>().trim().to_string() };
+        if dir_text.starts_with(">>") {
+            let u = dir_text.to_ascii_uppercase();
+            if u.contains("SOURCE") {
+                free = u.contains("FREE");
+            }
+            out.push(String::new());
+            continue;
+        }
+        if free {
+            let t = strip_floating(raw);
+            let u = t.trim().to_ascii_uppercase();
+            if matches!(u.trim_end_matches('.'), "EJECT" | "SKIP1" | "SKIP2" | "SKIP3") {
+                out.push(String::new());
+            } else {
+                out.push(format!(" {}", t.trim_end()));
+            }
+            continue;
+        }
         let ind = chars.get(6).copied().unwrap_or(' ');
-        let body: String = chars.iter().skip(7).take(65).collect();
+        let mut body: String = chars.iter().skip(7).take(65).collect();
         match ind {
             '*' | '/' | 'D' | 'd' => out.push(String::new()),
             '-' => {
                 let t = body.trim_start();
-                // Continued literal: the continuation starts with a quote.
-                let t = t.strip_prefix('\'').or_else(|| t.strip_prefix('"')).unwrap_or(t);
-                if let Some(prev) = out.iter_mut().rev().find(|l| !l.trim().is_empty()) {
-                    let p = prev.trim_end().to_string();
-                    *prev = p + t;
+                let prev_idx = out.iter().rposition(|l| !l.trim().is_empty());
+                let open = prev_idx.is_some_and(|k| open_literal(&out[k]).is_some());
+                let joined = if open {
+                    // The continuation line's first quote reopens the literal.
+                    t.strip_prefix('\'').or_else(|| t.strip_prefix('"')).unwrap_or(t).to_string()
+                } else {
+                    format!(" {t}")
+                };
+                if let Some(k) = prev_idx {
+                    let p = if open { out[k].clone() } else { out[k].trim_end().to_string() };
+                    out[k] = p + &strip_floating(&joined);
                 }
                 out.push(String::new());
             }
             _ => {
-                let t = body.trim_end();
-                let u = t.trim().to_ascii_uppercase();
+                // A literal that runs to column 72 keeps its trailing blanks.
+                while body.chars().count() < 65 && open_literal(&body).is_some() {
+                    body.push(' ');
+                }
+                let body = if open_literal(&body).is_some() { body } else { body.trim_end().to_string() };
+                let body = strip_floating(&body);
+                let u = body.trim().to_ascii_uppercase();
                 // Compiler-directing lines the grammar does not need.
                 if matches!(u.trim_end_matches('.'), "EJECT" | "SKIP1" | "SKIP2" | "SKIP3") {
                     out.push(String::new());
                 } else {
-                    out.push(format!(" {t}"));
+                    out.push(format!(" {body}"));
                 }
             }
         }
@@ -89,15 +183,27 @@ fn words(line: &str) -> Vec<(usize, String)> {
     v
 }
 
+/// How a REPLACING operand matches (Language Reference, "COPY statement": REPLACING with
+/// LEADING and TRAILING replaces the leading or trailing characters of a word).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Whole,
+    Leading,
+    Trailing,
+}
+
+/// One REPLACING pair.
+type Rep = (String, String, Mode);
+
 /// Replace whole words (`(from, to)`, case-insensitive) or pseudo-text in a member.
-fn replace(text: &str, reps: &[(String, String)]) -> String {
+fn replace(text: &str, reps: &[Rep]) -> String {
     if reps.is_empty() {
         return text.to_string();
     }
     let mut out = String::new();
     for line in text.split('\n') {
         let mut l = line.to_string();
-        for (from, to) in reps {
+        for (from, to, mode) in reps {
             let f = from.trim();
             if f.is_empty() {
                 continue;
@@ -115,7 +221,11 @@ fn replace(text: &str, reps: &[(String, String)]) -> String {
                 let after = rest[pos + f.len()..].chars().next();
                 let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
                 // Pseudo-text with its own punctuation matches anywhere; a word only whole.
-                let whole = !word(before) && !(word(after) && f.chars().last().is_some_and(|c| c.is_ascii_alphanumeric()));
+                let whole = match mode {
+                    Mode::Whole => !word(before) && !(word(after) && f.chars().last().is_some_and(|c| c.is_ascii_alphanumeric())),
+                    Mode::Leading => !word(before),
+                    Mode::Trailing => !word(after),
+                };
                 res += &rest[..pos];
                 res += if whole { to.trim() } else { &rest[pos..pos + f.len()] };
                 rest = &rest[pos + f.len()..];
@@ -132,7 +242,7 @@ fn replace(text: &str, reps: &[(String, String)]) -> String {
 /// Parse the operands of a COPY statement starting at word `k` (the member name):
 /// the member, and the REPLACING pairs; returns also how many words it used.
 /// A member name, its REPLACING pairs, the words used.
-type CopyOperands = (String, Vec<(String, String)>, usize);
+type CopyOperands = (String, Vec<Rep>, usize);
 
 fn copy_operands(ws: &[String]) -> Option<CopyOperands> {
     let strip = |s: &str| s.trim_end_matches('.').trim_matches(|c| c == '\'' || c == '"').to_string();
@@ -169,14 +279,23 @@ fn copy_operands(ws: &[String]) -> Option<CopyOperands> {
             if ended || i >= ws.len() {
                 break;
             }
+            let mode = if ws.get(i).is_some_and(|w| w.eq_ignore_ascii_case("LEADING")) {
+                i += 1;
+                Mode::Leading
+            } else if ws.get(i).is_some_and(|w| w.eq_ignore_ascii_case("TRAILING")) {
+                i += 1;
+                Mode::Trailing
+            } else {
+                Mode::Whole
+            };
             let Some(from) = take(&mut i) else { break };
             if !ws.get(i).is_some_and(|w| w.eq_ignore_ascii_case("BY")) {
-                break;
+                return None;
             }
             i += 1;
             let Some(to) = take(&mut i) else { break };
             let end = ws.get(i - 1).is_some_and(|w| w.ends_with('.'));
-            reps.push((from, to));
+            reps.push((from, to, mode));
             if end {
                 break;
             }
@@ -193,7 +312,7 @@ pub fn expand(src: &str, member: &dyn Fn(&str) -> Option<String>) -> Expanded {
     ex
 }
 
-fn expand_into(lines: &[String], name: Option<&str>, member: &dyn Fn(&str) -> Option<String>, depth: usize, ex: &mut Expanded, reps: &[(String, String)]) {
+fn expand_into(lines: &[String], name: Option<&str>, member: &dyn Fn(&str) -> Option<String>, depth: usize, ex: &mut Expanded, reps: &[Rep]) {
     let mut i = 0;
     while i < lines.len() {
         let line = replace(&lines[i], reps);
@@ -214,7 +333,13 @@ fn expand_into(lines: &[String], name: Option<&str>, member: &dyn Fn(&str) -> Op
             all.extend(words(&replace(&lines[j], reps)).into_iter().map(|x| x.1));
         }
         let Some((m, r, _)) = copy_operands(&all) else {
-            i += 1;
+            ex.errors.push(format!(
+                "{}line {}: COPY statement not understood: COPY {}",
+                name.map(|n| format!("{n} ")).unwrap_or_default(),
+                i + 1,
+                all.join(" ")
+            ));
+            i = j + 1;
             continue;
         };
         // Text before COPY on the same line stays.
@@ -227,7 +352,7 @@ fn expand_into(lines: &[String], name: Option<&str>, member: &dyn Fn(&str) -> Op
         match member(&m) {
             Some(text) => {
                 ex.members.entry(m.clone()).or_insert_with(|| text.clone());
-                let mut rr: Vec<(String, String)> = r;
+                let mut rr: Vec<Rep> = r;
                 rr.extend(reps.iter().cloned());
                 expand_into(&reduce(&text), Some(&m), member, depth + 1, ex, &rr);
             }
@@ -277,8 +402,29 @@ mod tests {
 
     #[test]
     fn continued_literal() {
-        let src = fixed(&["     MOVE 'ABC", "-    'DEF' TO X."]);
+        // The literal runs to column 72 (the blanks are part of it); the next line reopens it
+        // (Language Reference, "Continuation lines").
+        let first = format!("{:<66}", "     MOVE 'ABC");
+        let src = fixed(&[&first, "-    'DEF' TO X."]);
         let ex = expand(&src, &|_| None);
-        assert!(ex.text.contains("MOVE 'ABCDEF' TO X."), "{}", ex.text);
+        let want = format!("MOVE 'ABC{}DEF' TO X.", " ".repeat(66 - "     MOVE 'ABC".len()));
+        assert!(ex.text.contains(&want), "{}", ex.text);
+        // A literal that ends before column 72 is not padded; a word continues after a blank.
+        let src = fixed(&["     MOVE 'ABC' TO", "-    X."]);
+        assert!(expand(&src, &|_| None).text.contains("MOVE 'ABC' TO X."));
+        // Floating comments and free format.
+        let ex = expand("05 A PIC X. *> note 'x\n*> all comment\n05 B PIC X.\n", &|_| None);
+        assert!(!ex.text.contains("note") && ex.text.contains("05 B PIC X."), "{}", ex.text);
+    }
+
+    #[test]
+    fn replacing_leading_trailing_and_unreadable_copy() {
+        let mem = |n: &str| (n == "M").then(|| ">>SOURCE FORMAT FREE\n01 :A:-REC.\n   05 F-:B: PIC X.".to_string());
+        let ex = expand(">>SOURCE FORMAT FREE\nCOPY M REPLACING LEADING ==:A:== BY ==WS== TRAILING ==:B:== BY ==ONE==.\n", &mem);
+        assert!(ex.errors.is_empty(), "{:?}", ex.errors);
+        assert!(ex.text.contains("01 WS-REC.") && ex.text.contains("05 F-ONE PIC X."), "{}", ex.text);
+        // A REPLACING pair without BY is an error, not a skipped COPY.
+        let ex = expand(">>SOURCE FORMAT FREE\nCOPY M REPLACING ==X== ==Y==.\n", &mem);
+        assert_eq!(ex.errors.len(), 1, "{:?}", ex.errors);
     }
 }

@@ -20,55 +20,59 @@ reaches the same store, under the caller's access profile.
 
 | Feature | Switch (on / off) | Details |
 |---|---|---|
-| Native binary protocol | `native_listen` (image: `OLIVIADB_NATIVE=1`) / leave out | [Protocols](#1-protocols) |
-| MCP | on with the server (`POST /mcp`); stdio: `oliviadb-mcp`; data tools `mcp_data` (server or `api_keys[].mcp_data`) | [Agents](#5-agents-memory-state-and-mcp) |
-| DL/I | the library (in process), or the `dli` section (server) | [DL/I](#8-dli) |
-| SQL projection | the `sql` section; writes: `"writes": true` | [SQL](#7-the-sql-projection) |
-| HTTP and JSON | always on (`listen`) | [Protocols](#1-protocols) |
-| Redis facade | `resp_listen` / leave out | [Protocols](#1-protocols) |
-| Mem0-compatible routes | on with the HTTP API; no separate switch | [Protocols](#1-protocols) |
-| Aggregates, indexes, partial indexes, as-of reads, change stream | the `schema` file; `async` on an index; `where` for a partial index | [Stored data](#2-stored-data-indexes-and-what-eventually-means) |
-| Aggregate vector indexes (asynchronous) | `index ... vector on ... [using MODEL]`; `OLIVIADB_VECTOR_*` / remove from schema | [Search and models](#3-search-by-meaning-and-models) |
-| Aggregate full-text indexes | `index ... text on ... [language en\|none]` / remove from schema | [Stored data](#2-stored-data-indexes-and-what-eventually-means) |
-| Layouts in the database | always on; registration `oliviadb_set_layout_registration` | [Layouts](#10-layouts-in-the-database) |
-| Recall index (agent memory and state) | always on in agent memory and agent state; `recall_index_mb` | [Search and models](#3-search-by-meaning-and-models) |
-| Built-in models | the `models` block (image: `OLIVIADB_MODELS`) / set keys to `false` or remove it | [Search and models](#3-search-by-meaning-and-models) |
-| Models behind a service | `embedder` / `reranker` as objects with a `provider` | [Search and models](#3-search-by-meaning-and-models) |
-| Access profiles, masks, `pii masked`, tokens | `schema` file; `environment` | [Access](#4-access-profiles-and-masking) |
-| Proposals (propose and approve) | `proposals` (default `true`) / `"proposals": false`; `audit_proposal_text` | [Access](#4-access-profiles-and-masking) |
-| Agent memory (two times, matching, erasure) | always on; `recall_index_mb`, `memory_matching` | [Agents](#5-agents-memory-state-and-mcp) |
-| Agent state and cursors | always on (`state_*`, `/v1/state/...`) | [Agents](#5-agents-memory-state-and-mcp) |
-| Transactions across records | `txn scope cross`; server `txn_limits`, `cross_txn` | [Transactions](#6-transactions-across-records) |
-| High availability pair, streamed snapshots (Enterprise) | `oliviadb-ha-node` / run one `oliviadb-server` | [HA](#9-high-availability-enterprise) |
-| Backup, audit log, change-stream sinks, console, metrics, ephemeral | `oliviadb backup`, `audit_log`, `audit_fail`, `cdc_sinks`, `/console`, `/metrics`, `ephemeral` | [Operating](#11-operating-a-server) |
+| Native binary protocol | `native_listen` (image: `OLIVIADB_NATIVE=1`) / leave out | [Protocols](#protocols) |
+| MCP | on with the server (`POST /mcp`); stdio: `oliviadb-mcp`; data tools `mcp_data` (server or `api_keys[].mcp_data`) | [Agents](#agents-memory-state-and-mcp) |
+| DL/I | the library (in process), or the `dli` section (server); field names from copybooks: `dli.mapping` | [DL/I](#dli) |
+| Running COBOL DL/I programs: `oliviadb-cobc` (with `EXEC DLI`), `oliviadb-dlirun` (the PSB runner), COBOL Check, opensource COBOL 4J | the commands in the release archives; nothing to configure on the server | [DL/I](#dli) |
+| Multi-segment mainframe files (Cobrix to Parquet) | `oliviadb bulk load --format parquet` | [DL/I](#dli) |
+| SQL projection | the `sql` section; writes as DL/I calls: `"writes": true`; columns from the copybook: the server's `dli.mapping` | [SQL](#the-sql-projection) |
+| HTTP and JSON | always on (`listen`) | [Protocols](#protocols) |
+| Redis facade | `resp_listen` / leave out | [Protocols](#protocols) |
+| Mem0-compatible routes | on with the HTTP API; no separate switch | [Protocols](#protocols) |
+| Aggregates, indexes, partial indexes, as-of reads, change stream | the `schema` file; `async` on an index; `where` for a partial index | [Stored data](#stored-data-indexes-and-what-eventually-means) |
+| Aggregate vector indexes (asynchronous) | `index ... vector on ... [using MODEL]`; `OLIVIADB_VECTOR_*` / remove from schema | [Search and models](#search-by-meaning-and-models) |
+| Aggregate full-text indexes | `index ... text on ... [language en\|none]` / remove from schema | [Stored data](#stored-data-indexes-and-what-eventually-means) |
+| Layouts in the database | always on; registration `oliviadb_set_layout_registration` | [Layouts](#layouts-in-the-database) |
+| Recall index (agent memory and state) | always on in agent memory and agent state; `recall_index_mb` | [Search and models](#search-by-meaning-and-models) |
+| Built-in models | the `models` block (image: `OLIVIADB_MODELS`) / set keys to `false` or remove it | [Search and models](#search-by-meaning-and-models) |
+| Models behind a service | `embedder` / `reranker` as objects with a `provider` | [Search and models](#search-by-meaning-and-models) |
+| Access profiles, field masks (also on copybook fields of a DBD/PSB store), `pii masked`, tokens | `schema` file or view PSB (`SENFLD`, `MASK`); `environment` | [Access](#access-profiles-and-masking) |
+| Proposals (propose and approve) | `proposals` (default `true`) / `"proposals": false`; `audit_proposal_text` | [Access](#access-profiles-and-masking) |
+| Agent memory (two times, matching, erasure) | always on; `recall_index_mb`, `memory_matching` | [Agents](#agents-memory-state-and-mcp) |
+| Agent state and cursors | always on (`state_*`, `/v1/state/...`) | [Agents](#agents-memory-state-and-mcp) |
+| Transactions across records | `txn scope cross`; server `txn_limits`, `cross_txn` | [Transactions](#transactions-across-records) |
+| High availability pair, streamed snapshots (Enterprise) | `oliviadb-ha-node` / run one `oliviadb-server` | [HA](#high-availability-enterprise) |
+| Backup, audit log, change-stream sinks, console, metrics, ephemeral | `oliviadb backup`, `audit_log`, `audit_fail`, `cdc_sinks`, `/console`, `/metrics`, `ephemeral` | [Operating](#operating-a-server) |
 
 How to read a switch: a **configuration key** is a member of the server's JSON
 configuration file (`oliviadb-server --config FILE`); the **container image** builds that
 file from environment variables ([The container image](docker.md)); a flag belongs to a
 command. A key left out means the feature is off or at its default.
 
-## 1. Protocols
+## Protocols
 
-**What.** Seven ways in, one server. **Why.** Each client uses the way that suits it, and
+**What.** Seven ways in, one server, in four groups: the first choice, for IMS programs, for SQL
+tools and any language, and the compatibility facades. **Why.** Each client uses the way that suits it, and
 none of them bypasses the access profile.
 
 <figure class="olv-diagram" markdown>
 
 --8<-- "docs/assets/diagrams/features-protocols.svg"
 
-<figcaption>The recommended order: native binary protocol and MCP first, then DL/I, then SQL and
-HTTP, then the facades. All of them end in one server and one access profile.</figcaption>
+<figcaption>Seven protocols in four groups, from the first choice (olive) to the compatibility
+facades (dashed). The groups are a recommendation, not steps; all seven end in one server and one
+access profile.</figcaption>
 </figure>
 
-| # | Protocol | For | Switch on | Switch off |
+| Group | Protocol | For | Switch on | Switch off |
 |---|---|---|---|---|
-| 1 | **Native binary protocol** ([spec](spec/native-protocol.md)): length-prefixed frames on one TLS connection, rows decoded per field | services in Rust, Java, Node.js, Python (typed clients) | `"native_listen": "0.0.0.0:7655"`; a Unix socket: `"native_socket"`; plain text off loopback only with `"native_plaintext_remote": true`; limits `native_limits`; image `OLIVIADB_NATIVE=1` | leave `native_listen` out |
-| 1 | **MCP** ([MCP server](mcp.md)): `POST /mcp`, or stdio | AI agents | always with the server; stdio: run `oliviadb-mcp` | do not give keys the `read` or `write` scope; data tools: `"mcp_data": false` |
-| 2 | **DL/I** ([quick start](dli-quickstart.md)): `CBLTDLI`, `AIBTDLI`, `PLITDLI`, `ASMTDLI` | IMS programs | in process: link `liboliviadb_dli`; through the server: a `dli` section, `OLIVIADB_DLI_SERVER` in the program | leave out the `dli` section |
-| 3 | **SQL** ([SQL projection](sql.md)): PostgreSQL wire protocol | psql, JDBC, BI tools | an `sql` section with `listen` and `users`; image: on with the demo or custom SQL paths | leave out `sql` |
-| 3 | **HTTP and JSON** ([network API](network-api.md)) | any language; scripts; browsers | always (`listen`, `tls`, `api_keys` or `jwt`) | not available; listen on `127.0.0.1` or publish no port |
-| 4 | **Redis protocol** ([facades](facades.md)) | applications written for Redis | `"resp_listen": "0.0.0.0:6380"` | leave out |
-| 4 | **Mem0-compatible routes** ([network API](network-api.md#mem0-compatible-api)) | agent frameworks written against Mem0 | on with the HTTP API; no separate switch | give the keys no `write` scope |
+| First choice | **Native binary protocol** ([spec](spec/native-protocol.md)): length-prefixed frames on one TLS connection, rows decoded per field | services in Rust, Java, Node.js, Python (typed clients) | `"native_listen": "0.0.0.0:7655"`; a Unix socket: `"native_socket"`; plain text off loopback only with `"native_plaintext_remote": true`; limits `native_limits`; image `OLIVIADB_NATIVE=1` | leave `native_listen` out |
+| First choice | **MCP** ([MCP server](mcp.md)): `POST /mcp`, or stdio | AI agents | always with the server; stdio: run `oliviadb-mcp` | do not give keys the `read` or `write` scope; data tools: `"mcp_data": false` |
+| For IMS programs | **DL/I** ([quick start](dli-quickstart.md)): `CBLTDLI`, `AIBTDLI`, `PLITDLI`, `ASMTDLI` | IMS programs | in process: link `liboliviadb_dli`; through the server: a `dli` section, `OLIVIADB_DLI_SERVER` in the program | leave out the `dli` section |
+| For SQL tools and any language | **SQL** ([SQL projection](sql.md)): PostgreSQL wire protocol | psql, JDBC, BI tools | an `sql` section with `listen` and `users`; image: on with the demo or custom SQL paths | leave out `sql` |
+| For SQL tools and any language | **HTTP and JSON** ([network API](network-api.md)) | any language; scripts; browsers | always (`listen`, `tls`, `api_keys` or `jwt`) | not available; listen on `127.0.0.1` or publish no port |
+| Compatibility facades | **Redis protocol** ([facades](facades.md)) | applications written for Redis | `"resp_listen": "0.0.0.0:6380"` | leave out |
+| Compatibility facades | **Mem0-compatible routes** ([network API](network-api.md#mem0-compatible-api)) | agent frameworks written against Mem0 | on with the HTTP API; no separate switch | give the keys no `write` scope |
 
 What to use when: [Protocols](protocols.md) compares them (what each reads, writes, latency,
 default port). The native protocol read whole aggregates at the highest rate in the [measurements](performance.md); MCP is the agent's way;
@@ -82,7 +86,7 @@ DL/I keeps IMS programs unchanged; SQL and HTTP are for reports and other langua
     Then show the server configuration keys that turn each one on and nothing else.
     ```
 
-## 2. Stored data, indexes, and what "eventually" means
+## Stored data, indexes, and what "eventually" means
 
 **What.** An *aggregate* is stored as one ordered key range: the root and its children, each
 child type with a code in the key. The schema (`schema` in the configuration, a `.olv` file)
@@ -142,7 +146,7 @@ synchronous (written in the transaction, a little slower writes, no lag). `listi
     order is found through the index.
     ```
 
-## 3. Search by meaning, and models
+## Search by meaning, and models
 
 **What.** Two kinds of search by meaning share the server's embedder and reranker:
 
@@ -267,7 +271,7 @@ not configurable; library users of `oliviadb-memory` can plug in their own `Embe
     remember and one recall that a question by meaning finds the episode.
     ```
 
-## 4. Access profiles and masking
+## Access profiles and masking
 
 **What.** A *profile* says what one service, agent or program may do: grants per path, which
 fields it sees, which rows, how values are masked, how big a transaction may be. Everything not
@@ -330,6 +334,11 @@ profile assistant for agent "assistant" {
 | `quota N calls/s`, `purpose "..."`, `consistency ...`, `as_of allowed` | rate limit (429), the reason written to the audit log, where reads may come from, reads of past versions |
 | `mode observe` | refused calls pass and are recorded (staging only; a production server refuses to start with it) |
 
+For data described by a DBD/PSB the same controls are the view PSB: `SENFLD` grants fields and
+`MASK` masks one (`HOW=(PARTIAL,4)`), and with the server's `dli.mapping` both may name a field of the
+copybook, so a card number reads `************2871` over HTTP, MCP, native and SQL while the DL/I
+programs read the stored bytes ([CardDemo](carddemo-ims.md), [SQL](sql.md#columns-from-the-copybook)).
+
 Masks hold on every path: search ranks masked text, SQL and MCP return masked values, the change
 stream shows masked fields, and a change that only touched hidden fields is not reported.
 `oliviadb schema check` and `oliviadb profile check` validate a file. A search grant uses a
@@ -344,7 +353,7 @@ oliviadb profile check shop.olv
 <!-- test: schema-features/01-check.out -->
 ```text
 shop.olv: ok, 1 aggregates, 1 indexes, 2 profiles
-scope teller: txn scope cross on (Customer) max 2 records
+profile teller: txn scope cross on (Customer) max 2 records
 ok   teller: get Customer/{id} -> key
 ok   teller: update Customer/{id} fields(balance) -> key
 ok   teller: lookup order_by_status -> Customer -> index order_by_status
@@ -378,7 +387,7 @@ and `"audit_proposal_text": "redacted"` keeps proposal free text out of the audi
     another region's customer are not there.
     ```
 
-## 5. Agents: memory, state and MCP
+## Agents: memory, state and MCP
 
 **What.** Three things an AI agent needs, served over MCP (and HTTP, and the native clients):
 
@@ -427,11 +436,11 @@ erasure of aggregates, the admin layouts.
 | Memory visibility | `"visibility": "tenant"` on `memory_remember` / `memory_assert` | the default is private to the writer |
 | Write-time entity matching and recall splitting | `memory_matching` (`match_threshold`, `dedupe_cos`, `identity_attrs`, `attribute_aliases`, `split_large`) | defaults apply (`match_threshold` 0.85, `split_large` true); `"split_large": false` disables splitting |
 | Recall index cache | `recall_index_mb` (default 256) | not a switch: only speed |
-| Models | [section 3](#3-search-by-meaning-and-models) | remove the block: word hashing |
+| Models | [Search and models](#search-by-meaning-and-models) | remove the block: word hashing |
 
 Reference and tool catalogue: [MCP server](mcp.md), [Agent memory](agent-memory.md),
-[Agent memory internals](agent-memory-internals.md). Models for recall: [section
-3](#3-search-by-meaning-and-models). Memory is private to its writer by default (it was the
+[Agent memory internals](agent-memory-internals.md). Models for recall: [Search and
+models](#search-by-meaning-and-models). Memory is private to its writer by default (it was the
 whole tenant before 0.2.0).
 
 !!! agent "Ask your agent"
@@ -442,7 +451,7 @@ whole tenant before 0.2.0).
     that a second administrator must confirm it first.
     ```
 
-## 6. Transactions across records
+## Transactions across records
 
 **What.** By default a transaction writes inside **one aggregate record** (`txn scope
 aggregate`). `txn scope cross` lets a profile write **several records** in one transaction:
@@ -472,7 +481,7 @@ In the container image, set `OLIVIADB_CROSS_TXN=0` to disable cross-record trans
 or set `OLIVIADB_TXN_DEFAULT_RECORDS`, `OLIVIADB_TXN_MAX_RECORDS` and
 `OLIVIADB_TXN_MAX_BYTES` to change the bounds ([image variables](docker.md#every-variable)).
 
-## 7. The SQL projection
+## The SQL projection
 
 **What.** The store's data as SQL tables over the PostgreSQL wire protocol. **Why.** Reports
 and BI tools read it with the tools they have, without a copy and without loading the
@@ -492,7 +501,12 @@ a DBD/PSB can also be written as DL/I calls, beside the programs that use it.</f
 * **Data described by a DBD/PSB**: each segment is a table. Users carry a profile PSB. The
   statements read the databases of the `dli` section from the DL/I system the server holds for
   its programs, each statement at one committed version, never waiting for the programs' locks.
-* **Writes as DL/I calls** (off by default): INSERT is ISRT, UPDATE is GHU and REPL, DELETE is
+* **Columns from the copybook.** With the server's `dli.mapping`, a PSB user's tables have one
+  column per elementary copybook field, typed by the PICTURE (a packed `S9(7)V99` reads `25000.00`),
+  and `INSERT`/`UPDATE` encode with the same layout ([SQL: columns from the
+  copybook](sql.md#columns-from-the-copybook)). Without a mapping the columns are the DBD's FIELD
+  statements.
+* **Writes as DL/I calls** (off by default; [details](sql.md#writes-as-dli-calls)): INSERT is ISRT, UPDATE is GHU and REPL, DELETE is
   GHU and DLET of the subtree, under the user's PSB, with program isolation. A statement, or
   `BEGIN ... COMMIT`, is one unit of work; `ROLLBACK` backs it out.
 
@@ -500,13 +514,14 @@ a DBD/PSB can also be written as DL/I calls, beside the programs that use it.</f
 |---|---|---|
 | `oliviadb-server` | `"sql": {"listen": "127.0.0.1:5433", "users": [...]}` | leave out `sql` |
 | SQL writes | `"sql": {..., "writes": true}`; image `OLIVIADB_SQL_WRITES=1` | `"writes": false` (default): SQLSTATE 25006 |
+| copybook columns | the server's `dli.mapping` (a file written by `oliviadb codegen java --emit-json`) | leave `mapping` out: the DBD's FIELD statements; `oliviadb-sql-server` has no mapping setting |
 | a store no server holds | `oliviadb-sql-server --config sql.json` | stop the process |
 | the image | on with the demo or custom SQL paths, port 5432 (`OLIVIADB_SQL_USER`, `OLIVIADB_SQL_PASSWORD`) | `OLIVIADB_SQL=0` |
 | an HA pair (Enterprise) | `oliviadb-ha-node ... --sql sql.json` | leave out `--sql` |
 
 Reference and the first session: [The SQL projection](sql.md).
 
-## 8. DL/I
+## DL/I
 
 **What.** IMS DL/I calls for programs written for IMS: COBOL, PL/I-style, C, Rust, Java,
 Python, through `CBLTDLI`, `AIBTDLI`, `PLITDLI`, `ASMTDLI`. Databases described by a DBD, programs by a PSB: HDAM, HIDAM, HISAM, SHISAM,
@@ -525,9 +540,20 @@ server over the native protocol.</figcaption>
 | Mode | How | Switch |
 |---|---|---|
 | **In process** | `liboliviadb_dli` opens the store itself: the fastest path, one process per store | the program uses `oliviadb_open(dir, sync)` |
-| **Through the server** | the same library in client mode: many programs share the databases with program isolation | the server's `dli` section (`store`, `library`, `databases`, `runtime`, `views`, `randomizers`, `programs` with `unix`, `lock_timeout_s`, `grants`); the program sets `OLIVIADB_DLI_SERVER` (`host:port` or `unix:/path`), `OLIVIADB_DLI_KEY` or `OLIVIADB_DLI_KEY_FILE`, `OLIVIADB_DLI_CA_FILE`, `OLIVIADB_DLI_SERVER_NAME`, `OLIVIADB_DLI_STORE`; image: `OLIVIADB_DLI_STORE`, `OLIVIADB_DLI_LIBRARY`, `OLIVIADB_DLI_PROGRAMS` ...; `oliviadb serve` for a stand-alone server |
+| **Through the server** | the same library in client mode: many programs share the databases with program isolation | the server's `dli` section (`store`, `library`, `databases`, `runtime`, `views`, `randomizers`, `mapping`, `programs` with `unix`, `lock_timeout_s`, `grants`); the program sets `OLIVIADB_DLI_SERVER` (`host:port` or `unix:/path`), `OLIVIADB_DLI_KEY` or `OLIVIADB_DLI_KEY_FILE`, `OLIVIADB_DLI_CA_FILE`, `OLIVIADB_DLI_SERVER_NAME`, `OLIVIADB_DLI_STORE`; image: `OLIVIADB_DLI_STORE`, `OLIVIADB_DLI_LIBRARY`, `OLIVIADB_DLI_PROGRAMS` ...; `oliviadb serve` for a stand-alone server |
 | **Read-ahead** | the server runs a program's next GN or GNP calls ahead and sends the results with the answer; another program never waits for a record read ahead beyond the first program's position | `OLIVIADB_DLI_READ_AHEAD` (the window follows the program, up to 1024; `0` off), `OLIVIADB_DLI_RECORD_PREFETCH=0` (the whole record after a GU off), `OLIVIADB_DLI_PATTERN=0` (call patterns off: a dossier of several segment types in one request once its shape is learned), or the connect options `read_ahead`, `record_prefetch`, `pattern` |
 | **Group commit** | a sync point writes its unit of work to the log without syncing; one log sync makes every commit before it durable; a DL/I sync point returns, and its program-isolation locks go, only once its commit is durable. Native aggregates and agent state also group their syncs, and their readers and change streams do not see a commit until it is durable: while a write of the store is in flight, a read is at the newest version that a finished sync covers (or the version the oldest write in flight started from), so it reads the state before the writes in flight and never waits for them; the writer is told it succeeded only after it is durable, and reads its write after that. Agent memory (recall, facts, episodes) also groups its syncs, but its readers do not wait: a memory commit is visible to other readers as soon as it is appended, up to one group-commit interval (at most 2 ms of waiting, plus the log sync itself) before it is durable, and a crash in that window can lose a memory write that another reader has already seen, whose writer was never answered (`docs/limits.md`) | always on, in process and through the server; there is no switch |
+
+### Running COBOL DL/I programs
+
+| What | How | Switch |
+|---|---|---|
+| **PSB runner and `EXEC DLI`** | `oliviadb-dlirun` does what the IMS region controller does for a `DLI` or `BMP` step (opens the store, schedules the PSB, calls the GnuCOBOL module with its PCBs, commits at a normal end, backs out at an abnormal one); `oliviadb-cobc` is `cobc` with the translation of `EXEC DLI` commands built in; `oliviadb-dlipp` only translates ([Run a DL/I program](dli-run.md)) | the commands of the release archives (`oliviadb-dlirun`: Linux glibc and macOS, needs GnuCOBOL's `libcob` 3.2 or later); `OLIVIADB_DLI_SERVER` for a server |
+| **GnuCOBOL** | `CALL 'CBLTDLI'` is an entry point of `liboliviadb_dli`; three ways to resolve it ([GnuCOBOL and DL/I](dli-gnucobol.md)); worked example: [AWS CardDemo's IMS module](carddemo-ims.md) | no switch |
+| **COBOL Check** | unit tests with the DL/I calls real: a store restored between test cases ([COBOL Check](cobol-check.md)) | a recipe in `samples/cobol-check` |
+| **opensource COBOL 4J** | a Java class `CBLTDLI` of `oliviadb-dli` receives the calls of the JVM program ([COBOL 4J](cobol4j.md)) | built when you name `libcobj.jar` |
+| **Cobrix** | multi-segment mainframe files read by Spark with the copybook, written as Parquet, loaded by `oliviadb bulk load` ([Cobrix](cobrix.md)) | not a server feature |
+| **Field names from copybooks** | `oliviadb codegen java` reads the DBD, PSB and copybooks; the server's `dli.mapping` shows every copybook field over HTTP and native, and SENFLD and MASK of a view PSB name them ([Java records and the mapping](dli-codegen-java.md#the-server-shows-every-field)) | `mapping` in the `dli` section; leave it out for the DBD's fields |
 
 Retrievals (GU, GN, GNP and their hold forms) run with the DL/I system shared rather than
 under one lock, on a lock table sharded by record. Fast Path and HALDB are Enterprise. Details:
@@ -542,7 +568,7 @@ under one lock, on a lock table sharded by record. Fast Path and HALDB are Enter
     OLIVIADB_DLI_READ_AHEAD=0 and tell me what read-ahead gained.
     ```
 
-## 9. High availability (Enterprise)
+## High availability (Enterprise)
 
 **What.** Two data nodes hold the same data: the **primary** serves reads and writes and ships
 every commit to the **standby**; a small **witness** decides who is primary. **Why.** The
@@ -572,7 +598,7 @@ Switch on: run `oliviadb-ha-node --role data|witness --id ID --listen ADDR --pee
 `oliviadb-server`. Not built yet: a second standby, a forced promotion, certificate rotation
 without a restart. [High availability](ha.md), [internals](ha-internals.md).
 
-## 10. Layouts in the database
+## Layouts in the database
 
 **What.** A layout says which field sits at which offset and how it is encoded (code page,
 packed decimal, binary). OliviaDB keeps the layouts of your data in a registry **inside the
@@ -599,7 +625,7 @@ registry keeps them in the store; the readers decode with them.</figcaption>
 
 [Layouts](layouts.md), [Semantic catalog from COBOL](semantic-catalog.md).
 
-## 11. Operating a server
+## Operating a server
 
 <figure class="olv-diagram" markdown>
 
@@ -634,4 +660,4 @@ writes, and a read-only console.</figcaption>
 
 [Get started](get-started.md) builds an application step by step. [Concepts](concepts.md)
 explains aggregates and keys. [Limits](limits.md) lists what an application meets. [Status](status.md)
-lists what is not built yet.
+shows what works today by area and edition, the releases and what is not built yet.

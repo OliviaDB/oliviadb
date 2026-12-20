@@ -118,6 +118,13 @@ the customer is allergic to peanuts
   bytes 0 and 1"; `oliviadb-langgraph` refuses it before any request). Metadata must be JSON (a `datetime` is a
   `TypeError`: convert it), and a NaN in a query vector is a 400 `malformed-json`. A metadata key that holds a dot
   (`"a.b"`) cannot be filtered on: the filter `{"a.b": 1}` reads the path `metadata.a.b` and finds nothing.
+* **A batch is one transaction on a 0.6.4 server.** `add_texts` / `add_documents` check every document against the
+  request limit (about 1 MiB with the vector; a `ValueError`, nothing stored) and send the batch as one `state_put`
+  with `items` (up to 1,000 documents): all are stored or none, a document of the call that replaces an id that was
+  stored stays as it was when the call fails. Against an earlier server, which answers 422 `unknown argument`, the
+  adapter writes the documents one by one and, when a write fails, deletes the documents of that call that did not
+  exist before; there a replaced document is not restored and a connection that drops during the cleanup can leave
+  some. More than 1,000 documents in one call is a 422 from the server: split the call.
 * **Async clients are not closed.** Each event loop gets its own `httpx.AsyncClient`, and the store has no
   `aclose()`: a script that ends an `asyncio.run(...)` of many concurrent calls prints `ResourceWarning: unclosed
   transport` lines at exit. They are warnings; nothing is lost.
@@ -126,7 +133,13 @@ the customer is allergic to peanuts
 
 `OliviaDBChatMessageHistory(client, session_id, root=("langchain", "history"))` keeps one document per message
 under `root + session_id`, under increasing keys, so a session reads back in the order it was written, from any
-process. `clear()` deletes the session. Use it as the `get_session_history` of `RunnableWithMessageHistory`. Both are deprecated by LangChain
+process. `clear()` deletes the session in one request (`state_delete` with `all`, 0.6.4 and later; one request
+per message on an earlier server). `add_messages` / `aadd_messages` check every message against the request limit
+first (a `ValueError`, nothing stored) and store the messages of one call in one transaction (`state_put` with
+`items`, 0.6.4 and later, up to 1,000 messages): all or none, in one run of keys, whatever other processes write at
+the same time. Against an earlier server the adapter appends them one after the other under a lock per session
+(two calls of one process do not interleave, a second process can add messages between them) and deletes the ones
+stored when a write fails. Use it as the `get_session_history` of `RunnableWithMessageHistory`. Both are deprecated by LangChain
 (`BaseChatMessageHistory` since langchain-core 1.6.4, removal in 2.0: `RunnableWithMessageHistory` warns "Use
 LangGraph's built-in persistence instead"); for new code use the [LangGraph checkpointer](langgraph.md#langgraph-checkpointer).
 A session id with NUL or U+0001 gets the server's 422.

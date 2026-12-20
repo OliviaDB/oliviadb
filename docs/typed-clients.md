@@ -64,7 +64,7 @@ again whenever it changes.
     ```
 
     One module, `bank_app.ts`, on `@olivia-db/client`. Node.js 22.18 or later runs it as it
-    is; `tsc --strict` checks it with your code.
+    is; `tsc --strict` checks it with your code. `--package NAME` names the module (`NAME.ts`).
 
 === "Python"
 
@@ -74,7 +74,10 @@ again whenever it changes.
     ```
 
     A package `bank_app` (typed, with `py.typed`) on the `oliviadb` client. Run `mypy
-    --strict` on your code to have the profile checked before it runs.
+    --strict` on your code to have the profile checked before it runs. `--package NAME` names
+    the package directory (with `--api 2`, the module `NAME.py`). For Rust, `--package NAME`
+    is the crate name in `Cargo.toml`; two profiles of one schema need two names in one
+    workspace. A name the language cannot use is refused.
 
 What is generated, per node type of the profile:
 
@@ -553,7 +556,7 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
   `each(n)` cut is `Children.page(account.entries())`, a `Page` whose `next()` goes to
   `afterNext`. `lookup` of a `unique` index gives `Optional<LookupHit<R>>`: the path of the node the
   index found (which entry, for an index on a child type), its record's path and the root. A
-  `ref` field is the target's key (`Ref.to(Customer.key("C1"))`, text `C1`, not `Customer/C1`; Rust, TypeScript and Python build one the same way from a typed node path, and `key_parts()` (`keyParts` in TypeScript and Java) gives its decoded key parts, so a key with a space, `,` or `/` needs no encoding by the caller; in Rust, TypeScript and Python `ref.key()` gives the target's typed key where the type has no parent and no twins (Rust `let k: MerchantKey = txn.merchant.key()?; db.get(k)`, TypeScript `const k: MerchantKey = txn.merchant.key(); await db.get(k)`, Python `k: MerchantKey = txn.merchant.key(); db.get(k)`; in TypeScript and Python `MerchantKey` is the typed path `Merchant.key("M1")`, and `key()` of a reference to a type with a parent or twins raises, in Python mypy refuses it); Java cannot derive the path class from `Ref<T>`, so there the typed key of a reference is `Merchant.of(ref)`, and `Ref` has no `Default`, so a model cannot hold an empty reference);
+  `ref` field is the target's key (`Ref.to(Customer.key("C1"))`, text `C1`, not `Customer/C1`; Rust, TypeScript and Python build one the same way from a typed node path, and `key_parts()` (`keyParts` in TypeScript and Java) gives its decoded key parts, so a key with a space, `,` or `/` needs no encoding by the caller; in Rust, TypeScript and Python `ref.key()` gives the target's typed key where the type has no parent and no twins (Rust `let k: MerchantKey = txn.merchant.key()?; db.get(k)`, TypeScript `const k: MerchantKey = txn.merchant.key(); await db.get(k)`, Python `k: MerchantKey = txn.merchant.key(); db.get(k)`; in TypeScript and Python `MerchantKey` is the typed path `Merchant.key("M1")`, and `key()` of a reference to a type with a parent or twins raises, in Python mypy refuses it); Java cannot derive the path class from `Ref<T>`, so there the typed key of a reference is `Merchant.of(ref)`, and `Ref` has no `Default`, so a model cannot hold an empty reference); `Ref.to(path)` writes every level of the path, which is right for a reference that starts at the root (`ref Merchant`) and wrong for a relative one (`ref ../Account` stores only the account's own key, `A1`, and the server refuses `C1/A1`); for each reference field of a type the generated code has, whose levels have unique keys, the generated model has a constructor of exactly the levels the field stores: Python `Card.account_ref("A1")` (a static method, typed `Ref[Account]`), TypeScript `Card.accountRef("A1")`, Rust `Card::account_ref("A1")`, Java `Card.accountRef("A1")`; an absolute reference to a child type takes the key parts of each level in order (a part name two levels share gets the type's name in front); API 2 code has none yet);
   `db.get(Customer.of(account.customer()))` follows it where the profile grants the read. A
   profile's `list ... limit N` is the default of that listing and `limit(n)` above it throws before
   sending. In Java every model keeps the path the answer named for it (`path()`, and `node()` for
@@ -702,7 +705,11 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
   `watch_stream`). In Java the two are different classes, so the wrong one does not compile:
   `watch(..).send()` is a method of `BankHttpDb`, `watch(..).stream()` of `BankNativeDb` (both
   generated when the profile grants a watch); `BankDb` takes either transport and has no watch. Each change has its operation, path and the node before and after as models
-  of the types under the watched path.
+  of the types under the watched path. A position as `from` is **exclusive**: the stream starts after
+  the change at that position (a change's own `position` is where to resume after it), so a consumer
+  that stores the position of the last change it handled and resumes from it sees each change once
+  and never the last one again (spec `native-protocol.md` 4, "Starting a change stream"; test
+  `from_a_position_starts_after_the_change_at_that_position`, `oliviadb-server/tests/native_credit.rs`).
 * **Untyped access** stays for tools and dynamic paths: `get_untyped`, `list_untyped`
   (`getUntyped`, `listUntyped`) on a `Path`, with the fields as JSON.
 
@@ -970,7 +977,8 @@ synchronous index serves (422 `no-index`); a find never scans.
 
 A find is written for an index that is ordered, synchronous (not `async`), not partial, has no expression
 part, whose parts are text or integer fields (or key parts) the profile shows, and for which the profile
-has `lookup <index> -> <aggregate>`; with `--admin` every such index of the schema. Two indexes with the
+has `lookup <index> -> <aggregate>`; with `--admin` every such index of the schema. A grant `get X/{id}/**` shows the
+fields of `X` and of every type below it, as `get X/{id}` does, so it gives the same finds. Two indexes with the
 same parts give one find. The name is the node type and the fields: for `index card_by_pan on
 Customer/Card(pan)` it is `find_card_by_pan(pan)` in Rust and Python, `findCardByPan(pan)` in
 TypeScript and a static `findCardByPan(pan)` in the generated Java class. Each returns a `Find` of the

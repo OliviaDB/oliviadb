@@ -312,8 +312,9 @@ fn check_offline_deployed(offline: Option<&[u8]>, configured: &Schema) -> Result
     let Some(b) = offline else { return Ok(()) };
     let text = std::str::from_utf8(b).map_err(|_| "the schema deployed by an offline step is not UTF-8".to_string())?;
     let old = oliviadb_schema::canon::parse_json(text).map_err(|e| format!("the schema deployed by an offline step: {e}"))?;
-    let hint =
-        "a schema step of `oliviadb migrate` or `oliviadb schema apply` moved the store to it; start the server with that schema file (docs/migrations.md)";
+    // The deployed schema may come from an offline step or from a newer server (issue 598): do not blame one cause.
+    let hint = "the store holds a newer deployed schema (written by `oliviadb migrate`, `oliviadb schema apply` or a server that deployed it); \
+                start the server with the schema file of that version (docs/migrations.md)";
     if old.name == configured.name && configured.version < old.version {
         return Err(format!("schema {} version {} is older than the deployed version {}: {hint}", configured.name, configured.version, old.version));
     }
@@ -332,12 +333,33 @@ fn check_offline_deployed(offline: Option<&[u8]>, configured: &Schema) -> Result
     Ok(())
 }
 
+/// The node types the deployed schema has and `configured` drops, of which no node is stored, as (aggregate,
+/// type path). Looks at the data only when a type is dropped: one pass over the node keys, each read by the
+/// deployed schema's own key layout (the types keep their codes), so a stored node of a dropped type is
+/// found whatever its tenant and parent (#591).
+fn vacant_removed_types(src: &mut dyn Src, recorded: Option<&[u8]>, configured: &Schema) -> Result<std::collections::BTreeSet<(String, String)>, Problem> {
+    let Some(b) = recorded else { return Ok(Default::default()) };
+    let Some(old) = std::str::from_utf8(b).ok().and_then(|t| oliviadb_schema::canon::parse_json(t).ok()) else { return Ok(Default::default()) };
+    let mut failed = None;
+    let r = oliviadb_schema::plan::vacant_removed_types(&old, configured, NATIVE, &mut |a, z| {
+        src.scan(a, z).map_err(|e| {
+            failed = Some(e);
+            "scan failed".to_string()
+        })
+    });
+    match (r, failed) {
+        (_, Some(e)) => Err(e),
+        (Ok(v), None) => Ok(v),
+        (Err(m), None) => Err(internal(m)),
+    }
+}
+
 /// The schema this server deploys over what its data was written with (`spec/schema.md` 4.5,
 /// "Schema evolution checks"): node types already deployed keep the codes their keys were
 /// written with, a new type takes a free code between its siblings', and a change the stored
 /// data cannot follow (`oliviadb_schema::plan`, breaking) is refused, naming each change.
 /// Every node type's code is written out, so the record names them all.
-pub(crate) fn deployed_schema(recorded: Option<&[u8]>, configured: &Schema) -> Result<Schema, String> {
+pub(crate) fn deployed_schema(recorded: Option<&[u8]>, configured: &Schema, empty: &dyn Fn(&str, &str) -> bool) -> Result<Schema, String> {
     let mut deployed = match recorded {
         None => configured.clone(),
         Some(b) => {
@@ -351,7 +373,7 @@ pub(crate) fn deployed_schema(recorded: Option<&[u8]>, configured: &Schema) -> R
                     configured.name, configured.version, old.version, old.version
                 ));
             }
-            let p = oliviadb_schema::plan::plan(&old, configured);
+            let p = oliviadb_schema::plan::plan_with(&old, configured, empty);
             // The plan's rule that a new version number comes with a change is for deploying
             // with `oliviadb schema apply`; a restart with an edited file of the same number
             // is served as before. What the data or the callers cannot follow is refused.
@@ -407,6 +429,21 @@ pub(crate) fn sv(j: &Json) -> Value {
 pub(crate) fn version_is_past(v: u64) -> bool {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     (v >> 16) <= now
+}
+
+/// The longest a read waits for the moment of its `as_of` to arrive (spec/native-protocol.md 4.10).
+const AS_OF_WAIT_MS: u64 = 1000;
+
+/// A read as of a moment that has not yet arrived on this node's clock waits for it, up to
+/// [`AS_OF_WAIT_MS`], so that `as_of` = the client's "now" is answered by the newest state when the
+/// two clocks differ by a few milliseconds (OliviaDB/oliviadb#568); a moment still further ahead is
+/// `not-yet-visible` after the wait.
+fn wait_until_past(a: u64) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let ahead = (a >> 16).saturating_sub(now);
+    if ahead > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(ahead.min(AS_OF_WAIT_MS) + 1));
+    }
 }
 
 /// `as_of` as a request gives it (spec/native-protocol.md 4.3): a version (digits), or a time, an
@@ -651,7 +688,14 @@ impl Native {
         })
         .map_err(|e| format!("deployed schema: {}", e.detail))?;
         check_offline_deployed(offline.as_deref(), schema)?;
-        let schema = &deployed_schema(recorded.as_deref(), schema)?;
+        // A node type the new schema drops is accepted when no node of it is stored (#591).
+        let mut vacant = std::collections::BTreeSet::new();
+        metadata(&mut |src| {
+            vacant = vacant_removed_types(src, recorded.as_deref(), schema)?;
+            Ok(())
+        })
+        .map_err(|e| format!("deployed schema: {}", e.detail))?;
+        let schema = &deployed_schema(recorded.as_deref(), schema, &|a, t| vacant.contains(&(a.to_string(), t.to_string())))?;
         let deployed = oliviadb_schema::canon::canonical(schema).into_bytes();
         let deployed_recorded = std::sync::atomic::AtomicBool::new(recorded.as_deref() == Some(&deployed[..]));
         let mut aggs = BTreeMap::new();
@@ -886,6 +930,9 @@ impl Native {
                 Ok(())
             })?;
             return result.ok_or_else(|| internal("native backend returned without running the read body"));
+        }
+        if let Some(a) = as_of {
+            wait_until_past(a);
         }
         self.mem.state.native_read(|db, visible| {
             let ts = match as_of {
@@ -3045,4 +3092,21 @@ pub fn handle_cond(
             Some(ProfileMode::Explain) => Err(inv("explain=plan: use GET on an aggregate path")),
         })()
     })
+}
+
+#[cfg(test)]
+mod offline_hint_tests {
+    use super::*;
+
+    /// Issue 598: the refusal to start on an older schema file does not say an offline step is the only way a newer
+    /// schema got into the store.
+    #[test]
+    fn the_older_schema_refusal_names_every_way_the_store_got_a_newer_schema() {
+        let sc = |v: u32| oliviadb_schema::load(&format!("schema s version {v}\naggregate A {{\n  key id: string(4)\n}}\n")).unwrap();
+        let deployed = oliviadb_schema::canon::canonical(&sc(2));
+        let e = check_offline_deployed(Some(deployed.as_bytes()), &sc(1)).unwrap_err();
+        assert!(e.contains("older than the deployed version 2"), "{e}");
+        assert!(e.contains("a server that deployed it"), "{e}");
+        assert!(!e.contains("moved the store to it"), "{e}");
+    }
 }

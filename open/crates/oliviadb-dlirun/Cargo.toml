@@ -1,0 +1,16 @@
+[package]
+name = "oliviadb-dlirun"
+description = "OliviaDB: runs a COBOL DL/I program built with GnuCOBOL (cobc -m) with its PSB, as the IMS region controller does for a DL/I batch or BMP step"
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "oliviadb-dlirun"
+path = "src/main.rs"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"

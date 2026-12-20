@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # A release from a tag vX.Y.Z: the binaries (oliviadb, oliviadb-server, oliviadb-sql-server,
-# oliviadb-lsp, oliviadb-mcp (the stdio MCP server, without the built-in models), liboliviadb_dli, liboliviadb_dli_jni for the Java DL/I jar) per platform with checksums and an SPDX SBOM, the GitHub
+# oliviadb-lsp, oliviadb-mcp (the stdio MCP server, without the built-in models), oliviadb-dlipp (EXEC DLI translator), oliviadb-cobc (cobc with the translation built in), oliviadb-dlirun (DL/I region runner; not on musl, it loads liboliviadb_dli and the program's GnuCOBOL module at run time), liboliviadb_dli, liboliviadb_dli_jni for the Java DL/I jar) per platform with checksums and an SPDX SBOM, the GitHub
 # Release with the CHANGELOG section as notes, and the core image on GHCR with its
 # provenance and SBOM attestations. Keyless signatures (Sigstore) and GitHub artifact
 # attestations are made once the repository is public: they write the repository's name
@@ -48,6 +48,10 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: python3 tools/check_editions_reviewed.py "$TAG"
+      - name: Status page generated for this release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 tools/status.py "$TAG"
       - name: musl toolchain
         if: matrix.musl
         env:
@@ -73,11 +77,11 @@ jobs:
           if [ "$MACOS" = "true" ]; then
             sh tools/macos/cross-build.sh "$TARGET"
           elif [ "$MUSL" = "true" ]; then
-            cargo build --release --locked --target "$TARGET" -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-mcp
+            cargo build --release --locked --target "$TARGET" -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-mcp -p oliviadb-dlipp
             mkdir -p target/release && cp target/"$TARGET"/release/oliviadb target/"$TARGET"/release/oliviadb-server \
-              target/"$TARGET"/release/oliviadb-sql-server target/"$TARGET"/release/oliviadb-lsp target/"$TARGET"/release/oliviadb-mcp target/release/
+              target/"$TARGET"/release/oliviadb-sql-server target/"$TARGET"/release/oliviadb-lsp target/"$TARGET"/release/oliviadb-mcp target/"$TARGET"/release/oliviadb-dlipp target/"$TARGET"/release/oliviadb-cobc target/release/
           else
-            cargo build --release --locked -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-mcp -p oliviadb-dli-lib -p oliviadb-dli-jni -p oliviadb-embedded-ffi -p oliviadb-embedded-jni -p oliviadb-embedded-node
+            cargo build --release --locked -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-mcp -p oliviadb-dlipp -p oliviadb-dlirun -p oliviadb-dli-lib -p oliviadb-dli-jni -p oliviadb-embedded-ffi -p oliviadb-embedded-jni -p oliviadb-embedded-node
           fi
       - name: Package
         env:
@@ -96,7 +100,9 @@ jobs:
         run: |
           name="oliviadb-${TAG}-${TARGET}"
           mkdir -p "dist/$name"
-          cp target/release/oliviadb target/release/oliviadb-server target/release/oliviadb-sql-server target/release/oliviadb-lsp target/release/oliviadb-mcp "dist/$name/"
+          cp target/release/oliviadb target/release/oliviadb-server target/release/oliviadb-sql-server target/release/oliviadb-lsp target/release/oliviadb-mcp target/release/oliviadb-dlipp target/release/oliviadb-cobc "dist/$name/"
+          # oliviadb-dlirun is not built on musl (a static program cannot dlopen the library and the module).
+          if [ -f target/release/oliviadb-dlirun ]; then cp target/release/oliviadb-dlirun "dist/$name/"; fi
           # The libraries only (not cargo's dep-info and rlib files next to them); none on musl.
           for f in target/release/liboliviadb_dli.so target/release/liboliviadb_dli.dylib target/release/liboliviadb_dli.a \
                    target/release/liboliviadb_dli_jni.so target/release/liboliviadb_dli_jni.dylib \

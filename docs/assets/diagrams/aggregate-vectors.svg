@@ -1,23 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 176" role="img" aria-labelledby="title desc">
-  <title id="title">How an aggregate vector index is built and read</title>
-  <desc id="desc">The maintenance worker reads committed changes and embeds declared fields. It publishes vectors and a checkpoint. A query checks the caller’s view of the records before returning the nearest neighbors.</desc>
-  <defs>
-    <marker id="vector-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#526484"/></marker>
-  </defs>
-  <g fill="#f2f6ff" stroke="#526484" stroke-width="1.5">
-    <rect x="12" y="18" width="206" height="50" rx="8"/>
-    <rect x="277" y="18" width="206" height="50" rx="8"/>
-    <rect x="542" y="18" width="206" height="50" rx="8"/>
-    <rect x="12" y="107" width="206" height="50" rx="8"/>
-    <rect x="277" y="107" width="206" height="50" rx="8"/>
-    <rect x="542" y="107" width="206" height="50" rx="8"/>
-  </g>
-  <g fill="none" stroke="#526484" stroke-width="2" marker-end="url(#vector-arrow)">
-    <path d="M222 43 H270"/><path d="M487 43 H535"/>
-    <path d="M645 73 V94 H382 V101"/><path d="M222 132 H270"/><path d="M487 132 H535"/>
-  </g>
-  <g fill="#1c2a42" font-family="system-ui,sans-serif" font-size="15" text-anchor="middle">
-    <text x="115" y="48">Committed records</text><text x="380" y="48">Embed declared fields</text><text x="645" y="48">Vectors + checkpoint</text>
-    <text x="115" y="137">Query text or vector</text><text x="380" y="137">Check the caller’s view</text><text x="645" y="137">Nearest neighbors</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 190" role="img" aria-label="Aggregate vector index: how it is built in the background and how a query reads it. A background worker reads committed records, embeds the declared fields and publishes vectors with a checkpoint. A query checks the caller&#x27;s view of the records and then returns the nearest neighbors from those vectors."><title>Aggregate vector index: how it is built in the background and how a query reads it</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-n" x="10" y="14" font-size="12" text-anchor="start">In the background</text>
+<g class="d-s"><rect x="10" y="22" width="170" height="52" rx="6"/>
+<text x="95" y="44.5" font-size="13" text-anchor="middle" font-weight="650">Committed records</text>
+<text x="95" y="60.5" font-size="13" text-anchor="middle">from the change journal</text>
+</g>
+<g class="d-s"><rect x="195" y="22" width="170" height="52" rx="6"/>
+<text x="280" y="44.5" font-size="13" text-anchor="middle" font-weight="650">Embed declared fields</text>
+<text x="280" y="60.5" font-size="13" text-anchor="middle">the embedder</text>
+</g>
+<g class="d-s"><rect x="380" y="22" width="170" height="52" rx="6"/>
+<text x="465" y="44.5" font-size="13" text-anchor="middle" font-weight="650">Vectors + checkpoint</text>
+<text x="465" y="60.5" font-size="13" text-anchor="middle">published together</text>
+</g>
+<text class="d-n" x="10" y="124" font-size="12" text-anchor="start">On a query</text>
+<g class="d-s"><rect x="10" y="132" width="170" height="52" rx="6"/>
+<text x="95" y="154.5" font-size="13" text-anchor="middle" font-weight="650">Query</text>
+<text x="95" y="170.5" font-size="13" text-anchor="middle">text or vector</text>
+</g>
+<g class="d-s"><rect x="195" y="132" width="170" height="52" rx="6"/>
+<text x="280" y="154.5" font-size="13" text-anchor="middle" font-weight="650">Caller&#x27;s view</text>
+<text x="280" y="170.5" font-size="13" text-anchor="middle">profile, rows, masks</text>
+</g>
+<g class="d-s"><rect x="380" y="132" width="170" height="52" rx="6"/>
+<text x="465" y="154.5" font-size="13" text-anchor="middle" font-weight="650">Nearest neighbors</text>
+<text x="465" y="170.5" font-size="13" text-anchor="middle">HNSW, or exact scan</text>
+</g>
+<path class="d-l" d="M180,48 L195,48" marker-end="url(#a)"/>
+<path class="d-l" d="M365,48 L380,48" marker-end="url(#a)"/>
+<path class="d-l" d="M180,158 L195,158" marker-end="url(#a)"/>
+<path class="d-l" d="M365,158 L380,158" marker-end="url(#a)"/>
+<path class="d-l" d="M465,74 L465,132" marker-end="url(#a)"/>
+<text class="d-n" x="473" y="106" font-size="12" text-anchor="start">searched</text>
 </svg>

@@ -154,7 +154,7 @@ support insert: 403
 ```
 
 **Switches.** `mask FIELD redact | token | partial(N)`, `fields(...)` and `except` on a grant, `rows
-... where` for row rules, and `pii masked` for agents ([access profiles and masking](features.md#4-access-profiles-and-masking)).
+... where` for row rules, and `pii masked` for agents ([access profiles and masking](features.md#access-profiles-and-masking)).
 Remove the `mask` line and the profile shows the full value.
 
 ## 3. An index that is there when the write answers
@@ -225,7 +225,7 @@ balance 87.50
 
 **Switches.** What one transaction may touch is the profile's `txn scope`: `aggregate` (the
 default, one aggregate record) or `cross` (a transfer between two customers, bounded by the
-server's `txn_limits`; `"cross_txn": false` refuses profiles that ask for it) ([features](features.md#6-transactions-across-records)).
+server's `txn_limits`; `"cross_txn": false` refuses profiles that ask for it) ([features](features.md#transactions-across-records)).
 
 ## 6. Agent memory in the same server
 

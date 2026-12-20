@@ -18,7 +18,9 @@
  * of the last COBOL CALL. PLITDLI
  * always takes the parmcount first and the address of a PCB pointer.
  *
- * Return value of the entry points: 0 when the status code is blank, otherwise the two
+ * Return value of the entry points (CBLTDLI called from a COBOL CALL of the process's COBOL
+ * run time returns 0 for a status code too: IMS's COBOL interface routine does not return the
+ * status as its result, and GnuCOBOL would put it in RETURN-CODE; the status is in the PCB): 0 when the status code is blank, otherwise the two
  * status characters (ISO-8859-1) as (s[0] << 8) | s[1]; -1 when the call could not be
  * attributed to a scheduled program or PCB (see oliviadb_last_error); -2 when the call ended
  * the program abnormally (ROLL: U0778, deadlock victim: U0777; see oliviadb_abend_code; the
@@ -110,7 +112,7 @@ int oliviadb_register_randomizer(oliviadb_system *sys, const char *name, oliviad
 
 /* ---- ABI version 2 (version 1 functions above keep working) ---------------------- */
 
-/* 20 for this library (docs/integration.md lists what each version added; version 13: fixed-arity callers). */
+/* 21 for this library (docs/integration.md lists what each version added; version 13: fixed-arity callers). */
 int oliviadb_abi_version(void);
 
 /* Length of PCB i's mask (I/O PCB: 48; DB PCB: 36 + KEYLEN). */
@@ -166,6 +168,22 @@ int oliviadb_map_database(oliviadb_system *sys, const char *dbd, const char *pat
  * segment count, or -1. */
 int64_t oliviadb_export(oliviadb_system *sys, const char *dbd, const char *path);
 int64_t oliviadb_import(oliviadb_system *sys, const char *dbd, const char *path, int runtime);
+
+/* ---- ABI version 21: unit tests of programs --------------------------------------- */
+
+/* For a test framework that runs the program under test in one process, test case after test
+ * case (a COBOL Check run, say): open the store dir once (the same dir again reuses it; no
+ * durable commits), read the DBD and PSB sources of library into it (NULL: none), end the
+ * program an earlier call scheduled (its changes are discarded), schedule psb with the data
+ * representation runtime, make it the program this thread's CBLTDLI calls go to, and return it
+ * (oliviadb_pcb_address gives its PCBs). NULL on error (oliviadb_last_error). */
+oliviadb_program *oliviadb_test_schedule(const char *dir, const char *library, const char *psb, int runtime);
+/* Between test cases: back out what the test program changed and set every PCB's position back
+ * to the start of its database, so the next case sees the data the suite loaded. Nothing is
+ * committed. 0, or -1 when no test program is scheduled. */
+int oliviadb_test_reset(void);
+/* End the test program (changes discarded) and close the test system. 0. */
+int oliviadb_test_end(void);
 
 /* ---- ABI version 20 ------------------------------------------------------------- */
 
