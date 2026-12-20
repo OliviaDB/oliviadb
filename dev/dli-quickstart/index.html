@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -5816,7 +5816,7 @@ when you would do this: <a href="../legacy/">Legacy &amp; DL/I</a>.</p>
   <code>oliviadb</code>, <code>oliviadb-server</code>, the library <code>liboliviadb_dli</code> (<code>.so</code> on Linux, <code>.dylib</code> on
   macOS) and its header <code>oliviadb_dli.h</code>, side by side. Point <code>OLIVIADB_HOME</code> at the directory
   you unpacked and put it on <code>PATH</code>:</p>
-<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="nv">$PWD</span>/oliviadb-v0.6.0-x86_64-unknown-linux-gnu
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="nv">$PWD</span>/oliviadb-v0.6.1-x86_64-unknown-linux-gnu
 <span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="nv">$OLIVIADB_HOME</span>:<span class="nv">$PATH</span>
 </code></pre></div>
 </li>
@@ -6085,7 +6085,10 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/re
   <code>ascii-be</code>, <code>ascii-le</code>).</li>
 <li><code>programs.grants</code>: the PSBs each principal may schedule (<code>batch</code>, the principal of the API
   key). <code>programs.unix</code>: a Unix socket for programs on the server's host (no TLS: its file
-  permissions guard it; the key is still checked). Programs on other hosts use the native
+  permissions guard it; the key is still checked). The operating system limits the length of the socket's
+  path (<code>sun_path</code>: 104 bytes on macOS, 108 on Linux; <code>unix(7)</code>, <code>unix(4)</code>); a longer path stops the server at
+  its start with <code>path must be shorter than SUN_LEN</code>. A relative path is resolved against the directory of the
+  configuration, so a deep directory cannot make it shorter: give a short absolute path (<code>/run/oliviadb/dli.sock</code>). Programs on other hosts use the native
   protocol over TLS (<code>native_listen</code>, port 7655, with <code>tls</code> configured).</li>
 <li><code>programs.record_prefetch_bytes</code>: the most bytes the server sends ahead of a program that
   reads a whole database record (see "Fewer round trips" below); 262144 is the default, 0 turns it
@@ -6247,9 +6250,13 @@ as long as the program runs (a new program starts without one); a PCB with PROCO
 Fast Path or GSAM PCB is not run ahead; and the answer stops at <code>programs.pattern_bytes</code> and at
 the window, which follows the program as the walk's does.</p>
 <p>A pattern run that <code>programs.pattern_bytes</code> cuts short while the pattern has steps left is not
-answered: the server runs the ordinary read-ahead of the same call instead (the whole record
-walk after a GU, the next calls after a GN or GNP), so a small <code>pattern_bytes</code> does not turn one
-request into two. It is then not counted as a pattern hit.</p>
+answered when every step of the pattern is the same call as its first and that call is a GN or
+GNP: the server runs the ordinary read-ahead of that call instead (the next calls), so a small
+<code>pattern_bytes</code> does not turn one request into two. It is then not counted as a pattern hit. A
+pattern that starts with a GU, or has other steps, is answered with the cut run itself: the
+ordinary read-ahead of a GU is the unqualified GNPs of the record walk, and the client gives a
+result only to the call of the step it belongs to (0.6.0 answered it with the record walk, and
+a qualified GNP was given the segments of other types).</p>
 <table>
 <thead>
 <tr>
@@ -6260,9 +6267,9 @@ request into two. It is then not counted as a pattern hit.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>OLIVIADB_DLI_COMPACT=0</code></td>
+<td><code>OLIVIADB_DLI_COMPACT=0</code> / <code>1</code></td>
 <td>library (also the connect option <code>compact</code>)</td>
-<td>do not ask for the compact call frames: every call sends its mask and areas whole</td>
+<td><code>0</code>: do not ask for the compact call frames: every call sends its mask and areas whole. <code>1</code>: ask for them on a Unix socket or loopback address too, where the library does not by itself</td>
 </tr>
 <tr>
 <td><code>OLIVIADB_DLI_PATTERN=0</code></td>
@@ -6375,9 +6382,9 @@ the table below, and the <code>programs.record_prefetch_bytes</code> key is in t
 </tr>
 <tr>
 <td><code>OLIVIADB_DLI_COMPACT</code></td>
-<td>on</td>
+<td>on, except over a Unix socket and loopback (off there)</td>
 <td>call and answer frames as the bytes that differ from the program's last call on the PCB (<code>spec/dli-programs.md</code> 3.9)</td>
-<td><code>0</code></td>
+<td><code>0</code> (off everywhere), <code>1</code> (on everywhere)</td>
 </tr>
 <tr>
 <td><code>OLIVIADB_DLI_PATTERN</code></td>
@@ -6657,15 +6664,15 @@ prints.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;</span>
-<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.0<span class="nt">&lt;/version&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.1<span class="nt">&lt;/version&gt;</span>
 <span class="nt">&lt;/dependency&gt;</span>
 </code></pre></div>
 <p>That jar is about 23 MB because it holds all four platforms. To ship one platform, depend on the
 classes alone and on that platform's library, each its own classifier of the same artifact
 (<code>slim</code>; <code>linux-x86_64</code>, <code>linux-aarch64</code>, <code>macos-aarch64</code>, <code>macos-x86_64</code>); the loader finds the
 library on the class path whichever jar holds it:</p>
-<div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;&lt;version&gt;</span>0.6.0<span class="nt">&lt;/version&gt;&lt;classifier&gt;</span>slim<span class="nt">&lt;/classifier&gt;&lt;/dependency&gt;</span>
-<span class="nt">&lt;dependency&gt;&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;&lt;version&gt;</span>0.6.0<span class="nt">&lt;/version&gt;&lt;classifier&gt;</span>linux-x86_64<span class="nt">&lt;/classifier&gt;&lt;/dependency&gt;</span>
+<div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;&lt;version&gt;</span>0.6.1<span class="nt">&lt;/version&gt;&lt;classifier&gt;</span>slim<span class="nt">&lt;/classifier&gt;&lt;/dependency&gt;</span>
+<span class="nt">&lt;dependency&gt;&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;&lt;version&gt;</span>0.6.1<span class="nt">&lt;/version&gt;&lt;classifier&gt;</span>linux-x86_64<span class="nt">&lt;/classifier&gt;&lt;/dependency&gt;</span>
 </code></pre></div>
 <!-- test: dli-java/Main.java -->
 <div class="highlight"><pre><span></span><code><span class="c1">// usage: java Main.java &lt;database directory&gt; &lt;library directory&gt;</span>

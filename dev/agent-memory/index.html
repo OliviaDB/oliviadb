@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6600,7 +6600,8 @@ become <code>employer</code>), so the same fact told in different words stays on
 a number of tokens (at least 16); the pack never exceeds it. The pack's <code>tokens</code> counts its whole text: the items' own <code>tokens</code> add up to it only together with <code>overhead_tokens</code>, the tokens no item carries (the pinned prefix, the <code>## Memory</code> header and, without an injection guard, the notice that episode text is unchecked). The overhead is part of the budget.</p>
 <p><code>thread</code> only ranks: the episodes of the key's other threads stay candidates. Send <code>"thread_only": true</code>
 with a <code>thread</code> to keep only that thread's episodes in the pack (facts and digests carry no thread and
-are left out; without a <code>thread</code> the call is refused). It separates conversations, not end users: the
+are left out; without a <code>thread</code> the call is refused; in the Java client, <code>recall(Map)</code> carries the member, and
+there is no named option for it, as there is in the AI SDK's <code>threadOnly</code>). It separates conversations, not end users: the
 facts of a key are shared, so give each end user their own key where they must not see each other's data.</p>
 <!-- test: guide-memory/03b-thread-only.sh -->
 <div class="highlight"><pre><span></span><code>.<span class="w"> </span>./memory.env
@@ -7083,7 +7084,7 @@ it on every read; the agent does not filter anything itself.</p>
 </tr>
 <tr>
 <td><code>GET /v1/path?p=ENTITY=...</code> (facts of an entity)</td>
-<td>the facts the principal may read, current or with <code>?history=true</code></td>
+<td>the facts the principal may read, current or with <code>?history=true</code> at the end of <code>p</code></td>
 </tr>
 <tr>
 <td><code>memory_expand</code> (a <code>[mNNN]</code> reference)</td>
@@ -7418,7 +7419,7 @@ everyone of the tenant: to keep a record out of it, write it <code>private</code
 <th>Framework</th>
 <th>Package</th>
 <th>What it stores in OliviaDB</th>
-<th>Install (0.6.0)</th>
+<th>Install (0.6.1)</th>
 </tr>
 </thead>
 <tbody>
@@ -7641,13 +7642,19 @@ MCP takes the same members):</p>
 <td>make a name another name of an entity (<code>entity</code>, <code>alias</code>); an alias that names another entity is refused</td>
 </tr>
 <tr>
+<td><code>/v1/admin/memory/aliases/remove</code></td>
+<td><code>memory_remove_alias</code></td>
+<td>admin</td>
+<td>take a name off an entity again (<code>entity</code>, <code>alias</code>); matching never joins it to that entity again; facts already written under it stay with the entity; the entity's own name is refused</td>
+</tr>
+<tr>
 <td><code>/v1/admin/memory/index/purge</code></td>
 <td><code>memory_index_purge</code></td>
 <td>admin</td>
 <td>compact deleted index entries out of the live files</td>
 </tr>
 <tr>
-<td><code>GET /v1/path?p=ENTITY=&lt;name&gt;[/ATTR=&lt;attr&gt;][?history=true]</code></td>
+<td><code>GET /v1/path?p=ENTITY=&lt;name&gt;[/ATTR=&lt;attr&gt;][?history=true]</code>: the <code>?history=true</code> belongs to the value of <code>p</code> (<code>p=ENTITY=Ann Lee/ATTR=location?history=true</code>, URL-encoded as one parameter); a query parameter <code>history=true</code> of its own is refused with 400 (the route takes <code>p</code> and <code>traceparent</code>)</td>
 <td><code>memory_browse</code></td>
 <td>read</td>
 <td>navigate memory by entity and attribute</td>
@@ -7700,7 +7707,7 @@ MCP takes the same members):</p>
 <td><code>memory_matching</code></td>
 <td>server configuration</td>
 <td>see below</td>
-<td><code>match_threshold</code> (default 0.85: names joined at write time, 1.0 only equal-after-folding names), <code>dedupe_cos</code> (0.97: near-duplicates of a recall pack), <code>identity_attrs</code> (attributes that tell two entities of one name apart), <code>attribute_aliases</code> (<code>{"employed_by": "employer"}</code>), <code>split_large</code> (true: an episode larger than the budget is shown by its best-matching parts): <a href="../guide-agent-memory/#how-deduplication-works-exact-rules-and-thresholds">deduplication</a></td>
+<td><code>match_threshold</code> (default 0.85: names joined at write time, 1.0 only equal-after-folding names, above 1.0 only the exact alias; the swapped-letters rule scores 0.80, below the default), <code>dedupe_cos</code> (0.97: near-duplicates of a recall pack), <code>identity_attrs</code> (attributes that tell two entities of one name apart), <code>attribute_aliases</code> (<code>{"employed_by": "employer"}</code>), <code>split_large</code> (true: an episode larger than the budget is shown by its best-matching parts): <a href="../guide-agent-memory/#how-deduplication-works-exact-rules-and-thresholds">deduplication</a></td>
 </tr>
 </tbody>
 </table>

@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6067,6 +6067,39 @@ billion segments on one node, with the distributed engine on several ([issue</p>
 <h1 id="214httpsgithubcomoliviadboliviadbissues214-are-open-the-distributed-engine-is-a-plan-multi-raft">214](https://github.com/OliviaDB/oliviadb/issues/214)), are <strong>open</strong>. The distributed engine is a plan (<a href="../../multi-raft/">multi-Raft</a>),<a class="headerlink" href="#214httpsgithubcomoliviadboliviadbissues214-are-open-the-distributed-engine-is-a-plan-multi-raft" title="Permanent link">&para;</a></h1>
 <p>not a feature: do not size a production system on it. The supported ways to more capacity today are a bigger
 machine, and the Enterprise pair for availability, not for more data (<a href="../high-availability/">high availability</a>).</p>
+<h3 id="choosing-memtable_mb-measured">Choosing <code>memtable_mb</code>: measured<a class="headerlink" href="#choosing-memtable_mb-measured" title="Permanent link">&para;</a></h3>
+<p>Policy compared at the same writes (<code>cargo bench -p oliviadb-core --bench memtable_policy</code>: 64 trees of 4 MiB own memtable, 500000 two-key commits skewed to a quarter of the trees, background flush and compaction, writer commit latency; two runs, each value shown as run 1 / run 2, on a loaded laptop, so indicative only):</p>
+<table>
+<thead>
+<tr>
+<th>Policy</th>
+<th>Peak memtables (MiB)</th>
+<th>p99.9 commit (ms)</th>
+<th>Flushes / compactions</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>per tree (no <code>memtable_mb</code>)</td>
+<td>78.2 / 78.0</td>
+<td>0.069 / 0.062</td>
+<td>16 / 0</td>
+</tr>
+<tr>
+<td>shared, a quarter of the sum of the trees' own sizes</td>
+<td>64.0 / 64.0</td>
+<td>0.064 / 0.036</td>
+<td>21 / 0</td>
+</tr>
+<tr>
+<td>shared, a sixteenth</td>
+<td>27.3 / 26.8</td>
+<td>4.05 / 3.96</td>
+<td>193 / 32</td>
+</tr>
+</tbody>
+</table>
+<p>A budget of about a quarter of the sum bounds memory at no cost in the tail; a sixteenth bounds it harder but the many small tables and the compaction they cause raise the p99.9 by about 60 times and cut throughput by a third to a half. Set <code>memtable_mb</code> from the memory you can spare, not below about a quarter of (trees x 8 MiB) unless memory forces it; the default stays per tree, as the engine's behaviour without the option is unchanged.</p>
 <h2 id="what-can-go-wrong">What can go wrong<a class="headerlink" href="#what-can-go-wrong" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

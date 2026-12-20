@@ -2273,7 +2273,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -5600,7 +5600,10 @@ account is debited" is <strong>one operation</strong>: the write states what mus
 the same transaction as the change, and a refusal says which condition failed. There is no read
 before the write, so no second round trip and no race between the read and the write.</p>
 <p>The members below are for <code>update</code>, <code>put</code> and <code>delete</code> in <code>POST /v1/txn</code>, and in the body of a
-single <code>PATCH</code>, <code>PUT</code> or <code>DELETE</code> of a node. The specification is <code>spec/native-protocol.md</code> 4.11.</p>
+single <code>PATCH</code>, <code>PUT</code> or <code>DELETE</code> of a node. The specification is <code>spec/native-protocol.md</code> 4.11.
+A single <code>DELETE</code> reads its body like a <code>delete</code> operation (since 0.6.1; 0.6.0 ignored the body and deleted
+the node and its subtree whatever it said): a guard that does not hold is 412, an unknown member is 422, a body
+that is not an object is 400, and a <code>DELETE</code> with no body is an unguarded delete as before.</p>
 <h2 id="the-members">The members<a class="headerlink" href="#the-members" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -5638,6 +5641,8 @@ single <code>PATCH</code>, <code>PUT</code> or <code>DELETE</code> of a node. Th
 </tr>
 </tbody>
 </table>
+<p>A single <code>PATCH</code> or <code>PUT</code> of <code>/v1/aggregates/{path}</code> takes <code>returning</code> as well: its answer then carries
+<code>values</code> next to <code>path</code> and <code>version</code>, as the result of the operation in <code>POST /v1/txn</code> does.</p>
 <p>An item of a <code>where</code> or <code>after</code> array may carry a name: <code>{"name": "funds", "cond": {...}}</code>. The name
 is only echoed in the refusal; the place of the condition in its list is always there too, so a
 client can match a refusal to the condition it sent without comparing text.</p>
@@ -5692,6 +5697,13 @@ what a screen that shows a customer with its accounts needs: the delete of the c
 account was posted after the screen was read. A guard over a subtree reads the subtree, so it is for
 records of the size of an aggregate (at most 100 000 nodes; more is 413), and a profile with <code>rows</code> rules on the
 aggregate cannot use it (a change of a node the profile hides would show).</p>
+<p><strong>The order of the checks.</strong> One operation is checked in this order, and the first that fails is the
+answer: a parent that is not there is 404 <code>parent-missing</code> (also for a <code>put</code> that carries <code>where</code>, and for a
+<code>delete</code> with <code>if_exists</code>: <code>if_exists</code> forgives a node that is not there, not its parent); then <code>if_version</code>
+(a node that existed at the version and has changed or been deleted since is 412 <code>changed</code>, not 404);
+then <code>where</code>, and the node itself (404 <code>node-missing</code>; a <code>put</code> that creates the node and carries a <code>where</code> is
+refused as 412 <code>condition-failed</code> with <code>reason: "node-missing"</code>, since there is no node for the condition
+to hold of).</p>
 <p>A version older than the history kept is 410, <code>gone</code>: the caller's copy is stale either way, and a client may
 treat it as it treats the change.</p>
 <h2 id="what-a-refusal-says">What a refusal says<a class="headerlink" href="#what-a-refusal-says" title="Permanent link">&para;</a></h2>
@@ -5722,7 +5734,7 @@ treat it as it treats the change.</p>
 </tbody>
 </table>
 <p>Every problem of an operation of a transaction has <code>op_index</code>, its place in <code>ops</code> (a single write is
-operation 0). Problems that said only a status carry <code>reason</code>: 404 <code>node-missing</code> or <code>parent-missing</code>;
+operation 0). Problems that said only a status carry <code>reason</code> (on <code>move</code> and <code>copy</code> too, and a <code>position</code> before or after a twin that does not exist is <code>node-missing</code>): 404 <code>node-missing</code> or <code>parent-missing</code>;
 409 <code>exists</code>, <code>unique-index</code> or <code>referenced</code>; 422 <code>alias</code>, a second operation of the transaction that
 names the same key as an earlier one (with <code>alias_of</code>) once its <code>$name</code> is replaced, which is one mutation
 too many for a key. Branch on <code>type</code> and <code>reason</code>; <code>detail</code> is for people. The

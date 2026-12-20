@@ -2273,7 +2273,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6023,7 +6023,7 @@ strings (or inline), replies in RESP2, or RESP3 after <code>HELLO 3</code>.</p>
 </tr>
 <tr>
 <td><code>SET key {fields} [NX\|XX]</code></td>
-<td>the node's fields as a JSON object: <code>NX</code> inserts (nil when it exists), <code>XX</code> updates (nil when absent), neither inserts or replaces (<code>put</code>)</td>
+<td>the node's fields as a JSON object: <code>NX</code> inserts (nil when it exists), <code>XX</code> updates (nil when absent), neither inserts or replaces (<code>put</code>): <strong>since 0.6.0 a plain <code>SET</code> replaces the node, so every required field must be given</strong> (0.5 merged the fields into the node; use <code>XX</code> to update some fields)</td>
 </tr>
 <tr>
 <td><code>HSET key field value...</code>, <code>HMSET</code></td>
@@ -6031,7 +6031,7 @@ strings (or inline), replies in RESP2, or RESP3 after <code>HELLO 3</code>.</p>
 </tr>
 <tr>
 <td><code>DEL key...</code>, <code>UNLINK</code></td>
-<td>deletes the nodes with their subtrees in one transaction; answers how many existed. With the default <code>txn scope aggregate</code> of a profile, keys of two different records are refused (<code>NOPERM</code>), even if one does not exist: <code>DEL k1 k2</code> across records needs a wider <code>txn scope</code> (see MULTI/EXEC)</td>
+<td>deletes the nodes with their subtrees in one transaction; answers how many existed. With <code>txn scope aggregate</code> (the scope of a profile that writes one aggregate; since 0.6.0 a profile with no <code>txn scope</code> line whose writes name several aggregates gets an inferred <code>cross</code>, see <a href="../upgrade-0.6/">upgrade 0.6</a>), keys of two different records are refused (<code>NOPERM</code>), even if one does not exist: <code>DEL k1 k2</code> across records needs a wider <code>txn scope</code> (see MULTI/EXEC)</td>
 </tr>
 <tr>
 <td><code>SCAN cursor MATCH &lt;listing&gt;[/*] [COUNT n]</code></td>
@@ -6064,7 +6064,8 @@ strings (or inline), replies in RESP2, or RESP3 after <code>HELLO 3</code>.</p>
 <li><strong>Transactions are all or none.</strong> In Redis a command of <code>EXEC</code> that fails leaves the
   others applied; here a failing write aborts the transaction and <code>EXEC</code> answers
   <code>EXECABORT Transaction discarded: &lt;reason&gt;</code>, nothing written. Under <code>txn scope
-  aggregate</code> (the default) one transaction writes one aggregate record (<code>NOPERM</code>
+  aggregate</code> (the scope of a profile that writes one aggregate; a profile with no <code>txn scope</code> line that writes
+  several aggregates gets an inferred <code>cross</code> in 0.6.0) one transaction writes one aggregate record (<code>NOPERM</code>
   otherwise); under <code>txn scope cross</code> any records the profile may write, within its bound. Reads cannot be queued (<code>ERR GET is not queued</code>, and the transaction is
   discarded): read before <code>MULTI</code>, protected by <code>WATCH</code>.</li>
 <li><strong><code>WATCH</code> is a precondition in the transaction.</strong> <code>WATCH</code> records the version the

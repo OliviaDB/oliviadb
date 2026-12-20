@@ -2273,7 +2273,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6297,8 +6297,13 @@ against the server and records the step as <code>rolled_back</code>:</p>
 <p>The inverse is a step like the others: guarded per node, resumable (recorded as <code>NAME.rollback</code>), <code>--dry-run</code>
 counts and writes nothing. <strong>Nothing is deleted</strong>: a rollback puts the values written since the step back into
 the old fields, so code of the older version reads them, and the new fields or child records stay until a schema
-step you review removes them. A step that never finished is refused (finish it first); a rolled back step is
-not run again, and a second <code>--rollback</code> reports <code>already rolled back</code>. A schema step is not rolled back
+step you review removes them. The rollback of a <strong>merge</strong> (the inverse of <code>from Child[key]</code>, the last-but-one
+row above) only makes the children that are missing: a person that has the child already keeps it as it is,
+and the values written to the person since are not copied back to it. A step that never finished is refused
+(finish it first). A rolled back step is <strong>not run again</strong>: <code>oliviadb migrate</code> with that step still in the
+directory is refused ("the step was rolled back; applying it again is a new step"), which is exit code 3, not a
+skip; to apply it again, write it as a new step with another name (a changed step is a new step too). A second
+<code>--rollback</code> reports <code>already rolled back</code>. A schema step is not rolled back
 (schema steps only add): deploy the earlier code, and drop what is unused with a new step.</p>
 <h3 id="try-it-roll-the-split-back">Try it: roll the split back<a class="headerlink" href="#try-it-roll-the-split-back" title="Permanent link">&para;</a></h3>
 <p>This continues the <a href="#try-it-person-and-address">split example</a>: after the split, the new code writes
@@ -6366,6 +6371,11 @@ kind, so one directory holds the whole versioned migration:</p>
 migrations/V002_copy_balance.step   for Customer/Account set balance_v2 = balance where balance_v2 = default
 migrations/V003_drop_old.olv        a later schema version
 </code></pre></div>
+<p><code>migrate</code>, <code>schema plan --against DIR</code> and <code>schema apply</code> plan against the schema the store has deployed:
+the record of an earlier offline step or the one the server wrote when it started on a schema file, the
+newer version of the two (0.6.0 read only the first, so a store a server had deployed looked empty and a
+breaking step was applied). A deployed record that cannot be read is an error, not "nothing deployed". Each
+step is printed on standard error as it runs and again in the summary on standard output.</p>
 <p>Schema steps are <strong>offline</strong>. They are applied to the store directory with the server stopped, as
 <code>oliviadb schema apply</code> does; there is no call of the network API that deploys a schema. Data steps need
 the server. So the migration is run in turns, and each run stops, with exit code <strong>4</strong> and a message that

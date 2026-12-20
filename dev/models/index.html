@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6447,6 +6447,11 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </spa
 <td><code>retries</code></td>
 <td>2</td>
 <td>tries again after no connection, a timeout, 408, 429, 500, 502, 503 or 504, waiting 250 ms, 500 ms, 1 s ... or the answer's <code>Retry-After</code>, as far as <code>budget_ms</code> allows</td>
+</tr>
+<tr>
+<td><code>max_input_chars</code></td>
+<td>6000 (embedder only)</td>
+<td>the longest text sent as one input, 64 to 1000000. Embedding services refuse an input over the model's context (8,191 tokens for OpenAI's models), so a longer text (an episode, a state value) is embedded <strong>by parts</strong> of this size, the first 48,000 characters of it, and its vector is the mean of the parts' vectors. When the service still answers 400, 413 or 422 the parts are halved (down to 128 characters) and the request is made again, so a model with a small context works without a setting; set the value to your model's limit to save the extra requests. The whole text is stored either way, and recall finds what lies past the embedded part by its words</td>
 </tr>
 <tr>
 <td><code>concurrency</code></td>

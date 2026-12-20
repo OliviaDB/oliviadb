@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -4134,6 +4134,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#client-spans-java" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Client spans (Java)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#metrics" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5549,6 +5560,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#client-spans-java" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Client spans (Java)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#metrics" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5748,6 +5770,20 @@ invalid input starts a new trace. A valid upstream parent that is sampled makes 
 sampled whatever the ratio, so a client can raise your export volume; set the ratio to <code>0</code>
 to ignore upstream decisions. The server does not import arbitrary baggage or
 <code>tracestate</code> into telemetry.</p>
+<h3 id="client-spans-java">Client spans (Java)<a class="headerlink" href="#client-spans-java" title="Permanent link">&para;</a></h3>
+<p>The module <code>com.olivia-db:oliviadb-otel</code> (OpenTelemetry API 1.68) puts the client side of a request in the same
+trace as the server's:</p>
+<ul>
+<li><code>db.instrument(new OtelRequestInstrumentation(openTelemetry))</code> (or <code>OtelRequestInstrumentation.global()</code>)
+  makes a typed <code>Db</code> open a client span for each request, named <code>oliviadb &lt;operation&gt;</code> (<code>read</code>, <code>write</code>, <code>txn</code>,
+  <code>lookup</code>, <code>search</code>, <code>changes</code>). It is a child of the span current on the calling thread, is current while the
+  request is sent, and ends with it: status error and the exception recorded when the request failed. Its
+  attributes are <code>db.system.name=oliviadb</code>, <code>db.operation.name</code> and <code>oliviadb.outcome</code> (<code>ok</code>, the HTTP status
+  of a refusal, or <code>error</code>); a key or a path is never an attribute.</li>
+<li><code>OliviaDbClient.builder(url).traceparent(OtelTraceparent.current())</code> (and <code>NativeClient.traceparent(..)</code>)
+  sends the current span as the request's <code>traceparent</code>, so the server's spans become its children.
+  <code>OtelTraceparent.current()</code> answers <code>null</code> when there is no current span.</li>
+</ul>
 <h3 id="metrics">Metrics<a class="headerlink" href="#metrics" title="Permanent link">&para;</a></h3>
 <p>The admin-only <code>/metrics</code> scrape includes HTTP requests by route template and status,
 requests in flight, stream polls, and transaction commit, attempt, pessimistic, record and
@@ -5791,6 +5827,26 @@ request paths or caller identities.</p>
 <td>event-stream polls, including native CHANGES</td>
 </tr>
 <tr>
+<td><code>oliviadb_tree_l0_tables{tree}</code>, <code>oliviadb_tree_compaction_debt_bytes{tree}</code></td>
+<td>level 0 tables of a storage tree and the bytes compaction owes (all of level 0 once it holds its trigger, plus each deeper level's bytes above its target). The growth rate of the debt is the difference of two scrapes</td>
+</tr>
+<tr>
+<td><code>oliviadb_tree_memtable_bytes{tree}</code>, <code>oliviadb_tree_immutable_memtables{tree}</code>, <code>oliviadb_tree_memory_bytes{tree}</code></td>
+<td>the active memtable, full memtables waiting for their flush, and the memory the tree holds</td>
+</tr>
+<tr>
+<td><code>oliviadb_tree_wal_bytes{tree}</code>, <code>oliviadb_tree_sst_bytes{tree}</code>, <code>oliviadb_tree_manifest_bytes{tree}</code></td>
+<td>the current log file (preallocated space included), table files, manifest</td>
+</tr>
+<tr>
+<td><code>oliviadb_tree_stalls_total{tree}</code>, <code>oliviadb_tree_stall_microseconds_total{tree}</code>, <code>oliviadb_tree_flushes_total{tree}</code>, <code>oliviadb_tree_compactions_total{tree}</code>, <code>oliviadb_tree_bytes_logged_total{tree}</code></td>
+<td>commits stalled at a flush or compaction limit and for how long, flushes, compactions, log bytes</td>
+</tr>
+<tr>
+<td><code>oliviadb_tree_cache_hits_total{tree}</code>, <code>oliviadb_tree_cache_misses_total{tree}</code></td>
+<td>block cache hits and misses of the node the tree runs on (trees on one <code>cache_mb</code> share the counts)</td>
+</tr>
+<tr>
 <td><code>oliviadb_native_request_duration_seconds</code></td>
 <td>Prometheus histogram by <code>op</code>, from dispatch to completion, including blocking-pool wait; for CHANGES it measures the lifetime of the stream</td>
 </tr>
@@ -5816,7 +5872,16 @@ limits and omits the rows. It takes work, unlike a SQL <code>EXPLAIN</code> with
   response is <code>JSON</code>, not a PCB mask or an I/O area. It includes the DL/I status and
   whether the call abended. This is a real retrieval, so it advances the program's
   position. Use a separate diagnostic program rather than replacing a call in an
-  application. The MCP <code>dli_read</code> tool is the read-view diagnostic, not a way to invoke a
+  application. Its <code>stats</code> (and every <code>profile=stats</code> / <code>explain=stats</code> answer) carry <code>blocks</code>,
+  the block-level cost of that call counted on the thread that ran it, not process-wide like
+  the STAT call's <code>BLKREQ</code>/<code>INPOOL</code>/<code>READS</code>: <code>data_blocks</code> (distinct data blocks touched),
+  <code>cache_hits</code> and <code>cache_misses</code> (lookups of blocks of every kind in the block cache),
+  <code>disk_reads</code> (blocks of every kind read from disk), <code>tables</code> (distinct tables consulted),
+  <code>index_partitions</code> and <code>filter_partitions</code> (lookups of those partitions, hit or miss) and
+  <code>block_span</code> (for each table, the distance from its first to its last data block touched,
+  inclusive, summed: a record stored together spans few blocks, one spread over a table many).
+  A GU and the GNPs under it on a record that fits one block touch one or two data blocks;
+  a record of 150 segments of 40 bytes in 512-byte blocks touches more than eleven. The MCP <code>dli_read</code> tool is the read-view diagnostic, not a way to invoke a
   scheduled program's PCB.</li>
 <li><strong>SQL:</strong> add <code>"profile": true</code> to the SQL user's server configuration. <code>EXPLAIN
   SELECT ...</code> reports the access path, key pushdown and available index, with literals
@@ -5828,6 +5893,16 @@ limits and omits the rows. It takes work, unlike a SQL <code>EXPLAIN</code> with
   the grant gets SQLSTATE <code>42501</code>. For the MCP <code>memory_query</code> tool the grant is <code>admin</code>.
   See <a href="https://www.postgresql.org/docs/16/sql-explain.html">PostgreSQL EXPLAIN</a> for the distinction between planning and execution.</li>
 </ul>
+<p><code>stats.phase_ns</code> and <code>stats.phase_count</code> carry, per phase, the time and the number of sections
+timed. Besides <code>storage.lock_wait</code> there is <code>storage.lock_hold</code>: the time the request held a
+storage lock, which is what a queued writer waits behind (a long read guard blocks a writer
+even on a fast network, so read both). <code>storage.sync</code> is the time in a log sync the request ran
+itself; a write that joined another request's group commit shows <code>storage.group_commit_wait</code>
+instead. The <code>tree</code> label of the storage metrics is the tree's name (<code>durable</code>, <code>session</code>,
+<code>state</code>) and nothing else: no tenant, account number or key appears in a label.
+Not yet covered (open under issue 474): per-class replication stage costs and queue age on the
+HA nodes, decryption and access-check times per request, retries and conflicts per request, tree
+open and eviction counts, and per-tree figures for the native aggregate and DL/I trees.</p>
 <p>Aggregate and DL/I read-view plan paths contain only catalog type names. <code>index</code> is
 <code>primary</code> or <code>listing</code> for aggregate reads and can name a secondary processing sequence
 for a DL/I program retrieval. <code>segments_visited</code> counts candidates considered by the

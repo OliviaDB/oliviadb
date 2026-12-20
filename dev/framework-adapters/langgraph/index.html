@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6082,9 +6082,10 @@ reads the saved state, runs another turn, lists the thread's history, and forks 
   first write. They are part of each checkpoint tuple (<code>pending_writes</code>).</li>
 <li><strong><code>list</code></strong> (what <code>get_state_history</code> calls) takes LangGraph's <code>filter</code> (equality on metadata
   keys), <code>before</code> (a config: only older checkpoints) and <code>limit</code>; with no thread in the config it
-  lists every thread under the root. <strong>Order:</strong> newest first within a graph namespace of a
-  thread (by checkpoint id); with no thread, thread after thread in the order of the thread ids
-  (so <code>limit=3</code> gives the 3 newest checkpoints of the first thread, not of all threads). The
+  lists every thread under the root. <strong>Order:</strong> newest first (by checkpoint id) within a graph
+  namespace of a thread; with no thread, the streams of all threads are merged by checkpoint id, so
+  <code>limit=3</code> gives the 3 newest checkpoints over all threads, as PostgresSaver does (0.6.0; 0.5.5
+  gave the newest of the first thread by name). The
   graph namespaces of one thread follow in the order of their stored names: the root graph first,
   then the subgraphs by name.</li>
 </ul>
@@ -6289,7 +6290,8 @@ serialized form, base64 in JSON.</p>
   with three channels, 102 checkpoints on a local server) <code>get_state_history</code> took 106 requests
   against 359 before, and <code>get_state</code> 3 against 8. Writing a step is one request per changed channel
   plus one for the checkpoint, and one compare-and-set per pending write (a value in pieces is read
-  first). <code>list</code> with no thread still reads thread by thread.</li>
+  first). A <code>list</code> with no thread still reads every thread's stream (its requests grow with the number of
+  threads), though it now merges them by checkpoint id.</li>
 <li><strong>Limits:</strong> a document is at most 1 MiB (values are split as above); the server's <a href="../../limits/">limits</a> apply.</li>
 <li><strong>Access:</strong> the key's profile applies: it needs <code>read</code> and <code>write</code>. State written by one
   principal is private to it (<a href="../../agent-memory/#agent-state">Agent state</a>).</li>
@@ -6306,12 +6308,16 @@ forks from an earlier checkpoint with update_state and finally calls delete_thre
 <p>A LangGraph <em>store</em> keeps long-term memory that is not tied to one thread: what the agent
 learned about a user, preferences, facts. Items live under a <strong>namespace</strong> (a tuple of strings,
 for example <code>("users", "ann")</code>) with a <strong>key</strong>; the value is a JSON object.</p>
-<div class="highlight"><pre><span></span><code><span class="n">OliviaDBStore</span><span class="p">(</span><span class="n">client</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">root</span><span class="o">=</span><span class="p">(</span><span class="s2">"langgraph-store"</span><span class="p">,),</span> <span class="n">index</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">search_mode</span><span class="o">=</span><span class="s2">"hybrid"</span><span class="p">,</span> <span class="n">min_score</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><span class="n">OliviaDBStore</span><span class="p">(</span><span class="n">client</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">root</span><span class="o">=</span><span class="p">(</span><span class="s2">"langgraph-store"</span><span class="p">,),</span> <span class="n">index</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">search_mode</span><span class="o">=</span><span class="s2">"hybrid"</span><span class="p">,</span> <span class="n">min_score</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">ttl</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
 </code></pre></div>
 <ul>
 <li><code>client</code>: an <code>OliviaDbClient</code>.</li>
 <li><code>search_mode</code>: how the server ranks a search <code>query</code> (below): <code>"hybrid"</code> (default), <code>"semantic"</code>
   or <code>"lexical"</code>. <code>min_score</code>: leave out hits that score less, on the scale of the mode.</li>
+<li><code>ttl</code>: a <code>TTLConfig</code> as PostgresStore takes it, such as <code>ttl={"default_ttl": 60}</code>: the TTL in minutes of a
+  <code>put</code> that gives none (<code>put(..., ttl=None)</code> still means no expiry). <code>default_ttl</code> must be positive (<code>0</code> is a
+  <code>ValueError</code>: "default_ttl is in minutes and must be positive"); <code>refresh_on_read</code> in the config is honoured
+  by <code>get</code> and <code>search</code> (see <code>refresh_ttl</code> below). Of <code>TTLConfig</code> only these two keys are read.</li>
 <li><code>root</code>: the OliviaDB namespace the store keeps everything under; a LangGraph namespace is
   appended to it. Give each application its own, and use a root that is not the checkpointer's
   own root (a sub-root of it is fine, as in the examples: the saver writes only its own namespaces
@@ -6422,25 +6428,26 @@ None
   0.6 (an older one answers 422 for the <code>lexical</code> member of <code>state_search</code>). Without a
   configured embedder keep <code>"hybrid"</code>: the server's default lexical embedder gives <code>"semantic"</code>
   little to add. <code>min_score</code> is not applied to a search without a query. An item put with
-  <code>index=False</code> is not in the ranking and is never returned by a search that has a query.
-* <strong><code>list_namespaces</code></strong> takes <code>prefix</code>, <code>suffix</code>, <code>max_depth</code>, <code>limit</code> and <code>offset</code>, with <code>"*"</code>
+  <code>index=False</code> is not in the ranking and is never returned by a search that has a query.</p>
+<ul>
+<li><strong><code>list_namespaces</code></strong> takes <code>prefix</code>, <code>suffix</code>, <code>max_depth</code>, <code>limit</code> and <code>offset</code>, with <code>"*"</code>
   as a wildcard component (<code>prefix=("users", "*", "prefs")</code>), and returns the distinct
-  namespaces (truncated to <code>max_depth</code>) sorted as tuples of strings.
-* <strong>TTL.</strong> <code>ttl=</code> is in minutes; the item is gone after it passes, and a get, a search and a
+  namespaces (truncated to <code>max_depth</code>) sorted as tuples of strings.</li>
+<li><strong>TTL.</strong> <code>ttl=</code> is in minutes; the item is gone after it passes, and a get, a search and a
   list stop returning it at once (PostgresStore shows an expired item until its sweeper runs;
   OliviaDB has no <code>sweep_ttl()</code>, the server expires), and <code>list_namespaces()</code> lists a namespace
   only while it holds a live item. <code>store.supports_ttl</code> is <code>True</code>. <code>ttl=</code> must be positive:
-  <code>ttl=0</code> or a negative value raises <code>ValueError</code> before any request.
-* <strong>Keys.</strong> A key and every namespace component must be a non-empty string without NUL and
+  <code>ttl=0</code> or a negative value raises <code>ValueError</code> before any request.</li>
+<li><strong>Keys.</strong> A key and every namespace component must be a non-empty string without NUL and
   U+0001; otherwise <code>ValueError</code> is raised before any request (LangGraph's own stores accept
-  <code>""</code>). The same holds for a checkpointer's <code>thread_id</code>.
-* <strong>Batch.</strong> <code>store.batch([...])</code> takes LangGraph's <code>GetOp</code>, <code>PutOp</code>, <code>SearchOp</code> and
+  <code>""</code>). The same holds for a checkpointer's <code>thread_id</code>.</li>
+<li><strong>Batch.</strong> <code>store.batch([...])</code> takes LangGraph's <code>GetOp</code>, <code>PutOp</code>, <code>SearchOp</code> and
   <code>ListNamespacesOp</code> and answers in order. The operations run one after another, they are not one
-  transaction.
-* <strong>Async.</strong> <code>aget</code>, <code>aput</code>, <code>asearch</code>, <code>adelete</code>, <code>alist_namespaces</code> and <code>abatch</code> exist; they run on
+  transaction.</li>
+<li><strong>Async.</strong> <code>aget</code>, <code>aput</code>, <code>asearch</code>, <code>adelete</code>, <code>alist_namespaces</code> and <code>abatch</code> exist; they run on
   the asynchronous HTTP client, no worker thread per call (as for the
-  <a href="#checkpointer-async">checkpointer</a>).
-* <strong><code>refresh_ttl</code>.</strong> A <code>get</code> or <code>search</code> extends the TTL of the items it returns to their whole TTL
+  <a href="#checkpointer-async">checkpointer</a>).</li>
+<li><strong><code>refresh_ttl</code>.</strong> A <code>get</code> or <code>search</code> extends the TTL of the items it returns to their whole TTL
   again (LangGraph's default; <code>refresh_ttl=False</code> turns it off, and so does
   <code>store.ttl_config = {"refresh_on_read": False}</code> for a read that does not say: as in LangGraph's own
   stores, the argument wins, then <code>ttl_config["refresh_on_read"]</code>, then refresh). Each refresh is a write,
@@ -6449,15 +6456,16 @@ None
   item is written again, compare-and-set on the version read, with the index choice and vector of its
   first <code>put</code>, which the adapter keeps for items that have a TTL in a small document under
   <code>&lt;root[0]&gt;-put</code>. An item someone else changed in between is left alone. <code>updated_at</code> of a refreshed
-  item is the time of the refresh.
-* <strong>Your own embeddings: <code>index</code>.</strong> <code>OliviaDBStore(client, index={"embed": fn, "dims": 1536,
+  item is the time of the refresh.</li>
+<li><strong>Your own embeddings: <code>index</code>.</strong> <code>OliviaDBStore(client, index={"embed": fn, "dims": 1536,
   "fields": ["text"]})</code> embeds the indexed fields of each item with your function (a LangChain
   <code>Embeddings</code>, a function, an async function or a provider string; a batch of puts is one call),
   stores the vector with the item, and embeds a search <code>query</code> with the same function and ranks by
   cosine similarity (only items with a positive cosine come back). <code>index=["field"]</code> or <code>index=False</code> on
   a <code>put</code> choose the fields per item. An item has one vector: the texts of its fields (a path such as
   <code>"memories[*]"</code> can give several) are joined by a newline and embedded together. A vector of the wrong
-  length is an error. Without <code>index</code> the server's embedder is used, as before.</p>
+  length is an error. Without <code>index</code> the server's embedder is used, as before.</li>
+</ul>
 <h3 id="store-in-a-node">Use it inside a node<a class="headerlink" href="#store-in-a-node" title="Permanent link">&para;</a></h3>
 <p>Compile the graph with <code>store=</code> and a node that has a parameter named <code>store</code> gets it injected.
 Items outlive the thread, so a different thread finds what an earlier one saved:</p>
@@ -6548,9 +6556,8 @@ missing or <code>null</code> member.</p>
 <p>Each item is one OliviaDB state document: namespace <code>root + namespace</code>, key <code>key</code>, the value as
 JSON, with its creation and update times.</p>
 <ul>
-<li><strong>Not supported:</strong> of <code>TTLConfig</code> only <code>default_ttl</code> works, because LangGraph's <code>BaseStore.put</code>
-  applies <code>store.ttl_config["default_ttl"]</code> when a <code>put</code> has no <code>ttl=</code>; the store takes no <code>ttl=</code>
-  constructor argument. Set <code>ttl=</code> on each <code>put</code> to be explicit. Values must be JSON objects
+<li><strong>Not supported:</strong> of <code>TTLConfig</code> only <code>default_ttl</code> and <code>refresh_on_read</code> are read (the store takes
+  <code>ttl=</code> in its constructor, above; set <code>ttl=</code> on a <code>put</code> to override it for one item). Values must be JSON objects
   (dicts). <code>index</code> takes one vector per item (above).</li>
 <li><strong>Limits:</strong> a value is at most 1 MiB (HTTP 413 <code>body-too-large</code>). A search sees only what the
   key's profile lets it see; masked values come back masked
@@ -6595,10 +6602,25 @@ client's repository (npm: <code>@olivia-db/langgraph</code>). The checkpointer p
 <td>Store</td>
 <td><code>OliviaDBStore</code></td>
 <td><code>BaseStore</code></td>
-<td><code>root</code> (default <code>["langgraph-store"]</code>)</td>
+<td><code>root</code> (default <code>["langgraph-store"]</code>), <code>searchMode</code> (<code>"hybrid"</code>, <code>"semantic"</code>, <code>"lexical"</code>), <code>minScore</code>, <code>defaultTtl</code> (minutes, applied to every put; 0, negative and NaN are refused in the constructor)</td>
 </tr>
 </tbody>
 </table>
+<p>Notes on the JavaScript package (0.6.0):</p>
+<ul>
+<li><code>@langchain/core</code> (1.5.6) and <code>@langchain/langgraph-checkpoint</code> (1.2.3) are regular dependencies of the
+  package, at exact versions, not peer dependencies: an application on another <code>@langchain/core</code> version gets a
+  second copy under <code>node_modules/@olivia-db/langgraph/node_modules</code>. The examples work with two copies; keep
+  the application's <code>@langchain/core</code> at the version the package names, to have one.</li>
+<li><code>checkpointer.list()</code> with no thread orders by checkpoint id over all threads, as the Python one does.</li>
+<li>The store passes <code>limit</code> and <code>offset</code> to the server's search as they are: a <code>limit</code> over 1000 is refused
+  with 422 (<code>limit must be 1 to 1000</code>), where the Python store follows the server's cursors. Page with <code>offset</code>
+  in steps of at most 1000.</li>
+<li>The package's README lists <code>@langchain/langgraph-checkpoint</code> and <code>@langchain/core</code> in its install line and
+  omits <code>@langchain/langgraph</code>; use the line above. The README example reads <code>OLIVIADB_API_KEY</code>, where this page
+  reads <code>OLIVIADB_URL</code>, <code>OLIVIADB_KEY</code> and <code>OLIVIADB_CA_FILE</code>. The published package contains <code>dist</code>, <code>src</code> and the
+  README, not its tests.</li>
+</ul>
 <h3 id="langgraph-js-checkpointer">Checkpointer: run, resume, history<a class="headerlink" href="#langgraph-js-checkpointer" title="Permanent link">&para;</a></h3>
 <p>Compile the graph with the saver and give every run a <code>thread_id</code>:</p>
 <!-- test: adapters-js/1-run.ts -->
@@ -6611,7 +6633,11 @@ client's repository (npm: <code>@olivia-db/langgraph</code>). The checkpointer p
 <span class="w">  </span><span class="nx">reply</span><span class="o">:</span><span class="w"> </span><span class="kt">Annotation</span><span class="o">&lt;</span><span class="kt">string</span><span class="o">&gt;</span><span class="p">(),</span>
 <span class="p">});</span>
 
-<span class="kd">const</span><span class="w"> </span><span class="nx">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="p">({</span><span class="w"> </span><span class="nx">baseUrl</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_URL</span><span class="o">!</span><span class="p">,</span><span class="w"> </span><span class="nx">apiKey</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_KEY</span><span class="w"> </span><span class="p">});</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="p">({</span>
+<span class="w">  </span><span class="nx">baseUrl</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_URL</span><span class="o">!</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">apiKey</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_KEY</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">caFile</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_CA_FILE</span><span class="p">,</span>
+<span class="p">});</span>
 <span class="kd">const</span><span class="w"> </span><span class="nx">saver</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDBSaver</span><span class="p">(</span><span class="nx">client</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">root</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"langgraph-js"</span><span class="p">,</span><span class="w"> </span><span class="s2">"docs"</span><span class="p">]</span><span class="w"> </span><span class="p">});</span>
 <span class="kd">const</span><span class="w"> </span><span class="nx">app</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">StateGraph</span><span class="p">(</span><span class="nx">State</span><span class="p">)</span>
 <span class="w">  </span><span class="p">.</span><span class="nx">addNode</span><span class="p">(</span><span class="s2">"answer"</span><span class="p">,</span><span class="w"> </span><span class="p">(</span><span class="nx">s</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">({</span><span class="w"> </span><span class="nx">reply</span><span class="o">:</span><span class="w"> </span><span class="sb">`</span><span class="si">${</span><span class="nx">s</span><span class="p">.</span><span class="nx">said</span><span class="p">.</span><span class="nx">length</span><span class="si">}</span><span class="sb"> message(s) in this thread`</span><span class="w"> </span><span class="p">}))</span>
@@ -6639,7 +6665,11 @@ client's repository (npm: <code>@olivia-db/langgraph</code>). The checkpointer p
 <span class="p">});</span>
 
 <span class="c1">// A fresh process: the same graph over the same root continues the thread.</span>
-<span class="kd">const</span><span class="w"> </span><span class="nx">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="p">({</span><span class="w"> </span><span class="nx">baseUrl</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_URL</span><span class="o">!</span><span class="p">,</span><span class="w"> </span><span class="nx">apiKey</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_KEY</span><span class="w"> </span><span class="p">});</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="p">({</span>
+<span class="w">  </span><span class="nx">baseUrl</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_URL</span><span class="o">!</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">apiKey</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_KEY</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">caFile</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_CA_FILE</span><span class="p">,</span>
+<span class="p">});</span>
 <span class="kd">const</span><span class="w"> </span><span class="nx">saver</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDBSaver</span><span class="p">(</span><span class="nx">client</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">root</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"langgraph-js"</span><span class="p">,</span><span class="w"> </span><span class="s2">"docs"</span><span class="p">]</span><span class="w"> </span><span class="p">});</span>
 <span class="kd">const</span><span class="w"> </span><span class="nx">app</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">StateGraph</span><span class="p">(</span><span class="nx">State</span><span class="p">)</span>
 <span class="w">  </span><span class="p">.</span><span class="nx">addNode</span><span class="p">(</span><span class="s2">"answer"</span><span class="p">,</span><span class="w"> </span><span class="p">(</span><span class="nx">s</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">({</span><span class="w"> </span><span class="nx">reply</span><span class="o">:</span><span class="w"> </span><span class="sb">`</span><span class="si">${</span><span class="nx">s</span><span class="p">.</span><span class="nx">said</span><span class="p">.</span><span class="nx">length</span><span class="si">}</span><span class="sb"> message(s) in this thread`</span><span class="w"> </span><span class="p">}))</span>
@@ -6665,14 +6695,18 @@ client's repository (npm: <code>@olivia-db/langgraph</code>). The checkpointer p
 <p>Values over 256 KiB of base64 are stored in pieces under <code>parts/</code> (as in Python). <code>singleWriter: true</code> lets a
 checkpoint take one child: a second run that continues from the same parent gets <code>ConcurrentRunError</code> before it
 writes anything. <code>deleteThread(id)</code> removes every document of the thread. Not in the JavaScript package, because
-LangGraph.js's interfaces have no counterpart: transcripts, delete by run, copy, prune, a TTL on the store, and the
+LangGraph.js's interfaces have no counterpart: transcripts, delete by run, copy, prune, a TTL per put (the store has one <code>defaultTtl</code> for all puts), and the
 client-side embedding function of the Python store (the server's search ranks a <code>query</code>).</p>
 <h3 id="langgraph-js-store">Store<a class="headerlink" href="#langgraph-js-store" title="Permanent link">&para;</a></h3>
 <!-- test: adapters-js/3-store.ts -->
 <div class="highlight"><pre><span></span><code><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@olivia-db/client"</span><span class="p">;</span>
 <span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">OliviaDBStore</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@olivia-db/langgraph"</span><span class="p">;</span>
 
-<span class="kd">const</span><span class="w"> </span><span class="nx">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="p">({</span><span class="w"> </span><span class="nx">baseUrl</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_URL</span><span class="o">!</span><span class="p">,</span><span class="w"> </span><span class="nx">apiKey</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_KEY</span><span class="w"> </span><span class="p">});</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="p">({</span>
+<span class="w">  </span><span class="nx">baseUrl</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_URL</span><span class="o">!</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">apiKey</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_KEY</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">caFile</span><span class="o">:</span><span class="w"> </span><span class="kt">process.env.OLIVIADB_CA_FILE</span><span class="p">,</span>
+<span class="p">});</span>
 <span class="kd">const</span><span class="w"> </span><span class="nx">store</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDBStore</span><span class="p">(</span><span class="nx">client</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">root</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"langgraph-js-store"</span><span class="p">,</span><span class="w"> </span><span class="s2">"docs"</span><span class="p">]</span><span class="w"> </span><span class="p">});</span>
 
 <span class="k">await</span><span class="w"> </span><span class="nx">store</span><span class="p">.</span><span class="ow">delete</span><span class="p">([</span><span class="s2">"users"</span><span class="p">,</span><span class="w"> </span><span class="s2">"u1"</span><span class="p">],</span><span class="w"> </span><span class="s2">"pref"</span><span class="p">);</span><span class="w"> </span><span class="c1">// start clean when you run this page again</span>

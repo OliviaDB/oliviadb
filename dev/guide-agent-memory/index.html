@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6129,8 +6129,8 @@ near-duplicate suppression.</p>
 <tr>
 <td><strong>2a. Entity matching</strong> (write time)</td>
 <td>The name of a claim's entity against the tenant's entities</td>
-<td>A name that no entity has joins the one entity whose name matches it with a score of at least <code>match_threshold</code> (default <strong>0.85</strong>): the same words after folding case, marks, punctuation, a title (Dr, Prof, Mr, Ms) and a company form (Corp, Inc, Ltd, LLC) or after "Family, Given" is turned round (0.98 to 1.0); a nickname of the same given name, from a table of about 40 (<code>Bob</code> and <code>Robert</code>, 0.95); an initial for a given name (<code>J. Smith</code>, 0.90); two letters swapped in a word of five or more (0.88). At most one word of a name may differ by a rule below the first, a one-word name is not matched by the lower rules, a generational suffix (Jr, Sr, II) is a word of the name, and when <strong>two or more</strong> entities match, none is chosen: a new one is made. The new form becomes an alias of the entity, so reads under it find it.</td>
-<td><code>match_threshold</code> of <code>memory_matching</code> in the server configuration, <code>Config::match_threshold</code> in the library; <code>1.0</code> keeps only the equal-after-folding names, above <code>1.0</code> only the exact alias. <code>POST /v1/admin/memory/aliases</code> (<code>memory_add_alias</code>, admin) joins names the rules cannot.</td>
+<td>A name that no entity has joins the one entity whose name matches it with a score of at least <code>match_threshold</code> (default <strong>0.85</strong>): the same words after folding case, marks, punctuation, a title (Dr, Prof, Mr, Ms) and a company form (Corp, Inc, Ltd, LLC) or after "Family, Given" is turned round (0.98 to 1.0); a nickname of the same given name, from a table of about 40 (<code>Bob</code> and <code>Robert</code>, 0.95); an initial for a given name (<code>J. Smith</code>, 0.90); two letters swapped in a word of five or more (0.80, below the default, so it joins only where an operator lowers the threshold: <code>Elisa</code> and <code>Elias</code>, <code>Brian</code> and <code>Brain</code> are two real names). At most one word of a name may differ by a rule below the first, a one-word name is not matched by the lower rules, a generational suffix (Jr, Sr, II) is a word of the name, and when <strong>two or more</strong> entities match, none is chosen: a new one is made. The new form becomes an alias of the entity, so reads under it find it.</td>
+<td><code>match_threshold</code> of <code>memory_matching</code> in the server configuration, <code>Config::match_threshold</code> in the library; <code>1.0</code> keeps only the equal-after-folding names, above <code>1.0</code> (for example <code>1.5</code>) only the exact alias. <code>POST /v1/admin/memory/aliases</code> (<code>memory_add_alias</code>, admin) joins names the rules cannot; <code>POST /v1/admin/memory/aliases/remove</code> (<code>memory_remove_alias</code>, admin) takes a wrong join back (matching does not join the name to that entity again; facts already written under it stay with the entity). Export and erasure of a name reach every entity filed under it (two people of one name); <code>Name [value]</code> addresses the one told apart by that value, in the subject routes and <code>GET /v1/path</code>. The erasure confirmation says when the name is another name of an entity and which entities it takes.</td>
 </tr>
 <tr>
 <td><strong>2b. Same name, other person</strong></td>
@@ -6152,6 +6152,36 @@ near-duplicate suppression.</p>
 </tr>
 </tbody>
 </table>
+<p><strong>What the rules cover, exactly, and what they do not.</strong></p>
+<ul>
+<li><em>Titles</em> (dropped before the name): Dr, Prof, Professor, Mr, Mrs, Ms, Mx, Miss, Sir, Dame. <em>Company forms</em>
+  (dropped as the last word): Corp, Corporation, Inc, Incorporated, Ltd, Limited, LLC, GmbH, Co, Company, PLC,
+  AG, SA. A form written another way (<code>Initech, L.L.C.</code>, <code>Soylent S.A.</code>) and a suffix after a person's name
+  (<code>Alan Reed PhD</code>: the suffix is a word of the name) were not joined to the bare name in a trial of 0.6.0.</li>
+<li><em>Nicknames</em> are the 40 short forms of the table, each for one given name: Bob, Rob, Bobby (Robert); Bill,
+  Will, Billy (William); Liz, Beth, Betty (Elizabeth); Dick, Rick (Richard); Peggy, Meg, Maggie (Margaret);
+  Jim, Jimmy (James); Kate, Kathy, Katie (Katherine); Alex (Alexander); Tom, Tommy (Thomas); Ted, Ed, Eddie
+  (Edward); Mike (Michael); Dave (David); Joe (Joseph); Jack, Johnny (John); Steve (Stephen); Chris
+  (Christopher); Nick (Nicholas); Sam (Samuel); Tony (Anthony); Andy (Andrew); Dan (Daniel); Matt (Matthew);
+  Pat (Patrick); Sue (Susan); Jen (Jennifer). Another short form (<code>Teddy</code>, <code>Betsy</code>, <code>Sasha</code>) is not joined:
+  join it with <code>memory_add_alias</code>.</li>
+<li><em>Marks</em> are folded from a table of Latin letters with diacritics (<code>Søren</code> and <code>Łukasz</code> are in it). A letter
+  that is not in the table stays as it is: the <code>ễ</code> of <code>Nguyễn</code> is not, so <code>Nguyễn Văn An</code> is not joined to
+  <code>Nguyen Van An</code>.</li>
+<li><em>Two people of one name</em> are told apart by a qualifier in a <strong>parenthesis</strong> right after the name, or by an
+  identity attribute. An apposition between commas (<code>Cleo Park, the engineer, works at Zentrix.</code>) is not read as a
+  qualifier, so two people introduced that way are one entity.</li>
+<li><em><code>match_threshold</code> must be above 0.</em> A score of 0 means that no rule matched, and a threshold of 0 (accepted
+  when the server starts) is reached by it: any name then joins the one entity of the tenant, <code>Maria Rossi</code>
+  after <code>Mario Rossi</code>. The lowest score of a rule is 0.88.</li>
+<li><em><code>memory_matching.attribute_aliases</code></em> maps an attribute name to another, <strong>once</strong>: the name is first reduced
+  to its canonical form (<code>works_at</code>, <code>workplace</code>, <code>company</code> and <code>job_company</code> are <code>employer</code>; <code>lives_in</code>, <code>home</code>,
+  <code>residence</code> and <code>city</code> are <code>location</code>), then the first alias that matches is applied, and the result is not
+  looked up again. So a chain (<code>employed_by</code> to <code>employer</code> to <code>location</code>) stops after one step, a cycle
+  (<code>a</code> to <code>b</code>, <code>b</code> to <code>a</code>) swaps the two names, and an alias that names a built-in canonical attribute
+  (<code>employer</code> to <code>location</code>) moves every fact of it: the server does not refuse these at start. Map each alias
+  straight to the name you want to keep, and not from or to <code>employer</code> and <code>location</code> unless you mean it.</li>
+</ul>
 <p>What the rules do and do not catch, with the numbers of a labelled set of 920 pairs, is on
 <a href="../benchmarks-dedup/">Write-time deduplication, measured</a>: the trade is that a lower
 <code>match_threshold</code> finds more duplicates and, by the same rules, more chances to join two
@@ -6166,6 +6196,7 @@ in reading order, joined by <code>…</code>, under a <code>[N of M parts; memor
 with <code>split_large: false</code> in <code>memory_matching</code> (the pack is then empty and <code>needs_budget</code> says
 what the episode needs, as in 0.5). A part is shown only when at least 80 tokens are left for it
 (half of what is left when other items are already in the pack).</p>
+<p>With an external embedder the same episode is embedded by parts (the first 48,000 characters of it, in parts of <code>models.embedder.max_input_chars</code>), so its size does not decide whether it can be written; see <a href="../models/">Your own models</a>.</p>
 <h3 id="how-token-budgets-work-on-recall">How token budgets work on <code>recall</code><a class="headerlink" href="#how-token-budgets-work-on-recall" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>budget</code> (tokens, minimum <code>16</code>): the server guarantees the packed response fits inside

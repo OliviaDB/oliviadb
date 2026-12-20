@@ -2381,7 +2381,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -5909,7 +5909,8 @@ record for a header. What it could not check: the kernel's own behaviour on a lo
 and every SSA whole, and its answer the mask and the I/O area whole, though from one call to the
 next a program changes a few bytes of them (issue 202). The compact frames (<code>dli_compact</code>, section
 3.9) send the bytes that differ from what both ends held after the program's last call on the PCB.
-The library asks for them (<code>OLIVIADB_DLI_COMPACT=0</code> or the connect option <code>compact</code> turns that off);
+The library asks for them on a connection to another host, and not over a Unix socket or to a loopback address, where bytes cost
+nothing (<code>OLIVIADB_DLI_COMPACT=0</code> or <code>1</code>, or the connect option <code>compact</code>, decides);
 a server that does not offer them, and a client that does not ask, use the old frames, so old and
 new ends interoperate. Counted:</p>
 <table>
@@ -5949,6 +5950,45 @@ counts at the server, <code>srvcount::DLI_BYTES_IN</code> and <code>DLI_BYTES_OU
 The saving grows with the PCB mask and the I/O area: a database PCB with a long key feedback area
 is a few hundred bytes per call in the old frames. The Python and Java DL/I bindings use the
 library, so they send compact frames with the library of this version and need no change.</p>
+<p>Cost of the compact frames, counted as instructions retired (macOS <code>proc_pid_rusage</code> for the server,
+<code>time -l</code> for the bench, which do not depend on the load of the host) per <code>GU</code> by key: one caller, Unix
+socket, 5,000 DL/I customers (<code>oliviadb-bench run --target olivia-dli --workload get</code>, the difference
+between a 2 s and an 8 s run over the difference of their calls). Thousands of instructions per call,
+the range of three rounds in which the versions alternated (<code>OLIVIADB_DLI_COMPACT=1</code> forces the
+frames in the bench):</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>server</th>
+<th>client</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0.5.5</td>
+<td>60.8 to 62.0</td>
+<td>38.6 to 41.2</td>
+</tr>
+<tr>
+<td>this version, default (no compact frames over a Unix socket)</td>
+<td>60.0 to 61.6</td>
+<td>40.1 to 41.9</td>
+</tr>
+<tr>
+<td>this version, <code>OLIVIADB_DLI_COMPACT=1</code> (what 0.6.0 did by default)</td>
+<td>74.4 to 78.5</td>
+<td>51.8 to 54.8</td>
+</tr>
+</tbody>
+</table>
+<p>The codec itself, in isolation (<code>cargo build --release -p oliviadb-engine-dli --example codec_bench</code>, then
+<code>/usr/bin/time -l</code> on it: instructions retired for 200,000 repetitions of one GU's work, the client
+encoding the call, the server decoding it and encoding the answer, the client decoding it; three
+runs, no spread beyond 0.2 %): 32,500 instructions per GU before and 23,200 after the codec compares
+eight bytes at a time, builds a field once and no longer copies the call for the client.</p>
+<p>An earlier session on a busier host, with 0.6.0 itself: server 63 to 69, client 52 to 58 against 56 and
+42 to 43 for 0.5.5 (the absolute figures move with the length of the runs, the ratios do not).</p>
 <h2 id="native-layouts-and-operator-routes">Native layouts and operator routes<a class="headerlink" href="#native-layouts-and-operator-routes" title="Permanent link">&para;</a></h2>
 <p>Enable <code>native_listen</code> (TCP) or <code>native_socket</code> (Unix socket) in the server configuration.
 The routes below use the version 1 REQUEST envelope from the

@@ -2273,7 +2273,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -2786,6 +2786,34 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#install" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Install">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#source-oliviadb-to-kafka" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Source: OliviaDB to Kafka
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#how-a-record-becomes-a-write" class="md-nav__link">
@@ -5497,6 +5525,34 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#install" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Install">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#source-oliviadb-to-kafka" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Source: OliviaDB to Kafka
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-a-record-becomes-a-write" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5565,6 +5621,75 @@ Schema Registry converters, exactly once.</p>
 <p>Use the sink when another system is the source of record for some data and OliviaDB holds the
 read side or the working copy: orders from an event stream, customers from a Debezium capture of a
 relational database, reference data.</p>
+<h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
+<p>The connectors are one Maven module, <code>com.olivia-db:oliviadb-kafka-connect</code> (Maven Central, from
+0.6.0; Java 17 or later, built against the Connect API of Kafka 3.9.0):</p>
+<div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
+<span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
+<span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-kafka-connect<span class="nt">&lt;/artifactId&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.1<span class="nt">&lt;/version&gt;</span>
+<span class="nt">&lt;/dependency&gt;</span>
+</code></pre></div>
+<p>A Connect worker loads a connector from a directory of its <code>plugin.path</code> that holds the connector
+jar and the jars it needs. That directory is the <strong>plugin archive</strong>
+<code>oliviadb-kafka-connect-&lt;version&gt;-plugin.zip</code>, attached to each release of the
+<a href="https://github.com/OliviaDB/oliviadb-java/releases"><code>oliviadb-java</code> repository</a> after 0.6.0
+(it holds the connector, <code>oliviadb-client</code> and Jackson; the Connect API and the Kafka client are the
+worker's own). For 0.6.0, which has no archive, build it from the tag <code>v0.6.0</code> of that repository:</p>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>--branch<span class="w"> </span>v0.6.0<span class="w"> </span>https://github.com/OliviaDB/oliviadb-java.git
+<span class="nb">cd</span><span class="w"> </span>oliviadb-java/oliviadb-kafka-connect
+mvn<span class="w"> </span>-B<span class="w"> </span>package<span class="w"> </span>-DskipTests
+</code></pre></div>
+<p>Steps:</p>
+<ol>
+<li>
+<p>Unzip the archive into a directory of the worker's <code>plugin.path</code>:</p>
+<div class="highlight"><pre><span></span><code>unzip<span class="w"> </span>oliviadb-kafka-connect-&lt;version&gt;-plugin.zip<span class="w"> </span>-d<span class="w"> </span>/opt/kafka/plugins
+</code></pre></div>
+</li>
+<li>
+<p>Name that directory in the worker configuration (<code>config/connect-standalone.properties</code> or
+   <code>config/connect-distributed.properties</code>):</p>
+<div class="highlight"><pre><span></span><code><span class="na">plugin.path</span><span class="o">=</span><span class="s">/opt/kafka/plugins</span>
+</code></pre></div>
+</li>
+<li>
+<p>Restart the worker. The two classes are then listed by the Connect REST API:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span>http://localhost:8083/connector-plugins<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>oliviadb
+</code></pre></div>
+</li>
+<li>
+<p>Create the connector: POST its configuration (the <code>json</code> examples below, in a file) to the worker,</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span>--data<span class="w"> </span>@orders-to-oliviadb.json<span class="w"> </span>http://localhost:8083/connectors
+</code></pre></div>
+<p>or, for a standalone worker, pass the same keys as a properties file:</p>
+<div class="highlight"><pre><span></span><code>bin/connect-standalone.sh<span class="w"> </span>config/connect-standalone.properties<span class="w"> </span>orders-to-oliviadb.properties
+</code></pre></div>
+</li>
+</ol>
+<p>The API key reaches the connector through a config provider (<code>${file:...}</code> above needs
+<code>config.providers=file</code> and <code>config.providers.file.class=org.apache.kafka.common.config.provider.FileConfigProvider</code>
+in the worker configuration) or as plain text in the connector configuration.</p>
+<h3 id="source-oliviadb-to-kafka">Source: OliviaDB to Kafka<a class="headerlink" href="#source-oliviadb-to-kafka" title="Permanent link">&para;</a></h3>
+<p>The source connector <code>com.oliviadb.kafka.connect.OliviaDbSourceConnector</code> publishes the change
+stream; its key's profile needs a <code>watch</code> grant on every path:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"shelves-from-oliviadb"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"config"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"connector.class"</span><span class="p">:</span><span class="w"> </span><span class="s2">"com.oliviadb.kafka.connect.OliviaDbSourceConnector"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"key.converter"</span><span class="p">:</span><span class="w"> </span><span class="s2">"org.apache.kafka.connect.storage.StringConverter"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"value.converter"</span><span class="p">:</span><span class="w"> </span><span class="s2">"org.apache.kafka.connect.json.JsonConverter"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"value.converter.schemas.enable"</span><span class="p">:</span><span class="w"> </span><span class="s2">"false"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"oliviadb.url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://oliviadb:8443"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"oliviadb.api.key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"${file:/etc/oliviadb/secrets.properties:api-key}"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"oliviadb.source.paths"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Shelf/*"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"oliviadb.source.topic"</span><span class="p">:</span><span class="w"> </span><span class="s2">"oliviadb.{aggregate}"</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+<p><code>oliviadb.source.from</code> (<code>now</code>, the default, or <code>start</code>) says where a connector with no stored
+position begins. The sink's example is in the next section; add <code>"oliviadb.ca.file":
+"/etc/oliviadb/server.pem"</code> to either when the server's certificate is not in the JVM's trust store.</p>
 <h2 id="how-a-record-becomes-a-write">How a record becomes a write<a class="headerlink" href="#how-a-record-becomes-a-write" title="Permanent link">&para;</a></h2>
 <p>The connector maps each record to a path and fields from its configuration, then sends one request:</p>
 <table>

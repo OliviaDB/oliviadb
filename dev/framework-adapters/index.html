@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6033,7 +6033,8 @@ words), replace it with a CrewAI provider's.</p>
 <ul>
 <li><strong>Stores:</strong> one document per memory record (content, scope, categories, importance, times and
   the embedding), one namespace per scope path, under <code>root</code> (default <code>["crewai", "memory"]</code>).</li>
-<li><strong>Limits:</strong> OliviaDB takes vectors of any length, so the adapter keeps the first vector length
+<li><strong>Limits:</strong> <code>save(records)</code> is not atomic: it writes the records one by one, and a record the server refuses
+  leaves the ones before it stored. OliviaDB takes vectors of any length, so the adapter keeps the first vector length
   written under a root and refuses a write or search with another one (<code>ValueError</code>): keep one
   embedding model per root. CrewAI's <code>Memory</code> needs a real LLM for consolidation (a <code>remember</code>
   that finds a similar record) and for <code>depth="deep"</code> recall; the adapter does not call one. The search is by CrewAI's embeddings, not OliviaDB's
@@ -6101,7 +6102,8 @@ are recalled into the prompt.</p>
   not only from <code>thread</code>. <code>OliviaDBMemoryBlock(..., thread_only=True)</code> recalls only the episodes of
   <code>thread</code> (facts are then left out; needs a server of 0.6.0).</li>
 <li><strong>Source:</strong> <a href="https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/llamaindex"><code>adapters/llamaindex</code></a>.
-  Tested with llama-index-core 0.14.</li>
+  Tested with llama-index-core 0.14.26; the package requires <code>llama-index-core&gt;=0.14.24,&lt;0.15</code> (a resolver
+  refuses 0.14.23).</li>
 </ul>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
@@ -6164,7 +6166,13 @@ I am allergic to peanuts.
 <li><strong>Stores:</strong> under <code>root</code> (default <code>["google-adk"]</code>): a document per session, the session's
   events appended one document each, one document of app state and one per user's state; memory
   is one searchable document per event with text, per app and user.</li>
-<li><strong>Limits:</strong> one event over 1 MiB is refused with 413.</li>
+<li><strong>Limits:</strong> one event over 1 MiB is refused with 413. <code>append_event</code> raises ADK's <code>StaleSessionError</code> for a
+  <code>Session</code> object that is behind the stored session (another writer appended since it was loaded, or two
+  appends on one <code>Session</code> object at once), and stores nothing; as of 0.6.0, load the session again and append
+  to that. <code>OliviaDBMemoryService(client, root=..., only_matches=True, min_score=None)</code>: by default only
+  memories that share a word with the query are returned (as ADK's in-memory service does); <code>only_matches=False</code>
+  ranks every memory of the user, so an unrelated query still returns some. <code>min_score</code> is on the rank-fusion
+  scale, about 0.01 to 0.05, so a value such as 0.5 returns nothing, even for an exact match.</li>
 <li><strong>Source:</strong> <a href="https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/google-adk"><code>adapters/google-adk</code></a>.
   Built and tested against google-adk 2.15.1 (accepts 2.15 up to 3); needs Python 3.11 or later.</li>
 </ul>
@@ -6213,7 +6221,11 @@ items directly, so it needs no model or API key.</p>
 <ul>
 <li><strong>Stores:</strong> one document per item under <code>root</code> (default <code>["openai-agents", "sessions"]</code>,
   one namespace per session id); <code>ttl_ms=</code> makes items expire.</li>
-<li><strong>Limits:</strong> a single item over 1 MiB is refused with 413.</li>
+<li><strong>Limits:</strong> a single item over 1 MiB is refused with 413. <code>add_items</code> is all or nothing only where the
+  server refuses an item and within one process: a batch is appended item by item under a lock of the process,
+  and the items already appended are deleted again when one fails. Two processes that add to one session
+  interleave their items, and a connection that drops mid-batch can leave part of it (the deletes are
+  best effort).</li>
 <li><strong>Source:</strong> <a href="https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/openai-agents"><code>adapters/openai-agents</code></a>.
   Tested with openai-agents 0.26.</li>
 </ul>
@@ -6429,7 +6441,11 @@ the example drives <code>Memory</code> directly, so it needs no model (<code>nod
 <li><strong>Pending signals:</strong> <code>enqueuePendingSignal</code>, <code>claimPendingSignals</code>, <code>listPendingSignals</code>,
   <code>cancelPendingSignals</code>, <code>setSignalRun</code>, <code>getSignalRun</code>, <code>closeSignalRun</code> and
   <code>releaseQueuedRows</code> keep Mastra's pending signals in OliviaDB with the other rows, under the same
-  <code>root</code>, so they survive a restart and are seen by every process over the same root.</li>
+  <code>root</code>, so they survive a restart and are seen by every process over the same root. They are safe with one
+  storage object in a process (Mastra's conformance suite for pending signals passes with one object). Across
+  storage objects over one root, as with two processes, one case is not: a claim that races with <code>closeSignalRun</code>
+  from the other can leave signals claimed by a closed run, which are then no longer pending and are lost
+  (OliviaDB/oliviadb#405, open). Until that is closed, claim and close the signals of one run from one process.</li>
 <li><strong>Limits:</strong> a concurrent change to the same thread is reported (<code>OliviaDbConflictError</code>), not
   lost; retry it. Every operation first reads <strong>all rows of the root</strong> (every thread, message and
   resource of every user under it) and operations of one storage object run one at a time, so the
@@ -6454,11 +6470,11 @@ thread and its messages.
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-langchain4j<span class="nt">&lt;/artifactId&gt;</span>
-<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.0<span class="nt">&lt;/version&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.1<span class="nt">&lt;/version&gt;</span>
 <span class="nt">&lt;/dependency&gt;</span>
 </code></pre></div>
 <p><code>OliviaDbChatMemoryStore</code> is LangChain4j's <code>ChatMemoryStore</code>: the messages of one memory id are
-one document, replaced by <code>updateMessages</code>. <code>OliviaDbEmbeddingStore</code> is an
+one document each, and <code>updateMessages</code> writes only what changed. <code>OliviaDbEmbeddingStore</code> is an
 <code>EmbeddingStore&lt;TextSegment&gt;</code> (vectors searched by cosine similarity in OliviaDB, with metadata
 filters). Pass the chat store to <code>MessageWindowChatMemory.builder().chatMemoryStore(store)</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">com.oliviadb.client.OliviaDbClient</span><span class="p">;</span>
@@ -6494,8 +6510,11 @@ filters). Pass the chat store to <code>MessageWindowChatMemory.builder().chatMem
 <li><strong>Memory ids:</strong> the id is the document key as text: <code>42</code> (Integer) and <code>"42"</code> (String) are one
   chat (LangChain4j's in-memory store keeps them apart), and a null or blank id is refused with an
   <code>IllegalArgumentException</code>.</li>
-<li><strong>Limits:</strong> a single message over 1 MiB (1,048,576 bytes) is refused with 413. A chat stored as one
-  document by versions before 0.6 is still read, and replaced at the next update.</li>
+<li><strong>Limits:</strong> a single message over 1 MiB (1,048,576 bytes) of request body is refused with 413. The message is
+  LangChain4j's JSON, stored as a JSON string in the document, so it is escaped twice: about 1 MiB of plain text
+  fits (1,048,389 characters were accepted), and text with quotes or backslashes reaches the limit at about a
+  quarter of that (262,097 characters of quotes were). A chat stored as one document by versions before 0.6 is
+  still read, and replaced at the next update.</li>
 <li><strong>Source:</strong> <a href="https://github.com/OliviaDB/oliviadb-java/tree/main/adapters/langchain4j"><code>adapters/langchain4j</code></a>.
   Tested with LangChain4j 1.24. The Java client is shared by threads; make one per process.</li>
 </ul>
@@ -6510,7 +6529,7 @@ the earlier messages for the same memory id.
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-spring-ai<span class="nt">&lt;/artifactId&gt;</span>
-<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.0<span class="nt">&lt;/version&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.1<span class="nt">&lt;/version&gt;</span>
 <span class="nt">&lt;/dependency&gt;</span>
 </code></pre></div>
 <p><code>OliviaDbChatMemoryRepository</code> is Spring AI's <code>ChatMemoryRepository</code>; <code>OliviaDbVectorStore</code> is a
@@ -6557,11 +6576,21 @@ over business records, see the separate <a href="../spring/">Spring Boot integra
   A single message over 1 MiB is refused. A message's metadata (user and system messages) or
   properties (assistant messages) and its media (URI, text or bytes) are stored and read back;
   tool calls and tool responses are not kept. <code>saveAll</code> sends one request per message.</li>
-<li><strong>Deprecation:</strong> in Spring AI 2.1.0 <code>ChatMemoryRepository</code>, <code>MessageWindowChatMemory</code> and
-  <code>InMemoryChatMemoryRepository</code> are deprecated for removal; the replacement is <code>SessionRepository</code>
-  (spring-ai-session). This adapter implements <code>ChatMemoryRepository</code> only: there is no OliviaDB
-  <code>SessionRepository</code> yet, and <code>OliviaDbVectorStore</code> does not yet support <code>upsert</code> or a search by
-  query embedding (both are open gaps).</li>
+<li><strong>The orphan sweep uses the writers' clocks.</strong> A generation's id carries the writer's time
+  (<code>System.currentTimeMillis()</code>), and a sweep removes the generations older than <code>orphanGrace</code> by that time, so
+  the clocks of the processes that save to one conversation must agree to within the grace (default 5
+  minutes), or a save that is still writing can be swept.</li>
+<li><strong>Deprecation, and <code>OliviaDbSessionRepository</code>:</strong> in Spring AI 2.1.0 <code>ChatMemoryRepository</code>,
+  <code>MessageWindowChatMemory</code> and <code>InMemoryChatMemoryRepository</code> are deprecated for removal; the replacement is
+  <code>SessionRepository</code> (spring-ai-session). The adapter has both: <code>OliviaDbChatMemoryRepository</code> above, and
+  <code>com.oliviadb.springai.OliviaDbSessionRepository</code>, Spring AI's <code>SessionRepository</code> on agent state:
+  <code>new OliviaDbSessionRepository(db)</code> or <code>new OliviaDbSessionRepository(db, root)</code>, root namespace by default
+  <code>["spring-ai", "sessions"]</code>. Session and event ids are keyed by their SHA-256, so any id is a valid key.
+  Every change of a session is a compare-and-set on its document, which makes <code>saveIfAbsent</code> and
+  <code>appendEvents</code> atomic against other writers; a write that fails part way (an event over the 1 MiB document
+  limit, a dropped connection) undoes what it wrote on a best-effort basis, and if the connection stays down
+  while it does, what it could not delete is left. It needs a server of 0.6.0 or later. <code>OliviaDbVectorStore</code> has <code>upsert(List&lt;EmbeddedDocument&gt;)</code> and
+  <code>similaritySearch(float[] queryEmbedding, SearchRequest)</code>.</li>
 <li><strong>Source:</strong> <a href="https://github.com/OliviaDB/oliviadb-java/tree/main/adapters/spring-ai"><code>adapters/spring-ai</code></a>.
   Tested with Spring AI 2.1.</li>
 </ul>
@@ -6597,9 +6626,9 @@ MCP gives the same agent the memory tools.</p>
 <li>The limit is on the <strong>request body</strong>: 1 MiB (1,048,576 bytes), HTTP 413 <code>body-too-large</code>, see
   <a href="../limits/">limits</a>. The body is the JSON of the whole request, so the value's JSON encoding
   counts (quotes and backslashes are escaped, and a JSON string inside a document is escaped
-  twice); the Python client in 0.5.5 also writes every non-ASCII character as a <code>\uXXXX</code> escape,
-  6 bytes for a character in the Basic Multilingual Plane and 12 for an emoji. What the adapters
-  do about it:</li>
+  twice); before 0.6.0 the Python client also wrote every non-ASCII character as a <code>\uXXXX</code> escape (6 bytes for a character in
+  the Basic Multilingual Plane, 12 for an emoji); 0.6.0 sends UTF-8 over HTTP, so a character counts as its 2 to 4
+  UTF-8 bytes and the adapters are no longer affected. What the adapters do about it:</li>
 </ul>
 <table>
 <thead>
@@ -6619,7 +6648,7 @@ MCP gives the same agent the memory tools.</p>
 </tr>
 <tr>
 <td>LangChain4j (<code>OliviaDbChatMemoryStore</code>)</td>
-<td>One document per message, in the namespace of the chat (a counter key); <code>updateMessages</code> writes only what changed (an added message is one write, a window that drops the oldest is one delete and one write). A single message over 1 MiB is refused with 413. A chat stored as one document by versions before 0.6 is still read and replaced at the next update.</td>
+<td>One document per message, in the namespace of the chat (a counter key); <code>updateMessages</code> writes only what changed (an added message is one write, a window that drops the oldest is one delete and one write, as long as the list keeps its first messages: a <code>SystemMessage</code> kept at the front, as <code>MessageWindowChatMemory</code> does by default, makes every add once the window is full rewrite the whole window, because the list no longer matches the stored one from its front; the result is the same, the cost is a write per message). A single message over 1 MiB is refused with 413. A chat stored as one document by versions before 0.6 is still read and replaced at the next update.</td>
 </tr>
 <tr>
 <td>Other adapters</td>
@@ -6651,7 +6680,7 @@ MCP gives the same agent the memory tools.</p>
 <tbody>
 <tr>
 <td><code>CERTIFICATE_VERIFY_FAILED</code>, <code>unable to verify the first certificate</code>, <code>PKIX path building failed</code></td>
-<td>The client does not trust the server's certificate. Pass the certificate file as the CA: <code>ca_file=</code> (Python), <code>caFile</code> (Node.js), <code>.caFile(Path.of(...))</code> on the Java builder. A server behind a certificate from a public authority needs none. Use the host name the certificate names (<code>localhost</code> for the examples). The Python client retries a failed connection, and with a wrong CA it ends with <code>UnavailableError: 503 unavailable: POST /v1/state/list: localhost: [SSL: CERTIFICATE_VERIFY_FAILED] ...</code>: the status 503 and the exception type say "server unavailable", but the server was never reached; read the text after the colon.</td>
+<td>The client does not trust the server's certificate. Pass the certificate file as the CA: <code>ca_file=</code> (Python), <code>caFile</code> (Node.js), <code>.caFile(Path.of(...))</code> on the Java builder. A server behind a certificate from a public authority needs none. Use the host name the certificate names (<code>localhost</code> for the examples). The Python client does not retry a certificate failure: it ends at once with <code>UnavailableError</code> (status 503, <code>retryable=False</code>) whose text is <code>... localhost: [SSL: CERTIFICATE_VERIFY_FAILED] ... (the request did not reach the server: its certificate is not trusted; pass ca_file=)</code>: the status 503 and the exception type say "server unavailable", but the server was never reached; read the text after the colon.</td>
 </tr>
 <tr>
 <td><code>403</code> (<code>ForbiddenError</code>; the server's text is <code>state_append is not granted to this caller</code>, or the same with the operation's name, <code>state_put</code> and so on)</td>
@@ -6698,8 +6727,8 @@ leads to the LangGraph page, where
 every method the adapter implements, what is not supported, and runnable examples. The source is
 in <a href="https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/langgraph"><code>adapters/langgraph</code></a>
 of the Python client's repository (PyPI: <code>oliviadb-langgraph</code>).</p>
-<p>The vector store is the entry for LangChain's
-<a href="https://docs.langchain.com/oss/python/integrations/vectorstores">vector stores</a> page; the catalog does not list
+<p>LangChain's <a href="https://docs.langchain.com/oss/python/integrations/vectorstores">vector stores</a> page has no OliviaDB
+entry yet; the catalog does not list
 message histories, so the chat history is documented here only: <a href="langchain/#langchain-vectorstore">the vector store</a>
 and <a href="langchain/#langchain-history">the chat history</a> have a section each.</p>
 

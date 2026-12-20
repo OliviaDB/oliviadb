@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -4176,6 +4176,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#one-name-for-the-scope-that-permits-writes-for-the-state-counter-and-for-the-window-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One name for the scope that permits writes, for the state counter and for the window counts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rolling-back-to-05x" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rolling back to 0.5.x
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#command-line" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4268,6 +4290,39 @@
     <span class="md-ellipsis">
       
         TypeScript, Python and Java: ref.key is ref.keyParts; typed keys of references
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#typescript-two-changes-the-compiler-reports" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TypeScript: two changes the compiler reports
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#generated-code-of-06-what-changes-for-the-code-you-compile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Generated code of 0.6: what changes for the code you compile
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#java-and-typescript-clients-no-06-write-features-yet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Java and TypeScript clients: no 0.6 write features yet
       
     </span>
   </a>
@@ -5831,6 +5886,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#one-name-for-the-scope-that-permits-writes-for-the-state-counter-and-for-the-window-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One name for the scope that permits writes, for the state counter and for the window counts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rolling-back-to-05x" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rolling back to 0.5.x
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#command-line" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5930,6 +6007,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#typescript-two-changes-the-compiler-reports" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TypeScript: two changes the compiler reports
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#generated-code-of-06-what-changes-for-the-code-you-compile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Generated code of 0.6: what changes for the code you compile
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#java-and-typescript-clients-no-06-write-features-yet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Java and TypeScript clients: no 0.6 write features yet
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#rust-client-dbupdate-is-a-builder" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6003,8 +6113,9 @@ by the old kind, so the plan <strong>refuses</strong> it and says so: <code>twin
 duplicate to keep the stored kind</code>. Nothing is written; add <code>duplicate</code> to the type and plan
 again. A type that was deployed <code>unique</code> is unchanged. A new schema, or a new type, that says
 nothing gets <code>unique</code>.</p>
-<p>Generated clients are unchanged: the generated code reads the key from the schema, and a
-<code>unique</code> child has no ordinal in its paths.</p>
+<p>Generated clients are unchanged by this default: the generated code reads the key from the schema, and a
+<code>unique</code> child has no ordinal in its paths. Other changes of 0.6.0 to generated code are listed
+under <a href="#generated-code-of-06-what-changes-for-the-code-you-compile">Generated code of 0.6</a>.</p>
 <h2 id="put-replaces-the-node"><code>PUT</code> replaces the node<a class="headerlink" href="#put-replaces-the-node" title="Permanent link">&para;</a></h2>
 <p>In 0.5.x, <code>PUT /v1/aggregates/&lt;path&gt;</code> (and the <code>put</code> operation of <code>POST /v1/txn</code>) on an
 existing node merged the body into it, as <code>PATCH</code> does, and 0.5.5 documented that. In 0.6.0 it
@@ -6024,6 +6135,9 @@ whole node needs no change. The generated clients' typed <code>put</code> alread
 and the server ran on its default rates. 0.6.0 refuses to start, in the file and in every section
 that is an object, and names the key and the valid ones, for example
 <code>http_limits.rate_per_caller: unknown configuration key (valid: ..., requests_per_second_per_caller, burst_per_caller, ...)</code>.</p>
+<p>A member of a known key with a value of the wrong JSON type is refused the same way since 0.6.1 (<code>"audit_log": true</code>
+started a server with no audit log; <code>"http_limits": "x"</code> ran on the default rates): <code>audit_log: a path (a string) is
+required, not true</code>. <code>null</code> is not "unset" for these members: leave the member out.</p>
 <p>What to do: start the new server once with the configuration (<code>oliviadb-server --config FILE</code>) before the
 upgrade window, and remove or correct each key it names. A key that was a typo had no effect, so removing
 it does not change behaviour, but correcting it does.</p>
@@ -6034,10 +6148,10 @@ it went after them, so a "newest first" listing showed twins of one key oldest f
 <p>Stored data is not rewritten. Twins written by 0.5.x keep their order (oldest first among themselves), and
 twins written by 0.6.0 under the same key list before them, newest first. To get one order for old and new
 twins, read the twins of a key and write them again in the order wanted, or give the key a tiebreaker part
-(<code>seq</code>) so that it has no twins. Types whose key starts with an ascending part are unchanged.
-This page lists what 0.6.0 refuses or answers differently from 0.5.x, so that a client that
-worked before is changed on purpose. Nothing in a data directory changes for these items.</p>
+(<code>seq</code>) so that it has no twins. Types whose key starts with an ascending part are unchanged.</p>
 <h2 id="the-http-api-is-stricter">The HTTP API is stricter<a class="headerlink" href="#the-http-api-is-stricter" title="Permanent link">&para;</a></h2>
+<p>The items of this section are what 0.6.0 refuses or answers differently from 0.5.x, so that a client
+that worked before is changed on purpose. Nothing in a data directory changes for them.</p>
 <ul>
 <li><strong>Unknown members of a request body are refused</strong> with 422 and the member <code>member</code>
   (<code>unknown member "postion" of insert ... (it takes: ...)</code>) on the node routes (<code>POST</code>, <code>PUT</code>,
@@ -6107,7 +6221,8 @@ native index is built from it, naming the exit or <code>NULLVAL</code> (<a href=
 </tr>
 </tbody>
 </table>
-<p>The 403 for a key whose principal no access profile names says so (<code>principal "..." has no access profile in the schema</code>). ## One name for the scope that permits writes, for the state counter and for the window counts</p>
+<p>The 403 for a key whose principal no access profile names says so (<code>principal "..." has no access profile in the schema</code>).</p>
+<h2 id="one-name-for-the-scope-that-permits-writes-for-the-state-counter-and-for-the-window-counts">One name for the scope that permits writes, for the state counter and for the window counts<a class="headerlink" href="#one-name-for-the-scope-that-permits-writes-for-the-state-counter-and-for-the-window-counts" title="Permanent link">&para;</a></h2>
 <p>The key scope <code>memory</code> permitted every write, to aggregates as well as to agent memory. It is now called <code>write</code>. The other naming decisions of the glossary are made too. Each old name is still accepted for one release (a request that gives both names of one setting is refused), and answers carry the new name beside the old one.</p>
 <table>
 <thead>
@@ -6126,8 +6241,8 @@ native index is built from it, naming the exit or <code>NULLVAL</code> (<a href=
 <td><code>oliviadb.write</code></td>
 </tr>
 <tr>
-<td>the error text <code>writes need the memory scope (oliviadb.memory)</code></td>
-<td><code>writes need the write scope (oliviadb.write)</code>: an application that matches the text must match the new one</td>
+<td>the error text <code>writes need the memory scope (oliviadb.memory)</code> of a write to aggregates (<code>POST /v1/txn</code>, the node routes)</td>
+<td><code>writes need the write scope (oliviadb.write)</code>: an application that matches the text must match the new one. The memory and state calls (<code>memory_remember</code>, <code>state_put</code>, ...) of a key without the scope answer <code>TOOL is not granted to this caller</code>. A key with the old <code>"profiles": ["read", "memory"]</code> writes as before, and the server sends no <code>Deprecation</code> or <code>Warning</code> header for the old name</td>
 </tr>
 <tr>
 <td><code>version</code> of a state document (<code>state_put</code>, <code>state_get</code>, ...)</td>
@@ -6148,7 +6263,30 @@ native index is built from it, naming the exit or <code>NULLVAL</code> (<a href=
 </tbody>
 </table>
 <p><code>expected_version</code> of <code>memory_assert</code> is unchanged: it is the length of the attribute's history, not the state counter.</p>
+<p>A request that gives both names of one setting is refused, with the status of the call: <code>state_put</code> with <code>expected_revision</code> and
+<code>expected_version</code> answers 409 (<code>give expected_revision or its deprecated alias expected_version, not both</code>; the
+detail of a version conflict that follows always says <code>expected_version</code>, whichever name was sent), and <code>memory_read</code> with
+<code>before</code> and <code>before_count</code> answers 422. <code>state_update</code> and <code>state_delete</code> take neither name.</p>
 <p>What to do: change <code>memory</code> to <code>write</code> in your key configuration when you next edit it; read <code>revision</code> instead of <code>version</code> from state answers. The OpenAPI document lists the scope <code>oliviadb.write</code>; a token that carries <code>oliviadb.memory</code> is still accepted.</p>
+<h2 id="rolling-back-to-05x">Rolling back to 0.5.x<a class="headerlink" href="#rolling-back-to-05x" title="Permanent link">&para;</a></h2>
+<p>Nothing in a data directory is converted, so 0.5.5 can be started on a directory 0.6.0 has run on, and
+the data is intact (a trial of 0.6.0 to 0.5.5 compared dumps before and after). Three things to expect, and
+to do before the start:</p>
+<ul>
+<li><strong>The first 0.5.5 start reports a cut record.</strong> <code>recovered N/M commits from the write-ahead log after a stop
+  that did not flush; ~3.37 MB of an incomplete last record were cut (never acknowledged)</code>. This is expected: the
+  logs of 0.6.0 keep 4 MiB of zero-filled space ahead of the data (<a href="../operations/#after-a-stop-that-did-not-flush">preallocated write-ahead
+  logs</a>), and 0.5.5 reads that space as an incomplete record and cuts it.
+  Nothing acknowledged is lost.</li>
+<li><strong>Rename <code>scopes</code> back to <code>profiles</code></strong> in the <code>api_keys</code> of the configuration before the start. 0.5.5 ignores
+  a key it does not know, so a configuration with <code>scopes</code> starts, and every key then has no scope and is
+  answered 403: it fails closed, but it looks like a broken server.</li>
+<li><strong>A schema file that uses 0.6.0 syntax is refused by 0.5.5</strong>, for example a partial index's <code>where</code>
+  (<code>indexes[3]: unknown member where</code>). The refusal is safe, but it comes after the log replay and the cut
+  have rewritten files. Run <code>oliviadb schema check FILE</code> of 0.5.5 on the schema file first.</li>
+</ul>
+<p>A start of 0.5.x, even one that fails, removes the stop marker (<code>clean-shutdown</code>), so the next 0.6.0 start
+does not warn that another version stopped last; it says only <code>recovered ... after a stop that did not flush</code>.</p>
 <h2 id="command-line">Command line<a class="headerlink" href="#command-line" title="Permanent link">&para;</a></h2>
 <ul>
 <li><code>oliviadb export</code>, <code>import</code> and <code>migrate</code> take <code>--ca-file</code> (<code>--ca</code> still works) and read the
@@ -6168,10 +6306,23 @@ native index is built from it, naming the exit or <code>NULLVAL</code> (<a href=
   <code>list</code> (read-only) or lacks <code>delete</code> or <code>update</code> (append-only), with mappings that need the 0.6
   <code>spring-data-oliviadb</code>; before, it wrote none and said nothing. Regenerate with the same version
   as the library.</li>
+<li><code>AggregateTemplate</code> outside a transaction throws Spring's <code>DataAccessException</code>s, as it does at a
+  commit; 0.5.x threw the client's <code>OliviaDbException</code> subtypes there. The code compiles unchanged,
+  but a <code>catch (OliviaDbException e)</code> or <code>catch (OliviaDbException.NotFoundException e)</code> around a
+  template call no longer runs: catch the Spring exception instead (409 <code>DuplicateKeyException</code>,
+  404 <code>DataRetrievalFailureException</code>, 412 <code>OptimisticLockingFailureException</code>, 403
+  <code>PermissionDeniedDataAccessException</code>, 400/413/422 <code>InvalidDataAccessApiUsageException</code>, 503
+  <code>TransientDataAccessResourceException</code>, 504 <code>OutcomeUnknownDataAccessException</code>); the
+  <code>OliviaDbException</code> is its <code>getCause()</code>. <code>find</code> still answers empty for a 404. The full table is
+  in the Spring page and in the Java repository's <code>docs/spring-aggregates.md</code>.</li>
 <li>The generated <code>&lt;Schema&gt;Repositories</code> configuration is registered from <code>oliviadb.client.db-class</code>
-  without an <code>@Import</code>. If your application already declares mapping beans of the same names
-  (<code>customerMapping</code>) in its own configuration, the start fails with <code>BeanDefinitionOverrideException</code>:
-  rename yours, or set <code>oliviadb.client.aggregate-mappings=off</code> to keep registering them yourself.</li>
+  without an <code>@Import</code>. A bean of the name of any of its bean methods (<code>customerMapping</code>: your own
+  <code>@Configuration class CustomerMapping</code> is that bean too) clashes with it, and excluding the
+  generated package from component scanning no longer keeps it out. With the Spring Data module
+  after 0.6.0 the generated configuration is then not registered and a warning names the beans; with
+  0.6.0 itself the start fails with <code>BeanDefinitionOverrideException</code>: rename yours, or set
+  <code>oliviadb.client.aggregate-mappings=off</code> (it replaces the scan exclusion) and register the
+  mappings you want yourself.</li>
 </ul>
 <h2 id="a-member-of-a-write-body-that-the-route-does-not-take-is-refused">A member of a write body that the route does not take is refused<a class="headerlink" href="#a-member-of-a-write-body-that-the-route-does-not-take-is-refused" title="Permanent link">&para;</a></h2>
 <p>In 0.5.x <code>POST /v1/aggregates/Account/A1</code> with <code>{"fields": {...}, "postion": "first"}</code> answered 201 and
@@ -6186,11 +6337,11 @@ schema, an <code>id</code> in the body) gets 422 until it stops.</p>
 <code>If-Match</code> and <code>If-None-Match: *</code> (<a href="../network-api/">network API</a>, "Native aggregates"). Before, <code>If-Match</code> was
 ignored on a write; a client that sent one by habit, with a value that is not an ETag of this server, now gets 422.</p>
 <h2 id="a-profile-that-writes-several-aggregates-is-txn-scope-cross-unless-it-says-otherwise">A profile that writes several aggregates is <code>txn scope cross</code> unless it says otherwise<a class="headerlink" href="#a-profile-that-writes-several-aggregates-is-txn-scope-cross-unless-it-says-otherwise" title="Permanent link">&para;</a></h2>
-<p>Before 0.6.0 a profile with no <code>txn scope</code> line was <code>aggregate</code>: a transaction that wrote two aggregates (a transfer between two accounts, an order and its stock) was refused with 403 even though each write was granted. A <strong>service</strong> profile with no <code>txn scope</code> line whose direct writes (<code>update</code>, <code>insert</code>, <code>delete</code>, not <code>propose</code>) name more than one aggregate is now <code>txn scope cross</code>, with no <code>max</code> and no <code>on</code>, so the transaction is atomic instead of refused. Agent and DL/I program profiles are not inferred; a stored (canonical) schema keeps the scope it has.</p>
+<p>Before 0.6.0 a profile with no <code>txn scope</code> line was <code>aggregate</code>: a transaction that wrote two aggregates (a transfer between two accounts, an order and its stock) was refused with 403 even though each write was granted. A <strong>service</strong> profile with no <code>txn scope</code> line whose direct writes (<code>update</code>, <code>insert</code>, <code>delete</code>, not <code>propose</code>) name more than one aggregate is now <code>txn scope cross</code>, with no <code>max</code> and no <code>on</code>, so the transaction is atomic instead of refused. With no <code>max</code>, the bound is the server's default of <strong>16 records</strong> (<code>txn_limits.default_records</code>, <code>OLIVIADB_TXN_DEFAULT_RECORDS</code> in the container; see <a href="../limits/">Limits</a>): a transaction that writes more answers 413 <code>txn-too-large</code> ("one transaction writes 50 records; its bound is the server's default of 16 records (txn scope cross without max)") and nothing is applied, so a <code>saveAll</code> of 50 items fails on a profile with no <code>txn scope</code> line. Raise it by writing <code>txn scope cross max N records on (A, B)</code> in the profile (up to the server's ceiling <code>txn_limits.max_records</code>, 256), or the default itself with <code>txn_limits.default_records</code>. Agent and DL/I program profiles are not inferred; a stored (canonical) schema keeps the scope it has.</p>
 <p>What to do:</p>
 <ol>
 <li>Run <code>oliviadb profile check schema.olv</code>: each inferred scope is listed as <code>scope NAME: txn scope cross (inferred ...)</code>.</li>
-<li>A profile that must stay to one aggregate record: write <code>txn scope aggregate</code>. A profile that should bound its transactions: write <code>txn scope cross max N records on (A, B)</code>.</li>
+<li>A profile that must stay to one aggregate record: write <code>txn scope aggregate</code>. A profile that should bound its transactions, or write more than 16 records at once: write <code>txn scope cross max N records on (A, B)</code>.</li>
 <li>A server with <code>"cross_txn": false</code> is not affected: it keeps an inferred scope at <code>aggregate</code> and starts (an explicit <code>txn scope cross</code> still keeps it from starting).</li>
 </ol>
 <h2 id="a-key-can-name-its-access-profile">A key can name its access profile<a class="headerlink" href="#a-key-can-name-its-access-profile" title="Permanent link">&para;</a></h2>
@@ -6213,6 +6364,54 @@ Aggregates that came from IMS definitions (<code>ims</code>) are not affected.</
 <p>The generated Rust code has a <code>&lt;Type&gt;Key</code> (<code>MerchantKey</code>) for each type with no parent and no twins; <code>db.get(key)</code> takes it and <code>ref.key()</code> returns it (<code>Result&lt;MerchantKey&gt;</code>). The decoded parts that <code>ref.key()</code> returned before are <code>ref.key_parts()</code>. <code>Ref&lt;T&gt;</code> no longer implements <code>Default</code>: a struct that derived <code>Default</code> over a <code>Ref</code> field fails to compile; hold an <code>Option&lt;Ref&lt;T&gt;&gt;</code> or set the reference. Regenerate the code after updating the client.</p>
 <h2 id="typescript-python-and-java-refkey-is-refkeyparts-typed-keys-of-references">TypeScript, Python and Java: <code>ref.key</code> is <code>ref.keyParts</code>; typed keys of references<a class="headerlink" href="#typescript-python-and-java-refkey-is-refkeyparts-typed-keys-of-references" title="Permanent link">&para;</a></h2>
 <p>The decoded key parts of a reference are <code>ref.keyParts</code> (TypeScript, a getter), <code>ref.key_parts</code> (Python, a property) and <code>ref.keyParts()</code> (Java), as in Rust. <code>ref.key()</code> of the generated TypeScript and Python code is the typed key of the target, <code>MerchantKey</code> (the typed path <code>Merchant.key("M1")</code>), for a type with no parent and no twins; <code>db.get(key)</code> takes it. A reference to another type, or one built from bare text (<code>new Ref("M1")</code>), has no typed key and <code>key()</code> raises. What to do: rename <code>ref.key</code> (TypeScript, Python) and <code>ref.key()</code> (Java) to the parts names where you compared parts; regenerate the code. Java has no <code>key()</code> on a reference: use <code>Merchant.of(ref)</code>.</p>
+<h2 id="typescript-two-changes-the-compiler-reports">TypeScript: two changes the compiler reports<a class="headerlink" href="#typescript-two-changes-the-compiler-reports" title="Permanent link">&para;</a></h2>
+<p>Both are marked "Breaking" in the notes of <code>@olivia-db/client</code> 0.6.0, and a source file that compiled on
+0.5.5 can stop compiling:</p>
+<ul>
+<li><strong><code>PlainDate</code> has a private constructor.</strong> <code>new PlainDate(2026)</code> took raw days since 1970-01-01 (it was
+  1975-07-20). It is now a compile error (<code>TS2673</code>, the constructor is private), and at run time a
+  <code>TypeError</code> ("PlainDate has no public constructor: use PlainDate.of(y, m, d), PlainDate.parse(text) or
+  PlainDate.fromEpochDays(n)"). Use <code>PlainDate.of(year, month, day)</code> or <code>PlainDate.parse("2026-12-16")</code>
+  (both check the date), and <code>PlainDate.fromEpochDays(n)</code> for raw days.</li>
+<li><strong><code>Cmp&lt;T&gt;</code> refuses what the server answers with 422:</strong> an empty <code>{}</code>, and <code>gt</code>/<code>ge</code>/<code>lt</code>/<code>le</code> on a
+  reference or a boolean field. Give at least one comparison, and use <code>eq</code>/<code>ne</code> for references and flags.
+  This is a compile-time check only: a file that relied on <code>// @ts-expect-error</code> for the old behaviour
+  reports <code>TS2578: Unused '@ts-expect-error' directive</code>.</li>
+</ul>
+<p>The other TypeScript change, <code>ref.key</code> to <code>ref.keyParts</code>, is the last section but one below.</p>
+<h2 id="generated-code-of-06-what-changes-for-the-code-you-compile">Generated code of 0.6: what changes for the code you compile<a class="headerlink" href="#generated-code-of-06-what-changes-for-the-code-you-compile" title="Permanent link">&para;</a></h2>
+<p>Code generated by <code>oliviadb codegen</code> 0.6.0 differs from the 0.5 output in places an application can notice.
+Regenerate, then:</p>
+<ul>
+<li><strong>Rust:</strong> the comparison method of a field named like a keyword is <code>ref_cmp</code>, not <code>ref__cmp</code>
+  (<code>PostingWhere::ref_cmp</code>); the <code>_range</code> method of an index is named the same way. A call to the old
+  name no longer compiles.</li>
+<li><strong>TypeScript:</strong> the properties of <code>New&lt;Type&gt;Schema</code> (the JSON Schema of the insert model) are the wire
+  names of the fields (<code>reg_no</code>), not the camel-case names (<code>regNo</code>), and <code>required</code> follows. Code that
+  validates a <code>New&lt;Type&gt;</code> object against the schema (with ajv, say) must build the object with
+  <code>new&lt;Type&gt;Json(node)</code>, which makes the form the schema describes, or use the wire names.</li>
+<li><strong>TypeScript, Python, Java:</strong> <code>node()</code> of a typed path (and <code>requireKey</code> in TypeScript) refuses a model
+  whose <code>path</code> names another key than the model's own, so code that took a model of one node and wrote
+  it to the path of another is refused before anything is sent.</li>
+<li><strong>Java and Python:</strong> the generated model type lists the fields of the profile's update grant
+  (<code>granted</code>), and <code>updateChecked</code> / <code>update_checked</code> refuse any other field on the client, before a
+  request, where 0.5 code left it to the server's 403.</li>
+</ul>
+<p><strong>Newer generated code needs the matching SDK.</strong> Code generated by 0.6.0 does not run on the 0.5.5
+packages, and fails with errors that do not name the cause: the Python <code>ModelType.__init__() got an
+unexpected keyword argument 'granted'</code>, the TypeScript <code>TS2314</code> ("Ref<T> requires 1 type argument").
+Upgrade the client package and regenerate in the same step (the generated code of 0.5, the other way
+round, keeps working: see <a href="../migration-0.6/">Moving to the 0.6 typed API</a>).</p>
+<h2 id="java-and-typescript-clients-no-06-write-features-yet">Java and TypeScript clients: no 0.6 write features yet<a class="headerlink" href="#java-and-typescript-clients-no-06-write-features-yet" title="Permanent link">&para;</a></h2>
+<p>The server of 0.6.0 takes conditions in a write (<code>where</code>, <code>after</code>), <code>if_version</code>, <code>returning</code>, an
+idempotency key on a transaction, <code>+</code> inserts and <code>as_of</code> by time (<a href="../typed-clients/#version-2-writes-and-reads-rust-and-python">typed
+clients</a>). The Rust client has typed calls for
+them. <strong>The Java client (and the Spring starter) and the TypeScript client of 0.6.0 have none of them</strong>: to
+use one from Java or TypeScript, send the JSON through the untyped transport (the Java client has
+<code>unchangedSince</code> and <code>unchangedSinceAggregate</code>, and <code>updateAs</code> with a <code>Bound</code> for a numeric <code>add</code>).
+<code>asOf</code> takes a version, not a time, in both. The Python package has part of them, and not every name of
+the typed-clients page is in the 0.6.0 release; the state is in OliviaDB/oliviadb#556, and for Java and
+TypeScript in OliviaDB/oliviadb#561.</p>
 <h2 id="rust-client-dbupdate-is-a-builder">Rust client: <code>Db::update</code> is a builder<a class="headerlink" href="#rust-client-dbupdate-is-a-builder" title="Permanent link">&para;</a></h2>
 <p><code>db.update(path, patch)</code> no longer sends at once: it returns an <code>Update</code> that sends at <code>.send()</code>, like <code>insert</code>,
 <code>put</code> and <code>delete</code>; <code>update_async(..)</code> is <code>update(..).send_async()</code>. Add <code>.send()</code> to each call

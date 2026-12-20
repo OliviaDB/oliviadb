@@ -2487,7 +2487,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6550,7 +6550,7 @@ java<span class="w"> </span>-Djavax.net.ssl.trustStore<span class="o">=</span>ol
   only on a 412 of <code>unchanged_since</code> or <code>update_checked</code>, never on a failed check.
 * <strong>Paths and limits.</strong> A model read from the server carries its <code>path</code>, and <code>node()</code>
   (<code>Account.node(m)</code> in TypeScript) gives the typed path of that node, so a child read in a
-  tree can be updated or deleted without rebuilding its key. A unique <code>lookup</code> gives the hit
+  tree can be updated or deleted without rebuilding its key. <code>node()</code> refuses a model whose <code>path</code> is not the one the server named when it read the node, at every level of the path and for every type (so one whose <code>path</code> was changed to another parent is refused): in Python the path of a read model is a <code>ServerPath</code> that <code>dataclasses.replace</code> of other fields keeps; in TypeScript the model object is remembered, so a copy (<code>{ ...model }</code>), a model built by the program and one made from JSON are refused too (<code>RequestRefusedError</code>; read the node again). A unique <code>lookup</code> gives the hit
   (<code>path</code>, <code>record</code>, <code>root</code>), as a <code>lookup</code> on an index that is not unique does. A listing
   without <code>limit</code> asks for the profile's <code>list ... limit N</code>; a <code>limit</code> above it is refused by the
   client before anything is sent (<code>Error::Config</code> in Rust, <code>RequestRefusedError</code> in TypeScript
@@ -6644,7 +6644,7 @@ and nothing to commit or roll back by hand.</p>
 client you opt into: nothing here changes a program that does not use them, except the first
 point for Python callers that passed <code>None</code>.</p>
 <p><strong>Leaving a field out of a patch (Python).</strong> A generated <code>Patch</code> field defaults to
-<code>UNSET</code> (<code>from oliviadb import UNSET</code>), not <code>None</code>: a field you do not give is not sent, and
+<code>UNSET</code> (<code>from oliviadb.dsl import UNSET</code>; the name is not exported by the <code>oliviadb</code> package), not <code>None</code>: a field you do not give is not sent, and
 <code>None</code> is refused with a <code>ValueError</code> that names the field, because a field cannot be set to
 null. A <code>Patch</code> with nothing given is refused too. Callers that passed <code>None</code> meaning "not
 given" must stop passing it.</p>
@@ -6853,8 +6853,8 @@ the event stream's <code>started</code>) the start is unconfirmed: the position 
 <code>start_confirmed</code> is false and the behaviour is as before.</p>
 <h2 id="newest-first-from-a-key-counts-per-value-bulk-inserts">Newest first, from a key, counts per value, bulk inserts<a class="headerlink" href="#newest-first-from-a-key-counts-per-value-bulk-inserts" title="Permanent link">&para;</a></h2>
 <p>A listing of a typed client takes the parameters of <a href="../queries/">queries</a>: reverse key order,
-an inclusive start key, and counts (with exact sums) per value of one to four fields in one
-read, the pages merged.</p>
+an inclusive <code>from</code> key, an inclusive <code>to</code> key, and counts (with exact sums) per value of one to four
+fields in one read, the pages merged.</p>
 <table>
 <thead>
 <tr>
@@ -6874,11 +6874,18 @@ read, the pages merged.</p>
 <td><code>order="desc"</code></td>
 </tr>
 <tr>
-<td>start at a key</td>
+<td>the low end of the listing (where an ascending one starts and a descending one stops)</td>
 <td><code>List::from_key(..)</code></td>
 <td><code>ListReq.from(parts)</code></td>
 <td><code>from</code></td>
 <td><code>from_=</code></td>
+</tr>
+<tr>
+<td>the high end (where an ascending one stops and a descending one starts)</td>
+<td><code>List::to(..)</code></td>
+<td><code>ListReq.to(parts)</code></td>
+<td><code>to</code></td>
+<td><code>to=</code></td>
 </tr>
 <tr>
 <td>continue</td>
@@ -6896,6 +6903,11 @@ read, the pages merged.</p>
 </tr>
 </tbody>
 </table>
+<p><strong><code>from</code> is the low end, in either order.</strong> <code>from</code> is the first key a listing can return in ascending
+order, and the key where a descending listing stops ("the parts below which a descending listing stops": the
+native protocol, <code>from</code> of a listing, and <a href="../queries/">queries</a>). It does not say where a descending
+listing starts: Java <code>from("k250").descending().limit(3)</code> lists the three highest keys of the listing, not
+the three at <code>k250</code>. To start a descending listing at a key K, give <code>to(K)</code>.</p>
 <p>A bulk load in Rust is <code>Db::insert_all(c, items)</code>: <code>insert_many</code> in chunks of 16 records, what a
 transaction may write when the profile names no <code>max</code>, so a load into a default profile is
 not refused with 413; a profile with a larger <code>max</code> takes <code>.chunk(n)</code>.</p>
@@ -6939,7 +6951,13 @@ and Python clients.</p>
   must say <code>idempotency keep &lt;duration&gt;</code>. A repeat of the same request inside that time answers the
   stored result with <code>Written.replayed</code> true (Rust <code>Some(true)</code>) and writes nothing; the same key with
   another request is 409 <code>idempotency-conflict</code>. A request that got no answer is sent again under its
-  key; without a key a write is never sent again (<code>OutcomeUnknown</code>).</li>
+  key; without a key a write is never sent again (<code>OutcomeUnknown</code>). "The same request" means the same
+  operations with the same values (the server compares a hash of them): a repeat must be what the first
+  attempt sent, so a value that differs between attempts, such as a client-side timestamp in the body,
+  makes the repeat a different request and answers 409 <code>idempotency-conflict</code> instead of the stored result.
+  Build the body once for a business operation and send that same body on every retry of it; where the
+  time is the server's, let the server assign it (<code>auto commit_time</code> is not available from typed code yet,
+  OliviaDB/oliviadb#560).</li>
 <li><strong>Typed refusals.</strong> Python: <code>OliviaDbError</code> has subclasses by status and type (<code>ConditionFailedError</code>,
   <code>StaleRecordError</code>, <code>DuplicateKeyError</code>, <code>UniqueViolationError</code>, <code>ReferencedError</code>,
   <code>IdempotencyConflictError</code>, <code>NotYetVisibleError</code>, <code>GoneError</code>; <code>IntegrityError</code> is the base of the ones
@@ -6953,8 +6971,10 @@ and Python clients.</p>
   conditions), <code>if_version</code> (a lost update; <code>aggregate</code> also a change below the node), and for an update
   <code>returning</code> (the values after it, in <code>Written.values</code>). A condition may compare a field with another
   field (<code>fld</code>, <code>neg</code>, <code>plus</code>, <code>minus</code>, <code>coalesce</code>). The refusal is a 412 that names the operation and the
-  condition. Python: keyword arguments of <code>update</code> and <code>delete</code>. Rust: <code>dsl::Guards</code> with
-  <code>Db::update_guarded</code>, <code>Txn::update_guarded</code>, <code>Delete::guards</code>; <code>Db::update</code> itself still sends at once.
+  condition. Python: keyword arguments of <code>update</code> and <code>delete</code>. Rust: <code>dsl::Guards</code>, given to <code>Db::update(..)</code>
+  as <code>.guards(..)</code> of the <code>Update</code> builder (<code>Db::update(..)</code> returns a <code>#[must_use]</code> <code>Update</code> that sends at
+  <code>.send()</code>), to <code>Db::update_guarded</code> and <code>Txn::update_guarded</code> in one call, and to a delete as
+  <code>Delete::guards</code>.
   A server lists <code>txn.conditions</code> and <code>txn.returning</code> in <code>GET /v1/capabilities</code>.</li>
 </ul>
 <div class="highlight"><pre><span></span><code><span class="n">w</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">account</span><span class="p">,</span> <span class="n">Account</span><span class="o">.</span><span class="n">Patch</span><span class="p">(</span><span class="n">add_balance</span><span class="o">=</span><span class="n">Decimal</span><span class="p">(</span><span class="s2">"-25.00"</span><span class="p">)),</span>

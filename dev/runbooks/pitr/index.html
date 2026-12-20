@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6337,8 +6337,10 @@ fetched against another baseline.</p>
 <div class="admonition note">
 <p class="admonition-title">What has been run</p>
 <p>The client is tested against a local stand-in for the store and its signatures against those
-of botocore. It has not yet been run against Amazon S3 or MinIO; try a restore drill from your
-own store before you depend on it.</p>
+of botocore. A tester of 0.6.0 ran <code>pitr ship --s3</code>, <code>pitr fetch</code> and the scheduled <code>pitr_archive</code> with
+<code>s3</code> against MinIO and restored every acknowledged write (OliviaDB/oliviadb#598); it has not been run
+against Amazon S3 itself. Try a restore drill from your own store before you depend on it. Give an
+<code>https://</code> endpoint: the client accepts an <code>http://</code> one without a warning.</p>
 </div>
 <h3 id="let-the-server-do-it-on-a-timer">Let the server do it on a timer<a class="headerlink" href="#let-the-server-do-it-on-a-timer" title="Permanent link">&para;</a></h3>
 <p>Instead of your own timer, the server can seal, ship and upload by itself. In its configuration file:</p>
@@ -6397,7 +6399,15 @@ carries it:</p>
   pieces of a tree follow each other byte for byte and log file by log file; a retained log
   that is missing from the server is a gap, and the ship stops.</li>
 <li><strong>Integrity.</strong> Every piece has its length and SHA-256 in its manifest; a changed byte fails the
-  restore before anything is replayed.</li>
+  restore before anything is replayed. A ship (<code>oliviadb pitr ship</code>, the scheduled <code>pitr_archive</code>) checks the pieces
+  already in the archive before it adds to it, and fails with the path of a piece that is changed, cut short
+  or gone (scheduled: <code>result="failed"</code> in <code>oliviadb_pitr_archive_runs_total</code>, and the reason in the log).
+  To keep a ship's cost independent of the archive's size, each piece is read once: the archive keeps
+  <code>.verified.json</code> (length, SHA-256 and modification time of every piece a ship has verified), and a ship reads
+  only pieces that are new or whose length or modification time differ from it; every piece's length is
+  checked on every ship. Damage that keeps both length and time (bit rot on the disk) is found by
+  <code>oliviadb pitr check-archive --backup BASE --log LOG</code>, which reads every piece and ignores the record: run
+  it periodically, and always before relying on an archive.</li>
 <li><strong>One consistent point.</strong> The version you give must be present in every tree (the seal puts it
   there); a tree that has not reached it makes the ship fail instead of archiving a cut that is
   complete in one tree and not in another. The newest ship's version is the newest version you can

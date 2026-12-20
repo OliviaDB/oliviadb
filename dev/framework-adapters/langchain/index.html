@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -5553,7 +5553,10 @@ example reads).</p>
 <div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>langchain-oliviadb
 </code></pre></div>
 <p>Python 3.10 or later; the package accepts <code>langchain-core</code> 1.x. The examples on this page run in CI against
-langchain-core 1.9.5. Source and README:
+langchain-core 1.9.5 (on Python 3.10 the resolver installs langchain-core 1.7.7, because 1.8 and later need 3.11;
+the examples pass there too, and the package's <code>test</code> extra, which needs <code>langchain-tests</code> 1.2, cannot be installed
+on 3.10). The package's own tests read <code>OLIVIADB_SERVER_URL</code> and <code>OLIVIADB_API_KEY</code> and pass no CA file, where
+this page reads <code>OLIVIADB_URL</code>, <code>OLIVIADB_KEY</code> and <code>OLIVIADB_CA_FILE</code>. Source and README:
 <a href="https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/langchain"><code>adapters/langchain</code></a>
 (PyPI: <code>langchain-oliviadb</code>). Both classes have asynchronous methods (<code>aadd_texts</code>,
 <code>asimilarity_search</code>, <code>aadd_messages</code>, ...) that run on the event loop with an <code>httpx</code> client, no thread per call.</p>
@@ -5628,14 +5631,33 @@ the customer is allergic to peanuts
   returns <code>k</code> results: <code>{"kind": "pet"}</code>, <code>{"n": {"$gt": 1}}</code>, <code>{"$or": [...]}</code> (the operators of
   <code>/v1/state/search</code>).</li>
 <li><strong>Also:</strong> <code>from_texts</code>, <code>get_by_ids</code>, <code>delete(ids)</code>, <code>add_documents</code>, <code>as_retriever</code>, and the async twins.</li>
-<li><strong>Not supported:</strong> the vector indexes a schema declares for typed aggregates; this store works on agent-state
+<li><strong>Not supported:</strong> max marginal relevance search: <code>max_marginal_relevance_search</code>,
+  <code>amax_marginal_relevance_search</code> and <code>as_retriever(search_type="mmr")</code> raise <code>NotImplementedError</code>
+  (LangChain's <code>InMemoryVectorStore</code> has them), so code that uses <code>"mmr"</code> breaks when it switches to this store.
+  The vector indexes a schema declares for typed aggregates; this store works on agent-state
   documents. Use those indexes through the SDK's typed queries.</li>
 <li><strong>Limits:</strong> a document is at most 1 MiB; the server's <a href="../../limits/">limits</a> apply.</li>
+<li><strong>Relevance scores are the cosine as it is</strong>, from -1 to 1, not mapped to [0, 1]:
+  <code>similarity_search_with_relevance_scores</code> can return a negative value (with a fake embedding: -0.131 to 1.0),
+  and LangChain then warns "Relevance scores must be between 0 and 1". A <code>similarity_score_threshold</code>
+  retriever works on the cosine scale; choose its threshold on that scale.</li>
+<li><strong>Input checks are the server's, not the adapter's.</strong> <code>add_texts</code> with <code>metadatas</code> or <code>ids</code> shorter than
+  <code>texts</code> raises a bare <code>IndexError</code> (<code>InMemoryVectorStore</code> raises <code>ValueError</code>): pass lists of the same
+  length. An id with NUL or U+0001 is refused by the server (422 "key must be non-empty and without control
+  bytes 0 and 1"; <code>oliviadb-langgraph</code> refuses it before any request). Metadata must be JSON (a <code>datetime</code> is a
+  <code>TypeError</code>: convert it), and a NaN in a query vector is a 400 <code>malformed-json</code>. A metadata key that holds a dot
+  (<code>"a.b"</code>) cannot be filtered on: the filter <code>{"a.b": 1}</code> reads the path <code>metadata.a.b</code> and finds nothing.</li>
+<li><strong>Async clients are not closed.</strong> Each event loop gets its own <code>httpx.AsyncClient</code>, and the store has no
+  <code>aclose()</code>: a script that ends an <code>asyncio.run(...)</code> of many concurrent calls prints <code>ResourceWarning: unclosed
+  transport</code> lines at exit. They are warnings; nothing is lost.</li>
 </ul>
 <h2 id="langchain-history">Chat history: <code>OliviaDBChatMessageHistory</code><a class="headerlink" href="#langchain-history" title="Permanent link">&para;</a></h2>
 <p><code>OliviaDBChatMessageHistory(client, session_id, root=("langchain", "history"))</code> keeps one document per message
 under <code>root + session_id</code>, under increasing keys, so a session reads back in the order it was written, from any
-process. <code>clear()</code> deletes the session. Use it as the <code>get_session_history</code> of <code>RunnableWithMessageHistory</code>.</p>
+process. <code>clear()</code> deletes the session. Use it as the <code>get_session_history</code> of <code>RunnableWithMessageHistory</code>. Both are deprecated by LangChain
+(<code>BaseChatMessageHistory</code> since langchain-core 1.6.4, removal in 2.0: <code>RunnableWithMessageHistory</code> warns "Use
+LangGraph's built-in persistence instead"); for new code use the <a href="../langgraph/#langgraph-checkpointer">LangGraph checkpointer</a>.
+A session id with NUL or U+0001 gets the server's 422.</p>
 <!-- test: adapters/langchain/2-history.py -->
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
 

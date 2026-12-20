@@ -2273,7 +2273,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6924,13 +6924,23 @@ transactions are refused with <code>25006</code>; with <a href="#writes-as-dli-c
   cut to a shorter month: <code>2026-01-31 + 1 month</code> is <code>2026-02-28</code>), <code>date ± interval</code> (a
   <code>timestamp</code>), <code>interval ± interval</code>, <code>-interval</code>, <code>interval * n</code>, <code>n * interval</code>, <code>interval
   / n</code>, <code>timestamp - timestamp</code> (an interval of days and time, never months), <code>date - date</code>
-  (days), <code>date ± integer</code>, and <code>=</code>, <code>&lt;&gt;</code>, <code>&lt;</code>, <code>&gt;</code>, <code>BETWEEN</code>, <code>IN</code> on intervals (a month
-  counts as 30 days). So <code>ts &gt;= now() - interval '1 month'</code> works. Not supported:
+  (days), <code>date ± integer</code>, and <code>=</code>, <code>&lt;&gt;</code>, <code>&lt;</code>, <code>&gt;</code>, <code>BETWEEN</code>, <code>IN</code> on intervals, and <code>ORDER BY</code>, <code>GROUP BY</code>, <code>DISTINCT</code>, <code>min</code>, <code>max</code> and <code>count(DISTINCT)</code> of an interval value (a month
+  counts as 30 days, a day 24 hours: <code>1 day</code> and <code>24:00:00</code> are one group). So <code>ts &gt;= now() - interval '1 month'</code> works. Not supported:
   <code>extract(... FROM interval)</code>, <code>justify_*</code>, <code>age()</code>, <code>interval(p)</code> precision, the
-  <code>sql_standard</code> and <code>iso_8601</code> output styles, intervals as columns or in <code>ORDER BY</code>, a <code>$n</code>
-  parameter as an operand of <code>timestamp ± $n</code> without a cast (write <code>$1::interval</code>);</li>
+  <code>sql_standard</code> and <code>iso_8601</code> output styles, intervals as columns, a <code>$n</code>
+  parameter as an operand of <code>timestamp ± $n</code> without a cast (write <code>$1::interval</code>), and <code>sum</code> or <code>avg</code> of an
+  interval. What is not supported is not always refused with <code>0A000</code>; the answers a client sees are:
+  <code>extract(day FROM interval '3 days 04:00:00')</code> is 22007 (<code>invalid input syntax for type timestamp with time
+  zone</code>), <code>sum(t1 - t2)</code> over intervals is 22P02 (<code>invalid input syntax for type numeric</code>), and the field
+  qualifiers <code>interval '1-2' year to month</code>, <code>interval '1 2:03:04' day to second</code> and <code>interval(0) '1.7 seconds'</code> are
+  42601 (a syntax error at the qualifier). Read each of them as "not supported";</li>
 <li>types of expressions follow PostgreSQL: <code>10/3</code> is <code>int4</code> (integer division), <code>10.0/3</code>
-  <code>numeric</code>, <code>1.5::float8</code> <code>float8</code>, an aggregate or scalar subquery over <code>count</code> <code>int8</code>;
+  <code>numeric</code>, <code>1.5::float8</code> <code>float8</code>, an aggregate or scalar subquery over <code>count</code> <code>int8</code>. One
+  exception: <code>sum</code> of an integer column is <code>numeric</code> here, where PostgreSQL's is <code>bigint</code> (PostgreSQL 16
+  documentation, 9.21 "Aggregate Functions": <code>bigint</code> for <code>smallint</code> or <code>int</code> arguments). So the division
+  that follows it is not an integer division: <code>sum(score) * 100 / 7</code> gives <code>9485.7142857142857143</code> where
+  PostgreSQL gives <code>9485</code>, and <code>sum(CASE WHEN ... THEN 1 ELSE 0 END) * 100 / count(*)</code> gives
+  <code>25.0000000000000000</code> for PostgreSQL's <code>25</code>;
   integer arithmetic stays in its width and fails with 22003 past it (<code>integer out of range</code>,
   <code>bigint out of range</code>), also in the RowDescription of a Describe;</li>
 <li><code>SET</code>, <code>RESET</code>, <code>SHOW</code>, <code>BEGIN</code>/<code>COMMIT</code>/<code>ROLLBACK</code> (each statement reads the newest
@@ -6941,6 +6951,10 @@ profile's table does not have (a typo, or a column hidden by <code>SENFLD</code>
 is SQLSTATE 42703 whatever the rows are, also on an empty result, with a false <code>WHERE</code>,
 and in the columns a client's Describe asks for (PostgreSQL 16 documentation, Appendix A).</p>
 <p>Not supported (refused by name): <code>UNION</code>/<code>INTERSECT</code>/<code>EXCEPT</code>, <code>RIGHT</code>/<code>FULL</code> joins,
+a join group that is not left-deep (<code>FROM a JOIN (b JOIN c ON ...) ON ...</code>) and an alias on a group
+(<code>FROM (a JOIN b ON ...) AS j</code>), which answer 42601 (a left-deep group
+in parentheses, <code>((a JOIN b ON ..) JOIN c ON ..)</code>, is read), an <code>ORDER BY</code> inside an aggregate
+(<code>string_agg(x, ',' ORDER BY y)</code>, 42601), <code>count(*) FILTER (WHERE ...)</code> (42601),
 window functions other than <code>row_number</code>, floating-point literals, <code>COPY</code> (0A000, also
 <code>COPY (SELECT ...) TO STDOUT</code>), the function call protocol. Texts compare by code points (no collations).</p>
 <h3 id="catalogs">Catalogs<a class="headerlink" href="#catalogs" title="Permanent link">&para;</a></h3>
@@ -7024,7 +7038,25 @@ driver jar named by <code>OLIVIADB_PGJDBC_JAR</code>; <code>OLIVIADB_PSQL</code>
 <code>psql_and_jdbc_catalog_queries_answer</code> runs the recorded queries of both clients
 (<code>tests/fixtures/sql_clients/</code>, taken from the log of a PostgreSQL 16 server) in the session.
 Index metadata beyond the primary key, <code>pg_description</code> comments and privileges
-(<code>datacl</code>) are empty or absent.</p>
+(<code>datacl</code>) are empty or absent. Where the catalogs differ from PostgreSQL's in a way a tool can see:</p>
+<ul>
+<li><code>pg_class.relacl</code> and <code>pg_attribute.attacl</code> are <code>'{}'</code> (an empty list), where PostgreSQL's are NULL for
+  the default privileges: pgJDBC reads NULL as the owner's default of every privilege, so an empty list is what
+  keeps it from showing the tables as writable. psql's <code>\dp</code> prints a <code>col:</code> line per column under "Column
+  privileges" where PostgreSQL prints an empty cell.</li>
+<li>The owner's privileges are what ODBC's <code>SQLTablePrivileges</code> and <code>SQLColumnPrivileges</code> (psqlodbc 17) report: INSERT,
+  UPDATE, DELETE and REFERENCES = YES on the read-only projection, while pgJDBC's <code>getTablePrivileges</code> and
+  <code>getColumnPrivileges</code> answer no rows for the same tables. A tool that takes the ODBC answer for the truth treats the
+  tables as writable; they are not (a write is <code>25006</code>).</li>
+<li>psql 16 <code>\dx</code> works (no extensions); psql 19's <code>\dx</code> fails with <code>the function pg_available_extensions() in FROM is
+  not supported</code>. The tested psql is 16.</li>
+<li><code>pg_tables</code> lists the tables of the projection only, not the <code>pg_catalog</code> and <code>information_schema</code> tables
+  PostgreSQL lists, and <code>information_schema.columns</code> has no rows for <code>pg_tables</code>; <code>pg_matviews</code> and
+  <code>information_schema.constraint_column_usage</code> do not exist (42P01).</li>
+<li><code>::regclass</code> gives the name as text, not an oid: <code>'customer.customer'::regclass</code> alone works, and
+  <code>WHERE a.attrelid = 'customer.customer'::regclass</code> (the usual client form) answers 42883 (<code>cannot compare
+  16384 with customer.customer</code>).</li>
+</ul>
 <h3 id="etl-and-bi-tools">ETL and BI tools<a class="headerlink" href="#etl-and-bi-tools" title="Permanent link">&para;</a></h3>
 <p>What was run against the projection of a schema-described store (the <code>shop</code> schema above: two
 tables, a parent key and a child key, a decimal and a timestamp column), as the user <code>north</code>.

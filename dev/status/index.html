@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6225,7 +6225,7 @@ writes. Third-party licences: <code>THIRD_PARTY.md</code>, checked by <code>tool
 test suite.</p>
 <h2 id="what-is-open">What is open<a class="headerlink" href="#what-is-open" title="Permanent link">&para;</a></h2>
 <ul>
-<li>Test support (issue 119, done in 0.5.0): <code>OliviaDbContainer</code> for Java, TypeScript, Python and Rust (with fresh tenants, NDJSON fixtures and an ephemeral option), Spring Boot <code>@ServiceConnection</code>, the server's ephemeral mode (<code>"dir": ":memory:"</code> with <code>"ephemeral": true</code>), and the Rust in-process mode <code>oliviadb-embedded</code>, published to crates.io. Open: an in-process mode for Java, Python and JavaScript (they use the container or the server binary in ephemeral mode; <a href="../testing/">testing</a>).</li>
+<li>Test support (issue 119, done in 0.5.0): <code>OliviaDbContainer</code> for Java, TypeScript, Python and Rust (with fresh tenants, NDJSON fixtures and an ephemeral option), Spring Boot <code>@ServiceConnection</code>, the server's ephemeral mode (<code>"dir": ":memory:"</code> with <code>"ephemeral": true</code>), and the Rust in-process mode <code>oliviadb-embedded</code>, published to crates.io. In 0.6.0 the in-process mode is also in Java (<code>oliviadb-embedded</code>) and JavaScript (<code>@olivia-db/embedded</code>; Python's <code>oliviadb.embedded</code> is described on the <a href="../embedded-aggregates/">embedded aggregates</a> page and is not in the 0.6.0 package); they have no change stream (<a href="../testing/">testing</a>).</li>
 <li>Aggregate queries beyond keys (issue 114): <code>sum</code>, <code>min</code> and <code>max</code> over a listing are served (HTTP, native, MCP: <a href="../queries/">queries</a>); the generated code of all four languages has the typed <code>sum</code>/<code>min</code>/<code>max</code> of a listing (field handles, exact decimals, none for no value); open: aggregates over index ranges, <code>avg</code>, grouping, sorting by anything but the key; typed rows for the SQL projection are a decision, not a gap (<a href="../queries/">queries</a>).</li>
 <li>Multiple positioning (PCB POS=M): built on physical databases (<code>oliviadb-dli</code>
   program/multipos.rs, tests multiple_positioning.rs from Application Programming Table 41).

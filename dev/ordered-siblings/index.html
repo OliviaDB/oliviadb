@@ -2273,7 +2273,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -5629,9 +5629,11 @@ profile threads for service "threads" {
 <li><strong>Move up or down</strong>: a <a href="../moving-a-subtree/"><code>move</code></a> of the node to its own parent's list with
   <code>"position": {"before": ...}</code> or <code>{"after": ...}</code> naming the sibling it passes. A move is one
   transaction: a reader never sees the node twice or not at all. A node that has replies moves
-  with them when the moves of the node and of its replies are in one transaction (one <code>move</code> each,
-  in display order, after the same sibling); the replies of a comment are the contiguous nodes
-  that follow it.</li>
+  with them when the moves of the node and of its replies are in one transaction, one <code>move</code> each.
+  A move to <code>{"after": S}</code> lands right behind <code>S</code>, so the move made last comes first: to move comment <code>c1</code>
+  with its replies <code>r1</code> and <code>r2</code> behind <code>c2</code>, move in <strong>reverse display order</strong> (<code>r2</code>, <code>r1</code>, then <code>c1</code>),
+  each <code>after</code> <code>c2</code>, and the result is <code>c2, c1, r1, r2</code>; moving in display order, each after <code>c2</code>, gives
+  <code>c2, r2, r1, c1</code>. The replies of a comment are the contiguous nodes that follow it.</li>
 <li><strong>Promote or demote</strong>: an <code>update</code> of <code>depth</code> (one less or one more), in one transaction with
   the same update of each of its replies to keep the structure.</li>
 <li><strong>Read in display order</strong>: the listing <code>GET /v1/aggregates/Thread/T1/Comment?limit=50</code> is the

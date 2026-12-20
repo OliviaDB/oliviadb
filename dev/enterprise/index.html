@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -3885,6 +3885,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#pricing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pricing
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-it-is-delivered" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5498,6 +5509,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#pricing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pricing
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-it-is-delivered" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5540,6 +5562,7 @@
 
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- editions-reviewed: 0.6.1 -->
 <h1 id="oliviadb-enterprise">OliviaDB Enterprise<a class="headerlink" href="#oliviadb-enterprise" title="Permanent link">&para;</a></h1>
 <p>OliviaDB Enterprise is the commercial edition of OliviaDB. It is the open core, unchanged, with
 a layer on top for what production systems with mainframe data and strict availability need:
@@ -5667,8 +5690,8 @@ open core and the same in both editions.</p>
 </tr>
 <tr>
 <td>IMS unload readers (HD, HISAM, SHISAM, DEDB, MSDBINIT): <code>oliviadb-migrate load</code> (<a href="../operations/#ims-unloads-and-data-sets-oliviadb-migrate-load-format">operations</a>)</td>
-<td>OliviaDB's own text extract only</td>
-<td>yes</td>
+<td>OliviaDB's portable unload format (<code>ims-unload</code>, <code>HDBUNL01</code>/<code>HDBUNL02</code>) and bulk formats (NDJSON, CSV, Parquet) only</td>
+<td>yes, also the IMS HD, HISAM, SHISAM, DEDB and MSDBINIT unload layouts</td>
 </tr>
 <tr>
 <td>A replica kept current from IMS logs with data capture records</td>
@@ -5689,6 +5712,11 @@ open core and the same in both editions.</p>
 </table>
 <p>What the open core refuses it refuses loudly: a DEDB or HALDB database, or an IMS unload
 format, gets an error naming the extension it needs, never a silent fallback.</p>
+<h2 id="pricing">Pricing<a class="headerlink" href="#pricing" title="Permanent link">&para;</a></h2>
+<p>The open core is free under the Apache License 2.0. OliviaDB Enterprise is priced on request,
+per deployment: write to <strong>sales@olivia-db.com</strong> with what you run (databases, the HA pair or
+not, the IMS formats you load) and you get a quote and an evaluation. This page publishes no
+prices and no support terms; both are in the agreement.</p>
 <h2 id="how-it-is-delivered">How it is delivered<a class="headerlink" href="#how-it-is-delivered" title="Permanent link">&para;</a></h2>
 <p>Enterprise is delivered to licensees, not through the public registries:</p>
 <ul>
@@ -5714,8 +5742,8 @@ and the client libraries are the same.</p>
   that uses them is yours, under any licence.</li>
 <li><strong>Enterprise</strong> is proprietary and licensed by agreement only.</li>
 </ul>
-<p>For a licence, an evaluation, or a question about terms, write to <strong>legal@olivia-db.com</strong>.
-The licence files of the repositories (<code>LICENSE</code>) are what applies; this page explains them
+<p>For a licence, an evaluation, or a question about terms, write to <strong>sales@olivia-db.com</strong>
+(<strong>legal@olivia-db.com</strong> is for legal matters only). The licence files of the repositories (<code>LICENSE</code>) are what applies; this page explains them
 in plain words, and <a href="../licensing/">Licensing</a> lists what is in each edition.</p>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>

@@ -2398,7 +2398,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6020,7 +6020,7 @@ A value that would silently wrap is refused with an error naming it.</p>
 </tr>
 <tr>
 <td>Context packs and agent state pages</td>
-<td>packs kept for <code>memory_expand</code>: 24 hours, the newest 256 per principal, 16 384 per server (an expand of a dropped pack is 404); state pages: <code>limit</code> 1 to 1000, <code>offset</code> at most 10 000 (deeper with the cursor <code>next</code> passed as <code>after</code>, no depth bound), search vectors at most 4096 components (422 beyond); agent views of the enterprise server: 16 per principal, 1 024 in all</td>
+<td>packs kept for <code>memory_expand</code>: 24 hours, the newest 256 per principal, 16 384 per server (an expand of a dropped pack is 404); <code>state_get_many</code> (<code>POST /v1/state/get_many</code>): 1 to 100 keys per call, else 422; state pages: <code>limit</code> 1 to 1000, <code>offset</code> at most 10 000 (deeper with the cursor <code>next</code> passed as <code>after</code>, no depth bound), search vectors at most 4096 components (422 beyond); agent views of the enterprise server: 16 per principal, 1 024 in all</td>
 <td><code>open/crates/oliviadb-mcp/src/lib.rs</code> (<code>MAX_PACKS*</code>), <code>open/crates/oliviadb-memory/src/state.rs</code> (<code>MAX_PAGE</code>), spec <code>server-limits.md</code> 9</td>
 <td>a ranked search scores every candidate under its prefix for each page; a reversed list reads its namespace from the start to the cursor</td>
 </tr>
@@ -6145,7 +6145,7 @@ computed from the encodings in <code>spec/storage-format.md</code> and the defau
 <tr>
 <td>Manifest rotation</td>
 <td>the manifest is rewritten whole when it passes <code>manifest_rotate_bytes</code> (4 MiB)</td>
-<td>a snapshot longer than that (about 30,000 tables, 250 GB in one tree) was rewritten by <strong>every</strong> flush and compaction edit, so the cost of an edit grew with the size of the store. Fixed: the next rotation waits until the log after the snapshot is as long as the snapshot (test <code>manifest_rotation.rs</code>)</td>
+<td>a snapshot longer than that (about 30,000 tables, 250 GB in one tree) was rewritten by <strong>every</strong> flush and compaction edit, so the cost of an edit grew with the size of the store. Fixed: the next rotation waits until the log after the snapshot is as long as the snapshot, or <code>manifest_replay_bytes</code> (64 MiB) if that is less, so the replay at open does not grow with the store. The snapshot's size is read back at open: before, each open cost one extra rotation (10 reopen-and-flush rounds: 10 rotations, now 0). Stage 2 (segmented checkpoints, the <code>u32</code> record limit) is open (test <code>manifest_rotation.rs</code>)</td>
 <td>fixed</td>
 </tr>
 <tr>
@@ -6217,6 +6217,18 @@ computed from the encodings in <code>spec/storage-format.md</code> and the defau
 </tbody>
 </table>
 <h3 id="size-of-the-shipped-libraries">Size of the shipped libraries<a class="headerlink" href="#size-of-the-shipped-libraries" title="Permanent link">&para;</a></h3>
+<p>Measured on the 0.6.0 Linux x86_64 archive (the first release without debug info): <code>oliviadb-server</code>
+27.4 MB, <code>oliviadb</code> 11.9 MB, <code>liboliviadb_dli_jni.so</code> 5.8 MB, <code>liboliviadb_embedded_jni.so</code> 7.7 MB. About
+1.1 to 1.4 MB of each shared library and 4.0 MB of the server were the symbol table (<code>.symtab</code>,
+<code>.strtab</code>). The release workflow now runs <code>strip --strip-unneeded</code> on the Linux shared libraries
+(the exported C interface lives in <code>.dynsym</code>, the step fails if the count of exported symbols changes):
+<code>liboliviadb_dli_jni.so</code> 4.7 MB (-19%), <code>liboliviadb_embedded_jni.so</code> 6.3 MB, <code>liboliviadb_embedded_ffi.so</code>
+6.1 MB, <code>liboliviadb_dli.so</code> 4.1 MB; compressed in the DL/I jar the difference is small (the names compress
+well). The programs keep their symbol names (stripping them would give 23.4 MB and 10.4 MB, but a
+panic backtrace would name no function); separate symbol files as release assets are not made: the
+programs carry no DWARF, so a symbol file would only repeat the names. The Spring Boot starter still
+depends on the DL/I library (its template, transaction manager and metrics use its classes): an
+aggregate-only starter is a change of the Java repository, open.</p>
 <p>The release builds without debug info (<code>debug = 0</code>, <code>strip = "debuginfo"</code> in the workspace
 <code>Cargo.toml</code>; the release workflow fails an ELF file that carries it or is over 60 MB). Measured on a
 macOS arm64 host with the release profile (thin LTO), <code>liboliviadb_dli_jni.dylib</code> is <strong>4.4 MB</strong> built

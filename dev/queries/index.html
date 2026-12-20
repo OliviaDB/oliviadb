@@ -2273,7 +2273,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -5761,7 +5761,11 @@ asks by the fields of a node type and lets the server choose the index:</p>
   <code>by</code>, then a unique one, then the first name.</li>
 <li><strong>Without such an index the request is refused</strong>, 422 <code>no-index</code>, and the message names the index to
   declare. It never turns into a scan, so every answer still has a cheap plan. The same field of an
-  asynchronous index is not used: its answer may be late, ask it by name with <code>lookup</code>.</li>
+  asynchronous index is not used: its answer may be late, ask it by name with <code>lookup</code>. This holds for
+  a type with no index at all (422, not 404), and when the only index on the fields is partial or
+  asynchronous the message says that index is not used by a find instead of asking you to declare a
+  duplicate. A field in <code>by</code> that the type does not have is 422 <code>no field &lt;name&gt;</code>; a type that does not
+  exist is 404.</li>
 <li>The answer is the lookup's, and its <code>index</code> member says which index served it. <code>limit</code>, <code>after</code>,
   <code>count</code> and <code>where</code> mean what they mean for a lookup. The grant is still the <code>lookup</code> of the index
   (a profile that grants no lookup on any index of the type gets 403).</li>

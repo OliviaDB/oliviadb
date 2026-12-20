@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6374,6 +6374,12 @@ rerank API). The server's client of each:</p>
 <td>4</td>
 <td>1 to 256</td>
 <td>requests to the service at a time, per model</td>
+</tr>
+<tr>
+<td><code>max_input_chars</code></td>
+<td>6 000 (embedder)</td>
+<td>64 to 1 000 000</td>
+<td>the longest text sent as one input; a longer text is embedded by parts of this size (at most 48 000 characters of it in all) and its vector is the mean of the parts' unit vectors at unit length. An answer <code>400</code>, <code>413</code> or <code>422</code> to a text halves the parts, down to 128 characters, and asks again</td>
 </tr>
 <tr>
 <td><code>dims</code></td>

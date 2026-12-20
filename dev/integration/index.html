@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -7131,7 +7131,7 @@ calls to the server when told to.</p>
 </tr>
 <tr>
 <td><code>OLIVIADB_DLI_COMPACT</code></td>
-<td><code>0</code>: ask for no compact call frames (default on; the server must offer <code>dli_compact</code>); also the connect option <code>compact</code></td>
+<td><code>0</code>: ask for no compact call frames; <code>1</code>: ask for them on every connection. Default: on for a connection to another host, off over a Unix socket and to a loopback address (<code>localhost</code>, <code>127.0.0.0/8</code>, <code>::1</code>), where a byte costs nothing and finding the differing bytes costs more than it saves (issue 625). The server must offer <code>dli_compact</code>. Also the connect option <code>compact</code></td>
 </tr>
 <tr>
 <td><code>OLIVIADB_DLI_PATTERN</code></td>

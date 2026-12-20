@@ -2273,7 +2273,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6022,8 +6022,11 @@ indexed segment gets the condition <code>where FIELD != "&lt;the character repea
 (IMS does not index a source whose search fields all hold the null character); a <code>NULLVAL</code> the
 condition cannot say (several search fields, a raw byte such as <code>ZERO</code>, another field type) stays
 in the index's <code>ims</code> member, which the DL/I engine reads. <code>EXTRTN</code> (an index maintenance exit
-routine) is never turned into a condition: it runs only in the DL/I engine, and a native index
-built from such a definition is refused with an error naming the exit.</p>
+routine) is never turned into a condition: it runs only in the DL/I engine. The check that refuses a native
+index built from such a definition, with an error naming the exit, is <code>oliviadb_dli::ir::native_index_refusal</code>
+of the library; in 0.6.0 no command calls it (<code>oliviadb schema check</code> and <code>schema plan</code> accept the
+definition and print nothing), so the native index is made without the exit's effect
+(OliviaDB/oliviadb#613).</p>
 <p><strong>An expression index</strong> orders the records by a function of a field, as PostgreSQL's index on an
 expression does (<code>CREATE INDEX ON t (lower(email))</code>). Write the function around the field in the
 part list. The set is small and fixed so the value is the same on every write and every replay:</p>
@@ -6445,8 +6448,10 @@ native index built from it skips the same records:</p>
 </code></pre></div>
 <p>A <code>NULLVAL</code> the condition cannot say (several search fields, <code>ZERO</code> or a hexadecimal value, a field
 that is not <code>TYPE=C</code>) and an <code>EXTRTN=</code> exit routine are not conditions. The DL/I engine still
-applies both (the exit must be registered); building a native index from such a definition is
-refused with an error that names the exit or <code>NULLVAL</code>.</p>
+applies both (the exit must be registered). The library has the refusal of a native index built from such a
+definition, naming the exit or <code>NULLVAL</code> (<code>oliviadb_dli::ir::native_index_refusal</code>), but no command calls it in
+0.6.0: the schema is accepted and the native index has no condition for the exit or the <code>NULLVAL</code>
+(OliviaDB/oliviadb#613).</p>
 <p><strong>Costs on write.</strong> A secondary index entry is maintained in the same call that changes the
 segment. A group adds one key range that a whole-record read has to visit.</p>
 <p><strong>When to use it.</strong> To keep a DL/I program as it is, use what its DBD declares. For a new
@@ -6476,10 +6481,6 @@ data set groups. Name any module that must be registered before the database ope
 <tr>
 <td>An advisor that says which indexes are missing or unused, from real usage</td>
 <td><a href="https://github.com/OliviaDB/oliviadb/issues/216">#216</a></td>
-</tr>
-<tr>
-<td>Partial (filtered) secondary indexes, and IMS sparse indexes from the DBD</td>
-<td><a href="https://github.com/OliviaDB/oliviadb/issues/217">#217</a></td>
 </tr>
 <tr>
 <td>Using an expression index from SQL and <code>where</code> (<code>lower(email) = ...</code>), and a concatenation of fields as a part</td>

@@ -2370,7 +2370,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -5650,7 +5650,11 @@ notes.olv</code> (the second says how each grant is served).</p>
 (<code>oliviadb-dev/</code>) with the configuration and a key, adds an access profile for the principal
 <code>dev</code> that grants every verb on every type of the schema, prints the address and the key, and
 runs the server on <code>127.0.0.1</code> with no TLS. Without a file it uses a one-type <code>Note</code> schema.
-<code>--dir</code>, <code>--port</code> and <code>--no-start</code> (write the files, start nothing) are its options. It
+<code>--dir</code> (the server's working directory: schema, key, configuration, data), <code>--port</code> and
+<code>--no-start</code> (write the files, start nothing) are its options. The key file and the directory
+are private to your user (0600, 0700). Run again with no file and the directory's own
+<code>schema.olv</code> is used, so <code>oliviadb dev --dir DIR</code> restarts what was there. The profile also
+grants <code>lookup</code>, <code>watch</code>, <code>search</code> (text indexes) and <code>as_of</code>. It
 refuses to run when <code>OLIVIADB_ENVIRONMENT</code> is <code>production</code>; it is for development only, and
 the real setup below is what you deploy.</p>
 </div>

@@ -25,7 +25,7 @@
     
     
       
-        <title>Embedded aggregates (plan) - OliviaDB</title>
+        <title>Embedded aggregates - OliviaDB</title>
       
     
     
@@ -117,7 +117,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Embedded aggregates (plan)
+              Embedded aggregates
             
           </span>
         </div>
@@ -2284,7 +2284,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -2302,7 +2302,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -5630,6 +5630,10 @@ a network listener.</p>
 </tr>
 </tbody>
 </table>
+<p>The embedded client serves the aggregate routes only: agent state, agent memory and the change stream answer
+<code>404</code> (<code>no native route POST /v1/state/put</code>, <code>POST /v1/memory/remember</code>, <code>GET /v1/changes</code>), so the framework
+adapters, which use state and memory, cannot be tested in process: use the container or <code>OliviaDbServer</code>
+for them.</p>
 <p>Where the change stream (<code>watch</code>) is needed, <code>OliviaDbServer</code> (all four SDKs) with
 <code>oliviadb-server --ephemeral</code> is the fast path; it needs no Docker (<code>docs/testing.md</code>).</p>
 <h2 id="the-c-library">The C library<a class="headerlink" href="#the-c-library" title="Permanent link">&para;</a></h2>
@@ -5663,7 +5667,7 @@ theirs), and a panic is caught at the boundary and returned as an error, never u
 </tr>
 <tr>
 <td><code>oliviadb_embedded_load_ndjson(h, tenant, principal, text, len, &amp;out, &amp;len)</code></td>
-<td>Loads NDJSON operations as the fixture loader does; the count or <code>-1</code>.</td>
+<td>Loads NDJSON operations as the fixture loader does; the count or <code>-1</code>. <strong>Not all-or-nothing:</strong> the lines are applied in transactions of at most 16, and a refused transaction leaves the ones before it written (40 inserts with a missing parent at line 38: 32 lines stay applied, and the message is <code>fixture lines from 33: 404 ...</code>, the first line of the transaction that was refused). Under <code>txn scope aggregate</code> a batch of several roots is sent again as one transaction per root. Malformed JSON is found before anything is written.</td>
 </tr>
 <tr>
 <td><code>oliviadb_embedded_free(buf, len)</code>, <code>oliviadb_embedded_close(h)</code></td>
@@ -5671,7 +5675,21 @@ theirs), and a panic is caught at the boundary and returned as an error, never u
 </tr>
 </tbody>
 </table>
-<p>Strings are UTF-8 with their length, not NUL-terminated. The answer of a request is the server's: the
+<p>A line of the NDJSON that <code>load_ndjson</code> takes is one operation of <code>POST /v1/txn</code>, as in the fixtures of
+<a href="../testing/">Testing</a>: <code>{"op": "insert", "path": "Customer/C1", "fields": {"name": "Ann"}}</code> (blank lines and lines
+that start with <code>#</code> are skipped).</p>
+<p>Strings are UTF-8 with their length, not NUL-terminated. A string that is not UTF-8 is read as an <strong>empty</strong>
+string, not refused as such: a request body of the bytes <code>ff fe</code> answers <code>400 malformed json</code>, and the same
+holds for the tenant, the principal and the path. Only the native aggregate routes are served (the handler
+<code>oliviadb_server::native::handle</code>): any other route (the change stream <code>GET /v1/changes</code>, <code>/v1/memory/*</code>,
+state, SQL, admin) answers <code>404 not-found</code> with <code>no native route METHOD PATH</code>; for those use the ephemeral
+server. Opening a store turns syncing off in the whole process that holds the library
+(<code>oliviadb_core::vfs::disable_sync</code>: nothing is synced from then on), which is what makes a test fast. The Java,
+JavaScript and C bindings each load their own copy of the library, so only the embedded library is affected; a
+Rust program that links <code>oliviadb-embedded</code> <strong>and</strong> opens a store it needs durable (DL/I in process, an embedded
+server) loses durability in that process. The store's directory is <code>oliviadb-embedded-&lt;pid&gt;-&lt;n&gt;</code> in the
+temporary directory, and <code>open</code> removes a directory of that name first: two processes that share one temporary
+directory and have the same process id (containers that run <code>node</code> as PID 1) must be given a <code>TMPDIR</code> each. The answer of a request is the server's: the
 same status, body and version as <code>POST /v1/txn</code> or <code>GET /v1/aggregates/...</code> over HTTP, produced by
 the same handler (<code>oliviadb_server::native::handle</code>) with a caller built from the tenant and principal.
 Tests: <code>open/crates/oliviadb-embedded-ffi/tests/abi.rs</code> calls the functions as a C caller does.</p>
@@ -5745,17 +5763,25 @@ and checked against <code>SHA256SUMS</code>.</p>
 <span class="w">    </span><span class="n">Db</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Db</span><span class="p">(</span><span class="n">client</span><span class="p">);</span><span class="w">                           </span><span class="c1">// generated typed code runs unchanged</span>
 <span class="p">}</span>
 </code></pre></div>
-<ul>
-<li><code>Db</code> takes any <code>com.oliviadb.client.JsonTransport</code> (<code>OliviaDbClient</code> is one; <code>EmbeddedClient</code> is the in-process
+<p>Import <code>com.oliviadb.client.dsl.Db</code>. Generated typed <strong>paths and models</strong> run unchanged; the generated
+<code>&lt;Schema&gt;Db</code> class (<code>ShopDb</code>) does not: it has constructors for <code>OliviaDbClient</code> and <code>NativeTransport</code> only, so
+<code>new ShopDb(embeddedClient)</code> does not compile. Use the base <code>Db</code> as above, with the generated paths. On JDK 24 and
+later the JVM warns about loading the native library unless it runs with <code>--enable-native-access=ALL-UNNAMED</code>
+(<a href="../spring/#java-24-and-later-native-access">Spring Boot</a> has the same note).
+* <code>Db</code> takes any <code>com.oliviadb.client.JsonTransport</code> (<code>OliviaDbClient</code> is one; <code>EmbeddedClient</code> is the in-process
   one). A refusal is the <code>OliviaDbException</code> the HTTP client throws (status, problem document); a failure of
-  the library itself (not found, another ABI version, a refused schema, a closed store) is an <code>EmbeddedException</code>.</li>
-<li>The library is found at <code>-Doliviadb.embedded.lib=FILE</code>, else <code>OLIVIADB_EMBEDDED_LIB</code>, else the jar's copy for the
-  platform, else the library path. An ABI version other than 1 is refused at load.</li>
-<li>Not available: the change stream (<code>watch</code>). The tests (<code>EmbeddedTest</code>) skip without the library and fail with
-  <code>OLIVIADB_REQUIRE_EMBEDDED=1</code>, which <code>check.sh</code> and CI set.</li>
-</ul>
+  the library itself (not found, another ABI version, a refused schema, a closed store) is an <code>EmbeddedException</code>.
+* The library is found at <code>-Doliviadb.embedded.lib=FILE</code>, else <code>OLIVIADB_EMBEDDED_LIB</code>, else the jar's copy for the
+  platform, else the library path. An ABI version other than 1 is refused at load.
+* Not available: the change stream (<code>watch</code>) and the memory and state routes: they answer <code>404 not-found</code>
+  (<code>no native route ...</code>), not an exception that names the embedded mode. The tests (<code>EmbeddedTest</code>) skip without the library and fail with
+  <code>OLIVIADB_REQUIRE_EMBEDDED=1</code>, which <code>check.sh</code> and CI set.</p>
 <h2 id="javascript">JavaScript<a class="headerlink" href="#javascript" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><span class="kd">const</span><span class="w"> </span><span class="nx">store</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">Embedded</span><span class="p">.</span><span class="nx">open</span><span class="p">(</span><span class="nx">readFileSync</span><span class="p">(</span><span class="s2">"ledger.olv"</span><span class="p">,</span><span class="w"> </span><span class="s2">"utf8"</span><span class="p">));</span>
+<div class="highlight"><pre><span></span><code><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">readFileSync</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"node:fs"</span><span class="p">;</span>
+<span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">Embedded</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@olivia-db/embedded"</span><span class="p">;</span>
+<span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">Db</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@olivia-db/client/dsl"</span><span class="p">;</span>
+
+<span class="kd">const</span><span class="w"> </span><span class="nx">store</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">Embedded</span><span class="p">.</span><span class="nx">open</span><span class="p">(</span><span class="nx">readFileSync</span><span class="p">(</span><span class="s2">"ledger.olv"</span><span class="p">,</span><span class="w"> </span><span class="s2">"utf8"</span><span class="p">));</span>
 <span class="kd">const</span><span class="w"> </span><span class="nx">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">store</span><span class="p">.</span><span class="nx">freshTenant</span><span class="p">(</span><span class="s2">"svc"</span><span class="p">);</span><span class="w"> </span><span class="c1">// a tenant no other client sees</span>
 <span class="nx">client</span><span class="p">.</span><span class="nx">loadNdjson</span><span class="p">(</span><span class="nx">readFileSync</span><span class="p">(</span><span class="s2">"seed.ndjson"</span><span class="p">,</span><span class="w"> </span><span class="s2">"utf8"</span><span class="p">));</span>
 <span class="kd">const</span><span class="w"> </span><span class="nx">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">Db</span><span class="p">(</span><span class="nx">client</span><span class="p">);</span><span class="w"> </span><span class="c1">// generated typed code runs unchanged</span>
@@ -5765,9 +5791,11 @@ and checked against <code>SHA256SUMS</code>.</p>
 <li><code>Db</code> takes any <code>HttpTransport</code> (<code>request</code>, <code>requestRead</code>; <code>OliviaDbClient</code> is one, <code>EmbeddedClient</code> the
   in-process one). A refusal rejects with the <code>OliviaDbError</code> subclass the HTTP client throws; a failure of the
   library itself is an <code>EmbeddedError</code>.</li>
+<li>The package needs Node 22.18 or later (<code>engines</code> of <code>@olivia-db/embedded</code>).</li>
 <li>The addon is found at <code>OLIVIADB_EMBEDDED_LIB</code>, else the package's <code>native/&lt;os&gt;-&lt;arch&gt;/embedded.node</code>. Calls are
   synchronous inside the process (the engine answers in memory).</li>
-<li>Not available: the change stream (<code>watch</code>). The tests skip without the addon and fail with
+<li>Not available: the change stream (<code>watch</code>) and the memory and state routes: they answer <code>404 not-found</code>
+  (<code>no native route ...</code>), not an error that names the embedded mode. The tests skip without the addon and fail with
   <code>OLIVIADB_REQUIRE_EMBEDDED=1</code>, which <code>check.sh</code> and CI set.</li>
 </ul>
 <h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>

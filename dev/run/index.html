@@ -2354,7 +2354,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -5619,27 +5619,35 @@ and <code>OLIVIADB_TENANT</code> name the identity the key belongs to (defaults 
 </div>
 <div class="tabbed-block">
 <p>Each <a href="https://github.com/OliviaDB/oliviadb/releases">release</a> has one archive per
-platform (<a href="../platforms/">platforms</a>): <code>oliviadb-v0.6.0-&lt;target&gt;.tar.gz</code> for
+platform (<a href="../platforms/">platforms</a>): <code>oliviadb-v0.6.1-&lt;target&gt;.tar.gz</code> for
 <code>x86_64-unknown-linux-gnu</code>, <code>aarch64-unknown-linux-gnu</code>, <code>x86_64-unknown-linux-musl</code>,
 <code>aarch64-unknown-linux-musl</code>, <code>aarch64-apple-darwin</code> and <code>x86_64-apple-darwin</code>, with
-<code>SHA256SUMS</code> and an SPDX SBOM (<code>oliviadb-v0.6.0.spdx.json</code>: for each archive the crates its binaries
+<code>SHA256SUMS</code> and an SPDX SBOM (<code>oliviadb-v0.6.1.spdx.json</code>: for each archive the crates its binaries
 are built from, with their registry checksums, and the SHA-256 of each binary; test crates and the
 fuzzing workspace are not in it).</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.0/oliviadb-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
-tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
-<span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/oliviadb-v0.6.0-x86_64-unknown-linux-gnu:</span><span class="nv">$PATH</span><span class="s2">"</span>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.1/oliviadb-v0.6.1-x86_64-unknown-linux-gnu.tar.gz
+tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.1-x86_64-unknown-linux-gnu.tar.gz
+<span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/oliviadb-v0.6.1-x86_64-unknown-linux-gnu:</span><span class="nv">$PATH</span><span class="s2">"</span>
 </code></pre></div>
 <p>To check what you downloaded: the archive against <code>SHA256SUMS</code>, and <code>SHA256SUMS</code> against its
 keyless signature, made by the release workflow of <code>OliviaDB/oliviadb</code> for the tag
 (<a href="https://docs.sigstore.dev/cosign/system_config/installation/">cosign</a> 2.4 or later); the
 archives also carry GitHub build provenance (<code>gh attestation verify</code>):</p>
-<div class="highlight"><pre><span></span><code><span class="nv">B</span><span class="o">=</span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.0
+<div class="highlight"><pre><span></span><code><span class="nv">B</span><span class="o">=</span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.1
 curl<span class="w"> </span>-fsSLO<span class="w"> </span><span class="nv">$B</span>/SHA256SUMS<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>curl<span class="w"> </span>-fsSLO<span class="w"> </span><span class="nv">$B</span>/SHA256SUMS.sigstore.json
 sha256sum<span class="w"> </span>--ignore-missing<span class="w"> </span>-c<span class="w"> </span>SHA256SUMS<span class="w">            </span><span class="c1"># macOS: shasum -a 256 --ignore-missing -c SHA256SUMS</span>
 cosign<span class="w"> </span>verify-blob<span class="w"> </span>--bundle<span class="w"> </span>SHA256SUMS.sigstore.json<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--certificate-identity<span class="w"> </span>https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.6.0<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--certificate-identity<span class="w"> </span>https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.6.1<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--certificate-oidc-issuer<span class="w"> </span>https://token.actions.githubusercontent.com<span class="w"> </span>SHA256SUMS
-gh<span class="w"> </span>attestation<span class="w"> </span>verify<span class="w"> </span>oliviadb-v0.6.0-x86_64-unknown-linux-gnu.tar.gz<span class="w"> </span>--repo<span class="w"> </span>OliviaDB/oliviadb
+gh<span class="w"> </span>attestation<span class="w"> </span>verify<span class="w"> </span>oliviadb-v0.6.1-x86_64-unknown-linux-gnu.tar.gz<span class="w"> </span>--repo<span class="w"> </span>OliviaDB/oliviadb
+</code></pre></div>
+<p>The release also carries SLSA Build Level 3 provenance, <code>oliviadb-&lt;tag&gt;.intoto.jsonl</code>, made by
+the SLSA generic generator over the archives, the SBOM and <code>SHA256SUMS</code>. Check an archive
+against it with <a href="https://github.com/slsa-framework/slsa-verifier">slsa-verifier</a> (2.6 or later):</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span><span class="nv">$B</span>/oliviadb-v0.6.1.intoto.jsonl
+slsa-verifier<span class="w"> </span>verify-artifact<span class="w"> </span>oliviadb-v0.6.1-x86_64-unknown-linux-gnu.tar.gz<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--provenance-path<span class="w"> </span>oliviadb-v0.6.1.intoto.jsonl<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--source-uri<span class="w"> </span>github.com/OliviaDB/oliviadb<span class="w"> </span>--source-tag<span class="w"> </span>v0.6.1
 </code></pre></div>
 <p>Then write a configuration and start the server, as below.</p>
 </div>
@@ -5691,11 +5699,12 @@ oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.js
 <span class="k">until</span><span class="w"> </span>curl<span class="w"> </span>-fs<span class="w"> </span>-o<span class="w"> </span>/dev/null<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>https://localhost:8443/readyz<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">0</span>.2<span class="p">;</span><span class="w"> </span><span class="k">done</span>
 </code></pre></div>
 <ul>
-<li><code>listen</code>: HTTPS (plain HTTP is served on a loopback address only, when <code>tls</code> is absent).</li>
+<li><code>listen</code>: HTTPS (plain HTTP is served on a loopback address only, when <code>tls</code> is absent). It has a default,
+  <code>127.0.0.1:8080</code>, so a configuration that gives only <code>native_listen</code> opens the HTTP API on that address as well.</li>
 <li><code>native_listen</code>: the native protocol (default port 7655), TLS with the same certificate.</li>
 <li><code>dir</code>: where the server keeps everything: this is the database (step 3).</li>
-<li><code>api_keys</code>: who may connect. <code>profiles</code> are the key's scopes: <code>read</code> for reads, <code>write</code>
-  for writes, <code>admin</code> for operator reports and erasure. <code>act_for</code> (with an <code>id</code>) lets a
+<li><code>api_keys</code>: who may connect. <code>scopes</code> are the key's scopes (<code>profiles</code> is the name of 0.5, still
+  accepted): <code>read</code> for reads, <code>write</code> for writes, <code>admin</code> for operator reports and erasure. <code>act_for</code> (with an <code>id</code>) lets a
   service key send requests on behalf of end users (<a href="../network-api/#on-behalf-of-an-end-user">network API</a>).</li>
 </ul>
 <p>Every member of the file: <a href="../network-api/#authentication">network API, configuration</a> and

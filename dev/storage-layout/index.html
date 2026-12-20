@@ -2273,7 +2273,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -2943,6 +2943,17 @@
     <span class="md-ellipsis">
       
         Change the layout of an existing database
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#whole-record-reads-check-the-locality-order-the-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Whole-record reads: check the locality, order the types
       
     </span>
   </a>
@@ -5617,6 +5628,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#whole-record-reads-check-the-locality-order-the-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Whole-record reads: check the locality, order the types
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-groups-cost-and-do-not-change" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5773,6 +5795,43 @@ its stored key.</p>
 </ol>
 <p>The reload writes each group in key order; allow for the time of a load. The default layout is unchanged for every
 database that declares no groups, and such a database needs nothing done on upgrade.</p>
+<h2 id="whole-record-reads-check-the-locality-order-the-types">Whole-record reads: check the locality, order the types<a class="headerlink" href="#whole-record-reads-check-the-locality-order-the-types" title="Permanent link">&para;</a></h2>
+<p>A program that reads a whole record (a GU of the root, then GNP over its children) is fastest when the record is in one or
+two data blocks. The position of a segment in the record follows <strong>hierarchic order</strong>, the order of the <code>SEGM</code> statements
+(of the <code>record</code> types of a schema): under one parent, every occurrence of the first child type comes before the first
+occurrence of the second, whatever the sequence fields say. Twins of a type are unbounded, so a type declared behind one
+with many large twins starts far into the record, in a later block.</p>
+<p><code>oliviadb check</code> reports it for every physical database, from the stored data, beside the integrity findings (read only; the
+same section is in the JSON report and in <code>GET /v1/admin/check</code>). From a test database of two records (one with 1 HIST, one
+with 100) and a 512-byte block:</p>
+<div class="highlight"><pre><span></span><code>database ACCTDB: 105 segments, 0 index entries, 0 logical-link entries
+  record locality: 2 records, mean 3277 bytes, largest 6396 bytes, block size 512; 1 (50.0%) need more than one block
+    records by blocks needed: 1 block: 1, 5-16 blocks: 1
+    ACCT       level 1          2 segments           66 bytes, first occurrence 0 bytes into a record
+    HIST       level 2        101 segments         6363 bytes, first occurrence 33 bytes into a record
+    NOTE       level 2          2 segments          126 bytes, first occurrence 3214 bytes into a record
+INFO locality-order store 0 ACCTDB: segment NOTE begins on average 3214 bytes into a record (block size 512) because HIST and its dependents, declared before it under ACCT, take 3181 bytes per record; declare NOTE before HIST if programs read it often
+</code></pre></div>
+<ul>
+<li><strong>Record bytes against the block size.</strong> The bytes of a record are its stored entries (key and value of each segment, before
+  block compression), counted from the root to its last dependent. "Blocks needed" is the least number of data blocks that
+  many bytes occupy (<code>ceil(bytes / block size)</code>); a record also touches one more block when it does not start at a block
+  boundary. The classes are 1, 2, 3 to 4, 5 to 16 and more than 16 blocks. The share needing more than one block is the share
+  of whole-record reads that cannot be served from one block.</li>
+<li><strong>Types a record spans.</strong> Per segment type: its level, its segments, its bytes, and how many bytes into a record its first
+  occurrence lies on average. A type with a large offset is not in the first block of its record. Secondary data set groups
+  are counted as a number: each is one more range a whole-record read visits (the offsets cover the primary range only).</li>
+<li><strong><code>locality-order</code> (information, never changes the exit code).</strong> A child type that begins, on average, at least one block
+  into the record because an earlier sibling type, with its dependents, takes at least one block of every record. The advice
+  is to declare the small type first. It is not a defect of the data: whether it matters depends on how often programs read
+  the type, which the check cannot see. Confirm with the block counters of a real call (<code>stats.blocks</code> in <code>profile=stats</code> and
+  <code>DLI_EXPLAIN</code>, see <a href="../observability/">Observability</a>): <code>data_blocks</code> and <code>block_span</code> of the walk of a record before and
+  after the reorder.</li>
+</ul>
+<p><strong>Rule of thumb for the schema.</strong> Declare the small, hot child types before the unbounded ones (the history, the
+transactions, the log), and keep the types a program reads together in one subtree. Changing the order of the <code>SEGM</code>
+statements changes the stored keys, so for an existing database it is a
+<a href="#change-the-layout-of-an-existing-database">layout change</a> (unload and reload), not an edit.</p>
 <h2 id="what-groups-cost-and-do-not-change">What groups cost and do not change<a class="headerlink" href="#what-groups-cost-and-do-not-change" title="Permanent link">&para;</a></h2>
 <ul>
 <li>A record read whole touches one more range per group. Measure before grouping: <code>docs/benchmarks.md</code> has the batch-update

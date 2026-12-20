@@ -2583,7 +2583,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6811,7 +6811,14 @@ types for XML, YAML or JSON changelogs:</p>
 <p>Rollback is refused for both. The extension does not read a relational source and does not translate
 SQL changelogs: keep the source's own Liquibase until the cut-over, then use it for the OliviaDB
 side. The attributes, the connection properties and the lock's behaviour are in the extension's
-README in the <code>hdb-java</code> repository.</p>
+README in the <code>oliviadb-java</code> repository.</p>
+<p>The Flyway module <code>oliviadb-flyway</code> deploys schemas the same way (<code>DeploySchemaMigration</code>) and backfills
+(<code>BackfillMigration</code>), through a <code>SchemaDeployer</code>; the usual one, the <code>CliSchemaDeployer</code> of
+<code>oliviadb-liquibase</code>, runs the <code>oliviadb</code> command line (the executable named <code>oliviadb</code> on the <code>PATH</code>, or the path
+you give its builder), so the CLI must be installed where the migration runs. The schema baseline a deploy is
+planned against is kept in OliviaDB agent state under the key's principal (namespace <code>["flyway", "schema"]</code>,
+key <code>current</code>), so a migration run with another key does not see it. Flyway's own history stays in a JDBC database
+(H2, SQLite or your relational one).</p>
 <h3 id="6a-write-ndjson-from-the-source">6a. Write NDJSON from the source<a class="headerlink" href="#6a-write-ndjson-from-the-source" title="Permanent link">&para;</a></h3>
 <p>Write one <strong>tree per line</strong>: <code>path</code> and <code>fields</code> of the root, and <code>children</code> by type. A
 decimal is a <strong>string with its scale</strong> (never a float), a timestamp is <code>YYYY-MM-DDTHH:MM:SSZ</code>,
@@ -7462,7 +7469,7 @@ fresh tenant per test so tests do not see each other's data: <a href="../testing
 <div class="highlight"><pre><span></span><code><span class="c1"># Python: needs Docker and an image of the server.</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.testing</span><span class="w"> </span><span class="kn">import</span> <span class="n">OliviaDbContainer</span>
 
-<span class="k">with</span> <span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s2">"ghcr.io/oliviadb/oliviadb:0.6.0"</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>   <span class="c1"># see testing.md for the calls</span>
+<span class="k">with</span> <span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s2">"ghcr.io/oliviadb/oliviadb:0.6.1"</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>   <span class="c1"># see testing.md for the calls</span>
     <span class="o">...</span>
 </code></pre></div>
 <p><strong>What 0.5.0 adds</strong> (the work of <a href="https://github.com/OliviaDB/oliviadb/issues/119">issue 119</a>; the

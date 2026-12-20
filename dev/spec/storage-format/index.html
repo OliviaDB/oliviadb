@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -5669,7 +5669,7 @@ edit = 0x01 level:u8 id:varint size:varint entries:varint
 <p>A batch is applied atomically. A new manifest starts with a batch describing the whole
 state; <code>CURRENT</code> is replaced by writing <code>CURRENT.tmp</code> and renaming it.</p>
 <h2 id="table">Table<a class="headerlink" href="#table" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>table  = (data_block filter_partition)* index_partition* top_index footer   (format 3)
+<div class="highlight"><pre><span></span><code>table  = (data_block filter_partition)* index_partition* top_index footer   (format 3 and 4)
 table  = data_block* filter_partition* index_block footer                  (format 2, read only)
 </code></pre></div>
 <p>The order of the parts and the zero padding between them are the writer's choice and a reader takes
@@ -5689,6 +5689,22 @@ entry   = shared:varint unshared:varint vlen:varint ts:u64 key_suffix:unshared b
 A writer puts a restart point every 8 entries (every 16 before 2026-12-03); a reader takes
 the restart points from the restart array, so it reads any interval. <code>vlen = 0</code> is a tombstone; otherwise the value has <code>vlen - 1</code> bytes.
 The CRC covers everything before it.</p>
+<p>Format 4 (magic <code>HDBTBL04</code>, written when a codec other than <code>none</code> is chosen) replaces the
+last 4 bytes of a data block by a codec trailer. The stored block is
+<code>payload ulen:u32 codec:u8 crc:u32</code>: <code>payload</code> is the block above without its CRC (entries,
+restart array, restart count), compressed when <code>codec</code> is 1 (LZ4 block format, lz4_flex
+0.14.2 pinned, so equal input gives equal bytes on every replica) and as it is when <code>codec</code> is
+0 (a block that does not shrink is kept as it is); <code>ulen</code> is the uncompressed size; the CRC
+covers all stored bytes before it, so damage is found before decompression. A reader checks
+the CRC, then the codec (an unknown one, such as 2, reserved for ZSTD, is corruption), then
+that <code>ulen</code> is at most 1 GiB and at most 255 times the stored size, before it allocates
+anything, and that the decompressed size equals <code>ulen</code>. A table with a codec packs its data
+blocks (no padding to 4096; a block closes at the block size uncompressed) and a block's filter
+partition follows it; index partitions keep their alignment. Format 3 tables (codec <code>none</code>,
+byte for byte what earlier versions wrote) and format 4 tables are both read, a tree may hold
+both, and compaction writes the tables of the current <code>compression</code> option. Room for
+encryption (compress, then encrypt) and range deletes is not reserved yet: either is a new
+format version.</p>
 <p><strong>Filter partition</strong> (one per data block): a Bloom filter over the distinct user keys of
 that block, <code>bits ‖ k:u8 ‖ crc:u32</code>. Key hash: FNV-1a 64 of the key followed by the
 SplitMix64 finalizer; probe <code>i</code> of <code>k</code> sets bit <code>(h1 + i·h2) mod nbits</code> with <code>h1</code> the low

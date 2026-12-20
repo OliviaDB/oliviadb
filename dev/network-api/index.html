@@ -2273,7 +2273,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6318,7 +6318,7 @@ is not limited to agent memory. A key with only <code>read</code> reads.</p>
 </tr>
 <tr>
 <td><code>POST /v1/memory/recall</code></td>
-<td><code>memory_recall</code> (<code>valid_at</code>, <code>known_at</code>, <code>min_ts</code>)</td>
+<td><code>memory_recall</code> (<code>query</code>, <code>budget</code>, <code>thread</code>, <code>thread_only</code> (with <code>thread</code>: only that thread's episodes, else 422), <code>valid_at</code>, <code>known_at</code>, <code>min_ts</code>, <code>only_matches</code>, <code>min_score</code>)</td>
 <td>read</td>
 </tr>
 <tr>
@@ -6352,13 +6352,18 @@ is not limited to agent memory. A key with only <code>read</code> reads.</p>
 <td>admin</td>
 </tr>
 <tr>
+<td><code>POST /v1/admin/memory/aliases</code></td>
+<td><code>memory_add_alias</code> (<code>entity</code>, <code>alias</code>): make a name another name of an entity (created when new); an alias that already names another entity is refused</td>
+<td>admin</td>
+</tr>
+<tr>
 <td><code>POST /v1/admin/memory/index/purge</code></td>
 <td><code>memory_index_purge</code>: flush and full compaction of the memory trees (spec <code>memory-index.md</code>, "Erasure")</td>
 <td>admin</td>
 </tr>
 <tr>
-<td><code>POST /v1/state/put</code>, <code>/update</code>, <code>/append</code>, <code>/delete</code>, <code>/get</code>, <code>/list</code>, <code>/namespaces</code>, <code>/search</code></td>
-<td><a href="../agent-memory/#agent-state">agent state</a>: namespaced JSON documents (<code>state_*</code> tools); a tenant-visible item is read under each caller's masks; only its creator deletes it, and only its creator changes it unless it is <code>"shared": true</code> and the change is conditional on its version (403 <code>forbidden</code> otherwise)</td>
+<td><code>POST /v1/state/put</code>, <code>/update</code>, <code>/append</code>, <code>/delete</code>, <code>/get</code>, <code>/get_many</code>, <code>/list</code>, <code>/namespaces</code>, <code>/search</code></td>
+<td><a href="../agent-memory/#agent-state">agent state</a>: namespaced JSON documents (<code>state_*</code> tools; <code>/get_many</code> takes <code>namespace</code> and 1 to 100 <code>keys</code> and answers <code>items</code>, one entry per key in the order asked, <code>null</code> where there is none, each read on its own and not as one snapshot; <code>/search</code> takes <code>lexical</code> (BM25 only, no embedder), <code>min_score</code> and <code>only_matches</code>, see <a href="../mcp/#searching-agent-state">MCP</a>); a tenant-visible item is read under each caller's masks; only its creator deletes it, and only its creator changes it unless it is <code>"shared": true</code> and the change is conditional on its version (403 <code>forbidden</code> otherwise)</td>
 <td>memory (writes) / read</td>
 </tr>
 <tr>
@@ -6519,7 +6524,9 @@ confirmed) instead of writing the episode twice.</p>
 <code>results</code> and <code>facts</code>. <code>?shape=v2</code> (or <code>Accept: application/vnd.oliviadb.v2+json</code>) answers the same
 data under one member, <code>items</code>, with <code>next</code> where the route pages; a lookup's <code>root</code> is <code>node</code>. The
 default is the old shape, with a <code>Deprecation: true</code> header. <code>shape</code> is accepted on those routes only;
-any value but <code>v1</code> and <code>v2</code> is 422. See <a href="../migration-0.6/">moving to 0.6</a>.</p>
+any value but <code>v1</code> and <code>v2</code> is 422. Over the native protocol the request parameter <code>shape</code> does the
+same for FIND, BATCH_GET and the facts request (an answer sent as JSON); the row form of GET and LOOKUP
+is not shaped. See <a href="../migration-0.6/">moving to 0.6</a>.</p>
 <h2 id="authentication">Authentication<a class="headerlink" href="#authentication" title="Permanent link">&para;</a></h2>
 <ul>
 <li>OAuth 2.1 bearer JWTs: RS256, PS256, ES256, EdDSA against the issuer's JWKS (a file, or its
@@ -6913,8 +6920,11 @@ GET /v1/aggregates/Customer/K1/Note?limit=2&amp;after=~03
   &lt;aggregate&gt;</code> grant, within its token budget) ranks, by BM25, the nodes the caller may
   <code>get</code>, each by the text its profile shows (masked values are searched masked, fields
   taken out are not searched), and returns the best within the budget (about four
-  characters a token). It reads the tenant's nodes of the aggregate at each call (at most
-  100 000; beyond that 501: a text index is not built yet).
+  characters a token). It reads the tenant's nodes of the aggregate at each call: at most
+  100 000 nodes and 64 MiB of keys and values. The read stops at the first limit it passes
+  (one entry beyond it), so memory and bytes read stay bounded however large the aggregate is,
+  and the answer is 501: a text index is not built yet. A large aggregate does not belong in
+  the payment path of a search; use a declared index (<code>find</code>, <code>lookup</code>, a text or vector index).
 * <strong>Vector search.</strong> <code>POST /v1/vector-search/&lt;index&gt;</code> takes either <code>query</code> (text) or
   <code>vector</code>, optional equality <code>filter</code>, <code>limit</code>, <code>min_version</code>, <code>wait_ms</code>, <code>budget</code> and
   <code>rerank</code>. It returns visible neighbors with cosine <code>distance</code> and an <code>applied_through</code>

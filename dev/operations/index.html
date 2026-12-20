@@ -2263,7 +2263,7 @@
   <span class="md-ellipsis">
     
   
-    Embedded aggregates (plan)
+    Embedded aggregates
   
 
     
@@ -6789,7 +6789,9 @@ themselves, so they cannot run while a server or program holds them: the log arc
 with the server stopped. A restore reaches the last seal, not any moment before a failure: the
 recovery point objective is the interval between the maintenance windows in which you seal
 (commits made after the last seal are in the live logs only, and are lost with the disk).
-Seal as often as that objective needs; there is no online seal through a running server.</p>
+Seal as often as that objective needs: with the server stopped (<code>pitr archive</code>), or on the running
+server, which names a cut with <code>POST /v1/admin/pitr/seal</code> and ships the logs with <code>oliviadb pitr ship</code>
+(<a href="#seal-a-cut-on-the-running-server">Seal a cut on the running server</a>).</p>
 <p>Two messages:</p>
 <ul>
 <li><code>pitr verify</code> answers <code>store N differs from the reference at version V</code> (exit code 3) when the
@@ -6922,13 +6924,41 @@ One tree rewrites at a time; ordinary flush limits can still cause write stalls
 during heavy traffic. Run reorg off peak if write latency matters.</p>
 <p><strong>Zero padding in table files.</strong> Tables are written page-aligned on purpose: a block
 starts at a multiple of 4096 bytes and is kept with its filter in one unit, so a cold point
-lookup reads the pages it needs and no more. The bytes between a block's end and the next
+lookup reads the pages it needs and no more: the filter is read first, and a key it rules
+out (a cold miss) costs the filter's bytes and no block read (measured on 20,000 keys of 512
+bytes with 4 KiB blocks and a cold cache: 264 bytes per miss, 3,952 per hit; a miss read
+3,952 before). The bytes between a block's end and the next
 page are zeros that no reader looks at. How much of a file that is depends on the entries:
 a block that does not fill its pages (large values, few entries per block) leaves more.
 The review behind issue #296 measured 1.5 % to 45 % of zero runs of 64 bytes or more in
 tables of 6 to 8.5 MB. Count the padding in the installed table bytes when you size a disk.
 <code>oliviadb reorg</code> rewrites with the same layout, so it does not return the padding; it
 returns the space of dead entries and old versions only.</p>
+<p><strong>Block cache and retired tables.</strong> When a compaction retires a table, the block cache
+drops that table's cached blocks through a per-table index of block numbers in each shard:
+the cost follows the table's cached blocks, not the cache's size (dropping ten small tables
+from a cache of 10,000 / 100,000 / 1,000,000 blocks took 107 / 519 / 6,010 microseconds when
+every slot was walked, and 77 / 91 / 229 microseconds with the index; <code>forget_cost</code> in
+<code>table.rs</code>). The cost of the 64 shard locks of a cache of 64 MiB or more is the same at any size.</p>
+<p><strong>Open table files.</strong> The node's cache of open table files is sharded by path (up to 16
+shards, one lock each) and evicts with a CLOCK ring: a hit sets a bit, a miss evicts in
+constant time, and a file is opened with no lock held. Threads that ask for the same cold
+file together share one open, and a file forgotten (deleted by a compaction) while it is
+being opened is not cached from that open. Cost per read through the cache, on the
+simulated file system with a working set four times the limit (<code>fd_cost</code> in <code>node.rs</code>),
+before and after: misses at 64 / 1,024 / 4,096 files 0.5-1.0 / 2.8-4.2 / 7.8-8.6 microseconds
+before and 1.0-1.2 / 0.6-0.8 / 0.9-1.0 after; hits 94-180 ns before and 102-160 ns after (the
+read itself dominates). At the smallest limit a miss costs about the same as before.</p>
+<p><strong>Picking and installing a compaction.</strong> Each tree keeps the bytes of every level as tables
+come and go, finds the tables a compaction overlaps in the next level by binary search (levels
+above 0 are sorted and do not overlap), and installs the result by replacing that run of the
+level's catalog in one splice, not by a scan, a <code>retain</code> and a sort. A level's catalog holds
+two pointers per table. Measured by <code>catalog_cost</code> in <code>db.rs</code> with 10,000 / 100,000 / 1,000,000
+tables in each of two levels: checking the size of a level 50 us / 762 us / 20.6 ms before, 0.2 /
+0.2 / 0.9 us after; finding the overlap 32 us / 4.8 ms / 46.5 ms before, 0.5 / 0.4 / 0.5 us after;
+install 757 us / 13.4 ms / 203 ms before (retain and sort), 16 us / 0.6 ms / 12 ms after (four
+splices, so about 3 ms for one at a million tables: the move of the pointers behind the run,
+which still grows linearly with the level but with a small constant).</p>
 <p><strong>Sizing a rewrite.</strong> An M3 Max release-mode test rewrote 136.5 MB of installed
 tables to 34.1 MB in 0.130 seconds (1,050 MB/s of input, 0.95 s/GB). The local
 input was warm: four generations of 32,768 synthetic 1 KiB values, with the
@@ -7968,8 +7998,16 @@ with <code>severity</code>, <code>code</code>, <code>store</code>, <code>databas
 <td>info</td>
 <td>the same where the paired type's delete rule is L (one side is deleted alone)</td>
 </tr>
+<tr>
+<td><code>locality-order</code></td>
+<td>info</td>
+<td>a child type that begins on average a block or more into its record because an earlier sibling type with its dependents takes a block or more of every record (<a href="../storage-layout/#whole-record-reads-check-the-locality-order-the-types">storage layout</a>)</td>
+</tr>
 </tbody>
 </table>
+<p>Each database in the report also carries <code>locality</code>: the stored bytes of its records against the block size
+(<code>record_bytes_mean</code>, <code>record_bytes_max</code>, <code>records_over_one_block</code>, <code>records_by_blocks_needed</code>) and, per segment type, its
+segments, bytes and mean offset in the record (<code>types</code>).</p>
 <p>Evidence: faults injected into checked databases are reported with their code and key: an index entry removed, an extra one, one pointing elsewhere, a root
 deleted under its dependents (one orphan per dependent), a changed sequence field, an
 unknown layout number, an unknown namespace, a removed logical-link entry, a deleted
