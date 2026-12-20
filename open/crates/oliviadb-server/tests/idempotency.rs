@@ -125,3 +125,16 @@ fn the_key_may_come_as_a_parameter_and_must_not_disagree_with_the_body() {
     assert_eq!(e.status, 422, "{}", e.detail);
     assert_eq!(balance(&t), "2.00");
 }
+
+// OliviaDB/oliviadb#570: spec/schema.md 6.4 says 1 to 255 characters; the server counted bytes, so
+// 128 two-byte characters were refused.
+#[test]
+fn the_key_length_is_counted_in_characters() {
+    let t = keyed("idem-chars", "7d");
+    t.account("A1");
+    let k = "\u{449}".repeat(255);
+    assert!(post(&t, Some(&k), "5.00").is_ok());
+    let e = post(&t, Some(&"\u{449}".repeat(256)), "5.00").unwrap_err();
+    assert_eq!(e.status, 422, "{}", e.detail);
+    assert_eq!(balance(&t), "5.00");
+}

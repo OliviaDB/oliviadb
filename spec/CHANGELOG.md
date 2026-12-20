@@ -6,6 +6,21 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-21
+
+### Changed
+
+- `native-protocol.md` 3 and 4.12: on a CHANGES stream `limit` (1 to 1000, default 100, 422 outside) is the size of one read of the change log, as the batch of `GET /v1/changes`, and does not end or bound the stream (it went on until CANCEL, as it did; the text read as if `limit` stopped it); a stream that was cancelled or whose credit ran out has no CAUGHT_UP (the text said `limit` too); `txn.idempotency` is a capability name (`idempotency_key` of a transaction, replay across HTTP and the native protocol and after a restart, 409 for another body) and is no longer listed as not offered; the capabilities summary of `oliviadb-api.openapi.json` names it (OliviaDB/oliviadb#597).
+- Network API: `state_put_request` has `items` (up to 1,000 documents of one namespace written in one transaction, all stored or none; an item is `{key?, value, ttl_ms?, index?, vector?}` and one without `key` is appended under a fresh increasing key as `state_append` does; the answer is `items`, one `{key, version}` per item in order; not with `key`, `value`, `ttl_ms`, `expected_revision`, `index` or `vector` of the request); `key` and `value` are no longer `required` by the schema (`oliviadb-api.openapi.json`, `server-limits.md`). Refs OliviaDB/oliviadb#550.
+- Network API: `state_delete_request` has `all` (true: every document of exactly the named namespace, not those of the namespaces below it, in one write; not with `key` or `prefix`) (`oliviadb-api.openapi.json`).
+- `native-protocol.md` 4.10: a read as of a time (or version) still to come waits up to one second for it to arrive on the server's clock before answering 412 `not-yet-visible` (OliviaDB/oliviadb#568).
+- OpenAPI: every array schema has `items`: the answers of `memory/recall`, `data/recall`, `memory/facts/list`, `memory/episodes/list`, `memory/query` (a row), `state/list`, `state/search`, a proposal's `records` (`[aggregate, key]`) and a watch's `events` describe their elements, so a generator no longer drops them (OliviaDB/oliviadb#590).
+- `native-protocol.md` route table: a GET or LOOKUP request that gives `shape` is answered as JSON in that shape (`v2`: `items`), not in row form, as one that gives `count` is (OliviaDB/oliviadb#586).
+- Native protocol: the answer to a failed AUTH has the problem type `.../problems/unauthorized` (as
+  HTTP's 401); the back-off section says that the HTTP listener applies the same back-off and shares the
+  count, that a success does not reset it and that clients behind one address share it
+  (`native-protocol.md`, OliviaDB/oliviadb#660).
+
 ## [0.6.1] - 2026-12-20
 
 ### Changed

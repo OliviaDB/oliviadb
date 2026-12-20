@@ -31,10 +31,10 @@ use oliviadb_server::auth::{AuthConfig, Caller};
 use oliviadb_server::{AccessProfiles, App, MemoryOnly, Problem};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Lines of a fixture sent in one transaction: the bound of records a `txn scope cross`
 /// without `max` allows (the server's default).
@@ -48,25 +48,95 @@ pub struct Embedded {
     app: App,
     dir: PathBuf,
     tenants: AtomicU64,
+    /// The lock on `<dir>/.owner`, held while the store is open: the system releases it when the process dies, which is how a
+    /// later `open` tells a store of a dead process from one in use (issue 622).
+    _owner: Option<std::fs::File>,
+}
+
+/// File in each store directory whose lock the opening process holds.
+const OWNER: &str = ".owner";
+
+/// A store directory without an owner file (an older version, or one not yet written) is left alone for this long.
+const IDLE_SECS: u64 = 600;
+
+fn open_dirs() -> &'static Mutex<BTreeSet<PathBuf>> {
+    static D: OnceLock<Mutex<BTreeSet<PathBuf>>> = OnceLock::new();
+    D.get_or_init(|| Mutex::new(BTreeSet::new()))
+}
+
+/// Removes the directories of the stores of this process that are still open. For a process that ends without closing them: the C
+/// library calls it from an `atexit` handler. The stores must not be used afterwards.
+pub fn remove_open_stores() {
+    let dirs = std::mem::take(&mut *open_dirs().lock().unwrap_or_else(|e| e.into_inner()));
+    for d in dirs {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+fn is_store_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("oliviadb-embedded-") else { return false };
+    let Some((pid, n)) = rest.split_once('-') else { return false };
+    !pid.is_empty() && !n.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) && n.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Removes the store directories (`oliviadb-embedded-<pid>-<n>`) in `parent` that a process left behind by ending without
+/// `close()` or by being killed: those whose owner lock nobody holds. A directory with no owner file is removed only when it has
+/// not been written for ten minutes. Best effort; returns how many were removed.
+pub fn remove_stale_stores(parent: &Path) -> usize {
+    let Ok(rd) = std::fs::read_dir(parent) else { return 0 };
+    let mut n = 0;
+    for e in rd.flatten() {
+        if !is_store_name(&e.file_name().to_string_lossy()) {
+            continue;
+        }
+        let dir = e.path();
+        if !dir.is_dir() || open_dirs().lock().unwrap_or_else(|e| e.into_inner()).contains(&dir) {
+            continue;
+        }
+        let stale = match std::fs::OpenOptions::new().read(true).write(true).open(dir.join(OWNER)) {
+            Ok(f) => f.try_lock().is_ok(),
+            Err(_) => dir.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() >= IDLE_SECS),
+        };
+        if stale && std::fs::remove_dir_all(&dir).is_ok() {
+            n += 1;
+        }
+    }
+    n
 }
 
 impl Embedded {
     /// Open the aggregates of the schema `.olv` text (its profiles are the access rules).
     pub fn open(schema: &str) -> Result<Embedded, String> {
         let schema = oliviadb_schema::load(schema).map_err(|e| e.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("; "))?;
-        // The store is thrown away with the value: nothing is synced, in this process from now on
-        // (`oliviadb_core::vfs::disable_sync`), which is what makes a test's writes fast.
-        oliviadb_core::vfs::disable_sync();
+        // The store is thrown away with the value: none of its files is synced
+        // (`Config::unsynced`), which is what makes a test's writes fast. Only this store:
+        // another store of the process opened with durability keeps syncing.
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("oliviadb-embedded-{}-{n}", std::process::id()));
+        remove_stale_stores(&std::env::temp_dir());
         let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let owner = std::fs::OpenOptions::new().create(true).truncate(true).write(true).open(dir.join(OWNER)).map_err(|e| e.to_string())?;
+        owner.try_lock().map_err(|e| e.to_string())?;
+        open_dirs().lock().unwrap_or_else(|e| e.into_inner()).insert(dir.clone());
         // A key of this store only: the store is gone with the directory.
         let key: [u8; 32] = Sha256::digest(format!("oliviadb-embedded {} {n}", std::process::id()).as_bytes()).into();
-        let mem = Arc::new(Memory::open(Config::new(&dir, key)).map_err(|e| e.to_string())?);
-        let app = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
-            .with_profiles(AccessProfiles::new(schema, false)?)
-            .with_native_data()?;
-        Ok(Embedded { app, dir, tenants: AtomicU64::new(0) })
+        let built = (|| {
+            let mut cfg = Config::new(&dir, key);
+            cfg.unsynced = true;
+            let mem = Arc::new(Memory::open(cfg).map_err(|e| e.to_string())?);
+            App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
+                .with_profiles(AccessProfiles::new(schema, false)?)
+                .with_native_data()
+        })();
+        match built {
+            Ok(app) => Ok(Embedded { app, dir, tenants: AtomicU64::new(0), _owner: Some(owner) }),
+            Err(e) => {
+                open_dirs().lock().unwrap_or_else(|e| e.into_inner()).remove(&dir);
+                let _ = std::fs::remove_dir_all(&dir);
+                Err(e)
+            }
+        }
     }
 
     /// A caller of the profile declared for `principal`, in `tenant`.
@@ -96,6 +166,7 @@ impl Embedded {
 
 impl Drop for Embedded {
     fn drop(&mut self) {
+        open_dirs().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.dir);
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

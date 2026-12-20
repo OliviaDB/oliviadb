@@ -26,7 +26,7 @@ The connectors are one Maven module, `com.olivia-db:oliviadb-kafka-connect` (Mav
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-kafka-connect</artifactId>
-  <version>0.6.1</version>
+  <version>0.6.4</version>
 </dependency>
 ```
 
@@ -120,6 +120,14 @@ come from a mapping `total=value.amount,placed=value.created_at`, or are every t
 value. The schema's field types take the text forms a JSON client sends: decimals and timestamps as
 text.
 
+A tombstone has no value, so its node can only be found by a template that uses `{key}`,
+`{key.a.b}` and `{topic}`, never `{value...}`, which is why the example below builds the path from a
+structured key. With `oliviadb.delete.on.null` true (the default) and a template that reads
+`{value...}` the connector logs a warning at start, and a tombstone fails the task (or, with a
+dead-letter queue, goes there and deletes nothing) with an error that names it. For a path built from
+the value, delete with a marker in the value: `oliviadb.delete.field` and `oliviadb.delete.value`
+(for example Debezium's `op` and `d`).
+
 <!-- the connector's README lists every key -->
 
 ```json
@@ -128,11 +136,13 @@ text.
   "config": {
     "connector.class": "com.oliviadb.kafka.connect.OliviaDbSinkConnector",
     "topics": "orders",
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "false",
     "value.converter": "org.apache.kafka.connect.json.JsonConverter",
     "value.converter.schemas.enable": "false",
     "oliviadb.url": "https://oliviadb:8443",
     "oliviadb.api.key": "${file:/etc/oliviadb/secrets.properties:api-key}",
-    "oliviadb.path": "Customer/{value.customer}/Order/{value.no}",
+    "oliviadb.path": "Customer/{key.customer}/Order/{key.no}",
     "oliviadb.fields": "total=value.amount,placed=value.created_at",
     "errors.tolerance": "all",
     "errors.deadletterqueue.topic.name": "orders-dlq"
@@ -175,7 +185,7 @@ converters (Avro, Protobuf), a Debezium source in front, exactly once.
     ```text
     Using the oliviadb-develop skill, set up the OliviaDB Kafka Connect sink for our "orders" topic:
     a profile for the connector that may insert, update and delete Customer/{id}/Order, a connector
-    configuration that maps the record's customer and number to the path and its amount and date to
+    configuration that builds the path from the record's key (customer and number, so the tombstone can delete) and maps its amount and date to
     fields, and a script that produces five records (one update, one tombstone), redelivers the batch
     and shows the nodes are unchanged by the redelivery. Run it against a local Kafka and server.
     ```

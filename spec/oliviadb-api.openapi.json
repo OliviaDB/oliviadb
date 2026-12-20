@@ -1325,6 +1325,10 @@
       },
       "state_delete_request": {
         "properties": {
+          "all": {
+            "description": "true: delete every document of exactly this namespace, not those of the namespaces below it, in one write (all or nothing); not with key or prefix; counted as for prefix",
+            "type": "boolean"
+          },
           "key": {
             "description": "the document's key within the namespace",
             "type": "string"
@@ -1499,6 +1503,54 @@
               }
             ]
           },
+          "items": {
+            "description": "several documents of the namespace written in one transaction (all or nothing), instead of key and value; an item with no key is appended under a fresh key as state_append does",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "index": {
+                  "description": "JSON field names to index for state_search, or false for none (default: every top-level text field)",
+                  "oneOf": [
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "const": false
+                    }
+                  ]
+                },
+                "key": {
+                  "description": "the document's key within the namespace",
+                  "type": "string"
+                },
+                "ttl_ms": {
+                  "description": "expire the document this many ms after it is written; an expired document reads as not found",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "the JSON document (any JSON value)"
+                },
+                "vector": {
+                  "description": "an embedding to store for vector search in state_search",
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "value"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          },
           "key": {
             "description": "the document's key within the namespace",
             "type": "string"
@@ -1538,9 +1590,7 @@
           }
         },
         "required": [
-          "namespace",
-          "key",
-          "value"
+          "namespace"
         ],
         "type": "object"
       },
@@ -6565,7 +6615,7 @@
             "apiKey": []
           }
         ],
-        "summary": "What this server can do: the names of its features (txn.conditions, txn.returning, txn.aggregate-version, errors.provenance, versions.string, watch.start-ack, list.from, list.desc, asof.time, limits) and its transaction limits. A client reads it before it sends an option an older server would refuse or ignore"
+        "summary": "What this server can do: the names of its features (txn.conditions, txn.idempotency, txn.returning, txn.aggregate-version, errors.provenance, versions.string, watch.start-ack, list.from, list.desc, asof.time, limits) and its transaction limits. A client reads it before it sends an option an older server would refuse or ignore"
       }
     },
     "/v1/changes": {
@@ -6842,6 +6892,25 @@
                 "schema": {
                   "properties": {
                     "items": {
+                      "items": {
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "ref": {
+                            "type": "string"
+                          },
+                          "tokens": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "ref",
+                          "path",
+                          "tokens"
+                        ],
+                        "type": "object"
+                      },
                       "type": "array"
                     },
                     "tokens": {
@@ -8207,6 +8276,74 @@
                 "schema": {
                   "properties": {
                     "episodes": {
+                      "items": {
+                        "properties": {
+                          "at_ms": {
+                            "type": "integer"
+                          },
+                          "entities": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "id": {
+                            "type": "integer"
+                          },
+                          "kind": {
+                            "enum": [
+                              "episode"
+                            ]
+                          },
+                          "reason": {
+                            "description": "of a retraction",
+                            "type": "string"
+                          },
+                          "recorded_ts": {
+                            "type": "integer"
+                          },
+                          "scope": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "enum": [
+                              "active",
+                              "superseded",
+                              "disputed",
+                              "retracted"
+                            ]
+                          },
+                          "text": {
+                            "type": "string"
+                          },
+                          "thread": {
+                            "type": "string"
+                          },
+                          "truncated": {
+                            "type": "boolean"
+                          },
+                          "trust": {
+                            "enum": [
+                              "unchecked"
+                            ]
+                          },
+                          "untrusted": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "status",
+                          "scope",
+                          "recorded_ts",
+                          "kind",
+                          "thread",
+                          "at_ms",
+                          "entities",
+                          "text"
+                        ],
+                        "type": "object"
+                      },
                       "type": "array"
                     },
                     "next": {
@@ -9000,6 +9137,71 @@
                 "schema": {
                   "properties": {
                     "facts": {
+                      "items": {
+                        "properties": {
+                          "attr": {
+                            "type": "string"
+                          },
+                          "entity": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "integer"
+                          },
+                          "kind": {
+                            "enum": [
+                              "fact"
+                            ]
+                          },
+                          "reason": {
+                            "description": "of a retraction",
+                            "type": "string"
+                          },
+                          "recorded_ts": {
+                            "type": "integer"
+                          },
+                          "scope": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "enum": [
+                              "active",
+                              "superseded",
+                              "disputed",
+                              "retracted"
+                            ]
+                          },
+                          "trust": {
+                            "type": "number"
+                          },
+                          "valid_from": {
+                            "type": "integer"
+                          },
+                          "valid_to": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "status",
+                          "scope",
+                          "recorded_ts",
+                          "kind",
+                          "entity",
+                          "attr",
+                          "value",
+                          "valid_from",
+                          "valid_to",
+                          "trust"
+                        ],
+                        "type": "object"
+                      },
                       "type": "array"
                     },
                     "next": {
@@ -9484,6 +9686,8 @@
                     },
                     "rows": {
                       "items": {
+                        "description": "one row: a cell for each column, any JSON value",
+                        "items": {},
                         "type": "array"
                       },
                       "type": "array"
@@ -9867,6 +10071,118 @@
                   "properties": {
                     "items": {
                       "description": "the items in rank order: ref, kind (claim, digest, episode), tokens, score, text and, for a claim or digest, its facts",
+                      "items": {
+                        "properties": {
+                          "facts": {
+                            "description": "the facts of a claim or digest item",
+                            "items": {
+                              "properties": {
+                                "attr": {
+                                  "type": "string"
+                                },
+                                "entity": {
+                                  "type": "string"
+                                },
+                                "id": {
+                                  "type": "integer"
+                                },
+                                "scope": {
+                                  "description": "private, team:<name> or tenant",
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "type": "string"
+                                },
+                                "version": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "entity",
+                                "attr",
+                                "value",
+                                "scope"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "kind": {
+                            "enum": [
+                              "claim",
+                              "episode",
+                              "digest"
+                            ]
+                          },
+                          "ref": {
+                            "description": "the reference to cite, such as m3",
+                            "type": "string"
+                          },
+                          "score": {
+                            "type": "number"
+                          },
+                          "superseded_by": {
+                            "description": "an episode whose facts were replaced: the facts that replaced them",
+                            "items": {
+                              "properties": {
+                                "attr": {
+                                  "type": "string"
+                                },
+                                "entity": {
+                                  "type": "string"
+                                },
+                                "id": {
+                                  "type": "integer"
+                                },
+                                "scope": {
+                                  "description": "private, team:<name> or tenant",
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "type": "string"
+                                },
+                                "version": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "entity",
+                                "attr",
+                                "value",
+                                "scope"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "text": {
+                            "type": "string"
+                          },
+                          "tokens": {
+                            "type": "integer"
+                          },
+                          "trust": {
+                            "description": "an episode on a server with no injection guard",
+                            "enum": [
+                              "unchecked"
+                            ]
+                          },
+                          "withheld": {
+                            "description": "the guard flagged the text: it is not here (memory_expand shows it)",
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "ref",
+                          "kind",
+                          "tokens",
+                          "score",
+                          "text"
+                        ],
+                        "type": "object"
+                      },
                       "type": "array"
                     },
                     "overhead_tokens": {
@@ -10629,6 +10945,12 @@
                           },
                           "records": {
                             "items": {
+                              "description": "[aggregate, key]",
+                              "items": {
+                                "type": "string"
+                              },
+                              "maxItems": 2,
+                              "minItems": 2,
                               "type": "array"
                             },
                             "type": "array"
@@ -10881,6 +11203,12 @@
                     },
                     "records": {
                       "items": {
+                        "description": "[aggregate, key]",
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
                         "type": "array"
                       },
                       "type": "array"
@@ -11083,6 +11411,12 @@
                     },
                     "records": {
                       "items": {
+                        "description": "[aggregate, key]",
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
                         "type": "array"
                       },
                       "type": "array"
@@ -12581,6 +12915,52 @@
                 "schema": {
                   "properties": {
                     "items": {
+                      "items": {
+                        "properties": {
+                          "created_ms": {
+                            "type": "integer"
+                          },
+                          "expires_ms": {
+                            "type": "integer"
+                          },
+                          "key": {
+                            "type": "string"
+                          },
+                          "namespace": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "revision": {
+                            "type": "integer"
+                          },
+                          "score": {
+                            "description": "search results only",
+                            "type": "number"
+                          },
+                          "updated_ms": {
+                            "type": "integer"
+                          },
+                          "value": {},
+                          "version": {
+                            "type": "integer"
+                          },
+                          "visibility": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "namespace",
+                          "key",
+                          "value",
+                          "version",
+                          "created_ms",
+                          "updated_ms",
+                          "visibility"
+                        ],
+                        "type": "object"
+                      },
                       "type": "array"
                     },
                     "next": {
@@ -13066,6 +13446,52 @@
                 "schema": {
                   "properties": {
                     "items": {
+                      "items": {
+                        "properties": {
+                          "created_ms": {
+                            "type": "integer"
+                          },
+                          "expires_ms": {
+                            "type": "integer"
+                          },
+                          "key": {
+                            "type": "string"
+                          },
+                          "namespace": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "revision": {
+                            "type": "integer"
+                          },
+                          "score": {
+                            "description": "search results only",
+                            "type": "number"
+                          },
+                          "updated_ms": {
+                            "type": "integer"
+                          },
+                          "value": {},
+                          "version": {
+                            "type": "integer"
+                          },
+                          "visibility": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "namespace",
+                          "key",
+                          "value",
+                          "version",
+                          "created_ms",
+                          "updated_ms",
+                          "visibility"
+                        ],
+                        "type": "object"
+                      },
                       "type": "array"
                     },
                     "next": {
@@ -14418,6 +14844,34 @@
                     },
                     "events": {
                       "description": "the events kept, oldest first",
+                      "items": {
+                        "description": "a change of a path (path, op, version, source_time) or of a memory record (node, ts and the node's description)",
+                        "properties": {
+                          "node": {
+                            "type": "integer"
+                          },
+                          "op": {
+                            "enum": [
+                              "insert",
+                              "replace",
+                              "delete"
+                            ]
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "source_time": {
+                            "type": "integer"
+                          },
+                          "ts": {
+                            "type": "integer"
+                          },
+                          "version": {
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
                       "type": "array"
                     },
                     "first": {

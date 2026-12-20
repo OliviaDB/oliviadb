@@ -365,7 +365,8 @@ impl Native {
     ) -> Result<(Value, u64), Problem> {
         let keep_ms = match (idem, &v.guard.profile.idempotency) {
             (None, _) => 0,
-            (Some(k), _) if k.is_empty() || k.len() > 255 || k.chars().any(|c| c.is_control()) => {
+            // 1 to 255 characters, as spec/schema.md 6.4 says (OliviaDB/oliviadb#570: the server counted bytes).
+            (Some(k), _) if k.is_empty() || k.chars().count() > 255 || k.chars().any(|c| c.is_control()) => {
                 return Err(inv("idempotency_key: 1 to 255 characters, no control characters"));
             }
             (Some(_), None) => {
@@ -400,6 +401,11 @@ impl Native {
                 if !ident(n) || !named.insert(n) {
                     return Err(inv(format!("as {n}: a name of letters, digits and _ , not used twice in the transaction")));
                 }
+            }
+            // `+` assigns a new key: only an insert (or the put that creates a node) has one to assign. On another
+            // operation the path would name a key the caller never wrote (issue 597).
+            if wants_auto(&o.path) && !matches!(o.op.as_str(), "insert" | "put") {
+                return Err(at_op(inv(format!("{} {}: `+` (an assigned key) is only for an insert path", o.op, o.path)), i));
             }
             let probe;
             let plain = refs(&o.path).is_empty() && !wants_auto(&o.path);
@@ -852,6 +858,11 @@ impl Native {
     }
 
     /// Whether a decision shows a field unmasked: what a caller may learn the value of.
+    /// Whether the read grant covers the field (a mask aside).
+    pub(super) fn granted_field(d: &Decision, f: &str) -> bool {
+        !(d.fields.as_ref().is_some_and(|x| !x.iter().any(|n| n == f)) || d.except.iter().any(|e| e == f))
+    }
+
     pub(super) fn field_shown(v: &View, agg: &Agg, ty: &TypeInfo, d: &Decision, f: &str) -> bool {
         !(d.fields.as_ref().is_some_and(|x| !x.iter().any(|n| n == f)) || d.except.iter().any(|e| e == f) || Native::mask_of(v, agg, ty, f).is_some())
     }

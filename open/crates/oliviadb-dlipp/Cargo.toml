@@ -1,0 +1,26 @@
+[package]
+name = "oliviadb-dlipp"
+description = "OliviaDB: source-to-source translator of EXEC DLI commands in COBOL programs to DL/I calls (CALL 'CBLTDLI') with the DL/I interface block"
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "oliviadb_dlipp"
+
+[[bin]]
+name = "oliviadb-dlipp"
+path = "src/main.rs"
+
+[[bin]]
+name = "oliviadb-cobc"
+path = "src/bin/cobc.rs"
+
+[dependencies]
+oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.6.4" }
+
+[dev-dependencies]
+tempfile = "3"

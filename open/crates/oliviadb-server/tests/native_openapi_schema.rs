@@ -47,3 +47,61 @@ fn the_schema_document_types_the_fields_the_profile_shows() {
     // The generic document stays as it is.
     assert!(d["paths"]["/v1/lookup/{index}"].is_object());
 }
+
+const NARROW: &str = r#"schema o version 1
+aggregate Customer {
+  key id: string(12)
+  1 name: string(40)
+  2 credit: decimal(18,2)
+  3 email: string(60) optional
+  4 tier: string(10) optional
+}
+profile narrow for service "svc" {
+  get    Customer/{id}
+  insert Customer
+  update Customer/{id} fields(name, credit, email)
+}
+"#;
+
+/// Issue 589: an update grant restricted to fields has `patch`, with the granted fields only.
+#[test]
+fn a_field_restricted_update_grant_has_patch_with_the_granted_fields() {
+    let t = T::with_schema("oa589", NARROW);
+    let d = t.ok("GET", "/v1/openapi/schema.json", Value::Null);
+    let item = &d["paths"]["/v1/aggregates/Customer/{id}"];
+    let patch = &item["patch"];
+    assert!(patch.is_object(), "{item}");
+    let mut names: Vec<&str> = patch["requestBody"]["content"]["application/json"]["schema"]["properties"]["fields"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["credit", "email", "name"]);
+}
+
+const MASKED: &str = r#"schema o version 1
+aggregate Customer {
+  key id: string(12)
+  1 name: string(40)
+  2 credit: decimal(18,2)
+  3 email: string(60) optional
+}
+profile ro for service "svc" {
+  mask Customer.name partial(2)
+  get  Customer/{id}
+}
+"#;
+
+/// Issue 590: a masked field is in `<Type>Fields` (the answer has it, masked, as a string); the schema
+/// forbids other members, so leaving it out made every answer invalid.
+#[test]
+fn a_masked_field_is_in_the_fields_schema_as_a_string() {
+    let t = T::with_schema("oa590", MASKED);
+    let d = t.ok("GET", "/v1/openapi/schema.json", Value::Null);
+    let f = &d["components"]["schemas"]["CustomerFields"];
+    assert_eq!(f["properties"]["name"]["type"], "string", "{f}");
+    assert!(f["properties"]["name"].get("maxLength").is_none(), "a mask changes the value: {f}");
+    assert!(f["required"].as_array().unwrap().iter().any(|x| x == "name"), "{f}");
+}

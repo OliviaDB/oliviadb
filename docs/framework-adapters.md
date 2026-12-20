@@ -196,7 +196,7 @@ The customer Acme prefers invoices in EUR.
 * **Stores:** one document per memory record (content, scope, categories, importance, times and
   the embedding), one namespace per scope path, under `root` (default `["crewai", "memory"]`).
 * **Limits:** `save(records)` is not atomic: it writes the records one by one, and a record the server refuses
-  leaves the ones before it stored. OliviaDB takes vectors of any length, so the adapter keeps the first vector length
+  leaves the ones before it stored. A namespace takes vectors of one length (the server refuses another), and the adapter also keeps the first vector length
   written under a root and refuses a write or search with another one (`ValueError`): keep one
   embedding model per root. CrewAI's `Memory` needs a real LLM for consolidation (a `remember`
   that finds a similar record) and for `depth="deep"` recall; the adapter does not call one. The search is by CrewAI's embeddings, not OliviaDB's
@@ -679,7 +679,7 @@ It prints `1 [ { type: 'text', text: 'My order 1234 is late.' } ]`.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-langchain4j</artifactId>
-  <version>0.6.1</version>
+  <version>0.6.4</version>
 </dependency>
 ```
 
@@ -744,7 +744,7 @@ It prints `2 messages, the first: Give me an email receipt.`
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-spring-ai</artifactId>
-  <version>0.6.1</version>
+  <version>0.6.4</version>
 </dependency>
 ```
 
@@ -873,7 +873,7 @@ It prints `2 messages, the first: Give me an email receipt.` and `true`.
 | --- | --- |
 | `CERTIFICATE_VERIFY_FAILED`, `unable to verify the first certificate`, `PKIX path building failed` | The client does not trust the server's certificate. Pass the certificate file as the CA: `ca_file=` (Python), `caFile` (Node.js), `.caFile(Path.of(...))` on the Java builder. A server behind a certificate from a public authority needs none. Use the host name the certificate names (`localhost` for the examples). The Python client does not retry a certificate failure: it ends at once with `UnavailableError` (status 503, `retryable=False`) whose text is `... localhost: [SSL: CERTIFICATE_VERIFY_FAILED] ... (the request did not reach the server: its certificate is not trusted; pass ca_file=)`: the status 503 and the exception type say "server unavailable", but the server was never reached; read the text after the colon. |
 | `403` (`ForbiddenError`; the server's text is `state_append is not granted to this caller`, or the same with the operation's name, `state_put` and so on) | The key's profile does not allow the call: writing state and memory needs the `write` scope, reading `read`; an agent policy may also limit namespaces and fields. Create a key with the profiles the adapter needs ([the container image](docker.md), [Agent state](agent-memory.md#agent-state)). |
-| `401 https://olivia-db.com/problems/unauthorized: unknown API key` (Python: `OliviaDbError`, no subclass) | The key is missing or wrong: check `OLIVIADB_KEY` (the file's content, no trailing text) and that the server has the hash of that key. |
+| `401 https://olivia-db.com/problems/unauthorized: unknown API key` (Python: `OliviaDbError`, no subclass) | The key is missing or wrong: check `OLIVIADB_KEY` (the file's content, no trailing text) and that the server has the hash of that key. The answer can take up to 5 s after earlier failures from the same address (the anti-guessing back-off; a success does not reset it): a test of a wrong key should not assert a short time. |
 | A second process, or another application, sees nothing the first saved | State is private to the principal that wrote it. Use the same key (or one of the same principal) and the same `root` namespace and the same session, thread or memory id. A different `root` is a different, empty space. |
 | Two frameworks overwrite each other's data | They share a root. Give each application and each framework its own root (`["langgraph", "support"]`, `["crewai", "support"]`); their document formats differ. |
 | `413 body-too-large` (`request bodies are limited to 1048576 bytes`) | One request body passed 1 MiB: see the limits table above. |

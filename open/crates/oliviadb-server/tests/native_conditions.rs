@@ -198,6 +198,9 @@ fn a_single_patch_or_put_answers_returning_as_a_transaction_does() {
     // Without `returning` the answer is as it was.
     let r = t.ok("PATCH", "/v1/aggregates/Account/A1", json!({"fields": {"hits": 5}}));
     assert!(r.get("values").is_none());
+    // An `add` answers the new value of the field it added to, with no `returning` (issue 583, docs network-api).
+    let r = t.ok("PATCH", "/v1/aggregates/Account/A1", json!({"add": {"balance": "1.00"}}));
+    assert_eq!(r["values"], json!({"balance": "12.00"}));
     // PUT answers the same way.
     let r = t.ok("PUT", "/v1/aggregates/Account/A1", json!({"fields": {"balance": "2.00", "status": "open", "owner": "Z", "hits": 6}, "returning": ["hits"]}));
     assert_eq!(r["values"], json!({"hits": 6}));

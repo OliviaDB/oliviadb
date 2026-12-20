@@ -266,6 +266,34 @@ impl Interval {
         self.plus(o.negate()?)
     }
 
+    /// `extract(field FROM interval)` as (digits, scale) of a numeric. PostgreSQL 16 documentation, 9.9.1 "EXTRACT,
+    /// date_part" (https://www.postgresql.org/docs/16/functions-datetime.html#FUNCTIONS-DATETIME-EXTRACT): the fields
+    /// "match the interpretation used by the interval output function" (so `extract(minutes from '80 minutes')` is 20);
+    /// `month` is the months modulo 12, `year` the years of the months field, `century`, `decade` and `millennium` the
+    /// year field divided by 100, 10 and 1000, `day` the number of days, `hour` unrestricted, `epoch` the total number
+    /// of seconds. The page gives no month length for `epoch` and no rule for `quarter`, `week` and the weekday fields
+    /// of an interval, so those are refused (0A000) instead of guessed.
+    pub fn extract(self, field: &str) -> Result<(i128, u32), String> {
+        let years = (self.months / 12) as i128;
+        let whole = |v: i128| Ok((v, 0));
+        let sec_us = self.micros % 60_000_000;
+        match field {
+            "year" | "years" => whole(years),
+            "month" | "months" => whole((self.months % 12) as i128),
+            "day" | "days" => whole(self.days as i128),
+            "hour" | "hours" => whole((self.micros / 3_600_000_000) as i128),
+            "minute" | "minutes" => whole((self.micros / 60_000_000 % 60) as i128),
+            "second" | "seconds" => Ok((sec_us as i128, 6)),
+            "milliseconds" | "millisecond" => Ok((sec_us as i128, 3)),
+            "microseconds" | "microsecond" => whole(sec_us as i128),
+            "decade" | "decades" => whole(years / 10),
+            "century" | "centuries" => whole(years / 100),
+            "millennium" | "millennia" => whole(years / 1000),
+            "epoch" if self.months == 0 => Ok((self.days as i128 * USEC_DAY as i128 + self.micros as i128, 6)),
+            f => Err(format!("0A000:extract({f} FROM interval) is not supported for this interval (the documentation does not define it)")),
+        }
+    }
+
     /// The order PostgreSQL compares intervals in: a month is 30 days, a day 24 hours.
     pub fn key(self) -> i128 {
         (self.months as i128 * 30 + self.days as i128) * USEC_DAY as i128 + self.micros as i128
@@ -330,6 +358,17 @@ impl Interval {
         v.extend_from_slice(&self.days.to_be_bytes());
         v.extend_from_slice(&self.months.to_be_bytes());
         v
+    }
+
+    /// The value of the binary form (`interval_recv`, PostgreSQL 16 `src/backend/utils/adt/timestamp.c`):
+    /// time as microseconds (int64), days (int32), months (int32), 16 bytes.
+    pub fn from_binary(b: &[u8]) -> Option<Interval> {
+        let b: [u8; 16] = b.try_into().ok()?;
+        Some(Interval {
+            micros: i64::from_be_bytes(b[..8].try_into().ok()?),
+            days: i32::from_be_bytes(b[8..12].try_into().ok()?),
+            months: i32::from_be_bytes(b[12..].try_into().ok()?),
+        })
     }
 
     /// The text PostgreSQL writes with `IntervalStyle` postgres: `1 year 2 mons 3 days

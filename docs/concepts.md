@@ -180,7 +180,7 @@ A transaction's writer is answered only when its commit is durable, but readers 
 until then: another reader, or a change stream, can see a commit of native aggregates, agent state
 or agent memory in the interval between its being appended and its being synced to the log (a group
 commit interval, a few milliseconds at most). If the server dies in that interval, that commit is
-lost although it was read, and its writer got no answer. See [features](features.md#8-dli)
+lost although it was read, and its writer got no answer. See [features](features.md#dli)
 for what the DL/I sync point does differently.
 **A transaction may write any records of the database**: a transfer between two customers
 (the debit, the credit and an entry on each account) is one ACID transaction, whichever

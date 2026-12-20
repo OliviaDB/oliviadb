@@ -58,6 +58,7 @@ pub const USAGE: &str = "usage:
   oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json]
   oliviadb schema  apply FILE --store DIR [--lib DIR...]
   oliviadb codegen FILE --lang rust|ts|python|java|openapi --out DIR [--profile NAME] [--sdk version:REQ|path:DIR|git:URL[#REV]] [--plural Type=word]... [--package NAME] [--validation] [--spring] [--api 1|2] [--admin]
+  oliviadb codegen java --dbd DIR... --psb DIR... [--copybooks DIR]... [--copybook-map FILE] [--target spring-boot-4|spring-boot-3|plain] [--package NAME] [--out DIR] [--emit-json FILE]
   oliviadb schema  client FILE --lang rust|ts|python|java|openapi --profile NAME --out DIR [the options of codegen]
   oliviadb profile check FILE [--profile NAME]
   oliviadb migrate --dir DIR [--store DIR] [--server URL] [--key-file FILE] [--ca-file FILE] [--dry-run] [--allow-breaking] [--page N] [--concurrency N] [--json]
@@ -67,7 +68,7 @@ pub const USAGE: &str = "usage:
   oliviadb layouts copybook --from FILE|- [--out FILE]
   oliviadb --help | -h               this text; `oliviadb COMMAND [SUBCOMMAND] --help` prints the lines of that command
   (oliviadb database ... and oliviadb psb ... are synonyms of oliviadb schema ... and oliviadb profile ...)
-exit codes: 0 done; 1 `status` found the server write-frozen; 2 a refusal: a schema or plan that is invalid or breaking, an unknown --profile name, a check or verify that found a difference; 3 a usage or I/O error (an unknown command or flag, a missing argument, a file that cannot be read, a server that cannot be reached)";
+exit codes: 0 done; 1 `status` found the server write-frozen; 2 a refusal: a schema or plan that is invalid or breaking, an unknown --profile name, a load the data refuses (a key already stored), a check or verify that found a difference; 3 a usage or I/O error (an unknown command or flag, a missing argument, a file that cannot be read, a server that cannot be reached)";
 
 /// The usage lines of `argv`'s command (and subcommand, when the usage has lines for it); the
 /// whole usage when it has none.
@@ -154,19 +155,24 @@ const FLAGS: &[(&str, &str)] = &[
     ("--audit", "the audit file (with --schema)"),
     ("--reset", "stats: set the counters to zero after reading them"),
     ("--refresh", "stats: recount the types before printing"),
-    ("--lang", "rust, ts, python or java"),
+    ("--lang", "rust, ts, python, java or openapi"),
     ("--profile", "the profile whose client is generated, or the one to check"),
     ("--sdk", "where the generated code finds the SDK (version:REQ, path:DIR or git:URL[#REV])"),
     ("--plural", "Type=word: the plural of a type name"),
-    ("--package", "the package or crate name of the generated code"),
+    ("--package", "the name of the generated unit: Java package, Rust crate, Python package (API 2: module), TypeScript file"),
     ("--validation", "generate validation annotations"),
     ("--spring", "generate Spring Data mappings (java)"),
     ("--api", "1 (the default) or 2: the typed facade of 0.6 (2 needs --profile or --admin)"),
     ("--admin", "with --api 2: the whole schema with every grant, in place of --profile"),
     ("--replace", "load, text format: put the input in place of the store's contents, all or nothing in one commit (not with --chunk, --sorted or --unsorted)"),
+    ("--sorted", "load: the input is in key order (the default; an input that is not is refused and the database is left unchanged)"),
+    ("--unsorted", "load: the input is in any order (needed to load an unloaded extract under a reordered DBD or schema)"),
     ("--against", "the store or schema file to compare with"),
     ("--write", "write the formatted text back to the file"),
-    ("--name", "schema export: the database to export"),
+    (
+        "--name",
+        "schema export, import-ddl: the name of the schema written (default imported); it does not choose a database: every DBD and PSB of --lib is exported",
+    ),
     ("--dir", "the directory of migration files (dev: the server's working directory: schema, key, config, data)"),
     ("--dry-run", "plan and print, change nothing"),
     ("--allow-breaking", "apply a breaking change too"),
@@ -491,6 +497,8 @@ fn run_with_err(argv: &[String], out: &mut dyn Write, err: &mut dyn Write, inges
         crate::dev::run(&argv[1..], out)
     } else if cmd == "migrate" {
         crate::migrate_cmd::run(&argv[1..], out)
+    } else if cmd == "codegen" && argv.get(1).map(String::as_str) == Some("java") {
+        crate::codegen_dli::run(&argv[2..], out)
     } else if cmd == "codegen" {
         crate::schema_cmd::run("schema", argv, out)
     } else if let Some(k) = kind {
@@ -858,7 +866,41 @@ fn extract(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     Ok(0)
 }
 
+/// `oliviadb load`: a load the data refuses (a key already stored, bad JSON or hierarchy, a duplicate key: an invalid
+/// input) exits 2, "a refusal"; a failure of the store or the files stays 3, "a usage or I/O error".
 fn load(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -> Result<i32, String> {
+    match load_run(a, out, ingest) {
+        Err(LoadErr::Refused(m)) => {
+            eprintln!("oliviadb load: {m}");
+            Ok(2)
+        }
+        Err(LoadErr::Other(m)) => Err(m),
+        Ok(c) => Ok(c),
+    }
+}
+
+/// Why a load ended: the data was refused, or something else failed.
+enum LoadErr {
+    Refused(String),
+    Other(String),
+}
+
+impl From<String> for LoadErr {
+    fn from(m: String) -> LoadErr {
+        LoadErr::Other(m)
+    }
+}
+
+impl From<oliviadb_dli::Error> for LoadErr {
+    fn from(e: oliviadb_dli::Error) -> LoadErr {
+        match e {
+            oliviadb_dli::Error::Invalid(m) | oliviadb_dli::Error::Engine(oliviadb_core::Error::Invalid(m)) => LoadErr::Refused(m),
+            e => LoadErr::Other(e.to_string()),
+        }
+    }
+}
+
+fn load_run(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -> Result<i32, LoadErr> {
     check_chunk(a)?;
     // The input files are looked at before the store is opened: opening creates the store
     // directory, and a load that cannot read its input must leave nothing behind
@@ -870,19 +912,18 @@ fn load(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) ->
     let rt = if a.ascii { Runtime::ASCII_BE } else { Runtime::EBCDIC };
     match a.format.as_deref() {
         None | Some("text") => {}
-        Some(f) => return load_format(a, f, &mut sys, rt, out, ingest),
+        Some(f) => return Ok(load_format(a, f, &mut sys, rt, out, ingest)?),
     }
     if a.replace {
         // The whole input replaces what the store holds, all or nothing (docs/operations.md).
         if a.chunk.is_some() || a.sorted.is_some() {
-            return Err("--replace reads the whole input as one commit: it takes no --chunk, --sorted or --unsorted".into());
+            return Err(LoadErr::Other("--replace reads the whole input as one commit: it takes no --chunk, --sorted or --unsorted".into()));
         }
         let started = std::time::Instant::now();
         let (dbd, n) = match &a.input {
             Some(p) => sys.replace_text(std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?), rt),
             None => sys.replace_text(std::io::stdin().lock(), rt),
-        }
-        .map_err(|e| e.to_string())?;
+        }?;
         writeln!(out, "replaced the contents of {dbd} with {n} segments").map_err(|e| e.to_string())?;
         eprintln!("oliviadb load --replace: {n} segments in {:.1} s (one commit)", started.elapsed().as_secs_f64());
         return Ok(0);
@@ -897,8 +938,7 @@ fn load(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) ->
             sys.load_text_with(std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?), rt, &opts)
         }
         None => sys.load_text_with(std::io::stdin().lock(), rt, &opts),
-    }
-    .map_err(|e| e.to_string())?;
+    }?;
     writeln!(out, "loaded {n} segments into {dbd}").map_err(|e| e.to_string())?;
     eprintln!(
         "oliviadb load: {n} segments in {:.1} s ({} chunks, at most {} segments and {} table bytes held)",

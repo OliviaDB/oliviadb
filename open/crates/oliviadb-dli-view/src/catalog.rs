@@ -96,7 +96,7 @@ fn enc_of(it: &crate::cobol::data::Item) -> Enc {
     match it.usage {
         Usage::Packed => Enc::Packed { scale, signed },
         Usage::Binary => Enc::Binary { scale, signed },
-        Usage::Float | Usage::Pointer | Usage::National => Enc::Hex,
+        Usage::Float | Usage::Double | Usage::Pointer | Usage::National => Enc::Hex,
         Usage::Display if numeric && !it.sign_separate => Enc::Zoned { scale, signed },
         Usage::Display => Enc::Char,
     }
@@ -152,7 +152,8 @@ fn layout_from(r: &Record, io: usize, base: usize, len: usize, member: Option<&s
                     match it.usage {
                         Usage::Packed => " COMP-3",
                         Usage::Binary => " BINARY",
-                        Usage::Float => " COMP-1/2",
+                        Usage::Float => " COMP-1",
+                        Usage::Double => " COMP-2",
                         _ => "",
                     }
                 ),

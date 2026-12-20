@@ -598,6 +598,7 @@ impl Server {
                     types.resize(count, 0);
                     let stmt = sess.parse(&q)?;
                     sess.infer_param_types(&stmt, &mut types);
+                    let stmt = sess.bind_param_types(stmt, &types);
                     prepared.insert(name, Prepared { stmt: Arc::new(stmt), params: types });
                     out.msg(b'1', &[]);
                     Ok(())

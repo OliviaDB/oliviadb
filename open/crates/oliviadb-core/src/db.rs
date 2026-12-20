@@ -108,7 +108,7 @@ impl Default for Options {
             memtable_bytes: 8 << 20,
             block_size: 16 << 10,
             bloom_bits_per_key: 10,
-            compression: std::env::var("OLIVIADB_TABLE_COMPRESSION").ok().and_then(|v| Codec::parse(&v)).unwrap_or_default(),
+            compression: Codec::process_default(),
             l0_compaction_trigger: 4,
             level1_bytes: 64 << 20,
             level_ratio: 10,
@@ -2155,7 +2155,21 @@ impl Db {
         let mut it = self.iter(u64::MAX);
         it.seek(first)?;
         if it.valid() && it.key() <= last {
-            return Err(Error::Invalid("a disjoint bulk load: the tree already holds keys in its range".into()));
+            // The first stored key in the range is named (hex, the end of the message), so that a layer that knows
+            // the key's layout can say which record is already there (issue 613).
+            let hex: String = it.key().iter().map(|b| format!("{b:02x}")).collect();
+            return Err(Error::Invalid(format!("a disjoint bulk load: the tree already holds keys in its range (first key found: 0x{hex})")));
+        }
+        // A deleted key is invisible to the cursor above but is stored as a tombstone; a bulk load
+        // under it would be hidden by it (the load answers its count and reads show nothing).
+        for mem in std::iter::once(&self.mem).chain(self.imm.iter().map(|i| &*i.mem)) {
+            if let Some((k, _)) = mem.range_from(first).next()
+                && k.key.as_slice() <= last
+            {
+                return Err(Error::Invalid(
+                    "a disjoint bulk load: the tree holds deleted keys (tombstones) in its range; load without the sorted bulk load".into(),
+                ));
+            }
         }
         for lv in &self.levels {
             for (m, _) in lv {

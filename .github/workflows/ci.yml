@@ -171,6 +171,25 @@ jobs:
       - name: Run the examples
         run: python3 tools/docs-snippets.py
 
+  # AWS CardDemo's IMS batch programs (docs/carddemo-ims.md): CardDemo fetched at the commit
+  # tools/carddemo-ims/run.sh pins, its programs built unmodified with oliviadb-cobc
+  # (GnuCOBOL with the EXEC DLI translation built in) and run with oliviadb-dlirun; their output files are checked against the data
+  # they were loaded from, and the database is read over HTTP from oliviadb-server.
+  carddemo-ims:
+    runs-on: ubuntu-24.04
+    # GnuCOBOL 3.2 or later is needed (cob_last_runtime_error, EXEC DLI translation); Ubuntu 24.04
+    # ships 3.1.2, Debian trixie 3.2. Rust's trixie image, pinned by digest.
+    container: rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: GnuCOBOL 3.2, psql and Python
+        run: apt-get update -q && apt-get install -yq gnucobol postgresql-client python3 curl
+      - name: CardDemo on OliviaDB
+        run: bash tools/carddemo-ims/run.sh --from-checkout "$RUNNER_TEMP/carddemo"
+
   # The upgrade test (tools/upgrade-test/upgrade.sh): the previous published release writes
   # aggregates, agent memory, vectors, proposals and DL/I segments to a directory; the build here
   # starts on it and reads and writes everything; the format mark and the way back (the refusal of

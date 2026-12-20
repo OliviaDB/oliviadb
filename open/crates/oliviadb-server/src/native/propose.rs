@@ -207,13 +207,15 @@ impl Native {
         }
         if app.audit_proposal_redacted {
             // `audit_proposal_text: "redacted"`: the free text may hold personal data, as SQL text
-            // may; the log keeps its size and a digest to match it with the proposal.
+            // may; the log keeps its size and a keyed digest (HMAC-SHA-256, a key the log does not
+            // hold) to match it with the proposal. An unkeyed hash of a short text can be reversed
+            // by guessing (OliviaDB/oliviadb#598).
             if let Some(o) = e.as_object_mut() {
                 for k in ["reason", "decision", "error"] {
                     if let Some(Value::String(t)) = o.remove(k) {
-                        let d: String = crate::auth::sha256(t.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+                        let d: String = oliviadb_memory::crypto::hmac(&app.audit_digest_key, t.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
                         o.insert(format!("{k}_bytes"), json!(t.len()));
-                        o.insert(format!("{k}_sha256"), json!(d));
+                        o.insert(format!("{k}_hmac_sha256"), json!(d));
                     }
                 }
             }

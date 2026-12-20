@@ -70,7 +70,15 @@ workflow is meant to run once the repository is public.
    `tools/check-open-deps.sh` and `cargo` refuse a mismatch), refresh `Cargo.lock`. Review the editions table
    ("What each edition has", pricing and contact in `docs/enterprise.md`, and the editions page of the site),
    then bump `<!-- editions-reviewed: X.Y.Z -->` in `docs/enterprise.md`; `tools/check_editions_reviewed.py`
-   (in `check.sh` and in the release workflow) fails a release whose marker is older. Commit (`git commit -s`).
+   (in `check.sh` and in the release workflow) fails a release whose marker is older. Regenerate the status
+   page: close the release's milestone, check that the next ones say what they bring, then run
+   `python3 tools/status.py --update` (latest release, releases and roadmap from `CHANGELOG.md` and the
+   milestones); update its "What you can use today" table when the release moved an area; `tools/status.py`
+   (in `check.sh` and in the release workflow) fails a release the page was not regenerated for.
+   Review the three agent skills (`skills/*/SKILL.md`) against the release's `CHANGELOG.md` section:
+   add what an agent now needs to know, remove what stopped being true, and keep them inside their
+   line budgets (`tools/check_skills.py`, in `check.sh`, also checks that every command, flag, MCP tool,
+   configuration key and variable they name exists). Commit (`git commit -s`).
 4. `git tag -s vX.Y.Z -m "OliviaDB X.Y.Z"` and `git push origin vX.Y.Z`.
 5. Watch the workflow. Then check: the Release has every archive, `SHA256SUMS` and the SBOM;
    `docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:X.Y.Z` lists both platforms (and

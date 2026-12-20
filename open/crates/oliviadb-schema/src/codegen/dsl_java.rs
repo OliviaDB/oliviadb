@@ -154,6 +154,7 @@ pub const RUNTIME_ABI: u32 = 2;
 /// Every class generated code may name, and where it is: a file imports the ones it uses, in
 /// alphabetical order, nothing else.
 const IMPORTABLE: &[(&str, &str)] = &[
+    ("JsonTransport", "com.oliviadb.client.JsonTransport"),
     ("NativeClient", "com.oliviadb.client.NativeClient"),
     ("NativeTransport", "com.oliviadb.client.NativeTransport"),
     ("OliviaDbClient", "com.oliviadb.client.OliviaDbClient"),
@@ -201,6 +202,19 @@ const IMPORTABLE: &[(&str, &str)] = &[
     ("Objects", "java.util.Objects"),
     ("Nullable", "org.jspecify.annotations.Nullable"),
 ];
+
+/// The generated class of a node type that is also a class the generated code imports (a node type
+/// `Node` generates `NodePath`, the runtime's own class): the class name, with its origin.
+pub fn runtime_clash(m: &Dsl) -> Option<(String, String, &'static str)> {
+    for n in &m.nodes {
+        for class in [n.name.clone(), format!("{}Path", n.name), format!("{}Pattern", n.name), format!("{}Repository", n.name)] {
+            if let Some((_, fq)) = IMPORTABLE.iter().find(|(sym, _)| *sym == class) {
+                return Some((n.tpath.clone(), class, fq));
+            }
+        }
+    }
+    None
+}
 
 /// Whether `word` occurs in `body` as a name (not inside a longer identifier).
 fn names(body: &str, word: &str) -> bool {
@@ -687,6 +701,7 @@ impl W<'_> {
         b.push_str(&format!(
             "\n    /** The typed path of this node, as the answer named it.\n     * @throws IllegalStateException if the model has no server path\n     */\n    public {name}Path node() {{\n        if (path == null) {{\n            throw new IllegalStateException(\"{name} was not read from the server: no path\");\n        }}\n        {key_check}return new {name}Path(path);\n    }}\n"
         ));
+        b.push_str(&self.ref_ctors(&n));
         if let Some(first) = &first_children {
             b.push_str(&format!(
                 "\n    /** Whether this node was read with its subtree ({{@code tree()}}): the children are the empty {{@link Children#notRead}} list otherwise. */\n    @com.fasterxml.jackson.annotation.JsonIgnore\n    public boolean isTree() {{\n        return {first}.isRead();\n    }}\n"
@@ -1137,6 +1152,29 @@ impl W<'_> {
         }
     }
 
+    /// A constructor per reference field (OliviaDB/oliviadb#567): the key parts the field stores,
+    /// written as the server shows the reference ({@code Ref.to(path)} writes every level of a path,
+    /// which is right only for a reference that starts at the root).
+    fn ref_ctors(&self, n: &DNode) -> String {
+        let mut out = String::new();
+        for c in self.m.ref_ctors(n) {
+            let tn = self.m.nodes[c.target].name.clone();
+            let ps: Vec<String> = c.params.iter().map(|p| format!("{} {}", self.decl_ty(&self.m.nodes[p.node], &p.part, &p.ty, false), id(&p.name))).collect();
+            let levels: Vec<String> =
+                c.levels.iter().map(|l| format!("Path.levelOf({})", l.iter().map(|&i| id(&c.params[i].name)).collect::<Vec<_>>().join(", "))).collect();
+            let body = if levels.len() == 1 { levels[0].clone() } else { format!("String.join(\"/\", {})", levels.join(", ")) };
+            out.push_str(&format!(
+                "\n    /**\n     * The value of {{@code {}}} ({{@code ref {}}}) for the {{@code {}}} with these key parts: the levels the\n     * reference stores, as the server shows it ({{@code Ref.to}} writes every level of a path, which is right\n     * for a reference that starts at the root).\n     */\n    public static Ref<{tn}> {}Ref({}) {{\n        return new Ref<>({body});\n    }}\n",
+                c.field,
+                c.decl,
+                c.target_tpath,
+                id(&c.field).trim_end_matches('_'),
+                ps.join(", ")
+            ));
+        }
+        out
+    }
+
     /// A node step's parameters and the expression of its level text.
     fn level_params(&self, n: &DNode) -> (String, String) {
         let mut ps = vec![];
@@ -1294,6 +1332,9 @@ impl W<'_> {
                 SpringMode::Append => ("appendOnly", format!(",\n                        m -> new {}.New({})", n.name, new_args.join(", ")), children_line),
                 SpringMode::Read => ("readOnly", String::new(), String::new()),
             };
+            // The profile's tree read (`get X/{id}/**`): `findById(id, Fetch.tree())` needs it bound
+            // (OliviaDB/oliviadb#574; `AggregateMapping.withTree`, and `CanTree` on the generated path).
+            let children_line = if n.tree { format!("{children_line}\n                .withTree({}::key)", n.name) } else { children_line };
             beans.push_str(&format!(
                 "\n    @Bean\n    public AggregateMapping<{}, {id_ty}> {}Mapping() {{\n        return AggregateMapping.{factory}(\n                        {}.class,\n                        {id_ty}.class,\n                        {},\n                        {}::{key_prop},\n                        {}::key,\n                        {}.all(){new_arg}){range_line}{children_line}{idx_bindings};\n    }}\n",
                 n.name,
@@ -1505,7 +1546,7 @@ pub fn render(m: &Dsl, package: Option<&str>) -> Vec<(String, String)> {
     w.file(
         &db,
         format!(
-            "/** Schema {{@code {}}} version {}{}: the typed database. */\npublic class {db} extends Db {{\n{constants}\n    /** The release of the generator and the runtime interface the code was written for. */\n    public static final String GENERATOR = {};\n\n    public static final int RUNTIME_ABI = ModelType.requireRuntime(GENERATOR, {RUNTIME_ABI});\n\n    public {db}(OliviaDbClient client) {{\n        super(client);\n    }}\n\n    public {db}(NativeTransport client) {{\n        super(client);\n    }}\n}}\n",
+            "/** Schema {{@code {}}} version {}{}: the typed database. */\npublic class {db} extends Db {{\n{constants}\n    /** The release of the generator and the runtime interface the code was written for. */\n    public static final String GENERATOR = {};\n\n    public static final int RUNTIME_ABI = ModelType.requireRuntime(GENERATOR, {RUNTIME_ABI});\n\n    public {db}(OliviaDbClient client) {{\n        super(client);\n    }}\n\n    /** Any client that sends JSON requests, such as the in-process {{@code EmbeddedClient}}. */\n    public {db}(JsonTransport client) {{\n        super(client);\n    }}\n\n    public {db}(NativeTransport client) {{\n        super(client);\n    }}\n}}\n",
             m.schema,
             m.version,
             m.profile.as_ref().map(|p| format!(", profile {{@code {p}}}")).unwrap_or_default(),

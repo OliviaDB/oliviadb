@@ -1,0 +1,25 @@
+       TESTSUITE "Item lookup on a real DL/I database"
+
+       AFTER EACH
+           CALL 'oliviadb_test_reset'
+       END-AFTER
+
+       TESTCASE "finds an item that was added"
+           MOVE 'I00001BOLT          ' TO ITEM-IO
+           PERFORM ADD-ITEM
+           MOVE 'I00001' TO WS-ITEMNO
+           PERFORM GET-ITEM
+           EXPECT WS-FOUND TO BE 'Y'
+           EXPECT DESCR TO BE 'BOLT          '
+
+       TESTCASE "the reset took the item away"
+           MOVE 'I00001' TO WS-ITEMNO
+           PERFORM GET-ITEM
+           EXPECT WS-FOUND TO BE 'N'
+           EXPECT PCB-STATUS TO BE 'GE'
+
+       TESTCASE "a second insert of the same key is II"
+           MOVE 'I00002NUT           ' TO ITEM-IO
+           PERFORM ADD-ITEM
+           PERFORM ADD-ITEM
+           EXPECT PCB-STATUS TO BE 'II'

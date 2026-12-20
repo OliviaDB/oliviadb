@@ -1,0 +1,44 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Run script of COBOL Check ($1: the generated test program, testruns/CC##99.CBL).
+#
+# COBOL Check turns every CALL of the program under test into a comment followed by
+# PERFORM UT-PROCESS-UNMOCK-CALL and CONTINUE: the call does not happen. This script puts the
+# CALL 'CBLTDLI' statements back, builds the test program as a module, and runs it under
+# DRIVER, which schedules the PSB on a store in the test directory. liboliviadb_dli is found
+# through COB_PRE_LOAD (directory: OLIVIADB_HOME), so no CALL is linked in.
+set -eu
+prog=$1
+dir=$(dirname "$prog")
+root=$(pwd)
+home=${OLIVIADB_HOME:?set OLIVIADB_HOME to the directory that holds liboliviadb_dli}
+cobc=${COBC:-cobc}
+name=$(sed -n 's/^ *PROGRAM-ID\. *\([A-Za-z0-9-]*\)\..*/\1/p' "$prog" | head -n 1)
+
+# A commented CALL 'CBLTDLI' (and its continuation comments) becomes the statement again; the
+# two lines COBOL Check put after it are dropped. Other calls stay as COBOL Check made them.
+awk '
+function flush(   i) { for (i = 1; i <= n; i++) print held[i]; n = 0 }
+/^      \*    CALL .CBLTDLI./ { n = 1; held[1] = $0; real = 1; next }
+n > 0 && /^      \*/ { held[++n] = $0; next }
+n > 0 && /PERFORM UT-PROCESS-UNMOCK-CALL/ {
+    for (i = 1; i <= n; i++) { l = held[i]; print substr(l, 1, 6) " " substr(l, 8) }
+    held_last = held[n]
+    skip = 1; n = 0; next
+}
+skip && /^ *CONTINUE *$/ { skip = 0; dot = (held_last ~ /\.[ ]*$/); next }
+dot && /^ *\. *$/ { dot = 0; next }
+n > 0 { flush() }
+{ skip = 0; dot = 0; print }
+END { flush() }
+' "$prog" > "$dir/$name.real.cbl"
+
+mkdir -p "$dir/mod" "$dir/lib"
+cp "$root"/lib/*.dbd "$root"/lib/*.psb "$dir/lib/" 2>/dev/null || true
+ext=$("$cobc" --info | sed -n 's/^COB_MODULE_EXT *: *//p')
+"$cobc" -m -o "$dir/mod/$name.$ext" "$dir/$name.real.cbl"
+"$cobc" -x -o "$dir/mod/driver" "$root/src/main/cobol/DRIVER.cbl"
+cd "$dir"
+rm -rf teststore
+COB_PRE_LOAD=liboliviadb_dli COB_LIBRARY_PATH="$home:$PWD/mod" \
+    ./mod/driver

@@ -13,6 +13,14 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// A directory symlink (Windows: `symlink_dir`, which needs developer mode or the privilege the CI runner has).
+fn symlink_dir(src: &Path, dst: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(src, dst).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(src, dst).unwrap();
+}
+
 fn js_sdk() -> Option<(PathBuf, PathBuf)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let d = match std::env::var("OLIVIADB_JS_SDK") {
@@ -37,7 +45,7 @@ fn tsc(tsc: &Path, dir: &Path, files: &[&str]) -> Output {
         format!(
             r#"{{"compilerOptions": {{"strict": true, "noEmit": true, "target": "es2022", "module": "nodenext", "moduleResolution": "nodenext",
  "lib": ["es2022", "dom"], "allowImportingTsExtensions": true, "verbatimModuleSyntax": true, "erasableSyntaxOnly": true,
- "skipLibCheck": true, "types": ["node"], "typeRoots": ["{}"]}}, "files": [{}]}}"#,
+ "exactOptionalPropertyTypes": true, "skipLibCheck": true, "types": ["node"], "typeRoots": ["{}"]}}, "files": [{}]}}"#,
             dir.join("node_modules/@types").display(),
             list.join(", ")
         ),
@@ -52,8 +60,8 @@ fn api2_typescript_types_check_and_round_trip() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("codegen-ts-v2");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("node_modules/@olivia-db")).unwrap();
-    std::os::unix::fs::symlink(&sdk, dir.join("node_modules/@olivia-db/client")).unwrap();
-    std::os::unix::fs::symlink(sdk.join("../node_modules/@types"), dir.join("node_modules/@types")).unwrap();
+    symlink_dir(&sdk, &dir.join("node_modules/@olivia-db/client"));
+    symlink_dir(&sdk.join("../node_modules/@types"), &dir.join("node_modules/@types"));
     std::fs::write(dir.join("package.json"), "{\"type\": \"module\", \"private\": true}\n").unwrap();
     let sc = oliviadb_schema::load(include_str!("../../../../spec/schema/examples/bank.olv")).unwrap();
     for (profile, name) in [(None, "bank_admin_v2.ts"), (Some("teller"), "bank_teller_v2.ts"), (Some("kyc_agent"), "bank_kyc_agent_v2.ts")] {

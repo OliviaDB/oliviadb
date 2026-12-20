@@ -157,7 +157,8 @@ fn schema_step(store: &Path, name: &str, text: &str, hash: &str, cfg: &Config) -
         Some(sc) => sc,
         None => oliviadb_schema::Schema { name: new.name.clone(), version: 0, aggregates: vec![], indexes: vec![], profiles: vec![] },
     };
-    let p = oliviadb_schema::plan::plan(&old, &new);
+    let vacant = crate::schema_cmd::vacant_types(&sys, &old, &new)?;
+    let p = oliviadb_schema::plan::plan_with(&old, &new, &|a, t| vacant.contains(&(a.to_string(), t.to_string())));
     if p.breaking() && !cfg.allow_breaking {
         return Ok(Err(End::Refused(format!(
             "{name}: {}plan refused: breaking changes (--allow-breaking applies them anyway; only for a store whose data they do not touch)\n",

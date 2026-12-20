@@ -31,7 +31,9 @@ is encoded, what its values mean, and which programs read or change it.
 </figure>
 
 1. COPY members are expanded (reference format, REPLACING), and each program is parsed by a
-   parse service you provide (below).
+   parse service you provide (below). Record layouts of copybooks alone (what `oliviadb codegen` and
+   `dli.mapping` need) do not use it: OliviaDB reads data description entries itself, see
+   [Java from DBD, PSB and copybooks](dli-codegen-java.md#copybooks).
 2. Every `CALL 'CBLTDLI'` whose last SSA names a segment binds that segment to the layout of
    the call's I/O area: field names, offsets, PICTURE and USAGE.
 3. 88-level condition names become value labels; the conditions under which programs use a
@@ -41,7 +43,8 @@ is encoded, what its values mean, and which programs read or change it.
 
 ## Start
 
-You need the programs, their copybooks, the DBDs, and a parse service: a command that
+You need the programs, their copybooks, the DBDs, and, for the analysis of the programs'
+PROCEDURE DIVISION (which call binds which I/O area), a parse service: a command that
 reads COBOL text and answers with a syntax tree as JSON (protocol in
 `open/crates/oliviadb-dli-view/src/cobol/cst.rs`). OliviaDB is tested with one that runs the
 ANTLR4 grammar of the Eclipse Che4z COBOL language support (EPL-2.0); it is not part of
@@ -54,7 +57,7 @@ OLIVIADB_COBOL_PARSER="java -jar /path/to/parse-service.jar serve" \
 
 | Switch | Effect |
 |---|---|
-| `OLIVIADB_COBOL_PARSER` | the parse service's command line (required; without it the command stops and says so) |
+| `OLIVIADB_COBOL_PARSER` | the parse service's command line (required for this command; without it the command stops and says so. Not used by `oliviadb codegen`) |
 | `--cobol DIR` | the COBOL programs, one per file |
 | `--copy DIR[,DIR...]` | where COPY members are found, by member name (any extension) |
 | `--dbd DIR` | the DBDGEN sources |
@@ -108,9 +111,11 @@ are redacted too, and a masked field's labels leave the catalog.
 
 ## Reference: parsing
 
-OliviaDB does not contain a COBOL parser. It expands COPY members itself (reference format,
-REPLACING of words and pseudo-text) and sends the program text to the parse service, a
-separate process, which answers with a concrete syntax tree as JSON.
+OliviaDB reads copybooks (data description entries) with its own reader, for `oliviadb codegen`
+and `dli.mapping`; that needs no parse service. For the analysis of programs it does not contain a
+COBOL parser: it expands COPY members itself (reference format, REPLACING of words and
+pseudo-text) and sends the program text to the parse service, a separate process, which answers
+with a concrete syntax tree as JSON.
 
 ## Reference: evidence
 

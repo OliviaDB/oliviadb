@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- editions-reviewed: 0.6.1 -->
+<!-- editions-reviewed: 0.6.4 -->
 # OliviaDB Enterprise
 
 OliviaDB Enterprise is the commercial edition of OliviaDB. It is the open core, unchanged, with
@@ -13,7 +13,7 @@ Use it when:
 * the database must keep serving when a machine fails, without losing an acknowledged write;
 * your IMS applications use DEDBs, MSDBs or HALDB (PHDAM, PHIDAM) databases;
 * you move IMS data by its unloads, or keep a replica current from IMS logs;
-* agents should read the live IMS data through agent PSBs with row filters and masks.
+* agents should search, watch and read as of a past time a replica of the IMS data, through agent PSBs with row filters and masks (reading the data live under a view PSB, with the same filters and masks, is in the open core).
 
 Everything else (the engine, agent memory, the network API and native protocol, MCP, the SQL
 projection, full-function DL/I with its C ABI and DL/I server, the client libraries) is in the
@@ -41,18 +41,34 @@ open core and the same in both editions.
 | HALDB: PHDAM, PHIDAM, PSINDEX, partition selection exits ([Fast Path and HALDB](fastpath-haldb.md)) | refused, naming the extension | yes |
 | IMS unload readers (HD, HISAM, SHISAM, DEDB, MSDBINIT): `oliviadb-migrate load` ([operations](operations.md#ims-unloads-and-data-sets-oliviadb-migrate-load-format)) | OliviaDB's portable unload format (`ims-unload`, `HDBUNL01`/`HDBUNL02`) and bulk formats (NDJSON, CSV, Parquet) only | yes, also the IMS HD, HISAM, SHISAM, DEDB and MSDBINIT unload layouts |
 | A replica kept current from IMS logs with data capture records | no | yes |
-| Agent data access: IMS databases under agent PSBs over MCP and HTTP ([agent data access](agent-data.md)), the semantic catalog from COBOL ([semantic catalog](semantic-catalog.md)) | no | yes |
+| DBD/PSB-described data under a view PSB (SENSEG, SENFLD, ROWS with the caller's attributes, MASK), read live with the copybook's field names: MCP `dli_read`, `GET /v1/dli/...`, SQL users ([agent data access](agent-data.md#open-core-and-enterprise)) | yes | yes |
+| Agent data access to a replica of IMS databases: `data_recall` search, `data_watch`, catalog and navigation tools, reads as of a past time, served by `oliviadb-agent-server` and `oliviadb-agent-mcp`; the semantic catalog built from COBOL programs, `oliviadb-catalog` ([agent data access](agent-data.md), [semantic catalog](semantic-catalog.md)) | no | yes |
 | Distributed engine: data spread over many nodes by key ranges ([multi-Raft plan](multi-raft.md)) | no | in development: a preview that runs on one host ([performance](performance.md#the-distributed-engine-is-a-preview-with-no-performance-claim)) |
 
 What the open core refuses it refuses loudly: a DEDB or HALDB database, or an IMS unload
 format, gets an error naming the extension it needs, never a silent fallback.
 
+
+## Support
+
+| | Open core | Enterprise |
+|---|---|---|
+| Support | community: GitHub issues and discussions | commercial support from the engineers who build OliviaDB, by e-mail and a support portal |
+| Response times | best effort | a service-level agreement with response times by severity; 24x7 for production-down incidents |
+| Ticket priority | the public queue | priority: your tickets are triaged and fixed first |
+| Fixes for the release you run | in the next release | hotfixes and backports to your supported release |
+| Security advisories | published with the fix | advance notice and patched builds before public disclosure |
+| Long-term support releases | no | yes, with a published support window per release |
+| Onboarding and reviews | documentation, guides and agent skills | a technical account manager, onboarding, architecture and IMS migration reviews |
+| Upgrades | upgrade guides | assisted upgrades, checked on your workload before you switch |
+| Licence | Apache-2.0, as is | commercial, by agreement, with warranty and IP indemnification |
+
 ## Pricing
 
 The open core is free under the Apache License 2.0. OliviaDB Enterprise is priced on request,
 per deployment: write to **sales@olivia-db.com** with what you run (databases, the HA pair or
-not, the IMS formats you load) and you get a quote and an evaluation. This page publishes no
-prices and no support terms; both are in the agreement.
+not, the IMS formats you load, the support level you need) and you get a quote and an
+evaluation. The exact response times and support windows are in the agreement.
 
 ## How it is delivered
 

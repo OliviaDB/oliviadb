@@ -686,3 +686,105 @@ fn a_string_key_part_longer_than_its_type_is_refused_on_insert() {
     run("POST", "/v1/aggregates/Customer/%C3%A9%C3%A9%C3%A9%C3%A9%C3%A9%C3%A9", r#"{"fields": {"name": "k"}}"#).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Issue 591 (docs/schema-language.md, "Renaming a type": remove the old type in a later version): a node
+/// type the new schema drops is refused while a node of it is stored, and accepted once none is.
+#[test]
+fn a_type_with_no_stored_node_can_be_removed_and_one_with_nodes_cannot() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-native-remove-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let v1 = "schema s version 1\naggregate Customer {\n  key id: string(12)\n  1 name: string(40)\n  child Link [lid: string(8)] unique { 1 note: string(10) }\n  child Note ordered { 1 text: text }\n}\nprofile p for service \"svc\" {\n  get Customer/{id}/**\n  insert Customer\n  insert Customer/{id}/Link\n  insert Customer/{id}/Note\n  delete Customer/{id}/Link/{l}\n}\n";
+    let v2 = v1
+        .replace("version 1", "version 2")
+        .replace("  child Link [lid: string(8)] unique { 1 note: string(10) }\n", "")
+        .replace("  insert Customer/{id}/Link\n", "")
+        .replace("  delete Customer/{id}/Link/{l}\n", "");
+    let caller = oliviadb_server::auth::Caller {
+        key_id: None,
+        identity: Identity { tenant: "acme".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
+        user: None,
+        attrs: HashMap::new(),
+        method: "api-key",
+    };
+    let app = |schema: &str| {
+        let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
+        App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
+            .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
+            .with_native_data()
+    };
+    let q = std::collections::BTreeMap::new();
+    let run = |app: &App, m: &str, p: &str, body: &str| oliviadb_server::native::handle(app, &caller, m, p, &q, body.as_bytes()).unwrap().map_err(|p| p.detail);
+    let a1 = app(v1).unwrap();
+    run(&a1, "POST", "/v1/aggregates/Customer/C1", r#"{"fields": {"name": "Ann"}}"#).unwrap();
+    run(&a1, "POST", "/v1/aggregates/Customer/C1/Link/L1", r#"{"fields": {"note": "x"}}"#).unwrap();
+    drop(a1);
+    // A stored Link node: the removal is refused, as before.
+    let e = app(&v2).err().expect("refused while a node of the type is stored");
+    assert!(e.contains("Customer/Link: removed (its stored nodes would be orphaned)"), "{e}");
+    let a1 = app(v1).unwrap();
+    run(&a1, "DELETE", "/v1/aggregates/Customer/C1/Link/L1", "").unwrap();
+    drop(a1);
+    // None is stored any more (a Note is, which stays): the removal is accepted and the rest reads as before.
+    let a2 = app(&v2).expect("a type with no stored node is removed");
+    let (_, got) = run(&a2, "GET", "/v1/aggregates/Customer/C1", "").unwrap();
+    assert_eq!(got["fields"]["name"], "Ann");
+    run(&a2, "POST", "/v1/aggregates/Customer/C1/Note", r#"{"fields": {"text": "hi"}}"#).unwrap();
+}
+
+/// Issue 591: `oliviadb schema plan --against STORE` reads the data as the server does: the removal of a node
+/// type with no stored node is not breaking, one with nodes is refused; without a store the refusal says
+/// that a store is needed to see it.
+#[test]
+fn schema_plan_against_a_store_accepts_the_removal_of_an_empty_type() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-native-plan-remove-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let v1 = "schema s version 1\naggregate Customer {\n  key id: string(12)\n  1 name: string(40)\n  child Link [lid: string(8)] unique { 1 note: string(10) }\n}\nprofile p for service \"svc\" {\n  get Customer/{id}/**\n  insert Customer\n  insert Customer/{id}/Link\n  delete Customer/{id}/Link/{l}\n}\n";
+    let v2 = v1
+        .replace("version 1", "version 2")
+        .replace("  child Link [lid: string(8)] unique { 1 note: string(10) }\n", "")
+        .replace("  insert Customer/{id}/Link\n", "")
+        .replace("  delete Customer/{id}/Link/{l}\n", "");
+    let (f1, f2) = (d.join("v1.olv"), d.join("v2.olv"));
+    std::fs::write(&f1, v1).unwrap();
+    std::fs::write(&f2, &v2).unwrap();
+    let store = d.join("store");
+    let caller = oliviadb_server::auth::Caller {
+        key_id: None,
+        identity: Identity { tenant: "acme".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
+        user: None,
+        attrs: HashMap::new(),
+        method: "api-key",
+    };
+    let app = |schema: &str| {
+        let mem = Arc::new(Memory::open(Config::new(store.join("memory"), oliviadb_testkit::key("master-8"))).unwrap());
+        App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
+            .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
+            .with_native_data()
+    };
+    let q = std::collections::BTreeMap::new();
+    let run = |app: &App, m: &str, p: &str, body: &str| oliviadb_server::native::handle(app, &caller, m, p, &q, body.as_bytes()).unwrap().map_err(|p| p.detail);
+    let plan = |against: &std::path::Path| {
+        let mut out = vec![];
+        let args: Vec<String> = ["plan", f2.to_str().unwrap(), "--against", against.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+        let code = oliviadb_ops::schema_cmd::run("schema", &args, &mut out).unwrap();
+        (code, String::from_utf8(out).unwrap())
+    };
+    let a1 = app(v1).unwrap();
+    run(&a1, "POST", "/v1/aggregates/Customer/C1", r#"{"fields": {"name": "Ann"}}"#).unwrap();
+    run(&a1, "POST", "/v1/aggregates/Customer/C1/Link/L1", r#"{"fields": {"note": "x"}}"#).unwrap();
+    drop(a1);
+    let (code, text) = plan(&store);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("Customer/Link: removed (its stored nodes would be orphaned)"), "{text}");
+    let (code, text) = plan(&f1);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("--against STORE"), "{text}");
+    let a1 = app(v1).unwrap();
+    run(&a1, "DELETE", "/v1/aggregates/Customer/C1/Link/L1", "").unwrap();
+    drop(a1);
+    let (code, text) = plan(&store);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("removed (no node of it is stored)"), "{text}");
+    let _ = std::fs::remove_dir_all(&d);
+}

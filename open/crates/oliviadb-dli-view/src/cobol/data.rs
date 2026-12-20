@@ -15,7 +15,10 @@ pub enum Usage {
     Display,
     Packed,
     Binary,
+    /// COMP-1 (4 bytes).
     Float,
+    /// COMP-2 (8 bytes).
+    Double,
     Pointer,
     National,
 }
@@ -30,8 +33,12 @@ pub struct Item {
     pub pic: Option<String>,
     pub usage: Usage,
     pub sign_separate: bool,
+    /// SYNCHRONIZED: the item starts on its natural boundary.
+    pub sync: bool,
     pub redefines: Option<String>,
     pub occurs: usize,
+    /// OCCURS ... DEPENDING ON: `occurs` is the maximum.
+    pub depending: bool,
     /// Initial value (literal text without quotes; numeric literals as written).
     pub value: Option<String>,
     /// 88-level condition names: (name, values).
@@ -46,7 +53,7 @@ pub struct Item {
 
 impl Item {
     pub fn is_group(&self) -> bool {
-        self.pic.is_none() && !matches!(self.usage, Usage::Packed | Usage::Binary | Usage::Float | Usage::Pointer)
+        self.pic.is_none() && !matches!(self.usage, Usage::Packed | Usage::Binary | Usage::Float | Usage::Double | Usage::Pointer)
     }
 }
 
@@ -56,6 +63,8 @@ pub struct Record {
     pub items: Vec<Item>,
     /// The section it is in (WORKING-STORAGE, LINKAGE, FILE, LOCAL-STORAGE).
     pub section: String,
+    /// Level-66 RENAMES entries: (name, offset, length). They are not part of `items`.
+    pub renames: Vec<(String, usize, usize)>,
 }
 
 impl Record {
@@ -180,7 +189,8 @@ fn usage_of(words: &[String]) -> Usage {
         match w.to_ascii_uppercase().as_str() {
             "COMP-3" | "COMPUTATIONAL-3" | "PACKED-DECIMAL" => return Usage::Packed,
             "COMP" | "COMPUTATIONAL" | "COMP-4" | "COMPUTATIONAL-4" | "COMP-5" | "COMPUTATIONAL-5" | "BINARY" => return Usage::Binary,
-            "COMP-1" | "COMPUTATIONAL-1" | "COMP-2" | "COMPUTATIONAL-2" => return Usage::Float,
+            "COMP-1" | "COMPUTATIONAL-1" => return Usage::Float,
+            "COMP-2" | "COMPUTATIONAL-2" => return Usage::Double,
             "POINTER" | "PROCEDURE-POINTER" | "FUNCTION-POINTER" | "INDEX" => return Usage::Pointer,
             "NATIONAL" => return Usage::National,
             _ => {}
@@ -241,8 +251,10 @@ fn entry(e: &Cst) -> Option<Item> {
                 pic: pic_s,
                 usage,
                 sign_separate,
+                sync: f.find("dataSynchronizedClause").is_some(),
                 redefines,
                 occurs: occurs.unwrap_or(1).max(1),
+                depending: f.find("dataOccursClause").is_some_and(|o| o.texts().iter().any(|w| w.eq_ignore_ascii_case("DEPENDING"))),
                 value,
                 conditions: vec![],
                 offset: 0,
@@ -259,8 +271,10 @@ fn entry(e: &Cst) -> Option<Item> {
                 pic: None,
                 usage: Usage::Display,
                 sign_separate: false,
+                sync: false,
                 redefines: None,
                 occurs: 1,
+                depending: false,
                 value: None,
                 conditions: vec![(String::new(), vals)],
                 offset: 0,
@@ -300,7 +314,7 @@ pub fn records(tree: &Cst) -> Vec<Record> {
                 if let Some(r) = cur.take() {
                     out.push(r);
                 }
-                cur = Some(Record { items: vec![it], section: sname.clone() });
+                cur = Some(Record { items: vec![it], section: sname.clone(), renames: vec![] });
                 continue;
             }
             let Some(r) = cur.as_mut() else { continue };
@@ -324,7 +338,8 @@ pub fn records(tree: &Cst) -> Vec<Record> {
         }
     }
     for r in out.iter_mut() {
-        layout(r);
+        // Items made from a syntax tree are never SYNCHRONIZED over a table, so no refusal.
+        let _ = layout(r);
     }
     out
 }
@@ -338,51 +353,75 @@ fn elementary_len(it: &Item) -> usize {
             5..=9 => 4,
             _ => 8,
         },
-        Usage::Float => {
-            if it.pic.is_none() {
-                4
-            } else {
-                8
-            }
-        }
+        Usage::Float => 4,
+        Usage::Double => 8,
         Usage::Pointer => 4,
         Usage::National => p.map_or(0, |p| p.positions * 2),
         Usage::Display => p.map_or(0, |p| p.positions + usize::from(it.sign_separate)),
     }
 }
 
-/// Offsets and lengths: children in order, REDEFINES at the redefined item's offset.
-fn layout(r: &mut Record) {
-    fn size(r: &mut Record, i: usize, off: usize) -> usize {
+/// Natural boundary of a SYNCHRONIZED elementary item: halfword, fullword or doubleword for
+/// BINARY of 2, 4 or 8 bytes, fullword for COMP-1 and pointers, doubleword for COMP-2
+/// (Enterprise COBOL Language Reference, "SYNCHRONIZED clause"). Other usages are not
+/// aligned.
+fn alignment(it: &Item) -> usize {
+    if !it.sync {
+        return 1;
+    }
+    match it.usage {
+        Usage::Binary | Usage::Float | Usage::Double | Usage::Pointer => elementary_len(it).clamp(1, 8),
+        _ => 1,
+    }
+}
+
+/// Offsets and lengths: children in order, REDEFINES at the redefined item's offset,
+/// slack bytes before SYNCHRONIZED items. Fails for a table (OCCURS) of a group whose
+/// SYNCHRONIZED items would need different slack in each occurrence.
+pub(super) fn layout(r: &mut Record) -> Result<(), String> {
+    /// Lays out item `i` at `off`; returns its length and the largest alignment inside it.
+    fn size(r: &mut Record, i: usize, off: usize) -> Result<(usize, usize), String> {
         r.items[i].offset = off;
         let kids: Vec<usize> = (i + 1..r.items.len()).filter(|&k| r.items[k].parent == Some(i)).collect();
-        let len = if kids.is_empty() {
-            elementary_len(&r.items[i])
+        let (len, maxal) = if kids.is_empty() {
+            (elementary_len(&r.items[i]), alignment(&r.items[i]))
         } else {
             let mut at = off;
             let mut end = off;
+            let mut maxal = 1;
             for k in kids {
+                let al = alignment(&r.items[k]);
                 let start = match &r.items[k].redefines {
                     Some(t) => (i + 1..k)
                         .find(|&j| r.items[j].parent == Some(i) && r.items[j].name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(t)))
                         .map(|j| r.items[j].offset)
                         .unwrap_or(at),
-                    None => at,
+                    None => at.div_ceil(al) * al,
                 };
-                let n = size(r, k, start) * r.items[k].occurs;
+                let (one, inner) = size(r, k, start)?;
+                maxal = maxal.max(inner);
+                let n = one * r.items[k].occurs;
                 if r.items[k].redefines.is_none() {
                     at = start + n;
                 }
                 end = end.max(start + n);
             }
-            end - off
+            (end - off, maxal)
         };
         r.items[i].len = len;
-        len
+        if r.items[i].occurs > 1 && maxal > 1 && len % maxal != 0 && !r.items[i].pic.is_some() && (i + 1..r.items.len()).any(|k| r.items[k].parent == Some(i)) {
+            return Err(format!(
+                "line {}: {} is a table of a group with SYNCHRONIZED items whose length ({len}) is not a multiple of {maxal}: the slack bytes differ in each occurrence",
+                r.items[i].line,
+                r.items[i].name.as_deref().unwrap_or("FILLER")
+            ));
+        }
+        Ok((len, maxal))
     }
     if !r.items.is_empty() {
-        size(r, 0, 0);
+        size(r, 0, 0)?;
     }
+    Ok(())
 }
 
 #[cfg(test)]

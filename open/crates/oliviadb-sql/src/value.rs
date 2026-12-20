@@ -764,6 +764,8 @@ pub fn param_binary(oid: u32, b: &[u8]) -> Result<Val, String> {
             let us = us.checked_add(DAYS_1970_TO_2000 * 86_400_000_000).ok_or("timestamp out of range")?;
             Val::Text(if oid == 1114 { crate::datetime::fmt_timestamp(us) } else { crate::datetime::fmt_timestamptz(us) })
         }
+        // interval_recv: the interval in the text the engine keeps intervals in.
+        (1186, 16) => Val::Text(crate::interval::Interval::from_binary(b).ok_or("bad interval")?.text()),
         (1700, n) if n >= 8 => Val::Num(numeric_from_binary(b)?),
         (25 | 1043 | 1042 | 0, _) => Val::Text(String::from_utf8(b.to_vec()).map_err(|_| "parameter is not UTF-8")?),
         (17, _) => Val::Bytes(b.to_vec()),

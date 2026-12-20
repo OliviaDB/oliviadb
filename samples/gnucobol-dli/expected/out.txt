@@ -1,0 +1,16 @@
+ISRT   [  ]
+ISRT   [  ]
+ISRT   [  ]
+ISRT   [  ]
+GU     [  ] ITEM     I00001BOLT
+GU     [GE]
+GN     [  ] BIN      A1  000010
+GN     [GA] ITEM     I00002NUT
+GN     [  ] BIN      B2  000005
+GN     [GB]
+REPL   [  ]
+GU     [  ] ITEM     I00002HEX NUT
+DLET   [  ]
+GU     [GE]
+GN     [  ] BIN      B2  000005
+GN     [GB]

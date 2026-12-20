@@ -25,7 +25,7 @@ Commands that read schema files:
 | Command | Does |
 |---|---|
 | `oliviadb schema check FILE...` | parses and validates; errors name the line and column. A declaration that works but has no effect or costs more than it looks is a `warning:` line after `ok` (exit code 0): `insert ... fields(...)` (an insert gives every field), `except` on a key part, a `string` or `bytes` wider than 4,096 bytes (every node stores the full width), `unique async` (async has no effect on a unique index) |
-| `oliviadb profile check FILE [--profile NAME]` | gives each grant of each profile its access plan, lists the profiles' `txn scope` (`scope P: ...`) and `approve proposals of` (`approve P: ...`) lines; fails (exit code 2) when a grant would scan without saying `scan` |
+| `oliviadb profile check FILE [--profile NAME]` | gives each grant of each profile its access plan, lists the profiles' `txn scope` (`profile P: txn scope ...`) and `approve proposals of` (`profile P: approve proposals of ...`) lines (before 0.6.4 the labels were `scope P:` and `approve P:`); fails (exit code 2) when a grant would scan without saying `scan` |
 | `oliviadb schema fmt FILE [--write]` | writes the file in the one canonical layout |
 | `oliviadb schema json FILE` | prints the schema's canonical JSON (the intermediate representation) |
 | `oliviadb schema plan NEW --against OLD` | compares two versions and refuses breaking changes ([below](#changing-a-schema)) |
@@ -1151,7 +1151,7 @@ oliviadb schema plan 15-v3.olv --against 14-v2.olv || test $? = 2
 REFUSED node Customer: key part id: type, collation or direction changes ("string(12)" -> "int64")
 REFUSED field Customer.full_name: type change "string(80)" -> "int32" is not allowed (only an enum gains members); add a new field with a new number and copy the values (number 1)
 ok      field Customer.email: removed (number 3; stored versions keep their bytes)
-REFUSED node Customer/Note: removed (its stored nodes would be orphaned)
+REFUSED node Customer/Note: removed (its stored nodes would be orphaned); the plan was made without a store, which it needs to see that no node of the type is stored (--against STORE)
 plan refused: breaking changes
 ```
 
@@ -1167,7 +1167,13 @@ shows a removed type and a new type of the same parent, key and numbered fields 
 1. Keep the name, and put the better name in the field and key names, labels or descriptions.
 2. Add the new type in a new version (with its indexes and grants), copy the nodes with a
    program of yours (read each node, insert it under the new type), move the callers to the
-   new type, then remove the old type and its indexes and grants in a later version.
+   new type, delete every node of the old type, then remove the old type and its indexes and grants in a
+   later version. The server accepts the removal at start once no node of the type is stored (it reads the
+   keys of the aggregate once, only when a type is dropped); while one is stored, the start is refused
+   naming the type. `oliviadb schema plan --against STORE`, `schema apply` and `oliviadb migrate` read the store's keys in the same
+   way and accept the removal of a type that has no stored node (the plan says "removed (no node of it is stored)"),
+   and refuse one that has. A plan made against a schema file (`--against FILE`) has no data to look at and lists
+   every removal as refused, saying that a store is needed.
 
 A rename that carries the stored nodes over is not part of the language
 ([issue 314](https://github.com/OliviaDB/oliviadb/issues/314)).

@@ -156,7 +156,7 @@ profile support for service "support-ui" {
 Querying:
 
 * **Exact**: `GET /v1/lookup/customer_by_region?key=EU` gives every customer of region `EU`; a
-  composite index takes the leading parts, separated by commas (`key=EU,Ada`).
+  composite index takes the leading parts, separated by commas (`key=EU,Ada`). A comma that belongs to a part is written `%2C` in the part; the query then encodes the `%` again, so over HTTP it travels as `%252C` (`key=EU,Ada%252C%2520Jr`: the parts `EU` and `Ada, Jr`). The clients do both encodings.
 * **Range**: `from` and `to` (both inclusive) bound the parts after the ones fixed by `key`.
 * **Prefix**: `prefix=ad` means the next part is a string that starts with `ad`.
 * Results come in index order, a page at a time; give the answer's `next` back as `after`. The
@@ -676,6 +676,8 @@ oliviadb schema export --lib lib --name items | grep '^index'
 ```text
 index XCOLOR on ITEMDB(COLOR) where COLOR != "        " ims {"dbd":"ITEMDB","extrtn":null,"index_dbd":"ITEMX","nullval":{"char":32},"segment":"ITEM","source":"ITEM","srch":["COLOR"],"subseq":[],"xdfld":"XCOLOR"}
 ```
+
+`NULLVAL` takes what the IMS DBDGEN XDFLD statement takes (IMS Version 13 System Utilities, "Database Description (DBD) Generation utility", XDFLD, NULLVAL=): `BLANK` (`C' '` or `X'40'`), `ZERO` (`X'00'` or 0, not `C'0'`), or a one-byte self-defining term: `C'N'`, `X'40'`, a decimal number (its value is the byte) or `B'00101101'`. A character value is exported as the condition (`where REGION != "N"`); a raw byte (`X'..'`, a number, `B'..'`, `ZERO`) stays in the `ims` member only. A value that is none of these (`X'ZZ'`, `256`, a bare letter) is refused with the DBD's line.
 
 A `NULLVAL` the condition cannot say (several search fields, `ZERO` or a hexadecimal value, a field
 that is not `TYPE=C`) and an `EXTRTN=` exit routine are not conditions. The DL/I engine still

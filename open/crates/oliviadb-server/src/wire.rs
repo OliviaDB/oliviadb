@@ -170,9 +170,12 @@ impl ProtoErr {
 
     /// The problem document: the HTTP shape with the protocol error's code.
     pub fn json(&self) -> Value {
+        // A failed authentication has the type the HTTP listener gives it, so code that
+        // branches on the type sees one answer for one cause (issue 660).
+        let (kind, title) = if self.status == 401 { ("unauthorized", "unauthorized") } else { ("protocol-error", "protocol error") };
         json!({
-            "type": "https://olivia-db.com/problems/protocol-error",
-            "title": "protocol error",
+            "type": format!("https://olivia-db.com/problems/{kind}"),
+            "title": title,
             "status": self.status,
             "detail": self.detail,
             "retryable": self.status == 429,
@@ -1478,6 +1481,8 @@ where
                         // A count or an aggregate is a number, JSON in the answer (spec/native-protocol.md 4.5, 4.7).
                         && !req.query.contains_key("count")
                         && !req.query.contains_key("aggregate")
+                        // `shape` names a member of the JSON answer (issue 586): the request is answered as JSON, shaped.
+                        && !req.query.contains_key("shape")
                         && !req.query.contains_key("ancestors")
                         && !req.query.contains_key("descendants")
                         && ((req.method == "GET"
@@ -1979,6 +1984,25 @@ mod tests {
         let st = r.u16().unwrap();
         let v: Value = serde_json::from_slice(r.lp().unwrap()).unwrap();
         (st, v["code"].as_str().unwrap_or("").to_string())
+    }
+
+    /// Issue 660: the native answer to a failed AUTH has the problem type the HTTP listener
+    /// uses for 401, not `protocol-error`.
+    #[test]
+    fn failed_auth_has_the_unauthorized_problem_type() {
+        let mut c = Conn::new(Limits::default());
+        assert!(matches!(step(&mut c, hello(&[1])), Act::Send(_)));
+        match step(&mut c, auth_frame("bad")) {
+            Act::SendLater(b, _, _) => {
+                let f = first(&b);
+                let mut r = Rd::new(&f.body);
+                assert_eq!(r.u16().unwrap(), 401);
+                let v: Value = serde_json::from_slice(r.lp().unwrap()).unwrap();
+                assert_eq!(v["type"], "https://olivia-db.com/problems/unauthorized");
+                assert_eq!(v["code"], "P12");
+            }
+            a => panic!("{a:?}"),
+        }
     }
 
     fn ready(c: &mut Conn) {

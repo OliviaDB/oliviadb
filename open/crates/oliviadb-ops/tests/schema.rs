@@ -113,7 +113,8 @@ fn export_plan_and_apply_against_a_store() {
     // The deployed codes: CUST 0x100 and ACCT 0x200 keep theirs; NOTE, the first child
     // now, takes a free code below ACCT's: the middle of (0, 0x200) is 0x100, CUST's, so
     // the nearest free one below it, 0x0FF.
-    let sys = oliviadb_dli::System::open(oliviadb_core::vfs::OsVfs::arc(), p(&store), oliviadb_core::Options::default()).unwrap();
+    let sys = oliviadb_dli::System::open(oliviadb_core::vfs::OsVfs::arc(), p(&oliviadb_ops::schema_cmd::step_tree(&store)), oliviadb_core::Options::default())
+        .unwrap();
     let dep = oliviadb_schema::canon::parse_json(&sys.deployed_schema(u64::MAX).unwrap().unwrap()).unwrap();
     drop(sys);
     assert_eq!(dep.node("BANKDB/NOTE").unwrap().code, Some(0x0FF));
@@ -128,7 +129,8 @@ fn export_plan_and_apply_against_a_store() {
         o.contains("REFUSED node BANKDB/ACCT: key part ACCTNO: type, collation or direction changes") && o.ends_with("plan refused: breaking changes\n"),
         "{o}"
     );
-    let sys = oliviadb_dli::System::open(oliviadb_core::vfs::OsVfs::arc(), p(&store), oliviadb_core::Options::default()).unwrap();
+    let sys = oliviadb_dli::System::open(oliviadb_core::vfs::OsVfs::arc(), p(&oliviadb_ops::schema_cmd::step_tree(&store)), oliviadb_core::Options::default())
+        .unwrap();
     assert!(sys.deployed_schema(u64::MAX).unwrap().unwrap().contains("\"version\":2"));
     // Against a file, as JSON.
     let (c, o) = oliviadb(&["schema", "plan", p(&f3), "--against", p(&f2), "--json"]);
@@ -210,6 +212,47 @@ fn openapi_generation() {
     assert!(o.contains("--profile NAME is required for --lang openapi"), "{o}");
 }
 
+/// Issue 589: the document of a profile with a field-restricted update grant has `patch` with the granted
+/// fields only, and optional fields are not required and accept null.
+#[test]
+fn openapi_generation_patch_fields_and_optional_fields() {
+    let d = tmp("openapi589");
+    let f = d.join("s.olv");
+    std::fs::write(
+        &f,
+        r#"schema o version 1
+aggregate Customer {
+  key id: string(12)
+  1 name: string(40)
+  2 credit: decimal(18,2)
+  3 email: string(60) optional
+  4 tier: string(10) optional
+}
+profile narrow for service "narrow" {
+  get    Customer/{id}
+  insert Customer
+  update Customer/{id} fields(name, credit, email)
+}
+"#,
+    )
+    .unwrap();
+    let (c, o) = oliviadb(&["codegen", p(&f), "--lang", "openapi", "--profile", "narrow", "--out", p(&d)]);
+    assert_eq!(c, 0, "{o}");
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join("openapi.json")).unwrap()).unwrap();
+    let item = &doc["paths"]["/v1/aggregates/Customer/{id}"];
+    let mut names: Vec<&str> = item["patch"]["requestBody"]["content"]["application/json"]["schema"]["properties"]["fields"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["credit", "email", "name"], "{item}");
+    let s = &doc["components"]["schemas"]["CustomerFields"];
+    assert_eq!(s["required"], serde_json::json!(["name", "credit"]), "{s}");
+    assert!(s["properties"]["tier"]["oneOf"].is_array(), "an optional field may be null: {s}");
+}
+
 /// Exit 3 is a refusal that says why: the message `oliviadb COMMAND: WHY` is written to the error writer, and
 /// the helper of these tests shows it with the output (the CI failure of the apply test printed nothing).
 #[test]
@@ -288,9 +331,9 @@ profile boss for service "boss" {
     }
     let (c, o) = oliviadb(&["profile", "check", p(&f)]);
     assert_eq!(c, 0, "{o}");
-    assert!(o.contains("scope loader: txn scope cross on (Doc)\n"), "{o}");
-    assert!(o.contains("scope agent: txn scope cross max 3 records\n"), "{o}");
-    assert!(o.contains("approve boss: approve proposals of agent\n"), "{o}");
+    assert!(o.contains("profile loader: txn scope cross on (Doc)\n"), "{o}");
+    assert!(o.contains("profile agent: txn scope cross max 3 records\n"), "{o}");
+    assert!(o.contains("profile boss: approve proposals of agent\n"), "{o}");
 }
 
 #[test]

@@ -29,10 +29,10 @@ sh "$HERE/framework-stubs.sh" "$STUBS"
 # The `#[no_mangle]` interface stays exported.
 export RUSTC_BOOTSTRAP=1
 eval "export CARGO_TARGET_${T}_RUSTFLAGS=\"-C link-arg=-F$STUBS -C link-arg=-L$STUBS -C link-arg=-Wl,-headerpad,0x1000 -C link-arg=-Wl,-dead_strip -Zdefault-visibility=hidden\""
-cargo zigbuild --release --locked --target "$TARGET" -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-mcp -p oliviadb-dli-lib -p oliviadb-dli-jni -p oliviadb-embedded-ffi -p oliviadb-embedded-jni -p oliviadb-embedded-node
+cargo zigbuild --release --locked --target "$TARGET" -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-mcp -p oliviadb-dlipp -p oliviadb-dlirun -p oliviadb-dli-lib -p oliviadb-dli-jni -p oliviadb-embedded-ffi -p oliviadb-embedded-jni -p oliviadb-embedded-node
 OUT=${CARGO_TARGET_DIR:-target}
 mkdir -p target/release
-for f in oliviadb oliviadb-server oliviadb-sql-server oliviadb-lsp oliviadb-mcp liboliviadb_dli.dylib liboliviadb_dli_jni.dylib \
+for f in oliviadb oliviadb-server oliviadb-sql-server oliviadb-lsp oliviadb-mcp oliviadb-dlipp oliviadb-cobc oliviadb-dlirun liboliviadb_dli.dylib liboliviadb_dli_jni.dylib \
          liboliviadb_embedded_ffi.dylib liboliviadb_embedded_jni.dylib liboliviadb_embedded_node.dylib; do
   cp "$OUT/$TARGET/release/$f" target/release/
 done
@@ -64,7 +64,7 @@ hide liboliviadb_embedded_node.dylib oliviadb-embedded-node
 # `apt-get install llvm` (llvm-strip, llvm-objdump; versioned names are tried too).
 STRIP=$(tool llvm-strip)
 OBJDUMP=$(tool llvm-objdump)
-for f in oliviadb oliviadb-server oliviadb-sql-server oliviadb-lsp oliviadb-mcp liboliviadb_dli.dylib liboliviadb_dli_jni.dylib \
+for f in oliviadb oliviadb-server oliviadb-sql-server oliviadb-lsp oliviadb-mcp oliviadb-dlipp oliviadb-cobc oliviadb-dlirun liboliviadb_dli.dylib liboliviadb_dli_jni.dylib \
          liboliviadb_embedded_ffi.dylib liboliviadb_embedded_jni.dylib liboliviadb_embedded_node.dylib; do
   "$STRIP" --strip-debug "target/release/$f"
   if "$OBJDUMP" --section-headers "target/release/$f" | grep -q '__debug_'; then echo "cross-build: $f still has debug sections" >&2; exit 1; fi

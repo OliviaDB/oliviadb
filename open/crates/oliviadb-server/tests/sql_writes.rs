@@ -132,6 +132,7 @@ fn app(d: &Path) -> Arc<App> {
         runtime: RT,
         views: vec![],
         randomizers: vec![],
+        mapping: None,
         programs: Some(ProgramsConfig { unix: None, lock_timeout: None, grants, ..Default::default() }),
     };
     let dli = Dli::open(&cfg).unwrap();

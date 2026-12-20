@@ -189,7 +189,8 @@ pub fn limit_text(t: &Type) -> Option<String> {
 pub struct DslOptions {
     pub profile: Option<String>,
     pub sdk: Sdk,
-    /// Java: the package (default `com.oliviadb.gen.<schema>`).
+    /// The name of the generated unit: Java package (default `com.oliviadb.gen.<schema>`), Rust
+    /// crate name, Python package directory (API 2: the module file), TypeScript file stem.
     pub package: Option<String>,
     /// `Type=plural` overrides.
     pub plurals: BTreeMap<String, String>,
@@ -483,7 +484,134 @@ fn index_parts(sc: &Schema, ix: &Index) -> Result<Vec<(String, Type)>, String> {
         .collect()
 }
 
+/// One parameter of a [`RefCtor`].
+#[derive(Debug, Clone)]
+pub struct RefParam {
+    pub name: String,
+    pub ty: Type,
+    /// The node (index into [`Dsl::nodes`]) and the key part of it.
+    pub node: usize,
+    pub part: String,
+}
+
+/// A typed constructor of one reference field (OliviaDB/oliviadb#567): it takes the key parts of
+/// the levels the field stores, which are the levels below where the reference starts (`ref ../Account`
+/// stores the account's own key, an absolute `ref Merchant` the merchant's), and writes them as the
+/// server shows the reference.
+#[derive(Debug, Clone)]
+pub struct RefCtor {
+    pub field: String,
+    /// The type path of the target node.
+    pub target_tpath: String,
+    /// Index of the target in [`Dsl::nodes`].
+    pub target: usize,
+    /// The parameters: (name, type) in level order; a name two levels share gets the level's type
+    /// name in front.
+    /// Each also names the node type and key part it is.
+    pub params: Vec<RefParam>,
+    /// For each level the stored text holds, the indexes of its parameters.
+    pub levels: Vec<Vec<usize>>,
+    /// The reference text of the field's declaration (`../Account`).
+    pub decl: String,
+}
+
 impl Dsl {
+    /// The typed constructors of the reference fields of `n` (read or new-node fields) whose target
+    /// the generated code has, and whose levels have each a key that names one node (a type with
+    /// twins or no key gets none: a reference to it names an ordinal).
+    pub fn ref_ctors(&self, n: &DNode) -> Vec<RefCtor> {
+        let Some(me) = self.nodes.iter().position(|x| x.tpath == n.tpath) else { return vec![] };
+        let chain = |mut i: usize| {
+            let mut c = vec![i];
+            while let Some(p) = self.nodes[i].parent {
+                c.push(p);
+                i = p;
+            }
+            c.reverse();
+            c
+        };
+        let mut seen: Vec<&str> = vec![];
+        let mut out = vec![];
+        for f in n
+            .new_fields
+            .iter()
+            .chain(n.fields.iter())
+            .chain(n.new_variants.iter().chain(n.variants.iter()).flat_map(|v| v.cases.iter().flat_map(|c| c.fields.iter())))
+        {
+            let Type::Ref { target, .. } = &f.ty else { continue };
+            if f.masked || seen.contains(&f.name.as_str()) {
+                continue;
+            }
+            seen.push(&f.name);
+            let mut rest = target.as_str();
+            let mut up = 0;
+            while let Some(r) = rest.strip_prefix("../") {
+                rest = r;
+                up += 1;
+            }
+            let (mut cur, base_len) = if up > 0 {
+                let mut a = Some(me);
+                for _ in 0..up {
+                    a = a.and_then(|i| self.nodes[i].parent);
+                }
+                let Some(a) = a else { continue };
+                (a, chain(a).len())
+            } else {
+                let mut it = rest.trim_start_matches('/').split('/').filter(|s| !s.is_empty());
+                let Some(r) = it.next().and_then(|a| self.nodes.iter().position(|x| x.tpath == a)) else { continue };
+                // The first segment is the root, and the rest are its descendants below.
+                let mut cur = r;
+                let mut ok = true;
+                for p in it {
+                    match self.nodes[cur].children.iter().find(|c| self.nodes[**c].tpath.rsplit('/').next() == Some(p)) {
+                        Some(c) => cur = *c,
+                        None => ok = false,
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                out.extend(self.ref_ctor_of(f, target, cur, 0, &chain(cur)));
+                continue;
+            };
+            let mut ok = true;
+            for p in rest.split('/').filter(|s| !s.is_empty()) {
+                match self.nodes[cur].children.iter().find(|c| self.nodes[**c].tpath.rsplit('/').next() == Some(p)) {
+                    Some(c) => cur = *c,
+                    None => ok = false,
+                }
+            }
+            if !ok {
+                continue;
+            }
+            out.extend(self.ref_ctor_of(f, target, cur, base_len, &chain(cur)));
+        }
+        out
+    }
+
+    fn ref_ctor_of(&self, f: &DField, decl: &str, target: usize, from: usize, chain: &[usize]) -> Option<RefCtor> {
+        let levels_nodes = &chain[from.min(chain.len())..];
+        if levels_nodes.is_empty() || levels_nodes.iter().any(|&i| self.nodes[i].twin || self.nodes[i].unkeyed || self.nodes[i].key.is_empty()) {
+            return None;
+        }
+        let single = levels_nodes.len() == 1;
+        let mut params: Vec<RefParam> = vec![];
+        let mut levels = vec![];
+        for &i in levels_nodes {
+            let nd = &self.nodes[i];
+            let ty = nd.tpath.rsplit('/').next().unwrap_or("");
+            let mut idx = vec![];
+            for (k, t) in &nd.key {
+                let clash = !single && levels_nodes.iter().flat_map(|&j| self.nodes[j].key.iter()).filter(|(n2, _)| n2 == k).count() > 1;
+                let name = if clash { format!("{}_{k}", super::snake(ty)) } else { k.clone() };
+                idx.push(params.len());
+                params.push(RefParam { name, ty: t.clone(), node: i, part: k.clone() });
+            }
+            levels.push(idx);
+        }
+        Some(RefCtor { field: f.name.clone(), target_tpath: self.nodes[target].tpath.clone(), target, params, levels, decl: decl.to_string() })
+    }
+
     /// The collection step's name of a type (its plural, or the override).
     pub fn plural_of(&self, n: &DNode) -> String {
         self.plurals.get(&n.name).cloned().unwrap_or_else(|| plural(&n.name))
@@ -494,6 +622,9 @@ impl Dsl {
 pub fn generate(sc: &Schema, lang: Lang, opts: &DslOptions) -> Result<Vec<(String, String)>, String> {
     if lang == Lang::OpenApi {
         return super::openapi::render(sc, opts);
+    }
+    if let Some(p) = opts.package.as_deref() {
+        check_package(lang, p)?;
     }
     match opts.api {
         0 | 1 => {
@@ -514,11 +645,52 @@ pub fn generate(sc: &Schema, lang: Lang, opts: &DslOptions) -> Result<Vec<(Strin
     }
     let m = dsl_model(sc, opts)?;
     match lang {
-        Lang::Rust => Ok(super::dsl_rust::render(&m, &opts.sdk)),
-        Lang::Ts => Ok(super::dsl_ts::render(&m)),
-        Lang::Python => Ok(super::dsl_python::render(&m)),
-        Lang::Java => Ok(super::dsl_java::render(&m, opts.package.as_deref())),
+        Lang::Rust => Ok(super::dsl_rust::render(&m, &opts.sdk, opts.package.as_deref())),
+        Lang::Ts => Ok(super::dsl_ts::render(&m, opts.package.as_deref())),
+        Lang::Python => Ok(super::dsl_python::render(&m, opts.package.as_deref())),
+        Lang::Java => {
+            // A node type whose generated class has the name of a class the code imports would not compile
+            // (`Node` -> `NodePath`): refused, naming both (OliviaDB/oliviadb#623).
+            if let Some((tpath, class, origin)) = super::dsl_java::runtime_clash(&m) {
+                return Err(format!(
+                    "java: the node type {tpath} would generate the class {class}, which is the name of {origin}; rename the type (or its aggregate) in the schema"
+                ));
+            }
+            Ok(super::dsl_java::render(&m, opts.package.as_deref()))
+        }
         Lang::OpenApi => unreachable!("handled above"),
+    }
+}
+
+/// `--package NAME` must be a name the language accepts for the unit it names.
+fn check_package(lang: Lang, p: &str) -> Result<(), String> {
+    let ident = |s: &str| !s.is_empty() && !s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let ok = match lang {
+        // Cargo: letters, digits, `-` and `_`, not starting with a digit.
+        Lang::Rust => {
+            !p.is_empty() && !p.starts_with(|c: char| c.is_ascii_digit() || c == '-') && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        }
+        Lang::Python | Lang::Ts => ident(p),
+        Lang::Java => p.split('.').all(ident),
+        Lang::OpenApi => true,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "--package {p}: not a valid name for the generated {} (letters, digits, `_`{})",
+            match lang {
+                Lang::Rust => "crate",
+                Lang::Java => "package",
+                Lang::Ts => "module",
+                _ => "package",
+            },
+            match lang {
+                Lang::Rust => ", `-`",
+                Lang::Java => ", `.` between parts",
+                _ => "",
+            }
+        ))
     }
 }
 

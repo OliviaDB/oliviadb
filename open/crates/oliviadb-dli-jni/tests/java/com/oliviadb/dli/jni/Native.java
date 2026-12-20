@@ -35,4 +35,10 @@ public final class Native {
             long sys, String dbd, String[] segments, byte[][] images, int runtime, int checkOnly);
 
     public static native Object[] exportRecords(long sys, String dbd);
+
+    public static native long exportDatabase(long sys, String dbd, String path);
+
+    public static native long importDatabase(long sys, String dbd, String path, int runtime);
+
+    public static native long loadHdUnload(long sys, String dbd, byte[] data, int runtime);
 }

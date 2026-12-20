@@ -72,13 +72,13 @@ pub fn path_template(levels: &[Level]) -> (String, Value) {
 }
 
 /// What one profile shows and may do with a node type: the fields shown (name, schema, optional),
-/// and whether it may insert and update.
+/// whether it may insert, and the fields it may change (`None`: no update).
 pub struct TypeDoc<'a> {
     pub tpath: &'a str,
     pub levels: Vec<Level<'a>>,
     pub shown: Vec<(&'a str, Value, bool)>,
     pub insert: bool,
-    pub update: bool,
+    pub update: Option<Vec<&'a str>>,
 }
 
 impl TypeDoc<'_> {
@@ -115,14 +115,15 @@ impl TypeDoc<'_> {
                     "requestBody": body(json!({"$ref": format!("#/components/schemas/{c}Fields")})), "responses": r}),
             );
         }
-        if self.update {
+        if let Some(names) = &self.update {
             let mut r = errors.clone();
             r["200"] = written;
-            // Every member of the fields is optional in a change.
+            // Every member of the fields is optional in a change, and only the granted fields are members.
+            let granted: Map<String, Value> = props.iter().filter(|(k, _)| names.iter().any(|n| n == k)).map(|(k, v)| (k.clone(), v.clone())).collect();
             item.insert(
                 "patch".into(),
                 json!({"operationId": format!("update_{c}"), "summary": format!("change fields of a {}", self.tpath), "parameters": params,
-                    "requestBody": body(json!({"type": "object", "properties": fields["properties"].clone(), "additionalProperties": false})), "responses": r}),
+                    "requestBody": body(json!({"type": "object", "properties": granted, "additionalProperties": false})), "responses": r}),
             );
         }
         (template, Value::Object(item), vec![(format!("{c}Fields"), fields), (format!("{c}Node"), node)])
@@ -159,7 +160,8 @@ pub fn render(sc: &Schema, opts: &DslOptions) -> Result<Vec<(String, String)>, S
                     Some(fd) if !masked(&f.name) => type_schema(&fd.ty),
                     _ => json!({"type": "string"}),
                 };
-                (f.name.as_str(), s, !f.required)
+                // A field the type declares optional may be absent or null in an answer, whatever the read says.
+                (f.name.as_str(), s, !f.required || ty.field(&f.name).is_some_and(|fd| fd.optional))
             })
             .collect();
         let mut levels = vec![];
@@ -171,7 +173,8 @@ pub fn render(sc: &Schema, opts: &DslOptions) -> Result<Vec<(String, String)>, S
             levels.push((part, t.key.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), prefix));
             end += 1;
         }
-        let doc = TypeDoc { tpath: &n.tpath, levels, shown, insert: n.new.is_some(), update: n.patch.is_some() };
+        let doc =
+            TypeDoc { tpath: &n.tpath, levels, shown, insert: n.new.is_some(), update: n.patch.as_ref().map(|p| p.iter().map(|f| f.name.as_str()).collect()) };
         let (template, item, defs) = doc.render(&errors);
         paths.insert(template, item);
         schemas.extend(defs);

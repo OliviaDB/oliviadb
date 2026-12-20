@@ -767,6 +767,13 @@ writes anything. `deleteThread(id)` removes every document of the thread. Not in
 LangGraph.js's interfaces have no counterpart: transcripts, delete by run, copy, prune, a TTL per put (the store has one `defaultTtl` for all puts), and the
 client-side embedding function of the Python store (the server's search ranks a `query`).
 
+**A thread written by 0.6.0 or earlier cannot be forked.** Those releases numbered channel versions with
+integers, so a fork from an older checkpoint (`updateState`) repeated the version numbers of the original branch's
+later steps and overwrote its values. From 0.6.1 new threads use strings that are their own on each fork; a thread
+that already has integer versions goes on with integers (the two kinds do not compare), and a `put` whose parent is
+not the thread's newest checkpoint is refused with `LegacyThreadForkError`. Reading and continuing such a thread work
+as before. To fork, start a new thread (copy the state into it with `getTuple` and `put`).
+
 ### Store {#langgraph-js-store}
 
 <!-- test: adapters-js/3-store.ts -->
@@ -803,6 +810,18 @@ list is its JSON text as Python's `json.dumps` writes it). The values are the se
 reads the type `json`; the default serde of the Python package writes `msgpack`, which LangGraph.js does not read.
 For threads that both languages use, give the Python checkpointer `JsonSerde`, which writes `json` (plain data:
 the message classes of the two languages serialize differently):
+
+A thread can be continued by the other language. Channel versions are strings in both (the integer part plus one
+and a random fraction); a thread whose versions are integers (written by `@olivia-db/langgraph` 0.6.0) goes on with
+integers in Python and in JavaScript, because the two kinds do not compare with each other. `JsonSerde` writes `None`
+as the type `json` (the text `null`; LangGraph.js does not read the type `null`, as `@olivia-db/langgraph` now does for
+data of Python's default serde), an `Interrupt` as LangChain's constructor envelope (`{"lc": 2, "type": "constructor",
+"id": ["langgraph", "types", "Interrupt"], "kwargs": {"value", "id"}}`: Python reads it back as an `Interrupt`, so a
+graph that calls `interrupt()` is resumed with `Command(resume=...)`; LangGraph.js reads plain data) and the exception
+of a failed node, the pending write `__error__`, as `{"error": class name, "message"}` (read back as a dict; the node
+runs again when the thread is continued). Other LangGraph objects (messages,
+dataclasses) are still a `TypeError` at the write. A thread written with Python's default serde is refused by
+JavaScript with a message that names `JsonSerde`.
 
 ```python
 from oliviadb_langgraph import JsonSerde, OliviaDBSaver

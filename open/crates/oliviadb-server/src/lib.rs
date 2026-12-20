@@ -127,6 +127,7 @@ pub const FEATURES: &[&str] = &[
     "list.from",
     "txn.aggregate-version",
     "txn.conditions",
+    "txn.idempotency",
     "txn.returning",
     "versions.string",
     "watch.caught-up",
@@ -278,6 +279,7 @@ impl App {
         if entry.get("protocol").is_none() {
             let protocol = match entry["event"].as_str().unwrap_or("") {
                 "memory.view" => "http",
+                _ if ARRIVED_BY_HTTP.get() => "http",
                 _ => "native",
             };
             entry["protocol"] = json!(protocol);
@@ -392,8 +394,13 @@ pub struct App {
     /// Whether the proposals routes and tools are on (`proposals`, default true).
     pub proposals: bool,
     /// `audit_proposal_text: "redacted"`: proposal free text (reason, decision, error) is kept out
-    /// of the audit log; its length and SHA-256 are written instead.
+    /// of the audit log; its length and a keyed digest (HMAC-SHA-256 under `audit_digest_key`) are
+    /// written instead.
     pub audit_proposal_redacted: bool,
+    /// The key of that digest. The server binary derives it from the data directory's `master.key`
+    /// (so it is the same after a restart and never written to the log); an `App` built in a
+    /// process starts with a random key of its own.
+    pub audit_digest_key: [u8; 32],
     /// The limits every `memory_query` runs under (`memory_query` in the configuration).
     pub memory_query: oliviadb_sql::exec::Limits,
     /// The trusted HTTP origin of this server, derived from its configured public URL.
@@ -536,6 +543,7 @@ impl App {
             mcp_data_off: Default::default(),
             proposals: true,
             audit_proposal_redacted: false,
+            audit_digest_key: oliviadb_memory::crypto::random(),
             memory_query: memquery::SqlEngine::default().limits,
             mcp_origin: None,
             streams: StreamLimits::default(),
@@ -870,7 +878,8 @@ impl Problem {
         }
         // A refused argument is a malformed request whatever words the message lists after it
         // (the tool's argument names include `expected_version`, `min_ts`: issue 259).
-        let (status, kind) = if m.contains(": unknown argument `") {
+        let (status, kind) = if m.contains(": unknown argument `") || (m.starts_with("give ") && m.contains("deprecated alias") && m.ends_with(", not both")) {
+            // The second kind: both names of one setting, a malformed request, not a version conflict (issue 609).
             (422, "invalid-request")
         } else if m.starts_with(oliviadb_mcp::REFUSED_BY_PROFILE) || m.starts_with("forbidden: ") {
             (403, "forbidden")
@@ -896,8 +905,24 @@ impl Problem {
         } else {
             (422, "invalid-request")
         };
-        Problem { status, kind, detail: msg, retryable: status == 503 || status == 429, version: None, members: vec![] }
+        let mut p = Problem { status, kind, detail: msg, retryable: status == 503 || status == 429, version: None, members: vec![] };
+        // "version conflict: expected_revision 99, actual revision 1": the two numbers as members,
+        // so a client does not parse the text (a state write's compare-and-set).
+        if status == 409
+            && let Some((expected, actual)) = conflict_revisions(&p.detail)
+        {
+            p = p.with("expected_revision", crate::native::big(expected)).with("actual_revision", crate::native::big(actual));
+        }
+        p
     }
+}
+
+/// The revisions of a state write's `version conflict: expected_revision E, actual revision A`.
+fn conflict_revisions(detail: &str) -> Option<(u64, u64)> {
+    let rest = &detail[detail.find("version conflict: expected_revision ")? + "version conflict: expected_revision ".len()..];
+    let (e, rest) = rest.split_once(", actual revision ")?;
+    let a: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    Some((e.parse().ok()?, a.parse().ok()?))
 }
 
 /// `{"status": "ok"}` of `/healthz` and `/readyz`, with `models` naming a model service whose
@@ -921,6 +946,19 @@ fn model_status(app: &App) -> Value {
 /// of the audit log as long as a header can be.
 fn loggable_traceparent(v: &str) -> Option<String> {
     (v.len() <= 128 && v.bytes().all(|b| (0x21..0x7f).contains(&b))).then(|| v.to_string())
+}
+
+#[cfg(test)]
+mod both_names_tests {
+    use super::Problem;
+
+    /// Issue 609: a request that gives a setting under both its names is 422, not a 409 that retry logic reads as a
+    /// version conflict (the message names `expected_version`).
+    #[test]
+    fn both_names_of_one_setting_is_422() {
+        let p = Problem::from_tool("give expected_revision or its deprecated alias expected_version, not both".into());
+        assert_eq!(p.status, 422, "{}", p.detail);
+    }
 }
 
 #[cfg(test)]
@@ -1139,6 +1177,18 @@ fn tool_of(method: &str, path: &str) -> Option<&'static str> {
 /// strong entity tags (the `ETag` of a read of the node) or `*`, `If-None-Match` only `*`
 /// (create only if absent). Anything else is refused, not ignored (issue 259).
 fn conditional(method: &str, path: &str, headers: &hyper::HeaderMap) -> Result<Option<native::Cond>, Problem> {
+    if method == "POST" && path == "/v1/txn" {
+        // Header conditions are for node routes (docs/network-api.md): a transaction that carried one would
+        // be applied unguarded, so it is refused (issue 597). Its guards are `unchanged`, `check` and `if_version`.
+        if let Some(h) = ["if-match", "if-none-match"].into_iter().find(|n| headers.contains_key(*n)) {
+            return Err(Problem::new(
+                422,
+                "invalid-request",
+                format!("{h}: a header condition guards one node; POST /v1/txn takes `unchanged`, `check` or `if_version` operations instead"),
+            ));
+        }
+        return Ok(None);
+    }
     if !path.starts_with("/v1/aggregates/") || !matches!(method, "POST" | "PUT" | "PATCH" | "DELETE") {
         return Ok(None);
     }
@@ -1169,6 +1219,24 @@ fn route_alias(path: &str) -> String {
         "/v1/admin/subjects:erase" => "/v1/admin/subjects/erase".into(),
         p => p.into(),
     }
+}
+
+thread_local! {
+    /// Set while a request that arrived over HTTP is handled on this thread: the event lines of the
+    /// native aggregate API (`txn`, `proposal.*`) then say `"protocol": "http"`, not `native`
+    /// (OliviaDB/oliviadb#598). The native binary protocol and in-process callers do not set it.
+    static ARRIVED_BY_HTTP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn over_http<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ARRIVED_BY_HTTP.set(self.0);
+        }
+    }
+    let _restore = Restore(ARRIVED_BY_HTTP.replace(true));
+    f()
 }
 
 /// Serve one authenticated, non-streaming request (runs on a blocking thread: memory
@@ -1389,6 +1457,19 @@ fn handle_other(
                             }),
                         );
                     }
+                    // The DL/I databases of a `dli` section: their check and record locality
+                    // beside the server's trees (it reads every database and holds the DL/I
+                    // system while it runs, as `oliviadb check --online` does; #436).
+                    if name == "check"
+                        && let Some(d) = &app.dli
+                        && let Value::Object(_) = &v
+                    {
+                        let cs = d.charset();
+                        let rep =
+                            d.engine().with_system(|sys| sys.check(u64::MAX, cs)).map_err(|e| Problem::new(500, "internal", format!("DL/I check: {e}")))?;
+                        let dj: Value = serde_json::from_str(&rep.to_json().canonical()).map_err(|e| Problem::new(500, "internal", e.to_string()))?;
+                        reports::merge_dli_check(&mut v, &dj);
+                    }
                     if name == "check"
                         && let Some(n) = &app.native
                         && let Value::Object(o) = &mut v
@@ -1579,6 +1660,13 @@ fn tree_metrics(app: &App, t: &mut String) {
         for (tree, d) in &diag {
             let _ = writeln!(t, "{name}{{tree=\"{tree}\"}} {}", f(d));
         }
+    }
+    // The memtable bytes of all trees together and the budget they share (`memtable_mb`; no series
+    // for the budget when there is none): trees flush early when the first passes the second.
+    let (used, budget) = app.core.memory().memtable_node();
+    let _ = writeln!(t, "# TYPE oliviadb_memtable_used_bytes gauge\noliviadb_memtable_used_bytes {used}");
+    if let Some(b) = budget {
+        let _ = writeln!(t, "# TYPE oliviadb_memtable_budget_bytes gauge\noliviadb_memtable_budget_bytes {b}");
     }
     let counters: [Reading; 7] = [
         ("oliviadb_tree_stalls_total", |d| d.stats.stalls),
@@ -2053,7 +2141,7 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>, observation: &oliv
     let (m2, p2) = (method.clone(), path.clone());
     let q_empty = q.is_empty();
     let first = if native::small_read(&a, &m2, &p2, &q) {
-        native::inline(|| observation.run(|| handle_sync(&a, &c, &m2, &p2, &q, &headers, &body))).ok()
+        native::inline(|| observation.run(|| over_http(|| handle_sync(&a, &c, &m2, &p2, &q, &headers, &body)))).ok()
     } else {
         None
     };
@@ -2070,7 +2158,7 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>, observation: &oliv
             let scope = observation.scope();
             tokio::task::spawn_blocking(move || {
                 let _place = place;
-                scope.run(|| handle_sync(&a, &c, &m2, &p2, &q, &headers, &body))
+                scope.run(|| over_http(|| handle_sync(&a, &c, &m2, &p2, &q, &headers, &body)))
             })
             .await
         }

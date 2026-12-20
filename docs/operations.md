@@ -164,7 +164,8 @@ writes: not frozen
 server, and answers the report of `oliviadb check` (`result`: `clean`, or the findings with
 their codes, listed in "Reference: integrity check" below). `GET /v1/admin/stats` gives per
 tree its commits, bytes logged, flushed and compacted, last version, block cache hits and
-misses, and `frozen`.
+misses, and `frozen`. On a server with a `dli` section the check also reads every DL/I database (its `databases`
+member, with the record locality) and holds the DL/I system while it runs.
 
 **The server does not start**: that is when a check matters most, and `GET /v1/admin/check`
 needs a running server. `oliviadb check --server-dir DIR` checks the data directory without it:
@@ -309,6 +310,8 @@ tool such as `reorg` or `restore`, ran on it); run `oliviadb check --server-dir 
 warning. An incomplete last record (`bytes_cut`) is reported whatever the marker says. The
 zero-filled space a preallocated log ends in (below) is not an incomplete record and is not
 counted in it.
+
+The recovery line also says when there is no marker: it was an unclean stop, or a server of an older version (0.5.x) started on the directory after the orderly stop and removed the marker, even if that start then failed. A start of an older version on a directory of a newer one therefore leaves the next start with no version to name: the recovery line is all it prints.
 
 **Preallocated write-ahead logs.** The logs of agent memory, agent state and the DL/I stores
 keep 4 MiB of zero-filled space ahead of the data they hold, so that a log sync persists the
@@ -1211,7 +1214,7 @@ volume stays one unparsable fragment and is not glued to the entry after it.
 |---|---|
 | `http` | an HTTP request: `method` and `path` as sent |
 | `mcp` | a `POST /mcp` request: an `mcp` array with, per JSON-RPC message, the `rpc` method, the `tool` of a `tools/call` and the arguments that name data (`path`, `paths`, `index`, `namespace`, `namespace_prefix`, `aggregate`), and how the message ended: `"isError": true` when a tool answered with a tool error (a refusal, a replayed or foreign confirmation), `"error": CODE` for a JSON-RPC error, neither for a call that worked (the HTTP `status` is 200 for all of them). Values are never logged |
-| `native` | a request of the native binary protocol: its `method` and `path` as the HTTP routes name them; also the event lines of the native aggregate API (`event` `txn`, `proposal.submit`, `proposal.approve`, ...) |
+| `native` | a request of the native binary protocol: its `method` and `path` as the HTTP routes name them; also the event lines of the native aggregate API (`event` `txn`, `proposal.submit`, `proposal.approve`, ...) when the request came over the native protocol (the same events of a request that came over HTTP, `POST /v1/proposals` for one, say `http`) |
 | `http` (event `memory.view`) | the operator's view of an agent's memory: who, whom, the tool, `teams` and `teams_from`, `rows` (the rows of the answer) |
 | `admin` | a reload of the API keys (`method` `RELOAD`, `path` `api_keys`): `source` (`SIGHUP` or the route), `added` and `removed` as key ids, status 200, or 422 with the `error` when the file did not load |
 | `resp`, `dli` | a command of the Redis-protocol facade, a call of the DL/I server |
@@ -1409,8 +1412,10 @@ a crash leaves no lock to clear. `check`, `extract` and `backup` with `--online`
 and run beside the store's opener; without `--online` they need the store free.
 
 Exit codes: 0 done (check: clean, or information only), 1 the check found warnings
-(`status`: the node is frozen), 2 the check found errors, 3 the command failed (usage,
-I/O, a refused request).
+(`status`: the node is frozen), 2 the check found errors, or `oliviadb load` refused the data
+(a key already stored, a segment out of hierarchic sequence, a duplicate key, bad input text;
+the message names the first key already stored and points to `--replace`), 3 the command
+failed (usage, I/O, a refused request).
 
 ## Reference: integrity check (`oliviadb check`) { #integrity-check-oliviadb-check }
 
@@ -1552,7 +1557,7 @@ before the manifest edit publishes the tables, so PITR recovers the load exactly
 replaying it into memory on later opens. Limits: field values must fit their fields (an error
 names the field).
 
-**Replacing a database that holds data.** `oliviadb load` refuses an extract whose keys overlap the keys the store already holds ("the tree already holds keys in its range", exit 3).
+**Replacing a database that holds data.** `oliviadb load` refuses an extract whose keys overlap the keys the store already holds (the message names the segment key already stored and points to `--replace`; exit 2, a refusal by the data).
 `oliviadb load --replace` (text format) puts the extract in place of the database's contents,
 all or nothing: the whole extract is read and checked with the database untouched, then the old
 segments, their index entries and the new ones are written as one commit, so a refused extract
@@ -1586,7 +1591,7 @@ loaded, the segments dropped as deleted and the control records skipped.
 
 | format | input | from |
 |---|---|---|
-| `hd` | an HD Reorganization Unload data set with its RDWs | the HD Reorganization Unload record layout (status.md, "Replica") |
+| `hd` | an HD Reorganization Unload data set with its RDWs | the HD Reorganization Unload record layout (engineering-notes.md, "Replica") |
 | `hisam` | `--in`: the primary data set's logical records, `--lrecl` bytes each; `--overflow`: the overflow data set, the logical record at RBA r being bytes r to r + `--overflow-lrecl` | IMS 13 Database Administration (SC19-3652-04), "How a HISAM record is stored", Figure 25, "Deleting segments", "Bits in the delete byte" |
 | `shisam` | the KSDS's records, `--lrecl` bytes each | the same manual, "SHISAM databases" |
 | `dedb` | the unloaded segment records (DBT format) with their RDWs | IMS High Performance Fast Path Utilities User's Guide (SC27-9536-28), "Unloaded segment records layout", Tables 207-213 |
@@ -1849,7 +1854,10 @@ synonyms.
   layout; `json` prints the canonical JSON.
 * `oliviadb schema export --lib DIR...` prints the schema of DBDGEN and PSBGEN libraries: a
   migrated IMS database in the new form (every attribute the IR has no field for is kept in
-  `ims` members, so nothing is lost).
+  `ims` members, so nothing is lost). `--name NAME` is the name of the schema written (`schema NAME
+  version 1`, default `imported`); it does not choose a database: every DBD and PSB under `--lib` is
+  exported, so a library that holds two databases gives both (export one by giving `--lib` a directory
+  with its DBD and PSBs only).
 * `oliviadb schema plan NEW --against STORE|FILE` lists what the new version changes against
   the schema deployed in the store (or, before the first deployment, the store's DBD and
   PSB libraries given with `--lib`; or a schema file) and refuses breaking changes (exit

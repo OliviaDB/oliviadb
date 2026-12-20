@@ -308,11 +308,13 @@ impl V2Model {
             let Some(def) = sc.node(&ix.on) else { continue };
             let node = self.nodes.iter().find(|n| n.tpath == ix.on);
             let root_path = ix.on.split('/').next().unwrap_or("");
-            let Some(root) = self.nodes.iter().find(|n| n.tpath == root_path).and_then(|n| n.reads.iter().find(|r| r.sources.contains(&ReadSource::Get)))
-            else {
+            // `get X/{id}/**` reads the root and every node below it: a tree read shows them as `get` does
+            // (OliviaDB/oliviadb#562).
+            let get = get_read;
+            let Some(root) = self.nodes.iter().find(|n| n.tpath == root_path).and_then(get) else {
                 continue;
             };
-            let shown = node.and_then(|n| n.reads.iter().find(|r| r.sources.contains(&ReadSource::Get)));
+            let shown = node.and_then(get);
             let mut parts = vec![];
             for ip in &ix.parts {
                 let ty = match def.key.iter().find(|k| k.name == ip.field) {
@@ -343,6 +345,11 @@ impl V2Model {
         }
         out
     }
+}
+
+/// The read of a node that `get` shows, else the one a tree read shows.
+fn get_read(n: &V2Node) -> Option<&V2Read> {
+    n.reads.iter().find(|r| r.sources.contains(&ReadSource::Get)).or_else(|| n.reads.iter().find(|r| r.sources.contains(&ReadSource::Tree)))
 }
 
 impl V2Find {

@@ -198,20 +198,27 @@ impl AgentPsb {
                     return Err(format!("agent PSB {}: SENSEG {} PROCOPT={o} ({bad}: agents only read)", self.psb.name, ss.name));
                 }
                 attrs.push(ss.name.clone());
+                let lay = layout_of(&dbd.name, &ss.name).unwrap_or_else(|| SegLayout::from_dbd(sg));
                 // Visible bytes: the key only (K), the sensitive fields, or everything.
                 let ranges: Vec<(usize, usize)> = if ss.procopt.as_deref().is_some_and(|o| o.contains('K')) {
                     sg.seq_field().map(|f| vec![(f.start, f.start + f.len)]).unwrap_or_default()
                 } else if !ss.senflds.is_empty() {
                     let mut r = vec![];
                     for sf in &ss.senflds {
-                        let f = sg.field(&sf.name).ok_or_else(|| format!("agent PSB {}: SENFLD {} not a field of {}", self.psb.name, sf.name, ss.name))?;
-                        r.push((f.start, f.start + f.len));
+                        // A field of the DBD, or (a store with a copybook mapping) of the
+                        // layout: the DBD declares few fields, the copybook all of them.
+                        if let Some(f) = sg.field(&sf.name) {
+                            r.push((f.start, f.start + f.len));
+                        } else if let Some(f) = lay.field(&sf.name) {
+                            r.push((f.offset, f.offset + f.len));
+                        } else {
+                            return Err(format!("agent PSB {}: SENFLD {} not a field of {}", self.psb.name, sf.name, ss.name));
+                        }
                     }
                     r
                 } else {
                     vec![(0, usize::MAX)]
                 };
-                let lay = layout_of(&dbd.name, &ss.name).unwrap_or_else(|| SegLayout::from_dbd(sg));
                 let inside = |a: usize, b: usize| ranges.iter().any(|&(x, y)| x <= a && b <= y);
                 for f in &lay.fields {
                     if inside(f.offset, f.offset + f.len) {

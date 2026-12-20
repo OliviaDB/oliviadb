@@ -400,6 +400,10 @@ impl Conn {
                 if args.len() < 2 {
                     return Err(wrong());
                 }
+                // Issue 553: the same text for the same cause as the reads.
+                for k in &args[1..] {
+                    self.node_key(k)?;
+                }
                 Ok(Queued::Del { ops: args[1..].iter().map(|k| json!({"op": "delete", "path": text(k).trim_matches('/'), "if_exists": true})).collect() })
             }
             _ => unreachable!(),

@@ -15,7 +15,9 @@
 pub mod agentpsb;
 pub mod catalog;
 pub mod cobol;
+pub mod javagen;
 pub mod layout;
+pub mod mapping;
 pub mod replica;
 pub mod unload;
 

@@ -11,11 +11,11 @@ keywords = ["oliviadb", "testing", "database", "embedded", "in-process"]
 categories = ["development-tools::testing", "database"]
 
 [dependencies]
-oliviadb-server = { path = "../oliviadb-server", version = "=0.6.1" }
-oliviadb-core = { path = "../oliviadb-core", version = "=0.6.1" }
-oliviadb-mcp = { path = "../oliviadb-mcp", version = "=0.6.1" }
-oliviadb-memory = { path = "../oliviadb-memory", version = "=0.6.1" }
-oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.1" }
+oliviadb-server = { path = "../oliviadb-server", version = "=0.6.4" }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.6.4" }
+oliviadb-mcp = { path = "../oliviadb-mcp", version = "=0.6.4" }
+oliviadb-memory = { path = "../oliviadb-memory", version = "=0.6.4" }
+oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.4" }
 serde_json = "1.0.128"
 sha2 = "0.11.1"
 

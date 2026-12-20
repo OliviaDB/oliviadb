@@ -184,6 +184,50 @@ pub struct Xdfld {
     pub extrtn: Option<String>,
 }
 
+/// NULLVAL of an XDFLD statement. IMS Version 13 System Utilities (SC19-3662), "Database
+/// Description (DBD) Generation utility", XDFLD statement, NULLVAL=: a 1-byte self-defining term
+/// (`X'10'`, `C'Z'`, a decimal number such as `5`, or `B'00101101'`) or the words BLANK (`C' '` or
+/// `X'40'`) or ZERO (`X'00'` or 0, not `C'0'`). A number is the byte's value.
+pub fn parse_nullval(v: &str) -> Result<NullVal, String> {
+    let u = v.to_ascii_uppercase();
+    match u.as_str() {
+        "BLANK" => return Ok(NullVal::Char(b' ')),
+        "ZERO" => return Ok(NullVal::Byte(0)),
+        _ => {}
+    }
+    let quoted = |p: &str| -> Option<String> {
+        let b = v.get(p.len()..)?;
+        let inner = b.strip_prefix('\'')?.strip_suffix('\'')?;
+        Some(inner.replace("''", "'"))
+    };
+    if u.starts_with("X'") {
+        let h = quoted("X").ok_or("an unclosed quote")?;
+        if h.len() != 2 || !h.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err("X'hh' takes two hexadecimal digits (a 1-byte value)".into());
+        }
+        return Ok(NullVal::Byte(u8::from_str_radix(&h, 16).unwrap()));
+    }
+    if u.starts_with("C'") {
+        let c = quoted("C").ok_or("an unclosed quote")?;
+        let mut it = c.chars();
+        return match (it.next(), it.next()) {
+            (Some(ch), None) if ch.is_ascii() => Ok(NullVal::Char(ch as u8)),
+            _ => Err("C'c' takes one character".into()),
+        };
+    }
+    if u.starts_with("B'") {
+        let b = quoted("B").ok_or("an unclosed quote")?;
+        if b.is_empty() || b.len() > 8 || !b.bytes().all(|c| c == b'0' || c == b'1') {
+            return Err("B'bbbbbbbb' takes up to eight binary digits (a 1-byte value)".into());
+        }
+        return Ok(NullVal::Byte(u8::from_str_radix(&b, 2).unwrap()));
+    }
+    if !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()) {
+        return v.parse::<u8>().map(NullVal::Byte).map_err(|_| "a decimal value must fit in one byte (0 to 255)".into());
+    }
+    Err("a 1-byte self-defining term (X'hh', C'c', a decimal number, B'bbbbbbbb') or BLANK or ZERO".into())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NullVal {
     /// A character (converted to the program's character set).
@@ -516,13 +560,10 @@ impl Dbd {
                     if srch.is_empty() {
                         return Err(e(s, format!("XDFLD {name}: SRCH= missing")));
                     }
-                    let nullval = s.word("NULLVAL").map(|v| match v.to_ascii_uppercase().as_str() {
-                        "BLANK" => NullVal::Char(b' '),
-                        "ZERO" => NullVal::Byte(0),
-                        o if o.starts_with("X'") && o.len() == 5 => NullVal::Byte(u8::from_str_radix(&o[2..4], 16).unwrap_or(0)),
-                        o if o.starts_with("C'") && o.len() == 4 => NullVal::Char(o.as_bytes()[2]),
-                        o => NullVal::Char(o.as_bytes()[0]),
-                    });
+                    let nullval = match s.raw("NULLVAL") {
+                        Some(v) => Some(parse_nullval(&v).map_err(|m| e(s, format!("XDFLD {name}: NULLVAL={v}: {m}")))?),
+                        None => None,
+                    };
                     let source = s.word("SEGMENT").map(String::from).unwrap_or_else(|| seg.name.clone());
                     let extrtn = s.word("EXTRTN").map(String::from);
                     seg.xdflds.push(Xdfld { name, index_dbd, source, srch, subseq: list("SUBSEQ"), nullval, extrtn });

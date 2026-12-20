@@ -1,7 +1,8 @@
 <p align="center">
-  <a href="https://olivia-db.com/"><img width="100%" src="docs/assets/readme/hero.svg" alt="OliviaDB: a customer is a tree, stored as one ordered run of keys and read in one call"></a>
+  <a href="https://olivia-db.com/"><img width="100%" src="docs/assets/readme/hero.svg" alt="OliviaDB, built for the agentic enterprise: hierarchical database, distributed, AI-native. ACID transactions, OLTP speed, serializable across customers."></a>
 </p>
 
+<!-- Project -->
 <p align="center">
   <a href="https://github.com/OliviaDB/oliviadb/releases"><img alt="Version" src="https://img.shields.io/github/v/release/OliviaDB/oliviadb?sort=semver&label=version&color=2f7d57&style=flat-square"></a>
   &nbsp;
@@ -11,33 +12,44 @@
   &nbsp;
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-00bfff?style=flat-square"></a>
   &nbsp;
-  <a href="https://slsa.dev/spec/v1.0/levels#build-l3"><img alt="SLSA 3" src="https://slsa.dev/images/gh-badge-level3.svg"></a>
-  &nbsp;
-  <a href="https://api.reuse.software/info/github.com/OliviaDB/oliviadb"><img alt="REUSE status" src="https://api.reuse.software/badge/github.com/OliviaDB/oliviadb"></a>
+  <a href="https://github.com/OliviaDB/oliviadb/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/OliviaDB/oliviadb?color=eef7a8&style=flat-square"></a>
   &nbsp;
   <a href="https://www.linkedin.com/company/oliviadb"><img alt="LinkedIn" src="https://img.shields.io/badge/linkedin-follow_us-0a66c2?style=flat-square"></a>
+</p>
+
+<!-- Supply chain and security -->
+<p align="center">
+  <a href="https://slsa.dev/spec/v1.0/levels#build-l3"><img alt="SLSA 3" src="https://slsa.dev/images/gh-badge-level3.svg"></a>
   &nbsp;
   <a href="https://www.bestpractices.dev/projects/18404"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/18404/badge"></a>
   &nbsp;
   <a href="https://scorecard.dev/viewer/?uri=github.com/OliviaDB/oliviadb"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/OliviaDB/oliviadb/badge?style=flat-square"></a>
   &nbsp;
-  <a href="https://github.com/OliviaDB/oliviadb/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/OliviaDB/oliviadb?color=eef7a8&style=flat-square"></a>
+  <a href="https://api.reuse.software/info/github.com/OliviaDB/oliviadb"><img alt="REUSE status" src="https://api.reuse.software/badge/github.com/OliviaDB/oliviadb"></a>
 </p>
 
+<!-- Install -->
 <p align="center">
   <a href="https://hub.docker.com/r/oliviadb/oliviadb"><img alt="Docker pulls" src="https://img.shields.io/docker/pulls/oliviadb/oliviadb?label=docker%20pulls&color=1d63ed&style=flat-square"></a>
   &nbsp;
+  <a href="https://github.com/OliviaDB/oliviadb/releases"><img alt="GitHub downloads" src="https://img.shields.io/github/downloads/OliviaDB/oliviadb/total?label=github%20downloads&color=8259dd&style=flat-square"></a>
+  &nbsp;
+  <a href="https://crates.io/crates/oliviadb"><img alt="crates.io" src="https://img.shields.io/crates/v/oliviadb?label=crates.io&color=dca282&style=flat-square"></a>
+  &nbsp;
+  <a href="https://central.sonatype.com/artifact/com.olivia-db/oliviadb-client"><img alt="Maven Central" src="https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Frepo1.maven.org%2Fmaven2%2Fcom%2Folivia-db%2Foliviadb-client%2Fmaven-metadata.xml&label=maven%20central&color=c71a36&style=flat-square"></a>
+</p>
+
+<!-- Clients and integrations -->
+<p align="center">
   <a href="https://pypi.org/project/oliviadb/"><img alt="Python downloads" src="https://img.shields.io/pepy/dt/oliviadb?label=python&color=426c99&style=flat-square"></a>
   &nbsp;
   <a href="https://www.npmjs.com/package/@olivia-db/client"><img alt="JavaScript downloads" src="https://img.shields.io/npm/d18m/%40olivia-db%2Fclient?label=javascript&color=f7df1e&style=flat-square"></a>
   &nbsp;
   <a href="https://pypi.org/project/oliviadb-langgraph/"><img alt="LangGraph adapter downloads" src="https://img.shields.io/pepy/dt/oliviadb-langgraph?label=langgraph&color=1c3c3c&style=flat-square"></a>
   &nbsp;
-  <a href="https://central.sonatype.com/artifact/com.olivia-db/oliviadb-client"><img alt="Maven Central" src="https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Frepo1.maven.org%2Fmaven2%2Fcom%2Folivia-db%2Foliviadb-client%2Fmaven-metadata.xml&label=maven%20central&color=c71a36&style=flat-square"></a>
+  <a href="https://glama.ai/mcp/servers/OliviaDB/oliviadb"><img alt="OliviaDB MCP server on Glama" src="https://glama.ai/mcp/servers/OliviaDB/oliviadb/badges/score.svg"></a>
   &nbsp;
-  <a href="https://crates.io/crates/oliviadb"><img alt="crates.io" src="https://img.shields.io/crates/v/oliviadb?label=crates.io&color=dca282&style=flat-square"></a>
-  &nbsp;
-  <a href="https://github.com/OliviaDB/oliviadb/releases"><img alt="GitHub downloads" src="https://img.shields.io/github/downloads/OliviaDB/oliviadb/total?label=github%20downloads&color=8259dd&style=flat-square"></a>
+  <a href="https://mcpservers.org/servers/oliviadb/oliviadb"><img alt="Listed on mcpservers.org" src="https://mcpservers.org/badge.svg"></a>
 </p>
 
 <p align="center"><b><a href="https://olivia-db.com/">Website</a> &nbsp;·&nbsp; <a href="https://docs.olivia-db.com/">Docs</a> &nbsp;·&nbsp; <a href="https://olivia-db.com/blog/">Blog</a> &nbsp;·&nbsp; <a href="https://olivia-db.com/editions">Editions</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp; <a href="https://glama.ai/mcp/servers/OliviaDB/oliviadb">MCP on Glama</a> &nbsp;·&nbsp; <a href="https://www.linkedin.com/company/oliviadb">LinkedIn</a></b></p>
@@ -126,7 +138,7 @@ sales@olivia-db.com.
 
 * [docs.olivia-db.com](https://docs.olivia-db.com/): get started, concepts, every feature with
   its switches, operations.
-* [Status](docs/status.md): what works, measured numbers, what is open; [limits](docs/limits.md).
+* [Status](docs/status.md): what works today, the releases and the roadmap; [limits](docs/limits.md).
 * [Platforms](https://docs.olivia-db.com/latest/platforms/) and [CHANGELOG](CHANGELOG.md).
 
 <h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-build.svg" alt="">&nbsp;&nbsp;Build from source</h2>

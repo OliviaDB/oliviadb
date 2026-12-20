@@ -55,7 +55,7 @@ notes.olv` (the second says how each grant is served).
 !!!tip "A shortcut for your own machine: `oliviadb dev`"
     `oliviadb dev notes.olv` does steps 2 and 3 in one command: it writes a directory
     (`oliviadb-dev/`) with the configuration and a key, adds an access profile for the principal
-    `dev` that grants every verb on every type of the schema, prints the address and the key, and
+    `dev` that grants every verb on every type of the schema (a lookup on every ordered index, a search on every aggregate with a text or vector index), prints the address and the key, and
     runs the server on `127.0.0.1` with no TLS. Without a file it uses a one-type `Note` schema.
     `--dir` (the server's working directory: schema, key, configuration, data), `--port` and
     `--no-start` (write the files, start nothing) are its options. The key file and the directory

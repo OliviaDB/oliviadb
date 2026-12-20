@@ -11,7 +11,7 @@ and what is in OliviaDB Enterprise, and what the licence means for you:
 | This repository: `open/` (engine, simulator, agent memory, MCP server, network API, native protocol, SQL projection, full-function DL/I, the C ABI and its JNI binding, the DL/I server, tools), `docs/`, `tools/`, `docker/` | Apache-2.0 (`LICENSE`) |
 | `spec/` (open formats and specifications, a copy of the repository `oliviadb-spec`, pinned by `spec.pin`) | Apache-2.0 (`spec/LICENSE`) |
 | Clients and framework adapters: repositories `oliviadb-java`, `oliviadb-python`, `oliviadb-js`, `oliviadb-rust` | Apache-2.0 |
-| OliviaDB Enterprise (repository `oliviadb-enterprise`; high availability, Fast Path, HALDB, IMS migration and capture, agent data access) | Commercial licence by agreement; legal@olivia-db.com |
+| OliviaDB Enterprise (repository `oliviadb-enterprise`; high availability, Fast Path, HALDB, IMS migration and capture, agent data access to IMS replicas) | Commercial licence by agreement; legal@olivia-db.com |
 
 The documentation is Apache-2.0, including the pages that describe Enterprise features.
 That licence does not cover the Enterprise software itself.

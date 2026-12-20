@@ -20,7 +20,7 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | microsoft/harrier-oss-v1-0.6b | MIT | 596.0M | 1203.6 MB | `config.json` eb15983a1c7f53ec…, `model.safetensors` 6bb124227f33c3db…, `tokenizer.json` def76fb086971c78… | https://huggingface.co/microsoft/harrier-oss-v1-0.6b |
 | Alibaba-NLP/gte-reranker-modernbert-base | Apache-2.0 | 149.6M | 602.0 MB | `config.json` c9316ff715158502…, `model.safetensors` 13c533d902d6a48f…, `tokenizer.json` 2aea6ff4701d063e… | https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base |
 
-## Rust crates (420)
+## Rust crates (425)
 
 | crate | version | licence | repository |
 |---|---|---|---|
@@ -175,6 +175,10 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | ipnet | 2.12.3 | MIT OR Apache-2.0 | https://github.com/krisprice/ipnet |
 | itertools | 0.14.0 | MIT OR Apache-2.0 | https://github.com/rust-itertools/itertools |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa |
+| jiff | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
+| jiff-core | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
+| jiff-static | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
+| jiff-tzdb | 1.0.0 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jni | 0.22.4 | MIT OR Apache-2.0 | https://github.com/jni-rs/jni-rs |
 | jni-macros | 0.22.4 | MIT OR Apache-2.0 | https://github.com/jni-rs/jni-rs |
 | jni-sys | 0.4.1 | MIT OR Apache-2.0 | https://github.com/jni-rs/jni-sys |
@@ -247,6 +251,7 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/pkg-config-rs |
 | poly1305 | 0.9.1 | Apache-2.0 OR MIT | https://github.com/RustCrypto/universal-hashes |
 | portable-atomic | 1.15.0 | Apache-2.0 OR MIT | https://github.com/taiki-e/portable-atomic |
+| portable-atomic-util | 0.2.8 | Apache-2.0 OR MIT | https://github.com/taiki-e/portable-atomic-util |
 | postgres-protocol | 0.6.13 | MIT OR Apache-2.0 | https://github.com/rust-postgres/rust-postgres |
 | postgres-types | 0.2.15 | MIT OR Apache-2.0 | https://github.com/rust-postgres/rust-postgres |
 | potential_utf | 0.1.6 | Unicode-3.0 | https://github.com/unicode-org/icu4x |

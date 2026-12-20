@@ -380,7 +380,10 @@ impl TxDb {
     /// A plain write of one batch, after the locks on its keys are free.
     pub fn write(&self, ops: &[(Vec<u8>, Option<Vec<u8>>)], timeout: Duration) -> Result<u64> {
         let keys: Vec<&[u8]> = ops.iter().map(|(k, _)| k.as_slice()).collect();
-        self.lock_for_write(&keys, timeout)?.commit(ops)
+        let mut g = self.lock_for_write(&keys, timeout)?;
+        // The hold of the tree's write lock, which a queued writer waits behind (`profile=stats`).
+        let _hold = oliviadb_observe::timed(oliviadb_observe::Phase::LockHold);
+        g.commit(ops)
     }
 
     /// Run `body` as a transaction (see the module documentation); its result and how it
@@ -393,6 +396,8 @@ impl TxDb {
             l.next_owner += 1;
             l.next_owner
         };
+        // The hold of the key locks of a pessimistic attempt: from the grant to the release.
+        let mut key_hold = None;
         let r = loop {
             if rep.attempts >= policy.max_attempts.max(1) {
                 break Err(Error::Busy(format!("the transaction did not complete in {} attempts", rep.attempts)));
@@ -404,6 +409,7 @@ impl TxDb {
                 if let Err(e) = self.acquire(owner, &want, policy.lock_timeout) {
                     break Err(e);
                 }
+                key_hold = Some(oliviadb_observe::timed(oliviadb_observe::Phase::LockHold));
             }
             match self.attempt(owner, &mut body) {
                 Ok(Attempt::Done(r, v)) => {
@@ -415,6 +421,7 @@ impl TxDb {
             }
         };
         self.release(owner);
+        drop(key_hold);
         {
             use std::sync::atomic::Ordering::Relaxed;
             let c = &self.counters;
@@ -444,6 +451,7 @@ impl TxDb {
             return Ok(Attempt::Conflict(fp));
         }
         let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
+        let _hold = oliviadb_observe::timed(oliviadb_observe::Phase::LockHold);
         drop(l);
         if !still_valid(&db, read_ts, &tx.reads, &tx.scans)? {
             return Ok(Attempt::Conflict(fp));

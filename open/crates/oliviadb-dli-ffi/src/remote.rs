@@ -110,9 +110,16 @@ pub const ALL_SERVED: u16 = 0xFFFF;
 impl Settings {
     /// From the environment; `None` when `OLIVIADB_DLI_SERVER` is not set.
     pub fn from_env() -> Option<Settings> {
-        let v = |k: &str| std::env::var(k).ok().filter(|x| !x.is_empty());
-        Some(Settings {
-            address: v("OLIVIADB_DLI_SERVER")?,
+        let address = std::env::var("OLIVIADB_DLI_SERVER").ok().filter(|x| !x.is_empty())?;
+        Some(Settings::env_for(address, &|k| std::env::var(k).ok()))
+    }
+
+    /// The settings of the `OLIVIADB_DLI_*` variables for `address` (the variable naming the
+    /// server itself is not read).
+    fn env_for(address: String, get: &dyn Fn(&str) -> Option<String>) -> Settings {
+        let v = |k: &str| get(k).filter(|x| !x.is_empty());
+        Settings {
+            address,
             key: v("OLIVIADB_DLI_KEY"),
             key_file: v("OLIVIADB_DLI_KEY_FILE"),
             ca_file: v("OLIVIADB_DLI_CA_FILE"),
@@ -124,22 +131,26 @@ impl Settings {
             pattern: v("OLIVIADB_DLI_PATTERN").map(|x| !matches!(x.as_str(), "0" | "off" | "false" | "no")),
             defer_repl: v("OLIVIADB_DLI_DEFER_REPL").is_some_and(|x| matches!(x.as_str(), "1" | "true" | "yes")),
             open_timeout_ms: v("OLIVIADB_DLI_OPEN_TIMEOUT_MS").and_then(|x| x.parse().ok()).filter(|n| *n > 0),
-        })
+        }
     }
 
     /// `address` with the options of a JSON object (`key`, `key_file`, `ca_file`,
-    /// `server_name`, `store`, `read_ahead`, `record_prefetch`, `pattern`, `compact`, `defer_repl`), or with the environment's when `options` is `None`.
+    /// `server_name`, `store`, `read_ahead`, `record_prefetch`, `pattern`, `compact`, `defer_repl`), and for every setting the options do not give, the `OLIVIADB_DLI_*` variable (an option wins over
+    /// the environment; `key` and `key_file` replace both credential variables).
     pub fn with_options(address: &str, options: Option<&str>) -> Result<Settings, String> {
-        let mut s = match options {
-            None => {
-                let mut s = Settings::from_env().unwrap_or_default();
-                s.address = address.to_string();
-                return Ok(s);
-            }
-            Some(_) => Settings { address: address.to_string(), ..Settings::default() },
-        };
-        let j = Json::parse(options.unwrap()).map_err(|e| format!("options: {e}"))?;
+        Settings::with_options_in(address, options, &|k| std::env::var(k).ok())
+    }
+
+    /// [`Settings::with_options`] with the variables read through `get`.
+    fn with_options_in(address: &str, options: Option<&str>, get: &dyn Fn(&str) -> Option<String>) -> Result<Settings, String> {
+        let mut s = Settings::env_for(address.to_string(), get);
+        let Some(options) = options else { return Ok(s) };
+        let j = Json::parse(options).map_err(|e| format!("options: {e}"))?;
         let Json::Obj(m) = &j else { return Err("options: a JSON object".into()) };
+        if m.iter().any(|(k, _)| k == "key" || k == "key_file") {
+            s.key = None;
+            s.key_file = None;
+        }
         for (k, v) in m {
             let t = v.as_str().map(String::from).ok_or_else(|| format!("options.{k}: a string"))?;
             match k.as_str() {
@@ -1089,6 +1100,29 @@ impl<'a> Rd<'a> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// Issue 687: the `OLIVIADB_DLI_*` variables fill every setting the connect options do not
+    /// give, and an option wins over its variable (docs/integration.md).
+    #[test]
+    fn environment_fills_what_the_options_do_not_give() {
+        let env = |k: &str| match k {
+            "OLIVIADB_DLI_COMPACT" => Some("1".to_string()),
+            "OLIVIADB_DLI_READ_AHEAD" => Some("7".to_string()),
+            "OLIVIADB_DLI_PATTERN" => Some("0".to_string()),
+            "OLIVIADB_DLI_KEY" => Some("from-env".to_string()),
+            "OLIVIADB_DLI_CA_FILE" => Some("ca.pem".to_string()),
+            _ => None,
+        };
+        let s = Settings::with_options_in("unix:/s", Some(r#"{"key_file":"kf","pattern":"1"}"#), &env).unwrap();
+        assert_eq!((s.compact, s.read_ahead, s.pattern), (Some(true), Some(7), Some(true)));
+        assert_eq!(s.ca_file.as_deref(), Some("ca.pem"));
+        // The option's credential replaces the variable's, so it is the one used.
+        assert_eq!((s.key, s.key_file.as_deref()), (None, Some("kf")));
+        let s = Settings::with_options_in("unix:/s", None, &env).unwrap();
+        assert_eq!((s.compact, s.key.as_deref()), (Some(true), Some("from-env")));
+        let s = Settings::with_options_in("unix:/s", Some(r#"{"compact":"0"}"#), &env).unwrap();
+        assert_eq!((s.compact, s.key.as_deref()), (Some(false), Some("from-env")));
+    }
 
     /// Compact frames are for connections where bytes cost something (issue 625).
     #[test]

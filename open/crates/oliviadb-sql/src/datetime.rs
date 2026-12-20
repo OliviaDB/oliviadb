@@ -9,7 +9,7 @@
 //! `UTC`, `+HH`, `+HH:MM`, `+HHMM`, `-05`), the time of a bare date being midnight; a zone in
 //! the input of a `date` or a `timestamp without time zone` is read and ignored (a `date`
 //! given with a time also keeps the day only). A timestamp without a zone is in the session's
-//! time zone, UTC. Fractions of a second are rounded to microseconds. A text that is not of
+//! time zone (UTC unless `SET TIME ZONE` named another: [`Zone`]). Fractions of a second are rounded to microseconds. A text that is not of
 //! these forms is SQLSTATE 22007 (invalid_datetime_format), a field out of range (month 13,
 //! February 30) 22008 (datetime_field_overflow): Appendix A of the documentation. Other input
 //! forms of PostgreSQL (`3/1/2026`, month names, ...) are refused with 22007 by name, never
@@ -190,7 +190,11 @@ pub fn parse_timestamp(text: &str) -> Result<i64, String> {
 pub fn parse_timestamptz(text: &str) -> Result<i64, String> {
     let p = parse(text, "timestamp with time zone")?;
     let _ = p.time;
-    Ok(p.days * USEC_DAY + p.micros - p.zone.unwrap_or(0) * 1_000_000)
+    let local = p.days * USEC_DAY + p.micros;
+    Ok(match p.zone {
+        Some(z) => local - z * 1_000_000,
+        None => zone().local_to_utc(local),
+    })
 }
 
 pub fn fmt_date(days: i64) -> String {
@@ -214,6 +218,187 @@ pub fn fmt_timestamp(micros: i64) -> String {
 /// fraction dropped, as PostgreSQL 16 writes it).
 pub fn fmt_timestamptz(micros: i64) -> String {
     format!("{}+00", fmt_timestamp(micros))
+}
+
+/// A session's time zone (`SET TIME ZONE`): UTC, a fixed offset, or a zone of the IANA database
+/// with its rules (PostgreSQL 16 documentation, 8.5.3 "Time Zones").
+#[derive(Clone, Debug, PartialEq)]
+pub enum Zone {
+    Utc,
+    /// Seconds east of UTC.
+    Fixed(i32),
+    /// The canonical name of the IANA zone.
+    Named(String),
+}
+
+thread_local! {
+    static ZONE: std::cell::RefCell<Zone> = const { std::cell::RefCell::new(Zone::Utc) };
+}
+
+/// The time zone of the statement being run on this thread (the session sets it before each).
+pub fn zone() -> Zone {
+    ZONE.with(|z| z.borrow().clone())
+}
+
+pub fn set_zone(z: Zone) {
+    ZONE.with(|c| *c.borrow_mut() = z);
+}
+
+fn hms(secs: i32) -> (char, i32, i32, i32) {
+    let a = secs.abs();
+    (if secs < 0 { '-' } else { '+' }, a / 3600, a / 60 % 60, a % 60)
+}
+
+/// `+hh`, `+hh:mm` or `+hh:mm:ss`: the offset as PostgreSQL's ISO output style writes it
+/// (documentation 8.5.2 "Date/Time Output": hours only when integral, else minutes, else seconds).
+pub fn offset_text(secs: i32) -> String {
+    let (sign, h, m, s) = hms(secs);
+    match (m, s) {
+        (0, 0) => format!("{sign}{h:02}"),
+        (_, 0) => format!("{sign}{h:02}:{m:02}"),
+        _ => format!("{sign}{h:02}:{m:02}:{s:02}"),
+    }
+}
+
+impl Zone {
+    /// The zone a `SET TIME ZONE` value names: an IANA name (any case), `UTC`, or a numeric offset
+    /// `[+-]hh[:mm[:ss]]` / `[+-]hhmm` (documentation 8.5.3: `-8` is the UTC offset of PST; SET,
+    /// "SET TIME ZONE": a number is hours, positive east of UTC).
+    pub fn parse_setting(v: &str) -> Option<Zone> {
+        let v = v.trim();
+        if v.is_empty() {
+            return None;
+        }
+        if v.starts_with(['+', '-']) || v.as_bytes()[0].is_ascii_digit() {
+            let (neg, body) = match v.strip_prefix('-') {
+                Some(r) => (true, r),
+                None => (false, v.strip_prefix('+').unwrap_or(v)),
+            };
+            let parts: Vec<&str> = body.split(':').collect();
+            if parts.iter().any(|p| p.is_empty() || !p.bytes().all(|c| c.is_ascii_digit())) || parts.len() > 3 {
+                return None;
+            }
+            let n: Vec<i32> = parts.iter().map(|p| p.parse().ok()).collect::<Option<_>>()?;
+            let secs = if parts.len() == 1 && parts[0].len() > 2 {
+                // hhmm
+                if parts[0].len() != 4 {
+                    return None;
+                }
+                (n[0] / 100) * 3600 + (n[0] % 100) * 60
+            } else {
+                n[0] * 3600 + n.get(1).copied().unwrap_or(0) * 60 + n.get(2).copied().unwrap_or(0)
+            };
+            if secs > 15 * 3600 {
+                return None;
+            }
+            return Some(if secs == 0 { Zone::Utc } else { Zone::Fixed(if neg { -secs } else { secs }) });
+        }
+        let name = jiff::tz::db().available().map(|n| n.as_str().to_string()).find(|n| n.eq_ignore_ascii_case(v))?;
+        // Make sure the database can give the rules (it lists only what it holds).
+        jiff::tz::TimeZone::get(&name).ok()?;
+        Some(if name == "UTC" { Zone::Utc } else { Zone::Named(name) })
+    }
+
+    /// What `SHOW TIME ZONE` answers: the zone's name; for an offset the POSIX form PostgreSQL
+    /// translates it to (SET, "SET TIME ZONE": after `SET TIME ZONE -7`, `<-07>+07`).
+    pub fn show(&self) -> String {
+        match self {
+            Zone::Utc => "UTC".into(),
+            Zone::Named(t) => t.clone(),
+            Zone::Fixed(s) => {
+                let (sign, h, m, _) = hms(*s);
+                let body = if m == 0 { format!("{h:02}") } else { format!("{h:02}:{m:02}") };
+                format!("<{sign}{body}>{}{body}", if sign == '-' { '+' } else { '-' })
+            }
+        }
+    }
+
+    /// A form the session keeps between statements and `from_key` reads back.
+    pub fn key(&self) -> String {
+        match self {
+            Zone::Utc => "utc".into(),
+            Zone::Named(t) => format!("name:{t}"),
+            Zone::Fixed(s) => format!("fixed:{s}"),
+        }
+    }
+
+    pub fn from_key(k: &str) -> Zone {
+        match k.split_once(':') {
+            Some(("name", n)) => Zone::Named(n.to_string()),
+            Some(("fixed", s)) => s.parse().map(Zone::Fixed).unwrap_or(Zone::Utc),
+            _ => Zone::Utc,
+        }
+    }
+
+    fn tz(&self) -> Option<jiff::tz::TimeZone> {
+        match self {
+            Zone::Named(n) => jiff::tz::TimeZone::get(n).ok(),
+            _ => None,
+        }
+    }
+
+    /// Seconds east of UTC at the instant `utc_us` (microseconds since 1970 UTC).
+    pub fn offset_at(&self, utc_us: i64) -> i32 {
+        match self {
+            Zone::Utc => 0,
+            Zone::Fixed(s) => *s,
+            Zone::Named(_) => {
+                let Some(tz) = self.tz() else { return 0 };
+                jiff::Timestamp::from_second(utc_us.div_euclid(1_000_000)).map_or(0, |t| tz.to_offset(t).seconds())
+            }
+        }
+    }
+
+    /// The instant of a civil time in this zone (`local_us`: microseconds since 1970 of the wall
+    /// clock). PostgreSQL 16 documentation, B.2 "Handling of Invalid or Ambiguous Timestamps": a
+    /// time that does not exist (spring forward) takes the offset that prevailed just before the
+    /// transition, an ambiguous one (fall back) the offset just after it.
+    pub fn local_to_utc(&self, local_us: i64) -> i64 {
+        match self {
+            Zone::Utc => local_us,
+            Zone::Fixed(s) => local_us - *s as i64 * 1_000_000,
+            Zone::Named(_) => {
+                let Some(tz) = self.tz() else { return local_us };
+                let secs = local_us.div_euclid(1_000_000);
+                let Ok(naive) = jiff::Timestamp::from_second(secs).map(|t| jiff::tz::TimeZone::UTC.to_datetime(t)) else { return local_us };
+                let off = match tz.to_ambiguous_timestamp(naive).offset() {
+                    jiff::tz::AmbiguousOffset::Unambiguous { offset } => offset,
+                    jiff::tz::AmbiguousOffset::Gap { before, .. } => before,
+                    jiff::tz::AmbiguousOffset::Fold { after, .. } => after,
+                };
+                local_us - off.seconds() as i64 * 1_000_000
+            }
+        }
+    }
+}
+
+/// A `timestamp with time zone` as its text in the session's zone: `2026-03-02 00:00:00+01`.
+pub fn fmt_timestamptz_zoned(micros: i64) -> String {
+    let z = zone();
+    let off = z.offset_at(micros);
+    format!("{}{}", fmt_timestamp(micros + off as i64 * 1_000_000), offset_text(off))
+}
+
+/// `date_trunc(field, ts)` for a timestamp with time zone: the truncation is of the wall clock
+/// of the session's zone (documentation 9.9.2: "the time zone ... the current session's time zone").
+pub fn trunc_zoned(field: &str, micros: i64) -> Result<i64, String> {
+    let z = zone();
+    let local = micros + z.offset_at(micros) as i64 * 1_000_000;
+    Ok(z.local_to_utc(trunc(field, local)?))
+}
+
+/// `extract(field FROM ts)` of a timestamp with time zone: the fields of the session's wall clock;
+/// `epoch` is the instant itself.
+pub fn extract_zoned(field: &str, micros: i64) -> Result<(i128, u32), String> {
+    if field == "epoch" {
+        return extract(field, micros);
+    }
+    extract(field, micros + zone().offset_at(micros) as i64 * 1_000_000)
+}
+
+/// The date of a timestamp with time zone in the session's zone (`ts::date`).
+pub fn zoned_date(micros: i64) -> i64 {
+    (micros + zone().offset_at(micros) as i64 * 1_000_000).div_euclid(USEC_DAY)
 }
 
 /// `date_trunc(field, ts)` (PostgreSQL 16 documentation, 9.9.2 "date_trunc",

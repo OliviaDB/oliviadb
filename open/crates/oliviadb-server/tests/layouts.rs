@@ -171,6 +171,7 @@ fn dli_layouts_with_their_copybook_text() {
         runtime: Runtime::EBCDIC,
         views: vec![],
         randomizers: vec![],
+        mapping: None,
         programs: None,
     };
     let mem = Arc::new(Memory::open(Config::new(d.join("mem"), oliviadb_testkit::key("master-9"))).unwrap());

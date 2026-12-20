@@ -320,6 +320,10 @@ impl Parser {
         }
     }
 
+    fn peek_op(&self, o: &str) -> bool {
+        matches!(self.peek(), Some(Tok::Op(x)) if x == o)
+    }
+
     fn expect_op(&mut self, o: &str) -> Result<(), String> {
         if self.op(o) { Ok(()) } else { Err(self.syntax()) }
     }
@@ -409,15 +413,36 @@ impl Parser {
                 // (PostgreSQL 16 documentation, SET, "Description").
                 if self.peek_kw("time") && matches!(self.t.get(self.i + 1), Some(Tok::Ident(w)) if w == "zone") {
                     self.i += 2;
-                    let v = match self.peek().cloned() {
-                        Some(Tok::Str(s)) | Some(Tok::Ident(s)) | Some(Tok::Num(s)) => s,
+                    // value: 'name', a number of hours (`-7`, positive east of UTC), INTERVAL
+                    // '-08:00' HOUR TO MINUTE, LOCAL or DEFAULT (PostgreSQL 16, SET).
+                    let sign = if self.op("-") {
+                        "-"
+                    } else {
+                        self.op("+");
+                        ""
+                    };
+                    let mut v = match self.peek().cloned() {
+                        Some(Tok::Str(s)) | Some(Tok::Num(s)) => s,
+                        Some(Tok::Ident(w)) if w == "interval" && matches!(self.t.get(self.i + 1), Some(Tok::Str(_))) => {
+                            self.i += 1;
+                            match self.peek().cloned() {
+                                Some(Tok::Str(s)) => s,
+                                _ => return Err(self.syntax()),
+                            }
+                        }
+                        Some(Tok::Ident(s)) => s,
                         _ => return Err(self.syntax()),
                     };
                     self.i += 1;
+                    // The interval's field qualifier: HOUR TO MINUTE and the like.
+                    while matches!(self.peek(), Some(Tok::Ident(w)) if matches!(w.as_str(), "hour" | "minute" | "second" | "to")) {
+                        self.i += 1;
+                    }
                     self.op(";");
                     if !self.at_end() {
                         return Err(self.syntax());
                     }
+                    v = format!("{sign}{v}");
                     let v = if v.eq_ignore_ascii_case("default") || v.eq_ignore_ascii_case("local") { None } else { Some(v) };
                     return Ok(Stmt::Set("timezone".into(), v));
                 }
@@ -463,6 +488,13 @@ impl Parser {
             }
             "reset" => {
                 self.i += 1;
+                // RESET TIME ZONE (PostgreSQL 16 documentation, RESET: the parameter TimeZone's
+                // spelling `TIME ZONE` as in SET).
+                if self.kw("time") {
+                    self.expect_kw("zone")?;
+                    self.op(";");
+                    return Ok(Stmt::Set("timezone".into(), None));
+                }
                 let mut name = self.ident()?;
                 while self.op(".") {
                     name = format!("{name}.{}", self.ident()?);
@@ -708,6 +740,9 @@ impl Parser {
             loop {
                 if groups > 0 && self.op(")") {
                     groups -= 1;
+                    if self.peek_kw("as") {
+                        return Err("0A000:an alias on a group of joins is not supported; alias each table".into());
+                    }
                     continue;
                 }
                 if self.op(",") {
@@ -733,6 +768,13 @@ impl Parser {
                 } else {
                     break;
                 };
+                // A group on the right of a JOIN, `a JOIN (b JOIN c ON ..) ON ..`, is a different join order from the
+                // left-deep groups above (issue 619): named, not a syntax error.
+                if matches!(self.t.get(self.i), Some(Tok::Op(o)) if o == "(")
+                    && !matches!(self.t.get(self.i + 1), Some(Tok::Ident(w)) if ["select", "values", "with"].contains(&w.as_str()))
+                {
+                    return Err("0A000:a parenthesized group of joins on the right of a JOIN is not supported; write the joins left to right".into());
+                }
                 let mut fi = self.table_ref(Some((kind, None)))?;
                 if kind != JoinKind::Cross {
                     if self.kw("using") {
@@ -927,7 +969,15 @@ impl Parser {
             }
         }
         if self.op("(") {
-            return Err(format!("0A000:the function {name}() in FROM is not supported"));
+            // `pg_get_keywords()` takes no argument and returns a fixed set: it is read as the
+            // catalog of that name (PostgreSQL 16 documentation, 9.26.4).
+            // `pg_available_extensions()` (psql 19's `\dx`) is the view of that name: the projection has
+            // no extensions, so no rows (PostgreSQL 16, Chapter 54 "System Views", pg_available_extensions).
+            if (name.eq_ignore_ascii_case("pg_get_keywords") || name.eq_ignore_ascii_case("pg_available_extensions")) && self.op(")") {
+                name = name.to_ascii_lowercase();
+            } else {
+                return Err(format!("0A000:the function {name}() in FROM is not supported"));
+            }
         }
         let alias = if self.peek_kw("as") && self.peek_kw_at(1, "of") {
             None
@@ -995,9 +1045,33 @@ impl Parser {
         if self.kw("in") {
             self.expect_op("(")?;
             if self.peek_kw("select") {
+                if row_of(&l).is_some() {
+                    return Err("0A000:a row value IN (subquery) is not supported".into());
+                }
                 let q = self.select()?;
                 self.expect_op(")")?;
                 return Ok(Expr::InSub(Box::new(l), Box::new(q), neg));
+            }
+            if let Some(lrow) = row_of(&l) {
+                // (a, b) IN ((x, y), ...): the OR of the rows' equalities (PostgreSQL 16
+                // documentation, 9.25.5 "Row and Array Comparisons").
+                let lrow = lrow.to_vec();
+                let mut any: Option<Expr> = None;
+                loop {
+                    let r = self.expr()?;
+                    let rrow = row_of(&r).ok_or_else(|| "42601:the list of a row value IN holds rows of the same length".to_string())?;
+                    let e = row_cmp("=", &lrow, rrow)?;
+                    any = Some(match any {
+                        None => e,
+                        Some(a) => Expr::Bin("or".into(), Box::new(a), Box::new(e)),
+                    });
+                    if !self.op(",") {
+                        break;
+                    }
+                }
+                self.expect_op(")")?;
+                let e = any.expect("one row at least");
+                return Ok(if neg { Expr::Not(Box::new(e)) } else { e });
             }
             let mut list = vec![];
             loop {
@@ -1066,10 +1140,24 @@ impl Parser {
                     return Ok(Expr::Func("any".into(), vec![Expr::Lit(Val::Text(o.into())), l, r], false, false));
                 }
                 if self.peek_kw("all") {
-                    return Err("0A000:ALL comparisons are not supported".into());
+                    // x op ALL (array): true when the comparison holds for every element
+                    // (PostgreSQL 16 documentation, 9.25.4 "ALL (array)").
+                    self.i += 1;
+                    self.expect_op("(")?;
+                    let r = self.expr()?;
+                    self.expect_op(")")?;
+                    let o = if o == "!=" { "<>" } else { o };
+                    return Ok(Expr::Func("all".into(), vec![Expr::Lit(Val::Text(o.into())), l, r], false, false));
                 }
                 let r = self.add()?;
                 let o = if o == "!=" { "<>" } else { o };
+                if let Some(lrow) = row_of(&l) {
+                    let rrow = row_of(&r).ok_or_else(|| "42601:a row value is compared with a row value".to_string())?;
+                    return row_cmp(o, lrow, rrow);
+                }
+                if row_of(&r).is_some() {
+                    return Err("42601:a row value is compared with a row value".into());
+                }
                 return Ok(Expr::Bin(o.into(), Box::new(l), Box::new(r)));
             }
         }
@@ -1217,6 +1305,15 @@ impl Parser {
                     return Ok(Expr::Sub(Box::new(q)));
                 }
                 let e = self.expr()?;
+                if self.peek_op(",") {
+                    // A row constructor `(a, b)`: only a comparison or IN reads it (`cmp`).
+                    let mut items = vec![e];
+                    while self.op(",") {
+                        items.push(self.expr()?);
+                    }
+                    self.expect_op(")")?;
+                    return Ok(Expr::Func("row".into(), items, false, false));
+                }
                 self.expect_op(")")?;
                 Ok(e)
             }
@@ -1278,6 +1375,15 @@ impl Parser {
                 {
                     Ok(Expr::Func(w, vec![], false, false))
                 }
+                // `interval(0) '1.7 seconds'`: a precision on the interval type is not supported (issue 619).
+                "interval"
+                    if matches!(self.peek(), Some(Tok::Op(o)) if o == "(")
+                        && matches!(self.t.get(self.i + 1), Some(Tok::Num(_)))
+                        && matches!(self.t.get(self.i + 2), Some(Tok::Op(o)) if o == ")")
+                        && matches!(self.t.get(self.i + 3), Some(Tok::Str(_))) =>
+                {
+                    Err("0A000:an interval precision (interval(p) '...') is not supported; write the literal as interval '...'".into())
+                }
                 // Typed literals: DATE '...', TIMESTAMP '...'.
                 "date" | "timestamp" | "timestamptz" | "numeric" | "decimal" | "integer" | "int" | "bigint" | "smallint" | "float8" | "bool" | "boolean"
                 | "text" | "varchar" | "interval"
@@ -1295,6 +1401,10 @@ impl Parser {
                     // 8.5.4 "Interval Input").
                     let mut s = s;
                     if w == "interval" {
+                        // `INTERVAL '1-2' YEAR TO MONTH`: a field range is not supported (issue 619).
+                        if ["year", "month", "day", "hour", "minute"].iter().any(|f| self.peek_kw(f)) && self.peek_kw_at(1, "to") {
+                            return Err("0A000:an interval field range (YEAR TO MONTH, DAY TO SECOND and the like) is not supported; write the interval as text such as '1 year 2 months'".into());
+                        }
                         for f in ["year", "month", "day", "hour", "minute", "second"] {
                             if self.kw(f) {
                                 s = format!("{s} {f}");
@@ -1359,7 +1469,32 @@ impl Parser {
                     }
                 }
             }
+            // `string_agg(x, ',' ORDER BY y)`: the aggregate's own ORDER BY (PostgreSQL 16 documentation, 4.2.7
+            // "Aggregate Expressions", https://www.postgresql.org/docs/16/sql-expressions.html#SYNTAX-AGGREGATES).
+            // Kept as hidden trailing arguments `__aggorder(expr, desc)`, read by the aggregate in `exec`.
+            if !star && matches!(w.as_str(), "string_agg" | "count" | "sum" | "min" | "max" | "avg" | "bool_and" | "bool_or" | "every") && self.kw("order") {
+                self.expect_kw("by")?;
+                loop {
+                    let e = self.expr()?;
+                    let desc = self.kw("desc");
+                    if !desc {
+                        self.kw("asc");
+                    }
+                    args.push(Expr::Func("__aggorder".into(), vec![e, Expr::Lit(Val::Bool(desc))], false, false));
+                    if !self.op(",") {
+                        break;
+                    }
+                }
+            }
             self.expect_op(")")?;
+            // `agg(...) FILTER (WHERE cond)` (same section): kept as a hidden trailing argument `__filter(cond)`.
+            if matches!(self.peek(), Some(Tok::Ident(k)) if k == "filter") && matches!(self.t.get(self.i + 1), Some(Tok::Op(o)) if o == "(") {
+                self.i += 2;
+                self.expect_kw("where")?;
+                let c = self.expr()?;
+                self.expect_op(")")?;
+                args.push(Expr::Func("__filter".into(), vec![c], false, false));
+            }
             if self.kw("over") {
                 if w != "row_number" {
                     return Err(format!("0A000:the window function {w}() is not supported (row_number() is)"));
@@ -1471,6 +1606,42 @@ pub fn parse_writes(q: &str, writes: bool) -> Result<Stmt, String> {
 /// same result (PostgreSQL 16 documentation, 9.25.1 `IN`: "equivalent to
 /// `expression = value1 OR expression = value2 OR ...`"), so a statement on a key reads by
 /// one lookup per value.
+/// The parts of a row constructor `(a, b, ...)`.
+fn row_of(e: &Expr) -> Option<&[Expr]> {
+    match e {
+        Expr::Func(n, items, false, false) if n == "row" => Some(items),
+        _ => None,
+    }
+}
+
+/// A comparison of two row values as the comparisons of their parts (PostgreSQL 16 documentation,
+/// 9.25.5 "Row Constructor Comparison": `=` and `<>` compare the parts pairwise, `<`, `<=`, `>`
+/// and `>=` the first pair that is not equal decides, a NULL part makes the answer NULL unless an
+/// earlier or another pair decides it): `=` is the AND of the pairs' `=`, `<>` the OR of their
+/// `<>`, an order is `a1 < b1 OR (a1 = b1 AND (rest))`, with the last pair compared by the
+/// operator itself. An equality of key parts plans as a key lookup.
+fn row_cmp(o: &str, l: &[Expr], r: &[Expr]) -> Result<Expr, String> {
+    if l.len() != r.len() {
+        return Err("42601:unequal number of entries in row expressions".into());
+    }
+    let b = |o: &str, x: &Expr, y: &Expr| Expr::Bin(o.into(), Box::new(x.clone()), Box::new(y.clone()));
+    let join = |j: &str, a: Expr, c: Expr| Expr::Bin(j.into(), Box::new(a), Box::new(c));
+    let n = l.len();
+    Ok(match o {
+        "=" => (1..n).fold(b("=", &l[0], &r[0]), |acc, i| join("and", acc, b("=", &l[i], &r[i]))),
+        "<>" => (1..n).fold(b("<>", &l[0], &r[0]), |acc, i| join("or", acc, b("<>", &l[i], &r[i]))),
+        "<" | "<=" | ">" | ">=" => {
+            let strict = if o.starts_with('<') { "<" } else { ">" };
+            let mut acc = b(o, &l[n - 1], &r[n - 1]);
+            for i in (0..n - 1).rev() {
+                acc = join("or", b(strict, &l[i], &r[i]), join("and", b("=", &l[i], &r[i]), acc));
+            }
+            acc
+        }
+        _ => return Err(format!("42601:the operator {o} is not defined for row values")),
+    })
+}
+
 fn fold_or(l: Expr, r: Expr) -> Expr {
     fn simple(e: &Expr) -> bool {
         matches!(e, Expr::Lit(_) | Expr::Param(_))
@@ -1549,6 +1720,24 @@ mod tests {
         assert!(parse_writes("INSERT INTO t VALUES (1) RETURNING a", true).unwrap_err().starts_with("0A000:"));
         assert!(parse_writes("INSERT INTO t SELECT 1", true).unwrap_err().starts_with("0A000:"));
         assert_eq!(parse_writes("BEGIN READ WRITE", true).unwrap(), Stmt::Begin);
+    }
+
+    /// Issue 619: forms the projection does not support answer 0A000 naming the form, not a bare syntax error.
+    #[test]
+    fn unsupported_join_and_interval_forms_are_0a000() {
+        for q in [
+            "SELECT 1 FROM c JOIN (o JOIN l ON l.i = o.i) ON o.i = c.i",
+            "SELECT 1 FROM (a JOIN b ON a.i = b.i) AS j",
+            "SELECT interval '1-2' year to month",
+            "SELECT interval '1 2:03:04' day to second",
+            "SELECT interval(0) '1.7 seconds'",
+        ] {
+            let e = parse(q).unwrap_err();
+            assert!(e.starts_with("0A000:"), "{q}: {e}");
+        }
+        // The left-deep group and the one-field qualifier still parse.
+        assert!(parse("SELECT 1 FROM ((a JOIN b ON a.i = b.i) JOIN c ON c.i = a.i)").is_ok());
+        assert!(parse("SELECT interval '3' day").is_ok());
     }
 
     #[test]

@@ -391,3 +391,82 @@ fn lexical_search_ranks_by_bm25_only() {
     }
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// #549: a vector of another length than the ones stored is an error, not a score. The
+/// reference is cosine similarity, defined between vectors of one dimension (the LangGraph
+/// page of the docs: "a vector of the wrong length is an error"; the Spring AI store checks
+/// lengths, #411).
+#[test]
+fn vectors_of_another_length_are_refused() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-dims-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-dims"))).unwrap();
+    let st = &m.state;
+    st.put("acme", "a", &ns(&["dims"]), "d4", json!({"text": "four"}), &Put { vector: Some(vec![1.0, 0.0, 0.0, 0.0]), ..Put::default() }).unwrap();
+    for q in [vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], vec![1.0, 0.0], vec![1.0]] {
+        let e = st.search("acme", "a", &Search { prefix: ns(&["dims"]), vector: Some(q.clone()), limit: 3, ..Search::default() }).unwrap_err();
+        assert!(e.to_string().contains("4 components"), "{q:?}: {e}");
+    }
+    let r = st.search("acme", "a", &Search { prefix: ns(&["dims"]), vector: Some(vec![1.0, 0.0, 0.0, 0.0]), limit: 3, ..Search::default() }).unwrap();
+    assert_eq!(r.len(), 1);
+    // a put of another length into the namespace is refused, and nothing is stored
+    let e = st
+        .put("acme", "a", &ns(&["dims"]), "d8", json!({"text": "eight"}), &Put { vector: Some(vec![0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]), ..Put::default() })
+        .unwrap_err();
+    assert!(e.to_string().contains("4 components"), "{e}");
+    assert!(st.get("acme", "a", &ns(&["dims"]), "d8").unwrap().is_none());
+    // another namespace may use another length, and a length is free again once its items are gone
+    st.put("acme", "a", &ns(&["dims8"]), "d8", json!({"text": "eight"}), &Put { vector: Some(vec![0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]), ..Put::default() })
+        .unwrap();
+    st.delete("acme", "a", &ns(&["dims"]), "d4").unwrap();
+    st.put("acme", "a", &ns(&["dims"]), "d2", json!({"text": "two"}), &Put { vector: Some(vec![1.0, 0.0]), ..Put::default() }).unwrap();
+    // overwriting the only item of a namespace may change the length
+    st.put("acme", "a", &ns(&["dims"]), "d2", json!({"text": "two"}), &Put { vector: Some(vec![1.0, 0.0, 0.0]), ..Put::default() }).unwrap();
+}
+
+/// #538: every document of exactly one namespace is deleted in one call; the namespaces below it,
+/// beside it and of another principal stay.
+#[test]
+fn a_namespace_is_deleted_without_the_namespaces_below_it() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-exact-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-exact"))).unwrap();
+    let st = &m.state;
+    for (n, k) in [(&["s", "a"][..], "1"), (&["s", "a"][..], "2"), (&["s", "a", "deeper"][..], "1"), (&["s", "ab"][..], "1"), (&["s"][..], "top")] {
+        st.put("acme", "me", &ns(n), k, json!({"n": 1}), &Put::default()).unwrap();
+    }
+    st.put("acme", "other", &ns(&["s", "a"]), "1", json!({}), &Put::default()).unwrap();
+    st.put("acme", "me", &ns(&["s", "a"]), "gone", json!({}), &Put { ttl_ms: Some(1), ..Put::default() }).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert_eq!(st.delete_namespace_counted("acme", "me", &ns(&["s", "a"])).unwrap(), (2, 1));
+    assert!(st.list("acme", "me", &ns(&["s", "a"]), None, 10, false).unwrap().is_empty());
+    for (n, c) in [(&["s", "a", "deeper"][..], 1), (&["s", "ab"][..], 1), (&["s"][..], 1)] {
+        assert_eq!(st.list("acme", "me", &ns(n), None, 10, false).unwrap().len(), c, "{n:?}");
+    }
+    assert_eq!(st.list("acme", "other", &ns(&["s", "a"]), None, 10, false).unwrap().len(), 1);
+    assert_eq!(st.delete_namespace_counted("acme", "me", &ns(&["s", "a"])).unwrap(), (0, 0));
+}
+
+/// #550: several items of one namespace are written in one transaction; keyless ones are appended in
+/// order after the namespace's last key; a refused item leaves nothing of the call.
+#[test]
+fn put_many_stores_all_or_none() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-many-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-many"))).unwrap();
+    let st = &m.state;
+    let n = ns(&["many"]);
+    let ok = st
+        .put_many("acme", "me", &n, &[(Some("k".into()), json!(1), Put::default()), (None, json!(2), Put::default()), (None, json!(3), Put::default())], false)
+        .unwrap();
+    assert_eq!(ok.len(), 3);
+    assert!(ok[1].0 < ok[2].0);
+    let more = st.put_many("acme", "me", &n, &[(None, json!(4), Put::default())], false).unwrap();
+    assert!(more[0].0 > ok[2].0);
+    // The second item is refused (empty key): the first is not stored either.
+    let before = st.list("acme", "me", &n, None, 10, false).unwrap().len();
+    let r = st.put_many("acme", "me", &n, &[(Some("new".into()), json!(5), Put::default()), (Some(String::new()), json!(6), Put::default())], false);
+    assert!(r.is_err());
+    assert_eq!(st.list("acme", "me", &n, None, 10, false).unwrap().len(), before);
+    assert!(st.get("acme", "me", &n, "new").unwrap().is_none());
+}

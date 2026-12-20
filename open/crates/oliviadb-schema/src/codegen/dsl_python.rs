@@ -297,6 +297,7 @@ impl W<'_> {
             ));
         }
         self.line(&format!("        return {name}Path(p, _T_{name})"));
+        self.ref_ctors(&n);
         if (n.get || n.list) && n.fields.iter().any(|f| !f.masked) {
             self.line("");
             self.line("    class Where(TypedDict, total=False):");
@@ -584,6 +585,32 @@ impl W<'_> {
         }
     }
 
+    /// A constructor per reference field (OliviaDB/oliviadb#567): the key parts the field stores,
+    /// written as the server shows the reference. `Ref.to(path)` writes every level of a path, which is
+    /// right only for a reference that starts at the root.
+    fn ref_ctors(&mut self, n: &DNode) {
+        for c in self.m.ref_ctors(n) {
+            let tn = self.m.nodes[c.target].name.clone();
+            let ps: Vec<String> =
+                c.params.iter().map(|p| format!("{}: {}", id(&p.name), self.decl_ty(&self.m.nodes[p.node].clone(), &p.part, &p.ty))).collect();
+            let levels: Vec<String> = c
+                .levels
+                .iter()
+                .map(|l| {
+                    format!("\",\".join([{}])", l.iter().map(|&i| format!("_d.enc(_d.key_text({}))", id(&c.params[i].name))).collect::<Vec<_>>().join(", "))
+                })
+                .collect();
+            self.line("");
+            self.line("    @staticmethod");
+            self.line(&format!("    def {}_ref({}) -> Ref[{tn}]:", id(&snake(&c.field)), ps.join(", ")));
+            self.line(&format!(
+                "        \"\"\"The value of ``{}`` (``ref {}``) for the ``{}`` with these key parts: the levels the reference stores, as the server shows it (``Ref.to`` writes every level of a path, which is right for a reference that starts at the root).\"\"\"",
+                c.field, c.decl, c.target_tpath
+            ));
+            self.line(&format!("        return Ref(\"/\".join([{}]))", levels.join(", ")));
+        }
+    }
+
     /// A node step's parameters and the expression of its level text.
     fn level_params(&self, n: &DNode) -> (String, String) {
         let mut ps = vec![];
@@ -619,10 +646,11 @@ fn same_cases(a: &[DCase], b: &[DCase]) -> bool {
 }
 
 /// The package: (path, content) per file.
-pub fn render(m: &Dsl) -> Vec<(String, String)> {
-    let pkg = match &m.profile {
-        Some(p) => format!("{}_{}", snake(&m.schema), snake(p)),
-        None => snake(&m.schema),
+pub fn render(m: &Dsl, package: Option<&str>) -> Vec<(String, String)> {
+    let pkg = match (package, &m.profile) {
+        (Some(p), _) => p.to_string(),
+        (None, Some(p)) => format!("{}_{}", snake(&m.schema), snake(p)),
+        (None, None) => snake(&m.schema),
     };
     let mut w = W { m, out: String::new() };
     let _ = writeln!(

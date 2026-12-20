@@ -63,7 +63,44 @@ impl Codec {
             _ => None,
         }
     }
+
+    /// Like [`Codec::parse`], with an error that says what is accepted (`zstd` is reserved, not
+    /// offered: spec/storage-format.md, codec id 2).
+    pub fn parse_named(s: &str) -> std::result::Result<Codec, String> {
+        Codec::parse(s).ok_or_else(|| {
+            if s.eq_ignore_ascii_case("zstd") {
+                format!("table compression {s:?}: zstd is reserved and not offered in this release (none or lz4)")
+            } else {
+                format!("table compression {s:?}: not a codec (none or lz4)")
+            }
+        })
+    }
+
+    /// The process default for tables written from now on: set by the server configuration
+    /// (`compression`) before any tree is opened; unset, `OLIVIADB_TABLE_COMPRESSION`, else `none`.
+    pub fn set_process_default(c: Codec) {
+        PROCESS_CODEC.store(c as u8 + 1, AtomicOrdering::Relaxed);
+    }
+
+    /// The codec a tree opened now gets by default.
+    pub fn process_default() -> Codec {
+        match PROCESS_CODEC.load(AtomicOrdering::Relaxed) {
+            1 => Codec::None,
+            2 => Codec::Lz4,
+            _ => std::env::var("OLIVIADB_TABLE_COMPRESSION").ok().and_then(|v| Codec::parse(&v)).unwrap_or_default(),
+        }
+    }
+
+    /// The environment variable, refused when it names no codec (the server checks it at start,
+    /// so a typo does not silently mean `none`).
+    pub fn from_env() -> std::result::Result<Option<Codec>, String> {
+        match std::env::var("OLIVIADB_TABLE_COMPRESSION") {
+            Ok(v) if !v.is_empty() => Codec::parse_named(&v).map(Some).map_err(|e| format!("OLIVIADB_TABLE_COMPRESSION: {e}")),
+            _ => Ok(None),
+        }
+    }
 }
+static PROCESS_CODEC: AtomicU8 = AtomicU8::new(0);
 /// Target size of an index partition (a partition is closed before it would exceed it).
 const PART_TARGET: usize = 4096;
 /// Data blocks (with their filter partition) and index partitions of a table whose block size is

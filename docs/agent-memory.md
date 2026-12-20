@@ -955,7 +955,7 @@ everyone of the tenant: to keep a record out of it, write it `private` or `team:
 | **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
 | **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
 
-| Framework | Package | What it stores in OliviaDB | Install (0.6.1) |
+| Framework | Package | What it stores in OliviaDB | Install (0.6.4) |
 |---|---|---|---|
 | LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) | PyPI |
 | LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) | PyPI |
@@ -1076,6 +1076,11 @@ image](docker.md)). Memory itself cannot be switched off; a server whose keys ha
 * One node (or a high-availability pair, Enterprise). Recall searches every record of the
   tenant; vector search is an exact scan. `memory_query` has no index but the thread's: a
   statement that reads the tenant ends at its row limit.
+* Agent state vectors: all vectors of one namespace have one length. A put (or transaction put) whose vector,
+  or the embedder's vector of its text, has another length than the namespace's is refused (422); a
+  `/v1/state/search` with a `vector` or `semantic` whose length differs from a stored vector in the prefix is
+  refused (422) naming both lengths, and a text query ranks such items by their words alone. Use another
+  namespace for another embedding model.
 * Facts come from the caller: memory does not extract them from text with a language model.
   "Verified" means the value and the entity appear in the episode's text.
 * Without the built-in models, search by meaning is word hashing: "Which city?" finds "Lyon"

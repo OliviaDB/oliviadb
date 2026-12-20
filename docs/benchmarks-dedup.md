@@ -146,7 +146,7 @@ sharing a first word never join (as long as the threshold is a real one: a `matc
 accepts, is reached by a score of 0, "no rule matched", and then any name joins the tenant's only entity). A deployment that would rather keep two entities and join them
 with `memory_add_alias` sets 1.0, or above, and loses the matches in the table.
 
-The 0 % holds for this set only. In a labelled set with transposed real names (`Elisa` and `Elias`, `Brian` and `Brain`) the 0.6.0 swap rule joined 13 of 43 different pairs at the default; since 0.6.1 the swap rule scores 0.80 and joins only below the default threshold. Known open: an apposition (`Cleo Park, the engineer` and `Cleo Park, the pianist`) is not a qualifier and a title that tells the sex of a person is not yet told apart.
+The 0 % holds for this set only. In a labelled set with transposed real names (`Elisa` and `Elias`, `Brian` and `Brain`) the 0.6.0 swap rule joined 13 of 43 different pairs at the default; since 0.6.1 the swap rule scores 0.80 and joins only below the default threshold. Known open: an apposition (`Cleo Park, the engineer` and `Cleo Park, the pianist`) is not a qualifier The titles Mr and Mrs, Ms, Miss are told apart since 0.6.4 (`Mr. John Smith` and `Mrs. John Smith` are two entities).
 
 The same-name rule is separate from the threshold: `Ada Fox (the pianist, not the engineer)` after
 `Ada Fox (the engineer)`, or a different `date_of_birth`, makes a second entity of the same name; a
@@ -190,7 +190,7 @@ entities, to be joined with `memory_add_alias`.
 
 The value rule is the part of the missed duplicates that matching does not touch
 (`30 seconds` and `30s` stay two values, `Supersede` in the history). `dedupe_cos` acts when a pack
-is built, not when a fact is written, so it cannot merge or lose a stored fact; it is not
+is built, not when a fact is written, so it cannot merge or lose a stored fact (what a pack leaves out as a near-duplicate is counted in the recall answer as `deduped`, and texts that differ in a number, a date or an identifier are never dropped for each other); it is not
 measured here (a labelled set for it needs paraphrased episodes and an embedder).
 
 ## To rerun

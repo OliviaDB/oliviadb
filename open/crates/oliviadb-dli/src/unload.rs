@@ -85,8 +85,14 @@ impl Loader {
     }
 }
 
-fn io(e: std::io::Error) -> Error {
-    Error::Invalid(format!("unload file: {e}"))
+/// An error of reading or writing an unload file. A file that ends early or holds bytes that are no
+/// text is a file the load refuses (invalid); a failure of the operating system (an unreadable file,
+/// a disk error) is an I/O error of the engine, not a refusal of the data (issue 613).
+pub(crate) fn io(e: std::io::Error) -> Error {
+    match e.kind() {
+        std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::InvalidData => Error::Invalid(format!("unload file: {e}")),
+        _ => Error::Engine(oliviadb_core::Error::Io(e)),
+    }
 }
 
 impl System {
@@ -588,7 +594,9 @@ impl System {
             Mode::Sorted { bls, ts, .. } => {
                 let wm = self.db_at(dx).gc_watermark();
                 for (_, bl) in bls {
-                    self.db_mut(dx).finish_bulk_load(*bl, ts, wm)?;
+                    if let Err(e) = self.db_mut(dx).finish_bulk_load(*bl, ts, wm) {
+                        return Err(name_duplicate_key(&ld.store, e));
+                    }
                 }
                 if !ld.nonplain.is_empty() {
                     let mut t = Txn::latest();
@@ -654,4 +662,31 @@ impl System {
         self.put_dataset(ds, &recs)?;
         Ok(n)
     }
+}
+
+/// A bulk load refused because the database already holds keys in its range: the error names the segment
+/// and key of the first stored one (decoded with the store's key layout) and says what to use instead
+/// (issue 613). Any other error is unchanged.
+fn name_duplicate_key(store: &crate::store::Store, e: oliviadb_core::Error) -> Error {
+    const MARK: &str = "(first key found: 0x";
+    let oliviadb_core::Error::Invalid(m) = &e else { return e.into() };
+    let Some((head, tail)) = m.split_once(MARK) else { return e.into() };
+    let hex = tail.trim_end_matches(')');
+    let key: Option<Vec<u8>> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()).collect();
+    let mut comps = vec![];
+    let Some(key) = key.filter(|k| store.split(k, &mut comps) && !comps.is_empty()) else {
+        return Error::Invalid(format!("{} (use --replace to replace the contents)", head.trim_end()));
+    };
+    let last = comps.last().unwrap();
+    let kb = &key[last.key_start..last.key_end];
+    let text =
+        if !kb.is_empty() && kb.iter().all(|b| (0x20..0x7f).contains(b)) { format!("{:?}", String::from_utf8_lossy(kb)) } else { format!("X'{}'", hex_of(kb)) };
+    Error::Invalid(format!(
+        "{} already holds a segment with key {text} (a key of the load is in the database); use --replace to replace the contents",
+        store.dbd.name
+    ))
+}
+
+fn hex_of(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02X}")).collect()
 }

@@ -15,7 +15,7 @@ fn bank() -> String {
 
 fn generate(lang: Lang) -> String {
     let sc = oliviadb_schema::load(&bank()).unwrap();
-    let opts = dsl::DslOptions { package: Some("gen.bank".into()), ..Default::default() };
+    let opts = dsl::DslOptions { package: (lang == Lang::Java).then(|| "gen.bank".into()), ..Default::default() };
     dsl::generate(&sc, lang, &opts).unwrap().into_iter().map(|(name, text)| format!("//// {name}\n{text}")).collect::<Vec<_>>().join("\n")
 }
 

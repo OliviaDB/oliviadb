@@ -87,7 +87,7 @@ a migration is weeks of work and one risky switch.
 * the application is **already well served** by its database. The measured comparisons against
   PostgreSQL that exist are listed, with their conditions, on the [evidence page](performance.md);
   none is a claim about every workload, so measure your own;
-* you need a feature that is not here yet. [Gaps and plans](status.md#what-is-open) lists them.
+* you need a feature that is not here yet. [Gaps and plans](engineering-notes.md#what-is-open) lists them.
   `oliviadb schema import-ddl` proposes a `.olv` file from SQL DDL
   ([convert the DDL](#convert-the-ddl-to-a-draft)); it is a draft for review, and what it
   refuses is listed.
@@ -1219,7 +1219,7 @@ fresh tenant per test so tests do not see each other's data: [testing](testing.m
 # Python: needs Docker and an image of the server.
 from oliviadb.testing import OliviaDbContainer
 
-with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.1") as db:   # see testing.md for the calls
+with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.4") as db:   # see testing.md for the calls
     ...
 ```
 

@@ -256,7 +256,7 @@ fn a_lock_wait_tried_first_without_waiting_ends_as_call_alone() {
 
 /// A deadlock: B (INIT STATUS GROUPB, dynamic backout) updated K002 and waits for K001,
 /// which A updated; A then asks for K002 and closes the cycle. The victim is B (waiting,
-/// prepared for BC; see docs/status.md); A gets K002 as committed. `inline`: A's request
+/// prepared for BC; see docs/engineering-notes.md); A gets K002 as committed. `inline`: A's request
 /// goes through `call_now` first.
 fn deadlock(inline: bool) -> ((Status, Option<String>, u64), (Status, Option<String>), (u64, u64)) {
     let e = engine();

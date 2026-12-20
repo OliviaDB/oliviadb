@@ -446,6 +446,29 @@ opened when the server starts.
     a report sees what a batch program committed and nothing of a unit of work in progress.
     ```
 
+## Columns from the copybook
+
+A DBD usually declares only the keys of a segment. With the server's `dli.mapping` (the file
+`oliviadb codegen java --emit-json` writes from the DBD and the segments' COBOL copybooks, see
+[the mapping](dli-codegen-java.md)), the tables of the users with a `psb` take their columns
+from it, the same fields the network API answers with:
+
+* one column per elementary copybook field (`OCCURS` items one column per occurrence,
+  `SUM-FLAG(2)` is `sum_flag_2_`); a field over the key's bytes is the key column under the
+  copybook's name; the segment's REDEFINES variants are views as for any layout;
+* the type follows the PICTURE: packed and zoned decimals are `numeric(p,s)` with the scale of the
+  implied decimal point (`PIC S9(7)V99 COMP-3` holding 12345.67 reads `12345.67`, not 1234567),
+  binary items are `numeric` of the digits their size holds (5 for two bytes, 10 for four, 20 for
+  eight) and their scale, text is `character(n)`, as for DBD fields;
+* `INSERT` and `UPDATE` encode with the same layout, so `UPDATE authdb.autsum SET sum_limit = 25000.00`
+  stores the packed digits 002500000 and the sign a COBOL program reads, and the bytes of the
+  fields the statement does not set are kept;
+* a segment the mapping does not cover keeps the columns of the DBD's FIELD statements, and
+  without `dli.mapping` all of them do. A mapping that is out of date with the DBD is refused when the
+  server starts.
+
+The standalone `oliviadb-sql-server` has no mapping setting: it shows the DBD's FIELD statements.
+
 ## Writes as DL/I calls
 
 The server that runs the DL/I programs can also take `INSERT`, `UPDATE` and `DELETE` on data
@@ -692,7 +715,8 @@ code as for agents (`oliviadb_dli_view::agentpsb::AgentPsb::compile`), from the 
   key (`key_file`): tokens equal those the agent API shows.
 
 Masks and predicates are applied by the engine to every row before anything else sees
-it (filters, joins, aggregates, results).
+it (filters, joins, aggregates, results). With `dli.mapping`, SENFLD and MASK name the
+copybook's fields, which are the columns.
 
 ### Data described by an OliviaDB schema
 
@@ -710,7 +734,7 @@ Served by `oliviadb-server` with an `sql` section (`oliviadb_server::sql`), on t
 
 * **Types**: `string(n)` `character varying(n)`; `decimal(p,s)` `numeric(p,s)`; `int8`, `int16`,
   `uint8` `smallint`; `int32`, `uint16` `integer`; `int64`, `uint32` `bigint`; `uint64`
-  `numeric(20,0)`; `date` `date` (compared with text as a date, see [SQL](#sql)); `timestamp` `timestamp with time zone` (shown in UTC,
+  `numeric(20,0)`; `date` `date` (compared with text as a date, see [SQL](#sql)); `timestamp` `timestamp with time zone` (shown in the session's time zone, UTC until `SET TIME ZONE`:
   `2026-03-01 10:00:00+00`); `bool` `boolean`; `float64` `double precision` (written as
   PostgreSQL 16 writes it: `1.2e-05`, `1e+15`); `bytes(n)` `bytea`; `enum` (the code the schema stores for the member, `open = "O"` shows `O`; a condition compares with the code, a member's name in `=`, `<>`, `<`, `<=`, `>`, `>=`, `IN` and `BETWEEN` against the column is taken for its code, and a text that is neither a code nor a name is refused with `22P02` instead of matching nothing; other places an enum column is used (a function, a `CASE`) compare the stored code as it is),
   `text`, `ref` `text`. A masked field is `text`. Variant fields are columns of the type's
@@ -806,7 +830,10 @@ transactions are refused with `25006`; with [writes as DL/I calls](#writes-as-dl
   derived tables `(SELECT ...) alias`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` (columns,
   aliases, positions), `LIMIT`/`OFFSET`/`FETCH FIRST`, `AS OF`;
 * expressions: arithmetic in exact decimals, `||`, comparisons, `AND OR NOT`, `IS NULL`,
-  `IN (list)`, `IN (SELECT ...)`, `EXISTS`, scalar subqueries (correlated), `LIKE`/`ILIKE`,
+  `IN (list)`, row values (`(a, b) = (?, ?)`, `<>`, `<`, `<=`, `>`, `>=` and `(a, b) IN ((?, ?), ...)`, as Hibernate 6 writes the
+  id of a node with a composite key: read as the comparisons of the parts, so an equality on the key parts reads by key; PostgreSQL 16 documentation,
+  9.25.5; `(a, b) IN (SELECT ...)`, `= ANY`, `ROW(a, b)` and a row outside a comparison are refused),
+  `IN (SELECT ...)`, `EXISTS`, scalar subqueries (correlated), `LIKE`/`ILIKE`,
   `~` and `!~` regular expressions (literals, `.`, bracket classes with ranges and `^`, groups, `|`, `* + ?`,
   anchors, `\d`, and `\` before a punctuation character). PostgreSQL syntax outside that list is refused, never read
   as something else: back-references (`\1`), `[[:digit:]]`-style classes, `\y \m \A \Z`, `\t \x41 \w \s` and
@@ -814,7 +841,7 @@ transactions are refused with `25006`; with [writes as DL/I calls](#writes-as-dl
   letter PostgreSQL has no escape for answers 2201B (PostgreSQL manual, 9.7.3 "POSIX Regular Expressions").
   `SIMILAR TO` is not supported (42601),
   `BETWEEN`, `CASE`, casts, `row_number() OVER (PARTITION BY ... ORDER BY ...)`;
-* functions: `count sum min max avg string_agg bool_and bool_or`, `upper lower trim
+* functions: `count sum min max avg string_agg bool_and bool_or` (also with `FILTER (WHERE ...)` and, inside the call, `ORDER BY`: 4.2.7 "Aggregate Expressions"), `upper lower trim
   length substr concat coalesce nullif abs round`, `version() current_database()
   current_schema() current_user`, `oliviadb_version() oliviadb_role() oliviadb_position()`;
 * dates and times: a text literal or an untyped parameter compared with a `date` or
@@ -828,7 +855,16 @@ transactions are refused with `25006`; with [writes as DL/I calls](#writes-as-dl
   `month`, `day`, `hour`, `minute`, `second`, `milliseconds`, `microseconds`, `quarter`,
   `decade`, `century`, `millennium`, `dow`, `isodow`, `doy`, `week`, `epoch`), `now()`,
   `current_date`. Other input forms of PostgreSQL (`3/1/2026`, month names) are refused with
-  22007, and the time zone is UTC;
+  22007. The session's time zone (`SET TIME ZONE` with an IANA name in any case, a number of hours positive
+  east of UTC, or an `INTERVAL`; `SHOW TIME ZONE` answers the name, or `<-07>+07` for an offset; the default
+  is UTC) is applied where PostgreSQL applies it: a timestamp with time zone is shown in it
+  (`2026-03-02 00:00:00+01`), a text without an offset is read in it (a time that does not exist or is
+  ambiguous as in the documentation, B.2), and `date_trunc`, `extract` (not `epoch`), `::date` and a
+  cast to text use its wall clock. A zone the database does not know is 22023, as is an unknown `client_encoding`
+  (the names of the documentation's table of character sets, compared without case and without `-`, `_` and
+  blanks). POSIX-style zone strings other than the database's names (`PST8PDT` is one) are 22023. Time zone
+  arguments (`date_trunc(field, ts, zone)`, `AT TIME ZONE`) are not supported. Binary results are
+  instants and unchanged;
 * `interval`: `interval '1 month'`, `interval '3' day`, `'2 hours'::interval`, `CAST(x AS
   interval)`; the input forms of PostgreSQL's `postgres` style (`1 year 2 mons 3 days
   04:05:06`, `2 days ago`, `@ 1 day`, `P1Y2M3DT4H5M6S`, `01:02:03.5`; a number without a unit is
@@ -839,22 +875,28 @@ transactions are refused with `25006`; with [writes as DL/I calls](#writes-as-dl
   `timestamp`), `interval ± interval`, `-interval`, `interval * n`, `n * interval`, `interval
   / n`, `timestamp - timestamp` (an interval of days and time, never months), `date - date`
   (days), `date ± integer`, and `=`, `<>`, `<`, `>`, `BETWEEN`, `IN` on intervals, and `ORDER BY`, `GROUP BY`, `DISTINCT`, `min`, `max` and `count(DISTINCT)` of an interval value (a month
-  counts as 30 days, a day 24 hours: `1 day` and `24:00:00` are one group). So `ts >= now() - interval '1 month'` works. Not supported:
-  `extract(... FROM interval)`, `justify_*`, `age()`, `interval(p)` precision, the
-  `sql_standard` and `iso_8601` output styles, intervals as columns, a `$n`
-  parameter as an operand of `timestamp ± $n` without a cast (write `$1::interval`), and `sum` or `avg` of an
-  interval. What is not supported is not always refused with `0A000`; the answers a client sees are:
-  `extract(day FROM interval '3 days 04:00:00')` is 22007 (`invalid input syntax for type timestamp with time
-  zone`), `sum(t1 - t2)` over intervals is 22P02 (`invalid input syntax for type numeric`), and the field
-  qualifiers `interval '1-2' year to month`, `interval '1 2:03:04' day to second` and `interval(0) '1.7 seconds'` are
-  42601 (a syntax error at the qualifier). Read each of them as "not supported";
+  counts as 30 days, a day 24 hours: `1 day` and `24:00:00` are one group). So `ts >= now() - interval '1 month'` works. `extract(field FROM interval)` (9.9.1: the fields as
+  the interval output function shows them, so `extract(minutes FROM interval '80 minutes')` is 20; `year`, `month`,
+  `day`, `hour`, `minute`, `second`, `milliseconds`, `microseconds`, `decade`, `century`, `millennium`, and `epoch` of
+  an interval without months; `quarter`, the weekday fields and `epoch` of an interval with months answer `0A000`,
+  the page gives no rule for them) and `sum` of intervals (an interval) work. Not supported:
+  `justify_*`, `age()`, `interval(p)` precision, the
+  `sql_standard` and `iso_8601` output styles, intervals as columns, and `avg` of an
+  interval. A parameter of type `interval` (OID 1186) is accepted in text and in binary format (the
+  `interval_recv` layout: microseconds int64, days int32, months int32; psycopg 3 sends a `timedelta`
+  so), and a parameter with no type that is added to or subtracted from a `timestamp` or
+  `timestamptz` (`now() - $1`) is read as an interval, as PostgreSQL 16 does for an unknown-type
+  operand (documentation 10.2, "Operators"); `$1::interval` is still the form that works for any other
+  place. What is not supported is not always refused with `0A000`; the answers a client sees are:
+  `avg` of intervals is 22P02, and the field
+  range qualifiers `interval '1-2' year to month` and `interval '1 2:03:04' day to second` are 0A000 (an interval
+  field range is not supported); `interval(0) '1.7 seconds'` is 42601 (a syntax error at the qualifier). Read each of
+  them as "not supported";
 * types of expressions follow PostgreSQL: `10/3` is `int4` (integer division), `10.0/3`
-  `numeric`, `1.5::float8` `float8`, an aggregate or scalar subquery over `count` `int8`. One
-  exception: `sum` of an integer column is `numeric` here, where PostgreSQL's is `bigint` (PostgreSQL 16
-  documentation, 9.21 "Aggregate Functions": `bigint` for `smallint` or `int` arguments). So the division
-  that follows it is not an integer division: `sum(score) * 100 / 7` gives `9485.7142857142857143` where
-  PostgreSQL gives `9485`, and `sum(CASE WHEN ... THEN 1 ELSE 0 END) * 100 / count(*)` gives
-  `25.0000000000000000` for PostgreSQL's `25`;
+  `numeric`, `1.5::float8` `float8`, an aggregate or scalar subquery over `count` `int8`. `sum` of a
+  `smallint` or `int` is `bigint` (PostgreSQL 16 documentation, 9.21 "Aggregate Functions"), so the division that
+  follows it is an integer division (`sum(score) * 100 / 7` is `9485`), and a total past the `bigint` range fails with
+  22003; `sum` of a `bigint` is `numeric`;
   integer arithmetic stays in its width and fails with 22003 past it (`integer out of range`,
   `bigint out of range`), also in the RowDescription of a Describe;
 * `SET`, `RESET`, `SHOW`, `BEGIN`/`COMMIT`/`ROLLBACK` (each statement reads the newest
@@ -867,10 +909,8 @@ and in the columns a client's Describe asks for (PostgreSQL 16 documentation, Ap
 
 Not supported (refused by name): `UNION`/`INTERSECT`/`EXCEPT`, `RIGHT`/`FULL` joins,
 a join group that is not left-deep (`FROM a JOIN (b JOIN c ON ...) ON ...`) and an alias on a group
-(`FROM (a JOIN b ON ...) AS j`), which answer 42601 (a left-deep group
-in parentheses, `((a JOIN b ON ..) JOIN c ON ..)`, is read), an `ORDER BY` inside an aggregate
-(`string_agg(x, ',' ORDER BY y)`, 42601), `count(*) FILTER (WHERE ...)` (42601),
-window functions other than `row_number`, floating-point literals, `COPY` (0A000, also
+(`FROM (a JOIN b ON ...) AS j`), which answer 0A000 naming the form (a left-deep group
+in parentheses, `((a JOIN b ON ..) JOIN c ON ..)`, is read), window functions other than `row_number`, floating-point literals, `COPY` (0A000, also
 `COPY (SELECT ...) TO STDOUT`), the function call protocol. Texts compare by code points (no collations).
 
 ### Catalogs
@@ -883,13 +923,20 @@ window functions other than `row_number`, floating-point literals, `COPY` (0A000
 what the session's profile lets it see. A few client queries that use constructs outside
 the subset are answered from the projection's own catalogs (psql's publications and
 triggers of a table, pgJDBC's primary and foreign key metadata; `oliviadb_sql::pgcat`).
+`pg_type` has a row for every type the projection sends or accepts, so a driver finds the OID of
+a RowDescription column: the types of the columns, `timestamp`, `interval` and its array type
+`_interval`, `int2vector`, and `name` with `_name`.
 
 Also answered (PostgreSQL 16 documentation, "System Catalogs", chapter 53): `pg_database`
 (the served database: owner, UTF8, libc provider, `C` collation, no access list), `pg_roles`
 and `pg_user` (the catalogs' owner and the session's own role, which can log in; no other
 attribute), an empty `pg_proc` (the projection defines no functions), and
 `(array)[n]` subscripts, `current_schemas`, `array_to_string`, `pg_encoding_to_char`,
-`replace`, `(VALUES ...) alias(columns)` in FROM. pgJDBC's `getIndexInfo` is answered with
+`replace`, `(VALUES ...) alias(columns)` in FROM, `x op ALL (array)`, `pg_get_keywords()` in
+FROM (the key words of PostgreSQL 16, Appendix C: `word`, `catcode`, `barelabel`, `catdesc`, `baredesc`; the
+two description columns use the wording of Appendix C, which the function's page leaves open), and
+`information_schema.sequences` and `pg_catalog.pg_sequences` with their columns and no rows (the projection has no
+sequences; Hibernate's `ddl-auto=validate` reads them first). pgJDBC's `getIndexInfo` is answered with
 the primary key of each table, one row per key part (`TYPE` 3, `ASC_OR_DESC` `A`).
 A table has no other index.
 
@@ -900,10 +947,11 @@ Tested clients (what was run; `x` = works, read-only):
 | psql 16 (container `postgres:16`; `tools/psql-docker.sh`) | `\dt`, `\dn`, `\d` and `\d+` of a table, `\l`, `\du`, `\df`, `\gdesc`, queries, `EXPLAIN` | x |
 | psql 16 describe queries `\dT`, `\dx`, `\dp` (the statements written from `describe.c` of PostgreSQL's REL_16_STABLE, run through the wire protocol; no psql binary was available) | no types, no extensions, empty access lists | x |
 | psql 19 | `\dt`, `\dn`, `\d` (its describe queries start with a comment, which is skipped as PostgreSQL's lexer does), TLS | x |
-| pgJDBC 42.7.15 | statements, prepared statements with server-side preparation and binary transfer, `ResultSetMetaData`, `DatabaseMetaData.getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getImportedKeys`, `getIndexInfo`, `getTypeInfo`, `getBestRowIdentifier` (the primary key columns, so a grid can be edited), `getFunctions`, `getProcedures` (no rows: the projection defines no functions), `getTablePrivileges`, `getColumnPrivileges` (no rows: the projection has no GRANT, so every access list is empty and access is by the profile) | x |
-| pgJDBC 42.7.4 | `getIndexInfo` (it writes the schema and table as literals); `getPrimaryKeys` is refused with 42601 | partly |
+| pgJDBC 42.7.15 | statements, prepared statements with server-side preparation and binary transfer, `ResultSetMetaData`, `DatabaseMetaData.getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getImportedKeys`, `getIndexInfo`, `getTypeInfo`, `getBestRowIdentifier` (the primary key columns, so a grid can be edited), `getFunctions`, `getProcedures` (no rows: the projection defines no functions), `getTablePrivileges`, `getColumnPrivileges` (SELECT only: the projection is read-only, and access is by the profile) | x |
+| pgJDBC 42.7.3 to 42.7.14 (statements read from the driver's classes; the driver itself was not run in 0.6.1) | `getIndexInfo` (42.7.4 writes the schema and table as literals), `getPrimaryKeys` (it reads the key with `(information_schema._pg_expandarray(i.indkey)).n`, which the projection answers from its key view), the type lookup by name that `getTypeInfo`, `setObject` and `getObject` use (`generate_series` over `current_schemas`), `getSQLKeywords` (`pg_get_keywords()`) | x (unit tests on the driver's statements; before 0.6.1 `getPrimaryKeys` was 42601 and the type lookup 0A000) |
 | psycopg 3.3.10 and psycopg2 2.9.13 (Python 3.14) | statements, parameters, binary transfer, `RealDictCursor`, `read_only`, result metadata (type code, precision, scale) | x; named (server-side) cursors and `COPY` refused, see [ETL and BI tools](#etl-and-bi-tools) |
 | pgJDBC 42.7.15, `setTransactionIsolation` and `getTransactionIsolation` | `SHOW TRANSACTION ISOLATION LEVEL`, `SET SESSION CHARACTERISTICS` | x (always read committed) |
+| psqlodbc 18.00.0009 (the statements of its `PGAPI_ForeignKeys_new`, read from the tag's source: it schema-qualifies `generate_series` and `array_lower`; the driver itself was run only as 18.00.0008, whose statements are those of 17) | `SQLForeignKeys` by parent table and by child table | x (unit and catalog tests on the driver's statements; 0.6.0 answered 42703 for 18.00.0009) |
 | psqlodbc 17 through unixODBC 2.3 (macOS, `isql` and a C program calling the ODBC catalog functions; statements read from the driver's own `CommLog`) | connect, `SQLTables`, `SQLColumns`, `SQLPrimaryKeys`, `SQLForeignKeys` (by parent table, by child table), `SQLStatistics` (the primary key's index), `SQLSpecialColumns`, `SQLGetTypeInfo`, `SQLProcedures`, `SQLProcedureColumns` (no rows: no functions), `SQLTablePrivileges`, `SQLColumnPrivileges`, direct and prepared statements with parameters, transactions, a static cursor, the read-only refusal (25006) | x |
 | Informatica, Qlik, DBeaver, DataGrip, Metabase, Power BI | not run: Informatica and Qlik are commercial products that were not available; the ones that use ODBC go through the driver above | untested |
 
@@ -916,22 +964,29 @@ driver jar named by `OLIVIADB_PGJDBC_JAR`; `OLIVIADB_PSQL`, which may be
 Index metadata beyond the primary key, `pg_description` comments and privileges
 (`datacl`) are empty or absent. Where the catalogs differ from PostgreSQL's in a way a tool can see:
 
-* `pg_class.relacl` and `pg_attribute.attacl` are `'{}'` (an empty list), where PostgreSQL's are NULL for
-  the default privileges: pgJDBC reads NULL as the owner's default of every privilege, so an empty list is what
-  keeps it from showing the tables as writable. psql's `\dp` prints a `col:` line per column under "Column
-  privileges" where PostgreSQL prints an empty cell.
-* The owner's privileges are what ODBC's `SQLTablePrivileges` and `SQLColumnPrivileges` (psqlodbc 17) report: INSERT,
-  UPDATE, DELETE and REFERENCES = YES on the read-only projection, while pgJDBC's `getTablePrivileges` and
-  `getColumnPrivileges` answer no rows for the same tables. A tool that takes the ODBC answer for the truth treats the
-  tables as writable; they are not (a write is `25006`).
-* psql 16 `\dx` works (no extensions); psql 19's `\dx` fails with `the function pg_available_extensions() in FROM is
-  not supported`. The tested psql is 16.
+* `pg_class.relacl` and `pg_attribute.attacl` are `{oliviadb=r/oliviadb}`: the owner holds SELECT and no other
+  privilege (the projection is read-only; a write is `25006`), where PostgreSQL's are NULL for the default
+  privileges. NULL is not used because a driver reads it as the owner's default of every privilege and would show the
+  tables as writable. psql's `\dp` therefore prints `oliviadb=r/oliviadb` under "Access privileges" and a `col:`
+  line per column under "Column privileges", where PostgreSQL prints an empty cell.
+* Hibernate 6 and Spring Data JPA read the projection with `@Immutable` entities and `ddl-auto=validate` or `none`
+  (reported against 0.6.0 by a user: Hibernate 6.6, Spring Boot 3.5, pgJDBC 42.7.11; the catalog reads that stopped it
+  are fixed in 0.6.1, the row-value comparisons of composite keys by the entry on `(a, b) = (?, ?)`, but we did not
+  run Hibernate ourselves). Nothing is written: with `ddl-auto=create`, `create-drop` or `update` Hibernate logs each
+  refused DDL (`cannot execute CREATE in a read-only transaction`) as a warning and starts anyway, so those settings
+  do not fail and do not create anything.
+* ODBC's `SQLTablePrivileges` and `SQLColumnPrivileges` (psqlodbc 17) and pgJDBC's `getTablePrivileges` and
+  `getColumnPrivileges` report SELECT, and nothing else, for the tables of the projection (grantor and grantee
+  `oliviadb`, not grantable): `information_schema.column_privileges` and `table_privileges` list the one privilege.
+  Before 0.6.4 ODBC reported INSERT, UPDATE, DELETE and REFERENCES = YES, and pgJDBC no rows.
+* psql 16 `\dx` works (no extensions); psql 19's `\dx` calls `pg_available_extensions()`, which answers no rows from 0.6.4 on (before it failed with `the function pg_available_extensions() in FROM is not supported`). The tested psql is 16.
 * `pg_tables` lists the tables of the projection only, not the `pg_catalog` and `information_schema` tables
-  PostgreSQL lists, and `information_schema.columns` has no rows for `pg_tables`; `pg_matviews` and
-  `information_schema.constraint_column_usage` do not exist (42P01).
-* `::regclass` gives the name as text, not an oid: `'customer.customer'::regclass` alone works, and
-  `WHERE a.attrelid = 'customer.customer'::regclass` (the usual client form) answers 42883 (`cannot compare
-  16384 with customer.customer`).
+  PostgreSQL lists, and `information_schema.columns` has no rows for `pg_tables`; `pg_matviews` (no rows: no materialized
+  views) and `information_schema.constraint_column_usage` (the columns of the primary and foreign keys) exist from 0.6.4 on
+  (they were 42P01).
+* `::regclass` shows the relation's name, and compared with a number (`WHERE a.attrelid =
+  'customer.customer'::regclass`, the usual client form) it is the relation's oid; a name that is no relation of the
+  projection is 42P01 there.
 
 ### ETL and BI tools
 
@@ -948,7 +1003,7 @@ the statements below; a tool that needs more fails with the errors listed here.
 | What an ETL tool does | Statement or call | Result |
 |---|---|---|
 | Connect and identify the server | `SELECT version()`, `SHOW server_version`, `current_setting('server_version_num')`, `SHOW client_encoding`, `SHOW standard_conforming_strings`, `SHOW TimeZone`, `SHOW transaction_isolation`, `SELECT current_database(), current_schema(), current_user` | works (`PostgreSQL 16.0 (OliviaDB SQL projection, read-only)`) |
-| Session setup | `SET extra_float_digits`, `SET application_name`, `SET client_encoding`, `SET DateStyle`, `SET statement_timeout`, `SET search_path`, `RESET ALL`, `DISCARD ALL`, `SET TIME ZONE 'UTC'`, `SET NAMES 'UTF8'`, `SHOW TRANSACTION ISOLATION LEVEL`, `SHOW TIME ZONE` | works. The last four forms were refused before 0.6.0 (pgJDBC's `getTransactionIsolation` failed with 42601). `SET TIME ZONE` is stored and shown but not applied: timestamps are always sent in UTC with their offset, so the instants are right and the client converts |
+| Session setup | `SET extra_float_digits`, `SET application_name`, `SET client_encoding`, `SET DateStyle`, `SET statement_timeout`, `SET search_path`, `RESET ALL`, `DISCARD ALL`, `SET TIME ZONE 'UTC'`, `SET NAMES 'UTF8'`, `SHOW TRANSACTION ISOLATION LEVEL`, `SHOW TIME ZONE` | works. The last four forms were refused before 0.6.0 (pgJDBC's `getTransactionIsolation` failed with 42601). `SET TIME ZONE` is applied (see [SQL](#sql)); `SET intervalstyle` to `sql_standard`, `iso_8601` or `postgres_verbose` is refused with 0A000 (the interval styles other than `postgres` are not written), `RESET TIME ZONE` and `RESET ALL` reset the zone |
 | Transaction mode | `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...`, `BEGIN ISOLATION LEVEL ...`, `setReadOnly(true)` | accepted; the isolation level is not changed (`SHOW` answers `read committed` after a request for `SERIALIZABLE`: read the answer back if it matters). `READ WRITE` is refused (25006) |
 | Table list | `information_schema.tables`, `information_schema.columns` (type, length, precision, scale, nullability), `pg_class` with `pg_namespace`, `pg_attribute` with `format_type`, `pg_catalog.pg_tables` (new in 0.6.0), `pg_catalog.pg_views` (empty), pgJDBC `getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getImportedKeys`, `getExportedKeys`, `getCrossReference`, `getBestRowIdentifier`, `getTypeInfo`, `getIndexInfo` | works. A parent key is reported as a foreign key (`<table>_parent_fkey`) |
 | Structure of a query without data | `SELECT ... WHERE 1=0`, result metadata of psycopg and JDBC (type code, precision and scale of `numeric(9,2)`, `timestamptz`) | works |
