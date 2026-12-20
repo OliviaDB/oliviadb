@@ -83,6 +83,11 @@ async fn api_keys_are_replaced_and_revoked_by_a_reload_without_a_restart() {
     let left: i64 = line.rsplit(' ').next().unwrap().parse().unwrap();
     assert!(left > 900 * 86400, "{line}");
     assert!(m.contains("oliviadb_api_keys 3"), "{m}");
+    // The storage trees (#474): one series per tree, labelled by the tree's name only.
+    for tree in ["durable", "session", "state"] {
+        assert!(m.contains(&format!("oliviadb_tree_compaction_debt_bytes{{tree=\"{tree}\"}} ")), "{m}");
+        assert!(m.contains(&format!("oliviadb_tree_wal_bytes{{tree=\"{tree}\"}} ")), "{m}");
+    }
     assert!(!m.contains("old-key") && !m.contains(&hex(&sha256(b"old-key"))), "no key or digest in the metrics: {m}");
 
     // Replace "old" by "new" and drop "plain"; a key without the admin profile cannot reload.

@@ -113,7 +113,7 @@ fn scripted_session_conforms() {
     let r = send(&srv, &mut ck, &req(1, "server/discover", json!({}))).unwrap();
     assert_eq!(r["result"]["supportedVersions"][0], "2026-07-28");
     let tools = send(&srv, &mut ck, &req(2, "tools/list", json!({}))).unwrap();
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 34);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 35);
     let call = |id: i64, name: &str, args: Value| req(id, "tools/call", json!({"name": name, "arguments": args}));
     // Agent state: write, read, search, list (each message checked against the schema).
     let r = send(&srv, &mut ck, &call(90, "state_put", json!({"namespace": ["chat", "t1"], "key": "k1", "value": {"role": "user", "text": "hello Oslo"}})))

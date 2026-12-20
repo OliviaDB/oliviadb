@@ -380,6 +380,7 @@ rerank API). The server's client of each:
 | `retries` | 2 | 0 to 10 | further tries after a refused connection, a timeout, `408`, `429`, `500`, `502`, `503` or `504`; none after any other answer |
 | `batch` | 64 texts (embedder), 100 passages (reranker) | 1 to 2048 | texts or passages of one request |
 | `concurrency` | 4 | 1 to 256 | requests to the service at a time, per model |
+| `max_input_chars` | 6 000 (embedder) | 64 to 1 000 000 | the longest text sent as one input; a longer text is embedded by parts of this size (at most 48 000 characters of it in all) and its vector is the mean of the parts' unit vectors at unit length. An answer `400`, `413` or `422` to a text halves the parts, down to 128 characters, and asks again |
 | `dims` | required (embedder) | 1 to 16 384 | components of every vector; an answer with another number is a failure |
 
 * The tries wait 250 ms, 500 ms, 1 s, 2 s, 4 s (at most 4 s, plus up to a quarter at random),

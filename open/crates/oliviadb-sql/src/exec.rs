@@ -479,6 +479,25 @@ fn temporal_micros(v: &Val, t: SqlType) -> Result<i64, String> {
     })
 }
 
+/// The value to order or group by: an interval's key (PostgreSQL's order: a month is 30 days,
+/// a day 24 hours), so that `ORDER BY`, `GROUP BY` and `DISTINCT` agree with `<` and `=`
+/// (OliviaDB/oliviadb#614); any other value as it is.
+fn iv_key(c: &Ctx, e: &Expr, v: Val) -> Result<Val, String> {
+    if v.is_null() || c.sty(e) != Some(SqlType::Interval) {
+        return Ok(v);
+    }
+    Ok(Val::Num(Dec { m: interval_of(&v)?.key(), s: 0 }))
+}
+
+/// What DISTINCT compares of an output row: its values, intervals by their key.
+fn distinct_key(c: &Ctx, out: &[(String, Expr)], row: &[Val]) -> Result<String, String> {
+    let mut k = Vec::with_capacity(row.len());
+    for (v, (_, e)) in row.iter().zip(out) {
+        k.push(iv_key(c, e, v.clone())?);
+    }
+    Ok(format!("{k:?}"))
+}
+
 fn interval_of(v: &Val) -> Result<crate::interval::Interval, String> {
     crate::interval::Interval::parse(&v.as_text().unwrap_or_default())
 }
@@ -853,6 +872,23 @@ impl Ctx<'_> {
                         vals.push(v);
                     }
                 }
+            }
+            // Intervals order and compare by PostgreSQL's interval order (a month is 30 days),
+            // not by their text: min, max and DISTINCT go by that key (OliviaDB/oliviadb#614).
+            if !star && args.first().is_some_and(|a| self.sty(a) == Some(SqlType::Interval)) && matches!(name, "min" | "max" | "count") {
+                let mut keyed: Vec<(i128, Val)> = vec![];
+                for v in vals {
+                    keyed.push((interval_of(&v)?.key(), v));
+                }
+                if distinct {
+                    keyed.sort_by_key(|k| k.0);
+                    keyed.dedup_by_key(|k| k.0);
+                }
+                return Ok(match name {
+                    "count" => Val::Int(keyed.len() as i64),
+                    "min" => keyed.into_iter().min_by_key(|k| k.0).map_or(Val::Null, |k| k.1),
+                    _ => keyed.into_iter().max_by_key(|k| k.0).map_or(Val::Null, |k| k.1),
+                });
             }
             if distinct {
                 vals.sort_by(|a, b| a.sort_cmp(b));
@@ -2372,21 +2408,30 @@ impl Session {
                     }
                     let mut keys = Vec::with_capacity(s.order.len());
                     for (e, _) in &s.order {
-                        keys.push(match e {
+                        let (v, ke): (Val, &Expr) = match e {
                             Expr::Lit(Val::Int(n)) => {
-                                vals.get((*n as usize).wrapping_sub(1)).cloned().ok_or_else(|| format!("42P10:ORDER BY position {n} is not in select list"))?
+                                let at = (*n as usize).wrapping_sub(1);
+                                (vals.get(at).cloned().ok_or_else(|| format!("42P10:ORDER BY position {n} is not in select list"))?, &out_exprs[at].1)
                             }
                             Expr::Col(None, n) if out_exprs.iter().any(|(a, _)| a == n) && sc.resolve(&None, n).is_err() => {
-                                vals[out_exprs.iter().position(|(a, _)| a == n).unwrap()].clone()
+                                let at = out_exprs.iter().position(|(a, _)| a == n).unwrap();
+                                (vals[at].clone(), &out_exprs[at].1)
                             }
-                            e => c.eval(e)?,
-                        });
+                            e => (c.eval(e)?, e),
+                        };
+                        keys.push(iv_key(&c, ke, v)?);
                     }
                     result.push((vals, keys));
                 }
                 if s.distinct {
                     let mut seen = std::collections::HashSet::new();
-                    result.retain(|(v, _)| seen.insert(format!("{v:?}")));
+                    let c = Ctx { sc: &sc, row: &[], group: None, params, session: self };
+                    let mut dup = vec![];
+                    for (v, _) in &result {
+                        dup.push(seen.insert(distinct_key(&c, &out_exprs, v)?));
+                    }
+                    let mut it = dup.into_iter();
+                    result.retain(|_| it.next().unwrap_or(true));
                 }
                 if !s.order.is_empty() && !already_sorted {
                     result.sort_by(|a, b| {
@@ -2433,7 +2478,12 @@ impl Session {
             for r in rows {
                 let c = Ctx { sc: &sc, row: &r, group: None, params, session: self };
                 let k: Vec<Val> = s.group_by.iter().map(|e| self.group_expr(e, &out_exprs, &c)).collect::<Result<_, _>>()?;
-                let ks = format!("{k:?}");
+                let mut kv = Vec::with_capacity(k.len());
+                for (e, v) in s.group_by.iter().zip(&k) {
+                    // Equal intervals are one group (a month is 30 days), as in PostgreSQL.
+                    kv.push(iv_key(&c, self.group_target(e, &out_exprs), v.clone())?);
+                }
+                let ks = format!("{kv:?}");
                 match ix.get(&ks) {
                     Some(&i) => g[i].1.push(r),
                     None => {
@@ -2460,8 +2510,8 @@ impl Session {
             let mut keyed: Vec<(Vec<Val>, Vec<Val>, usize)> = vec![];
             for (gi, g) in groups.iter().enumerate() {
                 let c = Ctx { sc: &sc, row: &g[0], group: None, params, session: self };
-                let p: Vec<Val> = part.iter().map(|x| c.eval(x)).collect::<Result<_, _>>()?;
-                let o: Vec<Val> = order.iter().map(|x| c.eval(&x.0)).collect::<Result<_, _>>()?;
+                let p: Vec<Val> = part.iter().map(|x| c.eval(x).and_then(|v| iv_key(&c, x, v))).collect::<Result<_, _>>()?;
+                let o: Vec<Val> = order.iter().map(|x| c.eval(&x.0).and_then(|v| iv_key(&c, &x.0, v))).collect::<Result<_, _>>()?;
                 keyed.push((p, o, gi));
             }
             keyed.sort_by(|a, b| {
@@ -2510,21 +2560,30 @@ impl Session {
                 .collect::<Result<_, _>>()?;
             let mut keys = vec![];
             for (e, _) in &s.order {
-                keys.push(match e {
+                let (v, ke): (Val, &Expr) = match e {
                     Expr::Lit(Val::Int(n)) => {
-                        vals.get((*n as usize).wrapping_sub(1)).cloned().ok_or_else(|| format!("42P10:ORDER BY position {n} is not in select list"))?
+                        let at = (*n as usize).wrapping_sub(1);
+                        (vals.get(at).cloned().ok_or_else(|| format!("42P10:ORDER BY position {n} is not in select list"))?, &out_exprs[at].1)
                     }
                     Expr::Col(None, n) if out_exprs.iter().any(|(a, _)| a == n) && sc.resolve(&None, n).is_err() => {
-                        vals[out_exprs.iter().position(|(a, _)| a == n).unwrap()].clone()
+                        let at = out_exprs.iter().position(|(a, _)| a == n).unwrap();
+                        (vals[at].clone(), &out_exprs[at].1)
                     }
-                    e => c.eval(e)?,
-                });
+                    e => (c.eval(e)?, e),
+                };
+                keys.push(iv_key(&c, ke, v)?);
             }
             result.push((vals, keys));
         }
         if s.distinct {
             let mut seen = std::collections::HashSet::new();
-            result.retain(|(v, _)| seen.insert(format!("{v:?}")));
+            let c = Ctx { sc: &sc, row: &[], group: None, params, session: self };
+            let mut dup = vec![];
+            for (v, _) in &result {
+                dup.push(seen.insert(distinct_key(&c, &out_exprs, v)?));
+            }
+            let mut it = dup.into_iter();
+            result.retain(|_| it.next().unwrap_or(true));
         }
         if !s.order.is_empty() {
             result.sort_by(|a, b| {
@@ -2553,6 +2612,14 @@ impl Session {
         let cols: Vec<(String, SqlType)> = out_exprs.iter().enumerate().map(|(j, (n, e))| (n.clone(), self.type_of(e, &sc, &rows, j))).collect();
         let n = rows.len();
         Ok(ResultSet { cols, rows, tag: format!("SELECT {n}") })
+    }
+
+    /// The expression a GROUP BY item stands for (a position names an output column).
+    fn group_target<'a>(&self, e: &'a Expr, out: &'a [(String, Expr)]) -> &'a Expr {
+        match e {
+            Expr::Lit(Val::Int(n)) => out.get((*n as usize).wrapping_sub(1)).map_or(e, |o| &o.1),
+            e => e,
+        }
     }
 
     fn group_expr(&self, e: &Expr, out: &[(String, Expr)], c: &Ctx) -> Result<Val, String> {

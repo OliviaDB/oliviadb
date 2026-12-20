@@ -33,17 +33,17 @@ checks schemas and runs maintenance. Pick one of the ways to get them (Homebrew 
 === "Release binaries"
 
     Each [release](https://github.com/OliviaDB/oliviadb/releases) has one archive per
-    platform ([platforms](platforms.md)): `oliviadb-v0.6.0-<target>.tar.gz` for
+    platform ([platforms](platforms.md)): `oliviadb-v0.6.1-<target>.tar.gz` for
     `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`,
     `aarch64-unknown-linux-musl`, `aarch64-apple-darwin` and `x86_64-apple-darwin`, with
-    `SHA256SUMS` and an SPDX SBOM (`oliviadb-v0.6.0.spdx.json`: for each archive the crates its binaries
+    `SHA256SUMS` and an SPDX SBOM (`oliviadb-v0.6.1.spdx.json`: for each archive the crates its binaries
     are built from, with their registry checksums, and the SHA-256 of each binary; test crates and the
     fuzzing workspace are not in it).
 
     ```sh
-    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.0/oliviadb-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
-    tar -xzf oliviadb-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
-    export PATH="$PWD/oliviadb-v0.6.0-x86_64-unknown-linux-gnu:$PATH"
+    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.1/oliviadb-v0.6.1-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf oliviadb-v0.6.1-x86_64-unknown-linux-gnu.tar.gz
+    export PATH="$PWD/oliviadb-v0.6.1-x86_64-unknown-linux-gnu:$PATH"
     ```
 
     To check what you downloaded: the archive against `SHA256SUMS`, and `SHA256SUMS` against its
@@ -52,13 +52,24 @@ checks schemas and runs maintenance. Pick one of the ways to get them (Homebrew 
     archives also carry GitHub build provenance (`gh attestation verify`):
 
     ```sh
-    B=https://github.com/OliviaDB/oliviadb/releases/download/v0.6.0
+    B=https://github.com/OliviaDB/oliviadb/releases/download/v0.6.1
     curl -fsSLO $B/SHA256SUMS && curl -fsSLO $B/SHA256SUMS.sigstore.json
     sha256sum --ignore-missing -c SHA256SUMS            # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
     cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-      --certificate-identity https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.6.0 \
+      --certificate-identity https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.6.1 \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
-    gh attestation verify oliviadb-v0.6.0-x86_64-unknown-linux-gnu.tar.gz --repo OliviaDB/oliviadb
+    gh attestation verify oliviadb-v0.6.1-x86_64-unknown-linux-gnu.tar.gz --repo OliviaDB/oliviadb
+    ```
+
+    The release also carries SLSA Build Level 3 provenance, `oliviadb-<tag>.intoto.jsonl`, made by
+    the SLSA generic generator over the archives, the SBOM and `SHA256SUMS`. Check an archive
+    against it with [slsa-verifier](https://github.com/slsa-framework/slsa-verifier) (2.6 or later):
+
+    ```sh
+    curl -fsSLO $B/oliviadb-v0.6.1.intoto.jsonl
+    slsa-verifier verify-artifact oliviadb-v0.6.1-x86_64-unknown-linux-gnu.tar.gz \
+      --provenance-path oliviadb-v0.6.1.intoto.jsonl \
+      --source-uri github.com/OliviaDB/oliviadb --source-tag v0.6.1
     ```
 
     Then write a configuration and start the server, as below.
@@ -120,11 +131,12 @@ echo $! > oliviadb.pid
 until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
 ```
 
-* `listen`: HTTPS (plain HTTP is served on a loopback address only, when `tls` is absent).
+* `listen`: HTTPS (plain HTTP is served on a loopback address only, when `tls` is absent). It has a default,
+  `127.0.0.1:8080`, so a configuration that gives only `native_listen` opens the HTTP API on that address as well.
 * `native_listen`: the native protocol (default port 7655), TLS with the same certificate.
 * `dir`: where the server keeps everything: this is the database (step 3).
-* `api_keys`: who may connect. `profiles` are the key's scopes: `read` for reads, `write`
-  for writes, `admin` for operator reports and erasure. `act_for` (with an `id`) lets a
+* `api_keys`: who may connect. `scopes` are the key's scopes (`profiles` is the name of 0.5, still
+  accepted): `read` for reads, `write` for writes, `admin` for operator reports and erasure. `act_for` (with an `id`) lets a
   service key send requests on behalf of end users ([network API](network-api.md#on-behalf-of-an-end-user)).
 
 Every member of the file: [network API, configuration](network-api.md#authentication) and

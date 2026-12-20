@@ -320,7 +320,10 @@ The audit log records a proposal's `reason`, and the `decision` of an approval o
 verbatim. A server that must keep free text out of it, as the text of SQL statements is kept
 out, sets `"audit_proposal_text": "redacted"` in its configuration: the lines then carry
 `reason_bytes` and `reason_sha256` (and the same for `decision` and `error`) instead of the
-text, and the digest lets you match a line with the proposal you hold.
+text, and the digest lets you match a line with the proposal you hold. The digest is a plain SHA-256 of the
+text, with no secret in it: it keeps the text from being read in the log, not from being confirmed. A short or
+guessable `reason` (`ok`, `yes`, a customer number) can be found by hashing the likely values and comparing, so
+do not rely on `redacted` to hide such a text; it is meant for free text that cannot be guessed.
 
 Erasing needs a confirmation, as `memory_erase_subject` does: the first call answers 202 with
 `input_required` (the URL where another principal with the admin profile confirms,

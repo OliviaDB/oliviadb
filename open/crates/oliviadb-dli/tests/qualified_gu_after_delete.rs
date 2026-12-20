@@ -99,3 +99,24 @@ fn qualified_gu_of_a_dependent_after_deleting_every_root_does_not_grow_quadratic
         assert!(large.1 <= 640 * 80, "reload visited {} keys for 640 calls", large.1);
     }
 }
+
+/// Loads `n` roots in one unit of work (no sync point until the end), reading back with `gu`
+/// after every DESC ISRT; returns the iterator visits of the load.
+fn load_one_uow(n: usize, gu: &[u8]) -> (usize, std::time::Duration) {
+    let (mut sys, mut p) = setup();
+    let t = std::time::Instant::now();
+    let r = load(&mut p, &mut sys, n, gu);
+    (r, t.elapsed())
+}
+
+#[test]
+fn qualified_gu_of_a_dependent_in_a_long_unit_of_work_does_not_grow_quadratically() {
+    // Issue #490: the cost of a qualified GU is the path's segments, not the unit of work's
+    // uncommitted inserts.
+    for gu in [SSA_DESC, SSA_STOCK] {
+        let (small, ts) = load_one_uow(250, gu);
+        let (large, tl) = load_one_uow(1000, gu);
+        eprintln!("{:?}: {small} visits {ts:?}; {large} visits {tl:?}", std::str::from_utf8(gu));
+        assert!(large <= small * 6, "visits {small} vs {large}");
+    }
+}

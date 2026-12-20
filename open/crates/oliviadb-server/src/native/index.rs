@@ -17,7 +17,9 @@
 //! `search` ranks the text of the aggregate's nodes the caller may read (each node as
 //! its profile shows it, masked and narrowed, so nothing hidden ranks or leaks) by BM25
 //! and returns the best within the token budget. It reads the aggregate's nodes of the
-//! tenant at each call, up to [`MAX_SEARCH_NODES`].
+//! tenant at each call, up to [`MAX_SEARCH_NODES`] nodes and [`MAX_SEARCH_BYTES`] bytes: the
+//! read stops at the first limit it passes and the search is refused, so memory and bytes
+//! read stay bounded however large the aggregate is.
 
 use super::keys::{Kv, Kvs, Snap, Src, Step, internal, inv};
 use super::{Agg, IdxSrc, IndexInfo, Native, Opened, RefInfo, big, problem_of};
@@ -31,9 +33,12 @@ use oliviadb_schema::guard::Access;
 use oliviadb_schema::ir::Type;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::Ordering;
 
 /// Most nodes a search reads.
 pub const MAX_SEARCH_NODES: usize = 100_000;
+/// Most bytes (keys and values) a search reads.
+pub const MAX_SEARCH_BYTES: usize = 64 << 20;
 
 pub(crate) const X: &[u8] = b"x";
 
@@ -259,6 +264,13 @@ impl Native {
     }
 
     /// The targets of a node's references: (field, target node key).
+    /// Whether any type of any served aggregate declares a reference to a node of `agg`. When
+    /// none does, no reference entry to its nodes exists (they are written from the declaring
+    /// field), so a move or a delete need not look for referrers node by node.
+    pub(crate) fn is_referenced(&self, agg: &Agg) -> bool {
+        self.aggs.values().any(|a| a.types.iter().any(|t| t.refs.iter().any(|r| r.agg == agg.name)))
+    }
+
     pub(crate) fn ref_targets(&self, agg: &Agg, tenant: &str, steps: &[Step], fields: &[(String, Json)]) -> Result<Vec<(String, Vec<u8>)>, Problem> {
         let ty = &agg.types[steps.last().unwrap().ty];
         let mut out = vec![];
@@ -283,6 +295,11 @@ impl Native {
     /// `index` member names the index used.
     pub(crate) fn find(&self, app: &App, caller: &Caller, ty: &str, q: &BTreeMap<String, String>) -> Result<Value, Problem> {
         self.local_only("find")?;
+        super::refuse_unknown_params(
+            q,
+            "GET /v1/find/<type>",
+            &["by", "key", "from", "to", "prefix", "after", "limit", "count", "as_of", "where", "profile", "traceparent"],
+        )?;
         let ty = super::keys::unpct(ty)?;
         let by_text =
             q.get("by").ok_or_else(|| inv("by: the field(s) the node type is asked by, separated by commas (GET /v1/find/<type>?by=email&key=a@x)"))?;
@@ -297,13 +314,16 @@ impl Native {
         if values.len() != by.len() {
             return Err(inv(format!("key: {} value(s) for the {} field(s) of by", values.len(), by.len())));
         }
-        if !self.indexes.iter().any(|i| self.aggs[&i.agg].types[i.ty].tpath == ty) {
-            return Err(Problem::new(404, "not-found", format!("no index on a native type {ty}")));
+        let Some(info) = self.aggs.values().flat_map(|a| a.types.iter()).find(|t| t.tpath == ty) else {
+            return Err(Problem::new(404, "not-found", format!("no native type {ty}")));
+        };
+        if let Some(f) = by.iter().find(|f| !info.node.has_name(f)) {
+            return Err(inv(format!("by: {ty} has no field {f}")).with("type", ty.clone()));
         }
         let v = self.view(app, caller)?;
         // Leading parts of an index that are the fields of `by`, in the index's order.
-        let order = |ix: &IndexInfo| -> Option<Vec<usize>> {
-            if ix.cond.is_some() || ix.asynchronous || ix.parts.len() < by.len() {
+        let order_any = |ix: &IndexInfo| -> Option<Vec<usize>> {
+            if ix.parts.len() < by.len() {
                 return None;
             }
             let mut pos = vec![];
@@ -318,15 +338,27 @@ impl Native {
             }
             Some(pos)
         };
+        let order = |ix: &IndexInfo| -> Option<Vec<usize>> { if ix.cond.is_some() || ix.asynchronous { None } else { order_any(ix) } };
         let mut cands: Vec<(&IndexInfo, Vec<usize>)> =
             self.indexes.iter().filter(|i| self.aggs[&i.agg].types[i.ty].tpath == ty).filter_map(|i| order(i).map(|o| (i, o))).collect();
         if cands.is_empty() {
-            return Err(Problem::new(
-                422,
-                "no-index",
-                format!("no synchronous index of {ty} starts with ({}): declare `index <name> on {ty}({})`; a find never scans", by.join(", "), by.join(", ")),
-            )
-            .with("type", ty.clone()));
+            // An index that starts with these fields but is partial or asynchronous is not used by a find: say so, so that no duplicate is declared.
+            let unused: Vec<String> = self
+                .indexes
+                .iter()
+                .filter(|i| self.aggs[&i.agg].types[i.ty].tpath == ty && order_any(i).is_some())
+                .map(|i| format!("{} is {}", i.name, if i.cond.is_some() { "partial" } else { "asynchronous" }))
+                .collect();
+            let fields = by.join(", ");
+            let detail = if unused.is_empty() {
+                format!("no synchronous index of {ty} starts with ({fields}): declare `index <name> on {ty}({fields})`; a find never scans")
+            } else {
+                format!(
+                    "no synchronous index of {ty} starts with ({fields}); the existing index is not used by a find because it is partial or asynchronous ({}); a find never scans",
+                    unused.join(", ")
+                )
+            };
+            return Err(Problem::new(422, "no-index", detail).with("type", ty.clone()));
         }
         cands.sort_by_key(|(i, _)| (!v.guard.lookup(&i.name).allowed, i.parts.len() != by.len(), !i.unique, i.name.clone()));
         let (ix, pos) = &cands[0];
@@ -645,14 +677,14 @@ impl Native {
             let mut src = Snap { db, txn: Txn::new(visible) };
             let ns_key = agg.ns(&tenant);
             let end = oliviadb_core::pathkey::prefix_successor(&ns_key);
-            let nodes = src.scan(&ns_key, end.as_deref())?;
-            if nodes.len() > MAX_SEARCH_NODES {
+            let (max_nodes, max_bytes) = (self.search_max_nodes.load(Ordering::Relaxed) as usize, self.search_max_bytes.load(Ordering::Relaxed) as usize);
+            let Some(nodes) = src.scan_budget(&ns_key, end.as_deref(), max_nodes, max_bytes)? else {
                 return Err(Problem::new(
                     501,
                     "not-implemented",
-                    format!("search over more than {MAX_SEARCH_NODES} nodes needs a text index, which is not built yet"),
+                    format!("search over more than {max_nodes} nodes or {max_bytes} bytes needs a text index, which is not built yet"),
                 ));
-            }
+            };
             let mut bm = oliviadb_memory::text::Bm25::default();
             let mut shown: Vec<Value> = vec![];
             type Hit = (Vec<u8>, Vec<u8>, Vec<Step>, super::Decision);

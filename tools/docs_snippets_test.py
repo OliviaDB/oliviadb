@@ -3,7 +3,11 @@
 """Tests of docs-snippets.py's port handling (OliviaDB/oliviadb#290): run with `python3 tools/docs_snippets_test.py`."""
 import importlib.util
 import pathlib
+import os
 import socket
+import subprocess
+import sys
+import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location("ds", pathlib.Path(__file__).with_name("docs-snippets.py"))
@@ -34,6 +38,18 @@ class Ports(unittest.TestCase):
     def test_scripted_groups(self):
         self.assertTrue(all(ds.scripted_group(g) for g in ["start", "guide-bank", "app-x", "typed-java"]))
         self.assertFalse(ds.scripted_group("http"))
+
+
+class WorkDir(unittest.TestCase):
+    def test_a_run_leaves_no_work_directory(self):
+        # Each run used to leave docs-snippets-* (about 270 MB) in the temporary directory.
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, TMPDIR=tmp)
+            env.pop("DOCS_SNIPPETS_KEEP", None)
+            script = pathlib.Path(__file__).with_name("docs-snippets.py")
+            subprocess.run([sys.executable, str(script), "--only", "no-such-group"], env=env, check=True,
+                           stdout=subprocess.DEVNULL, timeout=120)
+            self.assertEqual([p.name for p in pathlib.Path(tmp).iterdir()], [])
 
 
 if __name__ == "__main__":

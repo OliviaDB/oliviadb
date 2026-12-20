@@ -2,7 +2,7 @@
 // The four tasks of spec/sdk-dsl.md section 5 on the whole-schema module of bank.olv, over HTTP
 // and over the native protocol, against the data tests/codegen_ts.rs loads: the same tasks and
 // hand-worked expectations as bank.rs.
-import { Customer, Db, Decimal, Merchant, Ref, Index, Path, PlainDate, type Account, type MerchantKey } from "./bank.ts";
+import { Customer, Db, Decimal, Merchant, Ref, Index, Path, PlainDate, Account, type MerchantKey } from "./bank.ts";
 import { OliviaDbClient } from "@olivia-db/client";
 import { NativeClient } from "@olivia-db/client/native";
 
@@ -44,6 +44,17 @@ async function tasks(db: Db): Promise<unknown> {
   eq(accounts.map((a) => a.number), ["A1", "A2"], "accounts");
   const a1 = accounts[0];
   eq([a1.currency, a1.status], ["EUR", "open"], "A1");
+  // Every level of the path is the one the server gave (OliviaDB/oliviadb#557): a child whose path names
+  // another parent, or a twin suffix, or a copy of the model, is refused; the model as read is not.
+  eq(Account.node(a1).path.text, "Customer/C1/Account/A1", "child node path");
+  for (const forged of ["Customer/OTHER/Account/A1", "Customer/C1/Account/A1~01"]) {
+    try {
+      Account.node({ ...a1, path: forged });
+      throw new Error(`a model with the path ${forged} was accepted`);
+    } catch (e) {
+      if (!(e instanceof Error) || e.name !== "RequestRefusedError") throw e;
+    }
+  }
   // Newest first (posted desc); the two twins of T1 newest first too (spec/path-keys.md, twins under a desc key).
   eq((a1.txns ?? []).map((t) => t.amount.toString()), ["-12.00", "-3.00", "-4.50"], "amounts");
   eq(a1.txns![0].merchant.text, "M2", "merchant");

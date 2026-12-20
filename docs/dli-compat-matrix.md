@@ -8,15 +8,15 @@ What the DL/I engine's tests exercise, by access method and by logical relations
 
 | call | HSAM | SHSAM | HISAM | SHISAM | HDAM | HIDAM | INDEX | GSAM |
 |---|---|---|---|---|---|---|---|---|
-| GU | 19 | 9 | 9 | 0 | 22 | 145 | 5 | 20 |
-| GHU | 19 | 9 | 9 | 0 | 18 | 131 | 3 | 20 |
-| GN | 19 | 9 | 9 | 0 | 22 | 107 | 3 | 20 |
+| GU | 19 | 9 | 9 | 0 | 22 | 149 | 5 | 20 |
+| GHU | 19 | 9 | 9 | 0 | 18 | 132 | 3 | 20 |
+| GN | 19 | 9 | 9 | 0 | 22 | 108 | 3 | 20 |
 | GHN | 10 | 0 | 0 | 0 | 4 | 50 | 0 | 0 |
-| GNP | 19 | 9 | 9 | 0 | 22 | 76 | 0 | 9 |
+| GNP | 19 | 9 | 9 | 0 | 22 | 79 | 0 | 9 |
 | GHNP | 0 | 0 | 0 | 0 | 0 | 34 | 0 | 0 |
-| ISRT | 19 | 9 | 9 | 0 | 22 | 147 | 5 | 20 |
+| ISRT | 19 | 9 | 9 | 0 | 22 | 151 | 5 | 20 |
 | REPL | 19 | 9 | 9 | 0 | 18 | 105 | 3 | 9 |
-| DLET | 19 | 9 | 9 | 0 | 18 | 111 | 3 | 20 |
+| DLET | 19 | 9 | 9 | 0 | 18 | 112 | 3 | 20 |
 | FLD | 0 | 0 | 0 | 0 | 2 | 2 | 4 | 0 |
 | CHKP | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 |
 | XRST | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 11 |
@@ -27,7 +27,7 @@ What the DL/I engine's tests exercise, by access method and by logical relations
 | SYNC | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 11 |
 | INQY | 0 | 0 | 0 | 0 | 14 | 14 | 0 | 0 |
 | STAT | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 |
-| test files | 2 | 1 | 1 | 0 | 5 | 36 | 4 | 2 |
+| test files | 2 | 1 | 1 | 0 | 5 | 38 | 4 | 2 |
 
 ## Logical relationships
 
@@ -61,6 +61,7 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | file | tests | access methods | what it covers |
 |---|---|---|---|
 | `ancestor_walk.rs` | 5 | HIDAM | A qualified GN walk through three levels (`CUST(ST = A)`, `ACCT`, `TXN`) returns the |
+| `block_counters.rs` | 1 | HIDAM | Issue #434: the block-level cost of one DL/I call, counted on the calling thread |
 | `calls.rs` | 9 | HSAM, SHSAM, HDAM, HIDAM, GSAM | OliviaDB's own regression tests of the DL/I layer on a synthetic bank database. They pin |
 | `capture_file.rs` | 4 | - | The portable change file reader (`spec/change-file-format.md`): what it accepts, and the |
 | `catalog_import.rs` | 2 | HDAM, INDEX | Import from IMS catalog database records. The records are built here field by field at |
@@ -76,6 +77,7 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `groups.rs` | 9 | HISAM, HDAM, HIDAM | Data set groups: segment types stored in groups of their own give the same answers to |
 | `inqy.rs` | 14 | HDAM, HIDAM | INQY and DBQUERY. Expected results from the IMS 15.5 manuals (printed page numbers): |
 | `layouts.rs` | 6 | HIDAM | The layout registry (spec/schema.md 4.2): content-addressed entries with local numbers, |
+| `locality.rs` | 2 | HIDAM | Issue #436: the record locality section of `System::check`. Expectations follow from the |
 | `logical.rs` | 3 | HIDAM | Logical relationships (level 5), OliviaDB's own tests: a view from orders to parts (real |
 | `logical_isolation.rs` | 2 | HIDAM | Program isolation through logical databases. IMS locks the database record: "For all |
 | `logical_isrt.rs` | 2 | HIDAM | Status codes of an ISRT through a concatenated segment whose destination parent is a |
@@ -83,7 +85,7 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `multiple_positioning.rs` | 10 | HSAM, HIDAM | Multiple positioning (PCB POS=M), from IMS 15.5 Application Programming, chapter 15, |
 | `ops_scenarios.rs` | 5 | HIDAM | IMS operational scenarios (OliviaDB/oliviadb#370): the maintenance patterns a user brings from |
 | `positional_model.rs` | 2 | HIDAM | Call sequences against a reference model, with the position the calls establish: seeded |
-| `qualified_gu_after_delete.rs` | 1 | HIDAM | Regression for issue #365: a GU qualified on the root key that names a dependent |
+| `qualified_gu_after_delete.rs` | 2 | HIDAM | Regression for issue #365: a GU qualified on the root key that names a dependent |
 | `replace.rs` | 6 | HIDAM | `System::replace_records`: replacing the contents of a database is all or nothing. |
 | `replica_insert_rules.rs` | 1 | HIDAM | The replica's applier and the insert rule of twins without a unique sequence field |
 | `senfld_insert.rs` | 1 | HIDAM | ISRT through a field-sensitive view, as Database Administration (SC19-3652-04), |

@@ -6,6 +6,7 @@
 <p align="center">
   <a href="https://github.com/OliviaDB/oliviadb-spec/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/OliviaDB/oliviadb-spec/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue"></a>
+  <a href="https://api.reuse.software/info/github.com/OliviaDB/oliviadb-spec"><img alt="REUSE status" src="https://api.reuse.software/badge/github.com/OliviaDB/oliviadb-spec"></a>
   <a href="https://docs.olivia-db.com/"><img alt="Docs" src="https://img.shields.io/badge/docs-docs.olivia--db.com-informational"></a>
 </p>
 

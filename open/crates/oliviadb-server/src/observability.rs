@@ -126,7 +126,24 @@ pub(crate) fn profile_mode(caller: &Caller, query: &BTreeMap<String, String>) ->
 
 pub(crate) fn stats_json(stats: &oliviadb_observe::Stats) -> serde_json::Value {
     let phases: serde_json::Map<_, _> = oliviadb_observe::PHASES.into_iter().map(|p| (p.name().into(), serde_json::json!(stats.nanos(p)))).collect();
-    serde_json::json!({"reads": stats.reads, "bytes": stats.bytes, "phase_ns": phases})
+    let counts: serde_json::Map<_, _> = oliviadb_observe::PHASES.into_iter().map(|p| (p.name().into(), serde_json::json!(stats.count(p)))).collect();
+    let b = &stats.blocks;
+    serde_json::json!({
+        "reads": stats.reads,
+        "bytes": stats.bytes,
+        "phase_ns": phases,
+        "phase_count": counts,
+        "blocks": {
+            "data_blocks": b.data_blocks,
+            "cache_hits": b.cache_hits,
+            "cache_misses": b.cache_misses,
+            "disk_reads": b.disk_reads,
+            "tables": b.tables,
+            "index_partitions": b.index_partitions,
+            "filter_partitions": b.filter_partitions,
+            "block_span": b.block_span,
+        },
+    })
 }
 
 pub(crate) fn profiled_reply(mode: ProfileMode, plan: serde_json::Value, stats: &oliviadb_observe::Stats, reply: Reply) -> Reply {

@@ -1,51 +1,73 @@
-<p align="center"><img src="docs/assets/logo.png" alt="OliviaDB" width="200"></p>
-
-<h1 align="center">OliviaDB</h1>
-
-<p align="center"><b>The hierarchical database that stores your business the way your app sees it.</b><br>One read per customer. Not twenty joins.</p>
-
 <p align="center">
-  <a href="https://github.com/OliviaDB/oliviadb/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/OliviaDB/oliviadb/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/OliviaDB/oliviadb/releases"><img alt="Release" src="https://img.shields.io/github/v/release/OliviaDB/oliviadb?include_prereleases&sort=semver"></a>
-  <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue"></a>
-  <a href="https://docs.olivia-db.com/"><img alt="Docs" src="https://img.shields.io/badge/docs-docs.olivia--db.com-informational"></a>
-  <img alt="MSRV 1.99" src="https://img.shields.io/badge/MSRV-1.99-orange">
+  <a href="https://olivia-db.com/"><img width="100%" src="docs/assets/readme/hero.svg" alt="OliviaDB: a customer is a tree, stored as one ordered run of keys and read in one call"></a>
 </p>
 
 <p align="center">
-  <a href="https://olivia-db.com/">Website</a> ·
-  <a href="https://docs.olivia-db.com/">Docs</a> ·
-  <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="SECURITY.md">Security</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
+  <a href="https://github.com/OliviaDB/oliviadb/releases"><img alt="Version" src="https://img.shields.io/github/v/release/OliviaDB/oliviadb?sort=semver&label=version&color=2f7d57&style=flat-square"></a>
+  &nbsp;
+  <a href="https://github.com/OliviaDB/oliviadb/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/OliviaDB/oliviadb/ci.yml?branch=main&label=CI&style=flat-square"></a>
+  &nbsp;
+  <a href="https://www.rust-lang.org/"><img alt="Built with Rust" src="https://img.shields.io/badge/built_with-Rust-dca282?style=flat-square"></a>
+  &nbsp;
+  <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-00bfff?style=flat-square"></a>
+  &nbsp;
+  <a href="https://slsa.dev/spec/v1.0/levels#build-l3"><img alt="SLSA 3" src="https://slsa.dev/images/gh-badge-level3.svg"></a>
+  &nbsp;
+  <a href="https://api.reuse.software/info/github.com/OliviaDB/oliviadb"><img alt="REUSE status" src="https://api.reuse.software/badge/github.com/OliviaDB/oliviadb"></a>
+  &nbsp;
+  <a href="https://www.linkedin.com/company/oliviadb"><img alt="LinkedIn" src="https://img.shields.io/badge/linkedin-follow_us-0a66c2?style=flat-square"></a>
+  &nbsp;
+  <a href="https://www.bestpractices.dev/projects/18404"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/18404/badge"></a>
+  &nbsp;
+  <a href="https://scorecard.dev/viewer/?uri=github.com/OliviaDB/oliviadb"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/OliviaDB/oliviadb/badge?style=flat-square"></a>
+  &nbsp;
+  <a href="https://github.com/OliviaDB/oliviadb/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/OliviaDB/oliviadb?color=eef7a8&style=flat-square"></a>
 </p>
 
-OliviaDB keeps each customer, order or policy on disk as one tree: the record, then its
-children, then theirs, as one ordered run of keys. Your application reads a whole customer in
-one call, changes it in serializable transactions, and its AI agents use the same data under
-field-level grants. Programs written for IMS DL/I run against it unchanged.
+<p align="center">
+  <a href="https://hub.docker.com/r/oliviadb/oliviadb"><img alt="Docker pulls" src="https://img.shields.io/docker/pulls/oliviadb/oliviadb?label=docker%20pulls&color=1d63ed&style=flat-square"></a>
+  &nbsp;
+  <a href="https://pypi.org/project/oliviadb/"><img alt="Python downloads" src="https://img.shields.io/pepy/dt/oliviadb?label=python&color=426c99&style=flat-square"></a>
+  &nbsp;
+  <a href="https://www.npmjs.com/package/@olivia-db/client"><img alt="JavaScript downloads" src="https://img.shields.io/npm/d18m/%40olivia-db%2Fclient?label=javascript&color=f7df1e&style=flat-square"></a>
+  &nbsp;
+  <a href="https://pypi.org/project/oliviadb-langgraph/"><img alt="LangGraph adapter downloads" src="https://img.shields.io/pepy/dt/oliviadb-langgraph?label=langgraph&color=1c3c3c&style=flat-square"></a>
+  &nbsp;
+  <a href="https://central.sonatype.com/artifact/com.olivia-db/oliviadb-client"><img alt="Maven Central" src="https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Frepo1.maven.org%2Fmaven2%2Fcom%2Folivia-db%2Foliviadb-client%2Fmaven-metadata.xml&label=maven%20central&color=c71a36&style=flat-square"></a>
+  &nbsp;
+  <a href="https://crates.io/crates/oliviadb"><img alt="crates.io" src="https://img.shields.io/crates/v/oliviadb?label=crates.io&color=dca282&style=flat-square"></a>
+  &nbsp;
+  <a href="https://github.com/OliviaDB/oliviadb/releases"><img alt="GitHub downloads" src="https://img.shields.io/github/downloads/OliviaDB/oliviadb/total?label=github%20downloads&color=8259dd&style=flat-square"></a>
+</p>
 
-* **One read per aggregate.** A customer with its accounts, cards and their latest
-  transactions is one key range: read over the native protocol at 1.78 times PostgreSQL's
-  throughput (operations per second, 16 clients, 10,000 customers, both in containers with TLS
-  and durability on; measured 2026-12-08; [selected workloads, method and raw records](docs/performance.md)).
-* **DL/I in the program's own process.** A DL/I program with `liboliviadb_dli` runs a GU by key 22 to 28 times and a batch update 13 to 15 times as fast as through a DL/I-to-JDBC adapter on PostgreSQL (1 program, 50,000 customers; conditions in [the evidence page](docs/performance.md)).
-* **ACID.** Every write is a serializable transaction; several writes commit all or none.
-* **Your schema is the model.** Aggregates, indexes and access profiles live in one `.olv`
-  file; clients for Rust, Java, TypeScript and Python read typed trees. Java transactions can
-  check values and use the result of an atomic add as a later insert key. Java models
-  expose nullable read components with JSpecify. Generated Java
-  builders let you name fields on insert; see [typed clients](docs/typed-clients.md).
-* **Safe for AI agents.** Profiles give each agent the fields and rows it may see, with masks,
-  enforced by the server; agent memory and an MCP server are built in.
-* **Bring the mainframe along.** The aggregate is the DBD, the profile is the PSB: COBOL
-  programs calling `CBLTDLI` run in process or through one server.
-* **One node today; distributed in development for Enterprise.** The single-node engine is
-  Apache-2.0; a standby (high availability) is OliviaDB Enterprise. Distributed
-  (scale-out across nodes, ACID across ranges, failover) is in development for OliviaDB
-  Enterprise ([multi-Raft plan](docs/multi-raft.md)).
+<p align="center"><b><a href="https://olivia-db.com/">Website</a> &nbsp;·&nbsp; <a href="https://docs.olivia-db.com/">Docs</a> &nbsp;·&nbsp; <a href="https://olivia-db.com/blog/">Blog</a> &nbsp;·&nbsp; <a href="https://olivia-db.com/editions">Editions</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp; <a href="https://glama.ai/mcp/servers/OliviaDB/oliviadb">MCP on Glama</a> &nbsp;·&nbsp; <a href="https://www.linkedin.com/company/oliviadb">LinkedIn</a></b></p>
 
-## Quick start
+OliviaDB keeps each customer, order or policy on disk as one tree: the record, then its children,
+then theirs. Your service reads a whole customer in one call and changes it in serializable
+transactions; your AI agents use the same data under field-level grants; programs written for
+IMS DL/I run against it unchanged.
+
+<h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-why.svg" alt="">&nbsp;&nbsp;Why OliviaDB</h2>
+
+* **One read per aggregate.** A customer with its accounts, cards and latest transactions is one
+  key range. Over the native protocol that is 1.78 times PostgreSQL's throughput on the same
+  workload ([method and raw records](docs/performance.md)).
+* **ACID by default.** Every write is a serializable transaction; several writes commit all or
+  none, across aggregates.
+* **The schema is the model.** Aggregates, indexes and access profiles live in one `.olv` file;
+  the clients for Rust, Java, TypeScript and Python read and write typed trees
+  ([typed clients](docs/typed-clients.md)).
+* **Safe for AI agents.** Access profiles give each agent the fields and rows it may see, with
+  masks, enforced by the server. Agent memory and an MCP server are built in
+  ([MCP](docs/mcp.md), [agent memory](docs/agent-memory.md)).
+* **Bring the mainframe along.** The aggregate is the DBD, the profile is the PSB: COBOL and PL/I
+  programs calling `CBLTDLI` run in process or through one server, 13 to 28 times as fast as a
+  DL/I-to-JDBC adapter on PostgreSQL ([DL/I quick start](docs/dli-quickstart.md),
+  [numbers](docs/performance.md)).
+* **SQL too.** Reports and BI tools read the same data over the PostgreSQL protocol
+  ([SQL projection](docs/sql.md)).
+
+<h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-start.svg" alt="">&nbsp;&nbsp;Quick start</h2>
 
 ```sh
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
@@ -55,96 +77,78 @@ docker exec oliviadb cat /data/api-key > api-key        # the generated API key
 docker cp oliviadb:/data/tls/server.pem server.pem       # its certificate, to trust it
 ```
 
-On macOS or Linux without Docker: `brew tap oliviadb/tap && brew install oliviadb` installs the
-binaries ([Run the server](https://docs.olivia-db.com/latest/run/)).
+Without Docker, on macOS or Linux:
 
-Then follow [Get started](https://docs.olivia-db.com/latest/get-started/): connect, create a
-database, write a schema, and connect an application in your language.
+```sh
+brew tap oliviadb/tap && brew install oliviadb
+```
 
-**With a coding agent.** Install the OliviaDB skills (oliviadb-develop, oliviadb-migrate,
-oliviadb-operate) into Claude Code and ask it to build, migrate or operate; other agents read the same files through `AGENTS.md`
-([skills](https://docs.olivia-db.com/latest/skills/)):
+Then [Get started](https://docs.olivia-db.com/latest/get-started/) takes you from the first call
+to a schema and an application in your language.
+
+<h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-clients.svg" alt="">&nbsp;&nbsp;Clients</h2>
+
+| Language | Install | |
+| --- | --- | --- |
+| Rust | `cargo add oliviadb` | [oliviadb-rust](https://github.com/OliviaDB/oliviadb-rust) |
+| Java | `com.olivia-db:oliviadb-client` (Maven Central), Spring Boot starter included | [oliviadb-java](https://github.com/OliviaDB/oliviadb-java) |
+| TypeScript | `npm install @olivia-db/client` | [oliviadb-js](https://github.com/OliviaDB/oliviadb-js) |
+| Python | `pip install oliviadb` | [oliviadb-python](https://github.com/OliviaDB/oliviadb-python) |
+
+Adapters for LangChain, LangGraph, LlamaIndex, CrewAI, the OpenAI Agents SDK, Google ADK, the
+Vercel AI SDK, Mastra and Spring AI live in the same repositories; Kafka Connect in
+`oliviadb-java` ([Kafka](docs/kafka.md)). For tests, the embedded engine runs in your process
+([embedded aggregates](docs/embedded-aggregates.md)).
+
+**With a coding agent.** The OliviaDB skills teach Claude Code (and any agent that reads
+`AGENTS.md`) to build, migrate and operate ([skills](https://docs.olivia-db.com/latest/skills/)):
 
 ```sh
 mkdir -p ~/.claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 oliviadb-main/skills
 ```
 
-From source: `cargo build --release` (the `oliviadb` command, `oliviadb-server`,
-`liboliviadb_dli`). Supported platforms and languages:
-[platforms](https://docs.olivia-db.com/latest/platforms/).
+<h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-ways.svg" alt="">&nbsp;&nbsp;Ways in</h2>
 
-Ways in ([protocols](https://docs.olivia-db.com/latest/protocols/)), in this order: the
-**native protocol** through the typed clients, for services, and **MCP**, for AI agents (agent
-memory and state through it), both recommended by default; **DL/I** for programs written for
-IMS; **SQL** (the PostgreSQL protocol) and the **HTTP API**; the Redis facade and the
-Mem0-compatible routes.
+The **native protocol** through the typed clients, for services, and **MCP**, for AI agents, are
+the recommended ways in; then **DL/I** for IMS programs, **SQL** (the PostgreSQL protocol) and the
+**HTTP API**; a Redis facade and Mem0-compatible routes for drop-in use
+([protocols](https://docs.olivia-db.com/latest/protocols/)).
 
-## MCP server
+<h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-editions.svg" alt="">&nbsp;&nbsp;Free and Enterprise</h2>
 
-OliviaDB has an MCP server: agents remember, recall and correct facts with it and, on
-`oliviadb-server`, read the data their access profile allows. It runs over stdio
-(`oliviadb-mcp`, for one agent on one machine) or over HTTP (`POST /mcp` on
-`oliviadb-server`, for many callers). How to start each: [MCP server](https://docs.olivia-db.com/latest/mcp/).
+The single-node server, the clients and the adapters are open source under Apache-2.0. OliviaDB
+Enterprise adds high availability (a standby and a witness), IMS Fast Path and HALDB, IMS log
+capture and unload migration, and the IMS agent replica; a distributed engine is in development
+for it. Feature by feature: [editions](https://olivia-db.com/editions); price on request,
+sales@olivia-db.com.
 
-[![OliviaDB on Glama](https://glama.ai/mcp/servers/OliviaDB/oliviadb/badges/score.svg)](https://glama.ai/mcp/servers/OliviaDB/oliviadb)
+<h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-docs.svg" alt="">&nbsp;&nbsp;Documentation</h2>
 
-The [listing on Glama](https://glama.ai/mcp/servers/OliviaDB/oliviadb) shows the server's tools
-and its quality score.
+* [docs.olivia-db.com](https://docs.olivia-db.com/): get started, concepts, every feature with
+  its switches, operations.
+* [Status](docs/status.md): what works, measured numbers, what is open; [limits](docs/limits.md).
+* [Platforms](https://docs.olivia-db.com/latest/platforms/) and [CHANGELOG](CHANGELOG.md).
 
-## Layout and licences
-
-| directory | what | licence |
-|-----------|------|---------|
-| `open/crates/oliviadb-core` | engine: path keys, LSM (WAL, tables, manifest, compaction), MVCC, units of work, file-system boundary | Apache-2.0 |
-| `open/crates/oliviadb-sim` | deterministic simulator: seeded workloads, crashes, storage faults, model checks | Apache-2.0 |
-| `spec/` | open formats: path keys, storage files, the network API (OpenAPI) | Apache-2.0 |
-| (other repositories) | clients of the network API and framework adapters: `oliviadb-java` (also the DL/I API for Java), `oliviadb-python`, `oliviadb-js`, `oliviadb-rust`; specifications: `oliviadb-spec` | Apache-2.0 |
-| `open/crates/oliviadb-server` | network API: agent memory over HTTPS (REST/JSON, SSE), OAuth 2.1 tokens or API keys | Apache-2.0 |
-| `open/crates/oliviadb-dli` (package `oliviadb-engine-dli`) | DL/I (full function): DBDGEN/PSBGEN import, calls, PCB, SSA, status codes, randomizers; extension points for Fast Path and HALDB | Apache-2.0 |
-| `open/crates/oliviadb-dli-ffi`, `open/crates/oliviadb-dli-lib`, `open/crates/oliviadb-dli-jni` | `liboliviadb_dli` (built by `oliviadb-dli-lib`): CBLTDLI, PLITDLI, AIBTDLI, CEETDLI, ASMTDLI with a C ABI; its JNI binding | Apache-2.0 |
-| `open/crates/oliviadb-dli-view` | DL/I data views: agent PSBs, catalog, copybook layouts, replica reads | Apache-2.0 |
-| `open/crates/oliviadb-dli-serve` | the DL/I engine of a server: programs of many clients on one DL/I system, waits, deadlocks, units of work | Apache-2.0 |
-| `open/crates/oliviadb-sql` | SQL projection over the PostgreSQL wire protocol | Apache-2.0 |
-| `open/crates/oliviadb-lsp` | `oliviadb-lsp`, the language server of `.olv` schemas (an editor's LSP client starts it; `docs/editors.md`) | Apache-2.0 |
-| `open/crates/oliviadb-ops` | the `oliviadb` command: check, backup/restore, extract/load, stats, freeze, demo, the DL/I server | Apache-2.0 |
-| `open/crates/oliviadb-shm` | the shared-memory call slot of the DL/I server's local call path | Apache-2.0 |
-| (repository `oliviadb-enterprise`) | Fast Path and HALDB (`oliviadb-dli-fp`), IMS log capture and IMS unload readers (`oliviadb-dli-capture`, `oliviadb-dli-migrate`, `oliviadb-migrate`), `liboliviadb_dli_enterprise` and its JNI binding, the IMS agent replica (`oliviadb-agent`, `oliviadb-agent-server`), high availability (`oliviadb-ha`), the enterprise Docker image | proprietary |
-
-The open core is licensed under the Apache License 2.0 ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)); OliviaDB Enterprise is a separate commercial product. What is in each: [`docs/licensing.md`](docs/licensing.md). The name is covered by [`TRADEMARKS.md`](TRADEMARKS.md); contributions by [`CLA.md`](CLA.md).
-
-## Build and test
+<h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-build.svg" alt="">&nbsp;&nbsp;Build from source</h2>
 
 ```sh
-cargo build --release
-cargo test --workspace                       # unit, integration, simulator seeds, C ABI
-cargo run --release -p oliviadb-sim -- --seeds 2000   # longer simulator run
+cargo build --release          # oliviadb, oliviadb-server, liboliviadb_dli
+cargo test --workspace         # unit, integration, simulator seeds, C ABI
 ```
 
-### DL/I rules
+The project's repositories: [oliviadb](https://github.com/OliviaDB/oliviadb) (engine, server,
+DL/I, SQL, tools, docs), [oliviadb-spec](https://github.com/OliviaDB/oliviadb-spec) (formats and
+protocols), [oliviadb-rust](https://github.com/OliviaDB/oliviadb-rust),
+[oliviadb-java](https://github.com/OliviaDB/oliviadb-java),
+[oliviadb-js](https://github.com/OliviaDB/oliviadb-js),
+[oliviadb-python](https://github.com/OliviaDB/oliviadb-python) (clients and adapters) and
+[homebrew-tap](https://github.com/OliviaDB/homebrew-tap).
 
-Every comment that states a DL/I rule cites the public manual and section that give it;
-`python3 tools/dli-citations.py` (run by `cargo test -p oliviadb-engine-dli`) fails on one that does not,
-unless `tools/dli-citations-allow.txt` lists it as having no manual source yet (OliviaDB's
-own choice where the manuals are silent).
+Contributions: [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Security reports:
+[SECURITY.md](SECURITY.md).
 
-### Benchmarks
+<h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-licence.svg" alt="">&nbsp;&nbsp;Licence</h2>
 
-```sh
-cargo bench -p oliviadb-engine-dli --bench dli               # DL/I call latency, synthetic bank database
-OLIVIADB_RANGES=4000 cargo bench -p oliviadb-core --bench lsm_memory   # many LSM trees on one node
-```
-
-## Documents
-
-* [`docs/status.md`](docs/status.md): what works, measured numbers, what is open.
-* [`docs/docker.md`](docs/docker.md): getting started: the all-in-one image, the web console, the demo bank.
-* [`docs/integration.md`](docs/integration.md): embedding the DL/I layer in a host runtime.
-* [`docs/network-api.md`](docs/network-api.md): the network API (REST/JSON, SSE) and its authentication.
-* Adapters for agent frameworks (LangGraph, OpenAI Agents SDK, ...): repositories `oliviadb-python` and `oliviadb-js` (`docs/adapters.md` there).
-* [`docs/agent-data.md`](docs/agent-data.md): the replica's databases for agents (agent PSBs).
-* [`docs/ha.md`](docs/ha.md): primary, warm standby and witness.
-* [`docs/semantic-catalog.md`](docs/semantic-catalog.md): field meaning from COBOL sources.
-* [`docs/memory-model.md`](docs/memory-model.md): memory and file cost of thousands of LSM trees per node.
-* [`docs/limits.md`](docs/limits.md): limits enforced today and the ones still open.
-* [`spec/`](spec/): open formats (drafts: the schema language and layout registry, typed keys).
-* [`TRADEMARKS.md`](TRADEMARKS.md): use of the name (draft).
+Apache License 2.0 ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)); OliviaDB Enterprise is a separate
+commercial product ([licensing](docs/licensing.md)). The name is covered by
+[`TRADEMARKS.md`](TRADEMARKS.md).

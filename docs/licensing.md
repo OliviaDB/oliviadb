@@ -45,7 +45,7 @@ nothing here is legal advice.
 | The distributed engine (in development; a preview that runs on one host) | [Multi-Raft plan](multi-raft.md) |
 
 Enterprise is licensed by agreement. For a licence, an evaluation or a question about terms,
-write to **legal@olivia-db.com**. An application written against the open core runs on
+write to **sales@olivia-db.com** (pricing is on request; **legal@olivia-db.com** is for legal matters only). An application written against the open core runs on
 Enterprise unchanged. The [Enterprise page](enterprise.md) compares the two editions.
 
 ## Third-party components

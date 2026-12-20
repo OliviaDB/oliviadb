@@ -623,6 +623,74 @@ fn read_chain(base: &Base, backup: &Path, log: &Path) -> Result<Chain> {
     Ok(c)
 }
 
+/// The pieces a ship has already verified, kept in the archive as `.verified.json`: piece name, length,
+/// SHA-256 and modification time. A ship re-reads a piece only when it is new or its length or time differ
+/// from the record, so the cost of a ship does not grow with the archive (#593). A record is a cache of work
+/// done, never a proof: `check_archive` ignores it.
+#[derive(Default, Serialize, Deserialize)]
+struct Verified {
+    pieces: BTreeMap<String, (u64, String, u128)>,
+}
+
+const VERIFIED: &str = ".verified.json";
+
+fn mtime_ns(m: &fs::Metadata) -> u128 {
+    m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos())
+}
+
+/// Check the pieces the manifests name against their length and SHA-256: a piece that is gone, cut short
+/// or changed fails with its path, so a damaged archive is found by the next ship and not by the restore
+/// that needs it (the runbook: "on every ship and again on every restore"). With `full` every piece is
+/// read; otherwise only those the verified record (`.verified.json`) does not vouch for. Returns the number
+/// of pieces and bytes read.
+fn check_pieces(chain: &Chain, log: &Path, full: bool) -> Result<(u64, u64)> {
+    let rec_path = log.join(VERIFIED);
+    let mut rec: Verified = if full { Verified::default() } else { read_json(&rec_path).unwrap_or_default() };
+    let mut read = (0, 0);
+    let mut now = Verified::default();
+    for (i, chunks) in chain.trees.iter().enumerate() {
+        for ch in chunks {
+            let name = format!("{i}/{}", chunk_name(ch));
+            let p = log.join(i.to_string()).join(chunk_name(ch));
+            let meta = fs::metadata(&p).map_err(|e| path_error(&p, e))?;
+            let bad = || path_error(&p, "WAL length or checksum does not match the archive");
+            if meta.len() != ch.bytes {
+                return Err(bad());
+            }
+            let t = mtime_ns(&meta);
+            match rec.pieces.remove(&name) {
+                Some((b, h, m)) if b == ch.bytes && h == ch.sha256 && m == t => {}
+                _ => {
+                    let actual = digest(&p)?;
+                    if actual.bytes != ch.bytes || actual.sha256 != ch.sha256 {
+                        return Err(bad());
+                    }
+                    read = (read.0 + 1, read.1 + actual.bytes);
+                }
+            }
+            now.pieces.insert(name, (ch.bytes, ch.sha256.clone(), t));
+        }
+    }
+    if !full && (read.0 > 0 || !rec.pieces.is_empty()) {
+        // Best effort: the record is a cache, a failed write only costs a re-read.
+        let tmp = log.join(format!("{VERIFIED}.tmp"));
+        if write_json(&tmp, &now).is_ok() {
+            let _ = fs::rename(&tmp, &rec_path);
+        }
+    }
+    Ok(read)
+}
+
+/// Read every piece of a continuous archive against its manifest (and the manifests against each other):
+/// the full check behind `oliviadb pitr check-archive`, for a periodic look at an archive that is only
+/// shipped to. Returns the ships, pieces and bytes checked.
+pub fn check_archive(backup: &Path, log: &Path) -> Result<(u64, u64, u64)> {
+    let base = read_base(backup)?;
+    let chain = read_chain(&base, backup, log)?;
+    let (pieces, bytes) = check_pieces(&chain, log, true)?;
+    Ok((chain.ships, pieces, bytes))
+}
+
 /// Copy the WAL of running trees that is not archived yet, up to the cut `version` (the answer
 /// of `POST /v1/admin/pitr/seal`), to the continuous archive `out`; the first call creates it,
 /// each later call adds one write-once manifest and the new pieces. The stores are not opened
@@ -649,6 +717,7 @@ pub fn ship(inventory: &Inventory, backup: &Path, out: &Path, version: u64) -> R
     }
     let _lock = lock_archive(out)?;
     let chain = read_chain(&base, backup, out)?;
+    check_pieces(&chain, out, false)?;
     if version < chain.version {
         return Err(format!("version {version} is older than the archive's {}", chain.version));
     }

@@ -64,7 +64,7 @@ pub mod iterator_work {
     }
 }
 
-pub use db::{BulkLoad, Db, DbIter, DbRevIter, Options, Recovery, ReorgReceiver, ReorgSpace, ShortHistory, TreeCheck, Version, VersionCursor};
+pub use db::{BulkLoad, Db, DbIter, DbRevIter, Options, Recovery, ReorgReceiver, ReorgSpace, ShortHistory, TreeCheck, TreeDiag, Version, VersionCursor};
 pub use error::{Error, Result};
 pub use node::{Freeze, FreezeKind, Node};
 pub use txn::{Txn, TxnIter};

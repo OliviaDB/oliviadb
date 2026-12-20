@@ -311,6 +311,8 @@ struct Index {
     /// (tenant, entity id) → what tells the entity from another of the same name (identity
     /// attribute values and the qualifier a text gave), folded.
     ident: HashMap<(String, String), Vec<(String, String)>>,
+    /// (tenant, alias pseudonym, entity id): names an operator removed from an entity.
+    apart: HashSet<(String, [u8; 32], String)>,
     restricted: HashMap<(String, String), u64>,
     /// (tenant, entity id) → operational attributes (row predicates).
     entity_attrs: HashMap<(String, String), Vec<(String, String)>>,
@@ -325,6 +327,7 @@ impl Index {
             names: HashMap::new(),
             name_keys: HashMap::new(),
             ident: HashMap::new(),
+            apart: HashSet::new(),
             restricted: HashMap::new(),
             entity_attrs: HashMap::new(),
             stats: HashMap::new(),
@@ -406,6 +409,17 @@ fn uj<T: for<'a> Deserialize<'a>>(b: &[u8]) -> Result<T> {
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex32(s: &str) -> Option<[u8; 32]> {
+    if s.len() != 64 || !s.is_ascii() {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
 }
 
 /// What [`Memory::feedback_report`] found out about a feedback call.
@@ -648,6 +662,11 @@ impl Memory {
                                     let n = String::from_utf8_lossy(&n).to_string();
                                     Self::file_name(&mut idx, &tenant, &e.eid, &n);
                                     idx.names.insert((tenant.clone(), e.eid.clone()), n);
+                                }
+                                for h in &e.apart {
+                                    if let Some(b) = unhex32(h) {
+                                        idx.apart.insert((tenant.clone(), b, e.eid.clone()));
+                                    }
                                 }
                                 if !e.ident.is_empty() {
                                     idx.ident.insert((tenant.clone(), e.eid.clone()), e.ident.clone());
@@ -948,7 +967,7 @@ impl Memory {
         let eid = format!("e{}", hex(&crate::crypto::random::<8>()));
         let id = self.new_id();
         let sealed = self.keys.seal(&[Self::subject_kek(tenant, &eid)], name.as_bytes(), eid.as_bytes())?;
-        let rec = EntityRec { id, eid: eid.clone(), name: sealed, restricted_until: None, legal_hold: None, attrs: vec![], ident: vec![] };
+        let rec = EntityRec { id, eid: eid.clone(), name: sealed, restricted_until: None, legal_hold: None, attrs: vec![], ident: vec![], apart: vec![] };
         let mut t = Txn::latest();
         t.put(&key(&[tenant.as_bytes(), b"E", eid.as_bytes()]), &j(&rec));
         t.put(&key(&[tenant.as_bytes(), b"A", &a, eid.as_bytes()]), b"");
@@ -1010,7 +1029,10 @@ impl Memory {
                     }
                 }
             }
-            cands.retain(|e| idx.names.get(&(t.clone(), e.clone())).is_some_and(|n| crate::names::name_match(name, n) >= self.cfg.match_threshold));
+            cands.retain(|e| {
+                !idx.apart.contains(&(t.clone(), a, e.clone()))
+                    && idx.names.get(&(t.clone(), e.clone())).is_some_and(|n| crate::names::name_match(name, n) >= self.cfg.match_threshold)
+            });
             if cands.len() == 1 {
                 found = cands.pop();
                 fuzzy = true;
@@ -1046,7 +1068,7 @@ impl Memory {
         let eid = format!("e{}", hex(&crate::crypto::random::<8>()));
         let id = self.new_id();
         let sealed = self.keys.seal(&[Self::subject_kek(tenant, &eid)], name.as_bytes(), eid.as_bytes())?;
-        let rec = EntityRec { id, eid: eid.clone(), name: sealed, restricted_until: None, legal_hold: None, attrs: vec![], ident: vec![] };
+        let rec = EntityRec { id, eid: eid.clone(), name: sealed, restricted_until: None, legal_hold: None, attrs: vec![], ident: vec![], apart: vec![] };
         let mut t = Txn::latest();
         t.put(&key(&[tenant.as_bytes(), b"E", eid.as_bytes()]), &j(&rec));
         t.commit(db)?;
@@ -1089,6 +1111,116 @@ impl Memory {
             v.push((ca, normalize(value)));
         }
         v
+    }
+
+    /// The entities a subject name stands for (OliviaDB/oliviadb#600): the entity the name is an
+    /// alias of, and every other entity whose own name is this name (two people of one name are
+    /// filed under it with what tells them apart). `Name [value]` is the one entity of that
+    /// name whose identity value (an identity attribute, a qualifier) is `value`.
+    fn subject_eids(&self, idx: &Index, tenant: &str, name: &str) -> Result<Vec<String>> {
+        let t = tenant.to_string();
+        let mut out: Vec<String> = vec![];
+        if let Some(open) = name.trim_end().strip_suffix(']').and_then(|n| n.rfind('[').map(|i| (&n[..i], &n[i + 1..])))
+            && !open.0.trim().is_empty()
+        {
+            let (base, val) = (normalize(open.0), normalize(open.1));
+            let mut hits: Vec<String> = idx.names.iter().filter(|((tt, _), n)| tt == &t && normalize(n) == base).map(|((_, e), _)| e.clone()).collect();
+            hits.retain(|e| idx.ident.get(&(t.clone(), e.clone())).is_some_and(|i| i.iter().any(|(_, v)| *v == val)));
+            hits.sort();
+            return Ok(hits);
+        }
+        let a = self.alias(tenant, name)?;
+        if let Some(e) = idx.aliases.get(&(t.clone(), a)) {
+            out.push(e.clone());
+        }
+        let base = normalize(name);
+        let mut more: Vec<String> =
+            idx.names.iter().filter(|((tt, e), n)| tt == &t && normalize(n) == base && !out.contains(e)).map(|((_, e), _)| e.clone()).collect();
+        more.sort();
+        out.extend(more);
+        Ok(out)
+    }
+
+    /// What erasing or exporting `name` reaches, for the confirmation: empty when it is one
+    /// entity under its own name; else a sentence that says which entities and names it takes
+    /// (OliviaDB/oliviadb#599, #600).
+    pub fn subject_scope(&self, tenant: &str, name: &str) -> Result<String> {
+        let idx = self.reader();
+        let eids = self.subject_eids(&idx, tenant, name)?;
+        let t = tenant.to_string();
+        let shown = |e: &String| idx.names.get(&(t.clone(), e.clone())).cloned().unwrap_or_else(|| e.clone());
+        let names_of = |e: &String| idx.aliases.values().filter(|v| *v == e).count();
+        let base = normalize(name);
+        if eids.len() > 1 {
+            let list: Vec<String> = eids.iter().map(|e| format!("{} ({e})", shown(e))).collect();
+            return Ok(format!(
+                "{name} stands for {} entities ({}); all of them are erased. A single one is addressed as `{name} [value]` by what tells it apart.",
+                eids.len(),
+                list.join(", ")
+            ));
+        }
+        let Some(e) = eids.first() else { return Ok(String::new()) };
+        let display = shown(e);
+        if normalize(&display) != base {
+            return Ok(format!(
+                "{name} is another name of the entity {display}, which has {} names: this erases {display} with all its facts and episodes, not only what was written under {name}.",
+                names_of(e)
+            ));
+        }
+        if names_of(e) > 1 {
+            return Ok(format!("The entity {display} has {} names; all of them go with it.", names_of(e)));
+        }
+        Ok(String::new())
+    }
+
+    /// Take a name off an entity again (a join that write-time matching or `add_alias` made
+    /// wrongly; OliviaDB/oliviadb#599): from now on the name is no alias of it, and matching
+    /// never joins it to that entity again, so the next write under the name makes (or finds)
+    /// another entity. The entity's own name cannot be removed. Facts already written under the
+    /// name stay with the entity (memory keeps no record of which name a claim came in under);
+    /// retract or rectify them.
+    pub fn remove_alias(&self, tenant: &str, entity: &str, alias: &str) -> Result<()> {
+        let _writing = self.admit_write()?;
+        let r = self.remove_alias_inner(tenant, entity, alias);
+        self.durable_sync()?;
+        r
+    }
+
+    fn remove_alias_inner(&self, tenant: &str, entity: &str, alias: &str) -> Result<()> {
+        let mut idx = crate::lockorder::write(&self.idx, crate::lockorder::INDEX);
+        let mut db = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
+        let t = tenant.to_string();
+        let eid = self.subject_eids(&idx, tenant, entity)?.into_iter().next().ok_or_else(|| MemError::NotFound(format!("entity {entity}")))?;
+        let a = self.alias(tenant, alias)?;
+        if idx.aliases.get(&(t.clone(), a)) != Some(&eid) {
+            return Err(MemError::NotFound(format!("{alias:?} is not a name of {entity}")));
+        }
+        let own = idx.names.get(&(t.clone(), eid.clone())).cloned().unwrap_or_default();
+        if normalize(&own) == normalize(alias) {
+            return Err(MemError::Invalid(format!("{alias:?} is the name of the entity itself; to remove the entity erase the subject")));
+        }
+        let ek = key(&[tenant.as_bytes(), b"E", eid.as_bytes()]);
+        let mut rec: EntityRec = uj(&db.get(&ek, u64::MAX)?.ok_or_else(|| MemError::NotFound(entity.into()))?)?;
+        let h = hex(&a);
+        if !rec.apart.contains(&h) {
+            rec.apart.push(h);
+        }
+        let mut tx = Txn::latest();
+        tx.put(&ek, &j(&rec));
+        tx.delete(&key(&[tenant.as_bytes(), b"A", &a, eid.as_bytes()]));
+        tx.commit(&mut db)?;
+        idx.aliases.remove(&(t.clone(), a));
+        idx.apart.insert((t.clone(), a, eid.clone()));
+        // The name's keys no longer lead to the entity, unless its own name has them too.
+        let keep = crate::names::block_keys(&own);
+        for k in crate::names::block_keys(alias) {
+            if !keep.contains(&k)
+                && let Some(v) = idx.name_keys.get_mut(&(t.clone(), k))
+            {
+                v.retain(|e| e != &eid);
+            }
+        }
+        Ok(())
     }
 
     /// Add another name for an entity (e.g. "my manager Bob").
@@ -1404,6 +1536,16 @@ impl Memory {
     #[doc(hidden)]
     pub fn block_sizes(&self) -> [usize; 2] {
         [self.durable.read_ok().options().block_size, self.session.read_ok().options().block_size]
+    }
+
+    /// The monitoring state of the memory trees, by tree name (`durable`, `session`, `state`):
+    /// `/metrics` and the admin statistics. The name is the only label: no tenant, entity or key.
+    pub fn tree_diagnostics(&self) -> Vec<(&'static str, oliviadb_core::TreeDiag)> {
+        vec![
+            ("durable", self.with_tree(true, |d| d.diagnostics())),
+            ("session", self.with_tree(false, |d| d.diagnostics())),
+            ("state", self.state.with_tree(|d| d.diagnostics())),
+        ]
     }
 
     /// Number of log syncs of the durable tree so far (group commit diagnostics).
@@ -3222,32 +3364,54 @@ impl Memory {
 
     /// Is the subject under legal hold now (erasure restricts instead of erasing)?
     fn subject_held(&self, tenant: &str, entity: &str) -> bool {
-        let Ok(a) = self.alias(tenant, entity) else { return false };
         let idx = self.reader();
-        let Some(eid) = idx.aliases.get(&(tenant.to_string(), a)).cloned() else { return false };
+        let Ok(eids) = self.subject_eids(&idx, tenant, entity) else { return false };
         drop(idx);
         let ddb = crate::lockorder::read(&self.durable, crate::lockorder::DURABLE);
-        let k = key(&[tenant.as_bytes(), b"E", eid.as_bytes()]);
-        ddb.get(&k, u64::MAX).ok().flatten().and_then(|v| uj::<EntityRec>(&v).ok()).is_some_and(|r| r.legal_hold.is_some())
+        eids.iter().any(|eid| {
+            let k = key(&[tenant.as_bytes(), b"E", eid.as_bytes()]);
+            ddb.get(&k, u64::MAX).ok().flatten().and_then(|v| uj::<EntityRec>(&v).ok()).is_some_and(|r| r.legal_hold.is_some())
+        })
     }
 
     /// Does the store hold anything about the subject: a memory entity, or agent-state
     /// documents about it? Lets the first step of a two-person erasure refuse a subject
     /// that is not there.
     pub fn has_subject(&self, tenant: &str, entity: &str) -> Result<bool> {
-        let a = self.alias(tenant, entity)?;
-        if self.reader().aliases.contains_key(&(tenant.to_string(), a)) {
+        if !self.subject_eids(&self.reader(), tenant, entity)?.is_empty() {
             return Ok(true);
         }
         Ok(!self.state.subject_items(tenant, entity).map_err(state_err)?.is_empty())
     }
 
+    /// Erase every entity the name stands for (OliviaDB/oliviadb#600), one after the other; the
+    /// report adds them up.
     fn erase_subject_inner(&self, tenant: &str, entity: &str) -> Result<EraseReport> {
-        let a = self.alias(tenant, entity)?;
+        let eids = self.subject_eids(&self.reader(), tenant, entity)?;
+        if eids.is_empty() {
+            return Err(MemError::NotFound(format!("subject {entity}")));
+        }
+        let mut total = EraseReport { entity: eids[0].clone(), entities: eids.clone(), ..Default::default() };
+        for eid in &eids {
+            let r = self.erase_entity(tenant, entity, eid)?;
+            total.key_destroyed |= r.key_destroyed;
+            total.claims_deleted += r.claims_deleted;
+            total.aliases_deleted += r.aliases_deleted;
+            total.episodes_shredded += r.episodes_shredded;
+            total.restricted_until = total.restricted_until.max(r.restricted_until);
+            total.needs_review.extend(r.needs_review);
+        }
+        Ok(total)
+    }
+
+    fn erase_entity(&self, tenant: &str, entity: &str, eid: &str) -> Result<EraseReport> {
         let mut idx = crate::lockorder::write(&self.idx, crate::lockorder::INDEX);
         let mut ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
         let mut sdb = crate::lockorder::write(&self.session, crate::lockorder::SESSION);
-        let eid = idx.aliases.get(&(tenant.to_string(), a)).cloned().ok_or_else(|| MemError::NotFound(format!("subject {entity}")))?;
+        let eid = eid.to_string();
+        if !idx.names.contains_key(&(tenant.to_string(), eid.clone())) && !idx.aliases.values().any(|v| v == &eid) {
+            return Err(MemError::NotFound(format!("subject {entity}")));
+        }
         let mut rep = EraseReport { entity: eid.clone(), ..Default::default() };
         let ek = key(&[tenant.as_bytes(), b"E", eid.as_bytes()]);
         let mut rec: EntityRec = uj(&ddb.get(&ek, u64::MAX)?.ok_or_else(|| MemError::NotFound(entity.into()))?)?;
@@ -3324,6 +3488,7 @@ impl Memory {
         // 6. Claims about others whose only evidence was erased: report for review.
         let erased: HashSet<String> = erased_eps.iter().map(|id| format!("episode:{id}")).collect();
         idx.aliases.retain(|_, v| v != &eid);
+        idx.apart.retain(|(_, _, e)| e != &eid);
         idx.names.remove(&(tenant.to_string(), eid.clone()));
         idx.ident.remove(&(tenant.to_string(), eid.clone()));
         for v in idx.name_keys.values_mut() {
@@ -3348,7 +3513,6 @@ impl Memory {
     /// Everything stored about a subject (GDPR art. 15 and 20), decrypted: claims with
     /// their history, episodes about it.
     pub fn export_subject(&self, tenant: &str, entity: &str) -> Result<serde_json::Value> {
-        let a = self.alias(tenant, entity)?;
         // Agent state about the subject, of every principal: Mem0 memories of the `user_id`
         // and documents with the subject in a `subject` field (see `StateStore::subject_items`).
         let state: Vec<serde_json::Value> = self
@@ -3364,7 +3528,8 @@ impl Memory {
         let not_reached = serde_json::json!(crate::model::ERASE_NOT_REACHED);
         let idx = self.reader();
         let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant };
-        let Some(eid) = idx.aliases.get(&(tenant.to_string(), a)).cloned() else {
+        let eids = self.subject_eids(&idx, tenant, entity)?;
+        let Some(eid) = eids.first().cloned() else {
             if state.is_empty() {
                 return Err(MemError::NotFound(format!("subject {entity}")));
             }
@@ -3372,7 +3537,7 @@ impl Memory {
         };
         let mut claims = vec![];
         let mut episodes = vec![];
-        let mut ids: Vec<u64> = self.mention_ids(&tr, &idx, &eid).to_vec();
+        let mut ids: Vec<u64> = eids.iter().flat_map(|e| self.mention_ids(&tr, &idx, e).to_vec()).collect();
         ids.sort_unstable();
         ids.dedup();
         for id in ids {
@@ -3384,7 +3549,7 @@ impl Memory {
             }
         }
         Ok(
-            serde_json::json!({"subject": idx.names.get(&(tenant.to_string(), eid.clone())), "id": eid, "claims": claims, "episodes": episodes, "agent_state": state, "not_reached": not_reached}),
+            serde_json::json!({"subject": idx.names.get(&(tenant.to_string(), eid.clone())), "id": eid, "entities": eids, "claims": claims, "episodes": episodes, "agent_state": state, "not_reached": not_reached}),
         )
     }
 
@@ -3422,7 +3587,9 @@ impl Memory {
         let a = self.alias(&v.tenant, entity)?;
         let idx = self.reader();
         let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
-        let Some(eid) = idx.aliases.get(&(v.tenant.clone(), a)).cloned() else { return Ok(vec![]) };
+        // `Name [value]` reaches the entity of that name told apart by the value (#600).
+        let by_form = if entity.trim_end().ends_with(']') { self.subject_eids(&idx, &v.tenant, entity)?.into_iter().next() } else { None };
+        let Some(eid) = by_form.or_else(|| idx.aliases.get(&(v.tenant.clone(), a)).cloned()) else { return Ok(vec![]) };
         let mut q = Self::viewer_query(v);
         q.alternatives = alternatives;
         if history {

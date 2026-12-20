@@ -144,12 +144,32 @@ pub(crate) fn open_store(p: &Path) -> Result<System, String> {
     System::open(OsVfs::arc(), p.to_str().ok_or("path not UTF-8")?, oliviadb_core::Options::default()).map_err(|e| format!("{}: {e}", p.display()))
 }
 
-/// What a store has deployed: the schema recorded by `oliviadb schema apply`, or else the
+/// The schema a store has deployed, from the two records that can hold it: the one of an offline step
+/// (`oliviadb schema apply`, `oliviadb migrate`: the layout registry's `schema`) and the one a server
+/// writes when it starts on a schema file (`deployed` in the native layouts, #580). The newer version
+/// wins, and the server's on a tie (it carries the node type codes). A record that is there and does not
+/// read is an error: an offline step must never plan against nothing when something was deployed.
+pub(crate) fn current_deployed(sys: &System, store: &Path) -> Result<Option<Schema>, String> {
+    let parse = |what: &str, b: &[u8]| -> Result<Schema, String> {
+        let t = std::str::from_utf8(b).map_err(|_| format!("{}: the {what} is not UTF-8", store.display()))?;
+        oliviadb_schema::canon::parse_json(t).map_err(|e| format!("{}: the {what}: {e}", store.display()))
+    };
+    let offline = sys.deployed_schema(u64::MAX).map_err(|e| e.to_string())?.map(|j| parse("deployed schema", j.as_bytes())).transpose()?;
+    let key = [oliviadb_memory::state::NATIVE_LAYOUTS, b"deployed"].concat();
+    let served =
+        sys.db_at(0).get(&key, u64::MAX).map_err(|e| format!("{}: {e}", store.display()))?.map(|b| parse("schema the server deployed", &b)).transpose()?;
+    Ok(match (offline, served) {
+        (Some(o), Some(s)) => Some(if o.name == s.name && o.version > s.version { o } else { s }),
+        (o, s) => o.or(s),
+    })
+}
+
+/// What a store has deployed: the schema recorded by `oliviadb schema apply` or by the server, or else the
 /// schema of its DBD and PSB libraries.
 fn deployed(store: &Path, libs: &[PathBuf], name: &str) -> Result<Schema, String> {
     let sys = open_store(store)?;
-    if let Some(j) = sys.deployed_schema(u64::MAX).map_err(|e| e.to_string())? {
-        return oliviadb_schema::canon::parse_json(&j).map_err(|e| format!("{}: the deployed schema: {e}", store.display()));
+    if let Some(sc) = current_deployed(&sys, store)? {
+        return Ok(sc);
     }
     if libs.is_empty() {
         return Err(format!("{}: no schema deployed; give the store's DBD libraries (--lib) to plan against them", store.display()));

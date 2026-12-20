@@ -171,6 +171,60 @@ fn embeddings_in_batches_in_order_and_unit_length() {
     assert_eq!((e.model_id(), e.dims(), e.stored()), ("openai:test-embed", 8, true));
 }
 
+/// A service with a context limit (OpenAI embeddings API: an input over the model's context
+/// is answered 400, platform.openai.com/docs/api-reference/embeddings; the limit is 8,191
+/// tokens for OpenAI's models): a long text is embedded by parts, not refused (#607, #547).
+fn limited(chars: usize) -> Mock {
+    Mock::start(
+        8,
+        Arc::new(move |_, s| {
+            let too_long = s.body["input"].as_array().unwrap().iter().any(|t| t.as_str().unwrap().chars().count() > chars);
+            if too_long {
+                (400, vec![], Some(r#"{"error":{"message":"input is too large for the context"}}"#.to_string()), Duration::ZERO)
+            } else {
+                (200, vec![], None, Duration::ZERO)
+            }
+        }),
+    )
+}
+
+#[test]
+fn a_text_over_the_service_limit_is_embedded_by_parts() {
+    let m = limited(1000);
+    let e = OpenAiEmbedder::new(&embedder_cfg(m.port, json!({"max_input_chars": 800})), None).unwrap();
+    let text: String = (0..3000).map(|i| format!("line {i} alpha beta gamma\n")).collect();
+    assert!(text.len() > 50_000);
+    let v = e.try_embed(&text).expect("a long text is kept, not refused");
+    assert_eq!(v.len(), 8);
+    let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    assert!((norm - 1.0).abs() < 1e-4, "unit length: {norm}");
+    for s in m.seen() {
+        for t in s.body["input"].as_array().unwrap() {
+            assert!(t.as_str().unwrap().chars().count() <= 800);
+        }
+    }
+    // a short text is one request, one input, as before
+    let m2 = Mock::ok(8);
+    let e2 = OpenAiEmbedder::new(&embedder_cfg(m2.port, json!({})), None).unwrap();
+    e2.try_embed("short").unwrap();
+    assert_eq!(m2.seen().len(), 1);
+}
+
+#[test]
+fn a_service_with_a_smaller_context_than_the_setting_is_asked_again_with_smaller_parts() {
+    // The default part size is above this service's limit: its 400 makes the embedder halve.
+    let m = limited(300);
+    let e = OpenAiEmbedder::new(&embedder_cfg(m.port, json!({})), None).unwrap();
+    let text = "word ".repeat(6000);
+    let v = e.try_embed(&text).expect("the 400 of a context limit is answered by smaller parts");
+    assert_eq!(v.len(), 8);
+    // a text no part size can make fit is still refused as not retryable
+    let m3 = Mock::start(8, Arc::new(|_, _| (400, vec![], None, Duration::ZERO)));
+    let e3 = OpenAiEmbedder::new(&embedder_cfg(m3.port, json!({})), None).unwrap();
+    let err = e3.try_embed(&"word ".repeat(6000)).unwrap_err();
+    assert!(err.starts_with(oliviadb_memory::text::MODEL_REFUSED), "{err}");
+}
+
 #[test]
 fn a_slow_service_times_out_after_its_retries() {
     let m = Mock::start(8, Arc::new(|_, _| (200, vec![], None, Duration::from_millis(1500))));

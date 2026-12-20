@@ -433,8 +433,13 @@ against the server and records the step as `rolled_back`:
 The inverse is a step like the others: guarded per node, resumable (recorded as `NAME.rollback`), `--dry-run`
 counts and writes nothing. **Nothing is deleted**: a rollback puts the values written since the step back into
 the old fields, so code of the older version reads them, and the new fields or child records stay until a schema
-step you review removes them. A step that never finished is refused (finish it first); a rolled back step is
-not run again, and a second `--rollback` reports `already rolled back`. A schema step is not rolled back
+step you review removes them. The rollback of a **merge** (the inverse of `from Child[key]`, the last-but-one
+row above) only makes the children that are missing: a person that has the child already keeps it as it is,
+and the values written to the person since are not copied back to it. A step that never finished is refused
+(finish it first). A rolled back step is **not run again**: `oliviadb migrate` with that step still in the
+directory is refused ("the step was rolled back; applying it again is a new step"), which is exit code 3, not a
+skip; to apply it again, write it as a new step with another name (a changed step is a new step too). A second
+`--rollback` reports `already rolled back`. A schema step is not rolled back
 (schema steps only add): deploy the earlier code, and drop what is unused with a new step.
 
 ### Try it: roll the split back
@@ -512,6 +517,12 @@ migrations/V001_balance_v2.olv      adds the field balance_v2 (schema version 2)
 migrations/V002_copy_balance.step   for Customer/Account set balance_v2 = balance where balance_v2 = default
 migrations/V003_drop_old.olv        a later schema version
 ```
+
+`migrate`, `schema plan --against DIR` and `schema apply` plan against the schema the store has deployed:
+the record of an earlier offline step or the one the server wrote when it started on a schema file, the
+newer version of the two (0.6.0 read only the first, so a store a server had deployed looked empty and a
+breaking step was applied). A deployed record that cannot be read is an error, not "nothing deployed". Each
+step is printed on standard error as it runs and again in the summary on standard output.
 
 Schema steps are **offline**. They are applied to the store directory with the server stopped, as
 `oliviadb schema apply` does; there is no call of the network API that deploys a schema. Data steps need

@@ -559,7 +559,15 @@ types for XML, YAML or JSON changelogs:
 Rollback is refused for both. The extension does not read a relational source and does not translate
 SQL changelogs: keep the source's own Liquibase until the cut-over, then use it for the OliviaDB
 side. The attributes, the connection properties and the lock's behaviour are in the extension's
-README in the `hdb-java` repository.
+README in the `oliviadb-java` repository.
+
+The Flyway module `oliviadb-flyway` deploys schemas the same way (`DeploySchemaMigration`) and backfills
+(`BackfillMigration`), through a `SchemaDeployer`; the usual one, the `CliSchemaDeployer` of
+`oliviadb-liquibase`, runs the `oliviadb` command line (the executable named `oliviadb` on the `PATH`, or the path
+you give its builder), so the CLI must be installed where the migration runs. The schema baseline a deploy is
+planned against is kept in OliviaDB agent state under the key's principal (namespace `["flyway", "schema"]`,
+key `current`), so a migration run with another key does not see it. Flyway's own history stays in a JDBC database
+(H2, SQLite or your relational one).
 
 ### 6a. Write NDJSON from the source
 
@@ -1211,7 +1219,7 @@ fresh tenant per test so tests do not see each other's data: [testing](testing.m
 # Python: needs Docker and an image of the server.
 from oliviadb.testing import OliviaDbContainer
 
-with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.0") as db:   # see testing.md for the calls
+with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.1") as db:   # see testing.md for the calls
     ...
 ```
 

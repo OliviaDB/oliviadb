@@ -93,10 +93,13 @@ impl Client {
         let _ = self.s.write_all(&wire::frame(op, stream, body)).await;
     }
     async fn ready(a: std::net::SocketAddr) -> Client {
+        Client::ready_with(a, &[]).await
+    }
+    async fn ready_with(a: std::net::SocketAddr, options: &[(&str, &str)]) -> Client {
         let mut c = Client { s: TcpStream::connect(a).await.unwrap(), buf: vec![] };
         let mut b = 1u16.to_be_bytes().to_vec();
         b.extend_from_slice(&1u16.to_be_bytes());
-        wire::put_map(&mut b, &BTreeMap::new());
+        wire::put_map(&mut b, &options.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect());
         c.send(op::HELLO, 1, &b).await;
         assert_eq!(c.recv().await.unwrap().op, op::READY);
         let mut b = vec![];
@@ -275,4 +278,24 @@ async fn a_bad_credit_is_refused_and_a_malformed_credit_frame_is_a_protocol_erro
         }
     }
     assert!(closed, "an ERROR, then the connection closes");
+}
+
+/// Issue 585: STARTED is "the first frame of the stream, sent when the server has fixed the stream's
+/// start" (spec/native-protocol.md); only CHANGE frames count against credit. A stream opened with
+/// `credit=0` therefore gets STARTED at once, and what is written after it is on the stream.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn started_is_sent_whatever_the_credit() {
+    let app = app("started-zero");
+    let a = serve(app.clone(), Limits::default()).await;
+    let mut c = Client::ready_with(a, &[("change_started", "1")]).await;
+    write(&app, "d0");
+    c.changes(3, &[("path", "Doc/*"), ("from", "now"), ("credit", "0")]).await;
+    let f = c.within(Duration::from_secs(5)).await.expect("STARTED within 5 s with credit 0").unwrap();
+    assert_eq!((f.stream, f.op), (3, op::STARTED));
+    // d0 was written before the start: not on the stream. d1 is, once credit comes.
+    write(&app, "d1");
+    c.silent(3, Duration::from_millis(300)).await;
+    c.credit(3, 1).await;
+    let got = c.take_changes(3, 1).await;
+    assert!(String::from_utf8_lossy(&got[0].body).contains("d1"), "{:?}", String::from_utf8_lossy(&got[0].body));
 }

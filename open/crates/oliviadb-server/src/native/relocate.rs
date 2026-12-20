@@ -75,7 +75,7 @@ impl Native {
         let mv = o.op == "move";
         let (src_steps, _) = agg.resolve(tx, &tenant, psteps, false)?;
         let src_path = agg.path_text(&src_steps);
-        let missing = || Problem::new(404, "not-found", format!("{src_path}: not found"));
+        let missing = || Problem::new(404, "not-found", format!("{src_path}: not found")).with("reason", "node-missing");
         let n = src_steps.len();
         if !self.ancestors_visible(v, tx, agg, &src_steps, n - 1)? {
             return Err(missing());
@@ -110,10 +110,11 @@ impl Native {
         }
         let dest_path = agg.path_text(&dsteps);
         if !self.ancestors_visible(v, tx, agg, &dsteps, dn - 1)? {
-            return Err(Problem::new(404, "not-found", format!("{dest_path}: the parent does not exist")));
+            return Err(Problem::new(404, "not-found", format!("{dest_path}: the parent does not exist")).with("reason", "parent-missing"));
         }
         if dn > 1 && tx.get(&agg.key(&tenant, &dsteps[..dn - 1])?)?.is_none() {
-            return Err(Problem::new(404, "not-found", format!("{dest_path}: the parent {} does not exist", agg.path_text(&dsteps[..dn - 1]))));
+            return Err(Problem::new(404, "not-found", format!("{dest_path}: the parent {} does not exist", agg.path_text(&dsteps[..dn - 1])))
+                .with("reason", "parent-missing"));
         }
         let dk = agg.key(&tenant, &dsteps)?;
         if dk == sk {
@@ -124,7 +125,7 @@ impl Native {
             return Err(inv(format!("{} {src_path}: the destination {dest_path} is inside the subtree", o.op)));
         }
         if tx.get(&dk)?.is_some() {
-            return Err(Problem::new(409, "conflict", format!("{dest_path}: the node exists")));
+            return Err(Problem::new(409, "conflict", format!("{dest_path}: the node exists")).with("reason", "exists"));
         }
         // The subtree, in key order.
         let nodes = Src::scan(tx, &sk, end.as_deref())?;
@@ -137,6 +138,7 @@ impl Native {
             .with("limit", MAX_RELOCATE as u64));
         }
         let ns = agg.ns(&tenant).len();
+        let referenced = self.is_referenced(agg);
         let mut plan = Vec::with_capacity(nodes.len());
         for (k, val) in &nodes {
             let steps = agg.steps_of(&k[ns..])?;
@@ -161,7 +163,7 @@ impl Native {
                 ))
                 .with("field", field));
             }
-            if mv {
+            if mv && referenced {
                 // Nodes outside the subtree that refer to a node that goes.
                 let rp = super::index::ref_prefix(&tenant, k);
                 let rend = oliviadb_core::pathkey::prefix_successor(&rp);
@@ -234,7 +236,8 @@ impl Native {
                         format!("{}: unique index {ix}: another node has this key ({existing})", self.node_path(&tenant, nk)),
                     )
                     .with("index", ix.to_string())
-                    .with("existing", existing));
+                    .with("existing", existing)
+                    .with("reason", "unique-index"));
                 }
                 tx.put(&ek, &ev)?;
             }

@@ -158,3 +158,33 @@ fn bad_requests_are_refused() {
     let r = native::handle(&app, &c, "POST", "/v1/text-search/missing", &BTreeMap::new(), json!({"query":"x"}).to_string().as_bytes()).unwrap();
     assert_eq!(r.unwrap_err().status, 404);
 }
+
+/// Issue 467: a search over an aggregate larger than its read limits is refused with the
+/// documented 501 after reading at most one entry beyond the limit, by nodes and by bytes;
+/// within the limits it answers as before.
+#[test]
+fn search_over_an_aggregate_beyond_its_limits_is_refused() {
+    use std::sync::atomic::Ordering;
+    let (_t, app, c) = setup("limits");
+    let docs: Vec<(u32, String, String, &str)> = (1..=40).map(|n| (n, format!("title {n}"), format!("alpha beta {n}"), "en")).collect();
+    let refs: Vec<(u32, &str, &str, &str)> = docs.iter().map(|(n, t, b, l)| (*n, t.as_str(), b.as_str(), *l)).collect();
+    put(&app, &c, &refs);
+    let search =
+        |q: &str| native::handle(&app, &c, "POST", "/v1/search/Doc", &BTreeMap::new(), json!({"query": q, "limit": 5}).to_string().as_bytes()).unwrap();
+    let native = app.native.as_ref().unwrap();
+    // Exactly at the node limit: answered.
+    native.search_max_nodes.store(40, Ordering::Relaxed);
+    let ok = search("alpha").unwrap().1;
+    assert_eq!(ok["results"].as_array().unwrap().len(), 5);
+    // One node over: refused, as the documented 501.
+    native.search_max_nodes.store(39, Ordering::Relaxed);
+    let e = search("alpha").unwrap_err();
+    assert_eq!(e.status, 501, "{}", e.detail);
+    assert!(e.detail.contains("needs a text index"), "{}", e.detail);
+    // The byte budget refuses too, though the node count is within its limit.
+    native.search_max_nodes.store(1000, Ordering::Relaxed);
+    native.search_max_bytes.store(200, Ordering::Relaxed);
+    assert_eq!(search("alpha").unwrap_err().status, 501);
+    native.search_max_bytes.store(1 << 20, Ordering::Relaxed);
+    assert_eq!(search("alpha").unwrap().1["results"].as_array().unwrap().len(), 5);
+}

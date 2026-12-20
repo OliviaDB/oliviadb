@@ -35,6 +35,17 @@ def tasks(db: Db) -> Customer:
     assert [a.number for a in c.accounts] == ["A1", "A2"]
     a1: Account = c.accounts[0]
     assert (a1.currency, a1.status) == ("EUR", AccountStatus.OPEN)
+    # Every level of the path is the one the server gave (OliviaDB/oliviadb#557): a child whose path names
+    # another parent, or a twin suffix, is refused; a copy with other fields is not.
+    assert a1.node().path.text == "Customer/C1/Account/A1"
+    assert dataclasses.replace(a1, currency="USD").node().path.text == "Customer/C1/Account/A1"
+    for forged in ("Customer/OTHER/Account/A1", "Customer/C1/Account/A1~01"):
+        try:
+            dataclasses.replace(a1, path=forged).node()
+        except RequestRefusedError:
+            pass
+        else:
+            raise AssertionError(f"a model with the path {forged} was accepted")
     # Newest first (posted desc); the two twins of T1 newest first too (spec/path-keys.md, twins under a desc key).
     assert [str(t.amount) for t in a1.txns] == ["-12.00", "-3.00", "-4.50"], a1.txns
     assert a1.txns[0].merchant.text == "M2"

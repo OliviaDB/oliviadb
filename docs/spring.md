@@ -589,15 +589,18 @@ Stop the server with `kill $(cat oliviadb.pid)`.
   |---|---|
   | 403 | `PermissionDeniedDataAccessException` |
   | 404 | `DataRetrievalFailureException` |
-  | 409 | `DuplicateKeyException` |
+  | 409 | `DuplicateKeyException`; one that a unique index refused is a `DuplicateIndexKeyException` (a subtype) with `index()` and `existingPath()` |
   | 412, 410 | `OptimisticLockingFailureException` (the node changed since it was read, or the version is older than the history kept) |
   | 412 of a failed `check` | `ConditionFailedException`, a subtype of the one above: `field()`, `path()`, `expected()`. A refusal of the data ("account closed", "insufficient funds"), not a lost update: catch it first |
   | 400, 413, 422 | `InvalidDataAccessApiUsageException` |
   | 429, 503 | `TransientDataAccessResourceException` (nothing was applied; try again later) |
-  | others, 504 (outcome unknown) | `DataAccessResourceFailureException` |
+  | 504 and a connection lost after the request was sent | `OutcomeUnknownDataAccessException` (the write may have been applied: read before trying again) |
+  | others | `DataAccessResourceFailureException` |
 
-  The template's own reads throw the client's `OliviaDbException` (its subtype says the same), as
-  `AggregateTemplate` documents.
+  The template raises the same Spring exceptions outside a transaction as at a commit (since 0.6.0;
+  0.5.x threw the client's `OliviaDbException` subtypes there, so a `catch (OliviaDbException e)`
+  around a template call has to become a catch of the Spring exception: see
+  [Upgrading to 0.6.0](upgrade-0.6.md)). The `OliviaDbException` is the cause.
 * **DL/I.** Commit is the sync point; rollback ends the programs abnormally, so their updates
   are discarded. Read-only transactions run the read-only program (PROCOPT=G).
 
@@ -740,6 +743,110 @@ interfaces for typed aggregate roots (`ListCrudRepository` and `ListPagingAndSor
   and snapshot versions (`as_of`), working with `WindowIterator`. Backward keyset scrolling is
   refused with `IllegalArgumentException`.
 
+### Read-only and append-only mappings
+
+`AggregateMapping.of` needs `get`, `list`, `insert`, `update` and `delete`. For a profile that grants less,
+bind `AggregateMapping.readOnly(type, idType, "id", Shelf::id, Shelf::key, Shelf.all())` (reads, derived
+queries and scrolling) or `AggregateMapping.appendOnly(..., Shelf.all(), m -> new Shelf.New(...))` (also
+`save` of a new entity; an existing key is a `DuplicateKeyException`). `delete`, `upsert` and `save` of an
+existing entity throw `UnsupportedOperationException` that names the missing grant, so the call fails where
+it is written and not as a 403 from the server. `oliviadb codegen --spring` writes these mappings by
+itself when the profile grants less (one line says which).
+
+The one limit: `codegen --spring` writes no repository for a root with a composite key (`--spring: no
+repository for Posting: its key has 2 parts, and a repository takes a one-part id`), whatever the
+profile grants, so it writes no append-only mapping for it either. Write that mapping by hand: the id
+type of `AggregateMapping` is yours, so a record of the key parts will do:
+
+```java
+public record PostingId(String account, String seq) {}
+
+@Bean
+AggregateMapping<Posting, PostingId> postingMapping() {
+    return AggregateMapping.appendOnly(Posting.class, PostingId.class, "seq",
+            Posting::idOf,                    // the id of a model
+            id -> new PostingNode(...),       // the node path of an id
+            PostingColl.all(),                // the collection the profile may list and insert into
+            p -> new NewPosting(...));        // the insert model
+}
+```
+
+### Child repositories: `ChildRepository`
+
+A child type (a book under a shelf, a posting under an account) has no repository of its own in the
+root's sense: it is read by a composite id and listed under its parent. Bind it with
+`AggregateMapping.child` and declare a `ChildRepository<M, ID, P>` (`P` is the parent's id):
+
+```java
+public record BookId(String shelf, String isbn) {}
+
+@Bean
+AggregateMapping<ShelfBook, BookId> books() {
+    return AggregateMapping.child(ShelfBook.class, BookId.class, String.class, "isbn",
+            ShelfBook::idOf,                 // the id of a model (a generated model keeps its path)
+            BookId::shelf,                   // the parent part of an id
+            id -> new BookNode(...),         // the node path of an id
+            shelf -> new BookColl(...),      // the collection under a parent
+            b -> new NewBook(b.isbn(), b.title(), b.price()))
+        .withDelete(id -> new BookNode(...));    // only when the profile grants the delete
+}
+
+public interface Books extends ChildRepository<ShelfBook, BookId, String> {}
+
+books.findAllByParent("s1");                                          // all, ascending key order
+books.findAllByParent("s1", ScrollPosition.keyset(), Limit.of(50));   // a Window
+books.save(newBook);   // inserts; an existing key is a DuplicateKeyException
+```
+
+The repository has `findById`, `existsById`, `save`, `saveAll`, `deleteById`, `delete` and
+`findAllByParent` (list, stream, window); nothing across parents, because the server lists a
+collection only under its parent. The mapping reads and inserts; an update of an existing child and
+a delete are refused with an `UnsupportedOperationException` that names the missing grant, until the
+delete is bound with `withDelete`. A window is at most the profile's limit for that listing. A
+`ChildRepository` on the mapping of a root, or a root repository on a child mapping, is refused when
+the context starts.
+
+`save` finds the parent through the id function you gave the mapping: it applies that function to the
+model, and `parentOf` to the id. The id function of a generated child model reads the parent and the child key
+from the `path` the model was read at, and a model built in code has no `path`. So
+`save(new Tag("pink", "p"))` throws `NullPointerException`: through a `ChildRepository`, only children read
+from the server can be saved. To insert a new child, use the template and the parent's collection
+(`template.insert(new BookColl(...), new NewBook(...))`). Still open (OliviaDB/oliviadb#327): the newest N
+children (a descending listing, #324), derived queries and index lookups on a `ChildRepository`
+(refused when the context starts), counts over a parent, and child mappings from `codegen --spring`.
+
+### Reading a root with its tree: `Fetch`
+
+`findById(id)` reads the root; its child collections are `Children` that report `isRead() == false`.
+`findById(id, Fetch.tree())` reads the root with its subtree in one round trip, and `Fetch.tree(50)`
+cuts each child collection at 50 children (`Children.isCut()` and `Children.next()` say so):
+
+```java
+Optional<Customer> customer = customers.findById("C1", Fetch.tree(50));
+```
+
+The mapping needs the profile's tree read: generated mappings bind it where the profile grants it, and
+a hand-written one calls `withTree(Customer::key)`. Without it, a tree fetch throws
+`UnsupportedOperationException` that names `withTree`, before anything is sent. The read of a missing
+root is empty, as for `findById(id)`; the version of the root is the version the tree was read at.
+
+### `check`, `updateAs` and `getAll` in the template
+
+`AggregateTemplate` has the transaction operations that need no `Txn`:
+
+* `check(path, w -> w.balance(Order.GE, 0))` makes the commit fail with `ConditionFailedException` when
+  the comparison does not hold. It needs a transaction: outside one it throws `IllegalStateException`
+  (`check outside a transaction: use @Transactional("aggregateTransactionManager")`), because a check
+  has nothing to be atomic with.
+* `updateAs(path, p -> p.addBalance(-30), Account.Added.BALANCE)` adds to a field and returns a `Bound`
+  whose `value()` is the field's new value. In a `@Transactional` method the value exists once the
+  outermost transaction has committed, so return the `Bound` (or read it after the call returns);
+  `value()` before that fails with a message that says so. Outside a transaction `updateAs` is a
+  transaction of its own, and the value is there when it returns. Of the two, only `updateAs` does
+  this; `check` does not.
+* `getAll(paths)` reads up to 100 nodes of one type in one request and one snapshot; a node that is
+  not there is an item with a 404 error. Like every read of the template it is outside the transaction.
+
 ## Testing with `@ServiceConnection`
 
 Add `com.olivia-db:oliviadb-testcontainers` and `org.springframework.boot:spring-boot-testcontainers`
@@ -752,7 +859,7 @@ Reference, Service Connections](https://docs.spring.io/spring-boot/reference/tes
 class ShopTest {
     @Container
     @ServiceConnection
-    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.0")
+    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.1")
             .withSchema(Path.of("src/main/resources/shop.olv"))
             .withKey("app", Map.of());
 }
@@ -763,6 +870,48 @@ The starter registers an `OliviaDbConnectionDetails` bean from the container aut
 registered key, or the one chosen with `withDefaultPrincipal`), so no `oliviadb.client.*`
 connection properties are needed in tests. See [Testing](testing.md) for NDJSON fixtures and
 restart-free `freshTenant` sessions.
+
+To make the beans of a `@SpringBootTest` themselves use a fresh tenant, give the container
+`withFreshTenantConnection(principal)` (before it starts): the connection details then carry that
+tenant's bearer token instead of the default key, and `db.connectionTenant()` is the same tenant, for
+seeding it. See [Testing](testing.md).
+
+### The slice test `@DataOliviaDbTest`
+
+`@DataOliviaDbTest` (`com.oliviadb.data.test`, in `spring-data-oliviadb`; its test dependencies
+`spring-boot-test`, `spring-boot-test-autoconfigure` and `spring-test` are optional there, so add them
+to the application's test scope) loads the data layer only, as `@DataJpaTest` does for JPA:
+
+```java
+@DataOliviaDbTest
+@Import(MyMappings.class)          // your own AggregateMapping @Configuration, see below
+class LedgerRepositoryTests {
+    @Container @ServiceConnection
+    static OliviaDbContainer db = new OliviaDbContainer("0.6");
+
+    @Autowired CustomerRepository customers;
+    @Autowired AggregateTemplate<?> template;
+}
+```
+
+The application's `@SpringBootConfiguration` is found and its `@EnableAggregateRepositories` registers the
+repositories. The auto-configuration is limited to the aggregate client (client, Jackson module, exception
+translation, transaction manager) and the generated mappings of `oliviadb.client.db-class`; the DL/I
+store's is not part of it. The `@Component` classes of the scan (services, controllers) are left out;
+`includeFilters` and `excludeFilters` change that, and `useDefaultFilters = false` keeps them all. The
+list is `META-INF/spring/com.oliviadb.data.test.AutoConfigureDataOliviaDb.imports`, also usable alone as
+`@AutoConfigureDataOliviaDb`.
+
+The slice also leaves out the application's own `@Configuration` class that declares `AggregateMapping`
+beans, and its `AggregateTemplateRepository` beans: it filters the component scan, as Spring Boot's
+slices do ([Spring Boot reference, Testing, "User Configuration and
+Slicing"](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): test
+slices exclude `@Configuration` classes from scanning). Name them with `@Import`, as above. A
+combination with Actuator is a known defect, OliviaDB/oliviadb#573.
+
+The test does **not** roll back: a transaction of the aggregate transaction manager sends its
+operations when it commits, so a rollback would only mean "never sent", and a repository would read back
+nothing. Give each test its own tenant (`OliviaDbContainer.freshTenant`) or its own keys.
 
 ## Reads as of a version
 

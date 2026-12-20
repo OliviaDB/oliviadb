@@ -240,7 +240,8 @@ a number of tokens (at least 16); the pack never exceeds it. The pack's `tokens`
 
 `thread` only ranks: the episodes of the key's other threads stay candidates. Send `"thread_only": true`
 with a `thread` to keep only that thread's episodes in the pack (facts and digests carry no thread and
-are left out; without a `thread` the call is refused). It separates conversations, not end users: the
+are left out; without a `thread` the call is refused; in the Java client, `recall(Map)` carries the member, and
+there is no named option for it, as there is in the AI SDK's `threadOnly`). It separates conversations, not end users: the
 facts of a key are shared, so give each end user their own key where they must not see each other's data.
 
 <!-- test: guide-memory/03b-thread-only.sh -->
@@ -641,7 +642,7 @@ it on every read; the agent does not filter anything itself.
 |---|---|
 | `memory_recall` | the pack is built from the records the principal may read: its own, its teams' and the tenant's. Other records are not ranked, not counted and not quoted, and a handle opens only for the principal that received the pack |
 | `memory_search`, `memory_read`, `memory_query` | the same filter applies before ranking, windowing and counting: a thread of someone else's private notes reads as an empty thread, and `SELECT count(*) FROM memory.episodes` counts what the principal may read. The `visibility` column shows `private`, `team:<name>` or `tenant` |
-| `GET /v1/path?p=ENTITY=...` (facts of an entity) | the facts the principal may read, current or with `?history=true` |
+| `GET /v1/path?p=ENTITY=...` (facts of an entity) | the facts the principal may read, current or with `?history=true` at the end of `p` |
 | `memory_expand` (a `[mNNN]` reference) | the text only when the principal may read the record; asking for another id answers as a missing record |
 | `memory_retract` | the fact's author, or an `admin` that can read the fact |
 | agent state (`state_put` and the others) | `private` or `tenant` only; team visibility is for episodes and facts, and any other `visibility` is refused |
@@ -954,7 +955,7 @@ everyone of the tenant: to keep a record out of it, write it `private` or `team:
 | **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
 | **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
 
-| Framework | Package | What it stores in OliviaDB | Install (0.6.0) |
+| Framework | Package | What it stores in OliviaDB | Install (0.6.1) |
 |---|---|---|---|
 | LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) | PyPI |
 | LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) | PyPI |
@@ -1049,8 +1050,9 @@ MCP takes the same members):
 | `/v1/admin/subjects/erase` | `memory_erase_subject` | admin | erase a person (confirmed, above) |
 | `/v1/admin/confirmations/{nonce}` | | admin | GET what waits, POST to confirm |
 | `/v1/admin/memory/aliases` | `memory_add_alias` | admin | make a name another name of an entity (`entity`, `alias`); an alias that names another entity is refused |
+| `/v1/admin/memory/aliases/remove` | `memory_remove_alias` | admin | take a name off an entity again (`entity`, `alias`); matching never joins it to that entity again; facts already written under it stay with the entity; the entity's own name is refused |
 | `/v1/admin/memory/index/purge` | `memory_index_purge` | admin | compact deleted index entries out of the live files |
-| `GET /v1/path?p=ENTITY=<name>[/ATTR=<attr>][?history=true]` | `memory_browse` | read | navigate memory by entity and attribute |
+| `GET /v1/path?p=ENTITY=<name>[/ATTR=<attr>][?history=true]`: the `?history=true` belongs to the value of `p` (`p=ENTITY=Ann Lee/ATTR=location?history=true`, URL-encoded as one parameter); a query parameter `history=true` of its own is refused with 400 (the route takes `p` and `traceparent`) | `memory_browse` | read | navigate memory by entity and attribute |
 
 The full list with every member: [Network API](network-api.md).
 
@@ -1063,7 +1065,7 @@ The full list with every member: [Network API](network-api.md).
 | `models` | server configuration | none: lexical search | the built-in models (search by meaning, reranking, injection guard, personal-data detector), or an embedder and reranker behind a service: [Models](models.md) |
 | `public_url` | server configuration | the `listen` address | the address in confirmation links |
 | `cache_mb` | server configuration | 64 MiB per tree | one block cache for all trees |
-| `memory_matching` | server configuration | see below | `match_threshold` (default 0.85: names joined at write time, 1.0 only equal-after-folding names), `dedupe_cos` (0.97: near-duplicates of a recall pack), `identity_attrs` (attributes that tell two entities of one name apart), `attribute_aliases` (`{"employed_by": "employer"}`), `split_large` (true: an episode larger than the budget is shown by its best-matching parts): [deduplication](guide-agent-memory.md#how-deduplication-works-exact-rules-and-thresholds) |
+| `memory_matching` | server configuration | see below | `match_threshold` (default 0.85: names joined at write time, 1.0 only equal-after-folding names, above 1.0 only the exact alias; the swapped-letters rule scores 0.80, below the default), `dedupe_cos` (0.97: near-duplicates of a recall pack), `identity_attrs` (attributes that tell two entities of one name apart), `attribute_aliases` (`{"employed_by": "employer"}`), `split_large` (true: an episode larger than the budget is shown by its best-matching parts): [deduplication](guide-agent-memory.md#how-deduplication-works-exact-rules-and-thresholds) |
 
 In the container image the same settings are environment variables ([The container
 image](docker.md)). Memory itself cannot be switched off; a server whose keys have neither

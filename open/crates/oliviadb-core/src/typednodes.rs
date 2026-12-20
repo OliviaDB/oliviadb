@@ -314,7 +314,12 @@ mod tests {
         db.set_gc_watermark(v3).unwrap();
         assert!(t.changes(&db, &j, 0, 100).is_err());
         // Trimmed entries are gone; trimming journals nothing.
-        assert_eq!(crate::journal::trim(&mut db, &j, v2).unwrap(), 2);
+        // In portions: one entry per commit leaves the rest, oldest first; a second call goes on.
+        assert_eq!(crate::journal::trim_some(&mut db, &j, v2, 1, usize::MAX).unwrap(), (1, true));
+        assert_eq!(crate::journal::trim_some(&mut db, &j, v2, 1, usize::MAX).unwrap(), (1, false));
+        assert_eq!(crate::journal::trim_some(&mut db, &j, v2, 1, usize::MAX).unwrap(), (0, false));
+        assert_eq!(crate::journal::entries(&db, &j, 0, u64::MAX, 10).unwrap().iter().map(|e| e.version).collect::<Vec<_>>(), vec![v3]);
+        assert_eq!(crate::journal::trim(&mut db, &j, v2).unwrap(), 0);
         assert_eq!(crate::journal::entries(&db, &j, 0, u64::MAX, 10).unwrap().iter().map(|e| e.version).collect::<Vec<_>>(), vec![v3]);
     }
 

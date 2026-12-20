@@ -36,8 +36,9 @@ duplicate to keep the stored kind`. Nothing is written; add `duplicate` to the t
 again. A type that was deployed `unique` is unchanged. A new schema, or a new type, that says
 nothing gets `unique`.
 
-Generated clients are unchanged: the generated code reads the key from the schema, and a
-`unique` child has no ordinal in its paths.
+Generated clients are unchanged by this default: the generated code reads the key from the schema, and a
+`unique` child has no ordinal in its paths. Other changes of 0.6.0 to generated code are listed
+under [Generated code of 0.6](#generated-code-of-06-what-changes-for-the-code-you-compile).
 
 ## `PUT` replaces the node
 
@@ -62,6 +63,10 @@ and the server ran on its default rates. 0.6.0 refuses to start, in the file and
 that is an object, and names the key and the valid ones, for example
 `http_limits.rate_per_caller: unknown configuration key (valid: ..., requests_per_second_per_caller, burst_per_caller, ...)`.
 
+A member of a known key with a value of the wrong JSON type is refused the same way since 0.6.1 (`"audit_log": true`
+started a server with no audit log; `"http_limits": "x"` ran on the default rates): `audit_log: a path (a string) is
+required, not true`. `null` is not "unset" for these members: leave the member out.
+
 What to do: start the new server once with the configuration (`oliviadb-server --config FILE`) before the
 upgrade window, and remove or correct each key it names. A key that was a typo had no effect, so removing
 it does not change behaviour, but correcting it does.
@@ -76,10 +81,11 @@ Stored data is not rewritten. Twins written by 0.5.x keep their order (oldest fi
 twins written by 0.6.0 under the same key list before them, newest first. To get one order for old and new
 twins, read the twins of a key and write them again in the order wanted, or give the key a tiebreaker part
 (`seq`) so that it has no twins. Types whose key starts with an ascending part are unchanged.
-This page lists what 0.6.0 refuses or answers differently from 0.5.x, so that a client that
-worked before is changed on purpose. Nothing in a data directory changes for these items.
 
 ## The HTTP API is stricter
+
+The items of this section are what 0.6.0 refuses or answers differently from 0.5.x, so that a client
+that worked before is changed on purpose. Nothing in a data directory changes for them.
 
 * **Unknown members of a request body are refused** with 422 and the member `member`
   (`unknown member "postion" of insert ... (it takes: ...)`) on the node routes (`POST`, `PUT`,
@@ -102,6 +108,7 @@ worked before is changed on purpose. Nothing in a data directory changes for the
   plus `overhead_tokens` equal `tokens`.
 * A repeated retraction of an episode or a fact answers the `wts` of the first retraction and
   writes nothing.
+
 ## IMS imports: NULLVAL becomes a `where` condition
 
 A secondary index imported from a DBD whose `XDFLD` has `NULLVAL=` on one character search field
@@ -133,7 +140,9 @@ native index is built from it, naming the exit or `NULLVAL` ([indexes](indexes.m
 | `?profile=explain`, `?profile=stats` on a read | `?explain=plan`, `?explain=stats` |
 | the `profile` argument of MCP `aggregate_read` and `dli_read` | `explain` (`plan` or `stats`) |
 
-The 403 for a key whose principal no access profile names says so (`principal "..." has no access profile in the schema`). ## One name for the scope that permits writes, for the state counter and for the window counts
+The 403 for a key whose principal no access profile names says so (`principal "..." has no access profile in the schema`).
+
+## One name for the scope that permits writes, for the state counter and for the window counts
 
 The key scope `memory` permitted every write, to aggregates as well as to agent memory. It is now called `write`. The other naming decisions of the glossary are made too. Each old name is still accepted for one release (a request that gives both names of one setting is refused), and answers carry the new name beside the old one.
 
@@ -141,7 +150,7 @@ The key scope `memory` permitted every write, to aggregates as well as to agent 
 |---|---|
 | scope `memory` in `api_keys[].scopes`, `--scopes` | `write` |
 | token scope `oliviadb.memory` | `oliviadb.write` |
-| the error text `writes need the memory scope (oliviadb.memory)` | `writes need the write scope (oliviadb.write)`: an application that matches the text must match the new one |
+| the error text `writes need the memory scope (oliviadb.memory)` of a write to aggregates (`POST /v1/txn`, the node routes) | `writes need the write scope (oliviadb.write)`: an application that matches the text must match the new one. The memory and state calls (`memory_remember`, `state_put`, ...) of a key without the scope answer `TOOL is not granted to this caller`. A key with the old `"profiles": ["read", "memory"]` writes as before, and the server sends no `Deprecation` or `Warning` header for the old name |
 | `version` of a state document (`state_put`, `state_get`, ...) | `revision` (answers carry both) |
 | `expected_version` of `state_put` | `expected_revision` |
 | `memory_read` arguments `before`, `after` | `before_count`, `after_count` (`after` is a cursor everywhere else) |
@@ -149,7 +158,33 @@ The key scope `memory` permitted every write, to aggregates as well as to agent 
 
 `expected_version` of `memory_assert` is unchanged: it is the length of the attribute's history, not the state counter.
 
+A request that gives both names of one setting is refused, with the status of the call: `state_put` with `expected_revision` and
+`expected_version` answers 409 (`give expected_revision or its deprecated alias expected_version, not both`; the
+detail of a version conflict that follows always says `expected_version`, whichever name was sent), and `memory_read` with
+`before` and `before_count` answers 422. `state_update` and `state_delete` take neither name.
+
 What to do: change `memory` to `write` in your key configuration when you next edit it; read `revision` instead of `version` from state answers. The OpenAPI document lists the scope `oliviadb.write`; a token that carries `oliviadb.memory` is still accepted.
+
+## Rolling back to 0.5.x
+
+Nothing in a data directory is converted, so 0.5.5 can be started on a directory 0.6.0 has run on, and
+the data is intact (a trial of 0.6.0 to 0.5.5 compared dumps before and after). Three things to expect, and
+to do before the start:
+
+* **The first 0.5.5 start reports a cut record.** `recovered N/M commits from the write-ahead log after a stop
+  that did not flush; ~3.37 MB of an incomplete last record were cut (never acknowledged)`. This is expected: the
+  logs of 0.6.0 keep 4 MiB of zero-filled space ahead of the data ([preallocated write-ahead
+  logs](operations.md#after-a-stop-that-did-not-flush)), and 0.5.5 reads that space as an incomplete record and cuts it.
+  Nothing acknowledged is lost.
+* **Rename `scopes` back to `profiles`** in the `api_keys` of the configuration before the start. 0.5.5 ignores
+  a key it does not know, so a configuration with `scopes` starts, and every key then has no scope and is
+  answered 403: it fails closed, but it looks like a broken server.
+* **A schema file that uses 0.6.0 syntax is refused by 0.5.5**, for example a partial index's `where`
+  (`indexes[3]: unknown member where`). The refusal is safe, but it comes after the log replay and the cut
+  have rewritten files. Run `oliviadb schema check FILE` of 0.5.5 on the schema file first.
+
+A start of 0.5.x, even one that fails, removes the stop marker (`clean-shutdown`), so the next 0.6.0 start
+does not warn that another version stopped last; it says only `recovered ... after a stop that did not flush`.
 
 ## Command line
 
@@ -170,10 +205,23 @@ What to do: change `memory` to `write` in your key configuration when you next e
   `list` (read-only) or lacks `delete` or `update` (append-only), with mappings that need the 0.6
   `spring-data-oliviadb`; before, it wrote none and said nothing. Regenerate with the same version
   as the library.
+* `AggregateTemplate` outside a transaction throws Spring's `DataAccessException`s, as it does at a
+  commit; 0.5.x threw the client's `OliviaDbException` subtypes there. The code compiles unchanged,
+  but a `catch (OliviaDbException e)` or `catch (OliviaDbException.NotFoundException e)` around a
+  template call no longer runs: catch the Spring exception instead (409 `DuplicateKeyException`,
+  404 `DataRetrievalFailureException`, 412 `OptimisticLockingFailureException`, 403
+  `PermissionDeniedDataAccessException`, 400/413/422 `InvalidDataAccessApiUsageException`, 503
+  `TransientDataAccessResourceException`, 504 `OutcomeUnknownDataAccessException`); the
+  `OliviaDbException` is its `getCause()`. `find` still answers empty for a 404. The full table is
+  in the Spring page and in the Java repository's `docs/spring-aggregates.md`.
 * The generated `<Schema>Repositories` configuration is registered from `oliviadb.client.db-class`
-  without an `@Import`. If your application already declares mapping beans of the same names
-  (`customerMapping`) in its own configuration, the start fails with `BeanDefinitionOverrideException`:
-  rename yours, or set `oliviadb.client.aggregate-mappings=off` to keep registering them yourself.
+  without an `@Import`. A bean of the name of any of its bean methods (`customerMapping`: your own
+  `@Configuration class CustomerMapping` is that bean too) clashes with it, and excluding the
+  generated package from component scanning no longer keeps it out. With the Spring Data module
+  after 0.6.0 the generated configuration is then not registered and a warning names the beans; with
+  0.6.0 itself the start fails with `BeanDefinitionOverrideException`: rename yours, or set
+  `oliviadb.client.aggregate-mappings=off` (it replaces the scan exclusion) and register the
+  mappings you want yourself.
 
 ## A member of a write body that the route does not take is refused
 
@@ -193,12 +241,12 @@ ignored on a write; a client that sent one by habit, with a value that is not an
 
 ## A profile that writes several aggregates is `txn scope cross` unless it says otherwise
 
-Before 0.6.0 a profile with no `txn scope` line was `aggregate`: a transaction that wrote two aggregates (a transfer between two accounts, an order and its stock) was refused with 403 even though each write was granted. A **service** profile with no `txn scope` line whose direct writes (`update`, `insert`, `delete`, not `propose`) name more than one aggregate is now `txn scope cross`, with no `max` and no `on`, so the transaction is atomic instead of refused. Agent and DL/I program profiles are not inferred; a stored (canonical) schema keeps the scope it has.
+Before 0.6.0 a profile with no `txn scope` line was `aggregate`: a transaction that wrote two aggregates (a transfer between two accounts, an order and its stock) was refused with 403 even though each write was granted. A **service** profile with no `txn scope` line whose direct writes (`update`, `insert`, `delete`, not `propose`) name more than one aggregate is now `txn scope cross`, with no `max` and no `on`, so the transaction is atomic instead of refused. With no `max`, the bound is the server's default of **16 records** (`txn_limits.default_records`, `OLIVIADB_TXN_DEFAULT_RECORDS` in the container; see [Limits](limits.md)): a transaction that writes more answers 413 `txn-too-large` ("one transaction writes 50 records; its bound is the server's default of 16 records (txn scope cross without max)") and nothing is applied, so a `saveAll` of 50 items fails on a profile with no `txn scope` line. Raise it by writing `txn scope cross max N records on (A, B)` in the profile (up to the server's ceiling `txn_limits.max_records`, 256), or the default itself with `txn_limits.default_records`. Agent and DL/I program profiles are not inferred; a stored (canonical) schema keeps the scope it has.
 
 What to do:
 
 1. Run `oliviadb profile check schema.olv`: each inferred scope is listed as `scope NAME: txn scope cross (inferred ...)`.
-2. A profile that must stay to one aggregate record: write `txn scope aggregate`. A profile that should bound its transactions: write `txn scope cross max N records on (A, B)`.
+2. A profile that must stay to one aggregate record: write `txn scope aggregate`. A profile that should bound its transactions, or write more than 16 records at once: write `txn scope cross max N records on (A, B)`.
 3. A server with `"cross_txn": false` is not affected: it keeps an inferred scope at `aggregate` and starts (an explicit `txn scope cross` still keeps it from starting).
 
 ## A key can name its access profile
@@ -232,6 +280,60 @@ The generated Rust code has a `<Type>Key` (`MerchantKey`) for each type with no 
 ## TypeScript, Python and Java: `ref.key` is `ref.keyParts`; typed keys of references
 
 The decoded key parts of a reference are `ref.keyParts` (TypeScript, a getter), `ref.key_parts` (Python, a property) and `ref.keyParts()` (Java), as in Rust. `ref.key()` of the generated TypeScript and Python code is the typed key of the target, `MerchantKey` (the typed path `Merchant.key("M1")`), for a type with no parent and no twins; `db.get(key)` takes it. A reference to another type, or one built from bare text (`new Ref("M1")`), has no typed key and `key()` raises. What to do: rename `ref.key` (TypeScript, Python) and `ref.key()` (Java) to the parts names where you compared parts; regenerate the code. Java has no `key()` on a reference: use `Merchant.of(ref)`.
+
+## TypeScript: two changes the compiler reports
+
+Both are marked "Breaking" in the notes of `@olivia-db/client` 0.6.0, and a source file that compiled on
+0.5.5 can stop compiling:
+
+* **`PlainDate` has a private constructor.** `new PlainDate(2026)` took raw days since 1970-01-01 (it was
+  1975-07-20). It is now a compile error (`TS2673`, the constructor is private), and at run time a
+  `TypeError` ("PlainDate has no public constructor: use PlainDate.of(y, m, d), PlainDate.parse(text) or
+  PlainDate.fromEpochDays(n)"). Use `PlainDate.of(year, month, day)` or `PlainDate.parse("2026-12-16")`
+  (both check the date), and `PlainDate.fromEpochDays(n)` for raw days.
+* **`Cmp<T>` refuses what the server answers with 422:** an empty `{}`, and `gt`/`ge`/`lt`/`le` on a
+  reference or a boolean field. Give at least one comparison, and use `eq`/`ne` for references and flags.
+  This is a compile-time check only: a file that relied on `// @ts-expect-error` for the old behaviour
+  reports `TS2578: Unused '@ts-expect-error' directive`.
+
+The other TypeScript change, `ref.key` to `ref.keyParts`, is the last section but one below.
+
+## Generated code of 0.6: what changes for the code you compile
+
+Code generated by `oliviadb codegen` 0.6.0 differs from the 0.5 output in places an application can notice.
+Regenerate, then:
+
+* **Rust:** the comparison method of a field named like a keyword is `ref_cmp`, not `ref__cmp`
+  (`PostingWhere::ref_cmp`); the `_range` method of an index is named the same way. A call to the old
+  name no longer compiles.
+* **TypeScript:** the properties of `New<Type>Schema` (the JSON Schema of the insert model) are the wire
+  names of the fields (`reg_no`), not the camel-case names (`regNo`), and `required` follows. Code that
+  validates a `New<Type>` object against the schema (with ajv, say) must build the object with
+  `new<Type>Json(node)`, which makes the form the schema describes, or use the wire names.
+* **TypeScript, Python, Java:** `node()` of a typed path (and `requireKey` in TypeScript) refuses a model
+  whose `path` names another key than the model's own, so code that took a model of one node and wrote
+  it to the path of another is refused before anything is sent.
+* **Java and Python:** the generated model type lists the fields of the profile's update grant
+  (`granted`), and `updateChecked` / `update_checked` refuse any other field on the client, before a
+  request, where 0.5 code left it to the server's 403.
+
+**Newer generated code needs the matching SDK.** Code generated by 0.6.0 does not run on the 0.5.5
+packages, and fails with errors that do not name the cause: the Python `ModelType.__init__() got an
+unexpected keyword argument 'granted'`, the TypeScript `TS2314` ("Ref<T> requires 1 type argument").
+Upgrade the client package and regenerate in the same step (the generated code of 0.5, the other way
+round, keeps working: see [Moving to the 0.6 typed API](migration-0.6.md)).
+
+## Java and TypeScript clients: no 0.6 write features yet
+
+The server of 0.6.0 takes conditions in a write (`where`, `after`), `if_version`, `returning`, an
+idempotency key on a transaction, `+` inserts and `as_of` by time ([typed
+clients](typed-clients.md#version-2-writes-and-reads-rust-and-python)). The Rust client has typed calls for
+them. **The Java client (and the Spring starter) and the TypeScript client of 0.6.0 have none of them**: to
+use one from Java or TypeScript, send the JSON through the untyped transport (the Java client has
+`unchangedSince` and `unchangedSinceAggregate`, and `updateAs` with a `Bound` for a numeric `add`).
+`asOf` takes a version, not a time, in both. The Python package has part of them, and not every name of
+the typed-clients page is in the 0.6.0 release; the state is in OliviaDB/oliviadb#556, and for Java and
+TypeScript in OliviaDB/oliviadb#561.
 
 ## Rust client: `Db::update` is a builder
 

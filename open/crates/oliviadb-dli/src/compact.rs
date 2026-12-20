@@ -92,15 +92,29 @@ impl<'a> Cur<'a> {
 /// Equal stretches shorter than this between two differing runs are sent inside one run.
 const MERGE: usize = 3;
 
+/// The first index at or after `from` where `new` has a byte `old` does not (a byte past the end of
+/// `old` differs), or `new.len()`. Equal stretches are skipped eight bytes at a time.
+fn first_difference(old: &[u8], new: &[u8], from: usize) -> usize {
+    let m = old.len().min(new.len());
+    let mut i = from;
+    while i + 8 <= m && old[i..i + 8] == new[i..i + 8] {
+        i += 8;
+    }
+    while i < m && old[i] == new[i] {
+        i += 1;
+    }
+    i
+}
+
 /// `new` against `old` (empty when there is none): its length, then the differing runs as
 /// (gap since the end of the last run, bytes). Bytes of `new` past the end of `old` differ.
 pub fn put_delta(out: &mut Vec<u8>, old: &[u8], new: &[u8]) {
     let mut runs: Vec<(usize, usize)> = vec![];
     let mut i = 0;
     while i < new.len() {
-        if old.get(i) == Some(&new[i]) {
-            i += 1;
-            continue;
+        i = first_difference(old, new, i);
+        if i >= new.len() {
+            break;
         }
         let start = i;
         let mut end = i + 1;
@@ -135,7 +149,9 @@ pub fn get_delta(r: &mut Cur<'_>, old: &[u8], limit: usize) -> Result<Vec<u8>, B
     if n > limit {
         return Err(Bad("a field longer than the frame limit"));
     }
-    let mut new: Vec<u8> = (0..n).map(|i| old.get(i).copied().unwrap_or(0)).collect();
+    let mut new = Vec::with_capacity(n);
+    new.extend_from_slice(&old[..n.min(old.len())]);
+    new.resize(n, 0);
     let mut at = 0usize;
     for _ in 0..r.varint()? {
         let gap = usize::try_from(r.varint()?).map_err(|_| Bad("a length out of range"))?;
@@ -151,13 +167,20 @@ pub fn get_delta(r: &mut Cur<'_>, old: &[u8], limit: usize) -> Result<Vec<u8>, B
 /// A call as a compact request body: program, PCB, function, sequence number, the mask and
 /// the areas as deltas against `shadow`. Whatever follows (read-ahead fields) is the caller's.
 pub fn put_call(out: &mut Vec<u8>, c: &Call, shadow: Option<&Shadow>) {
-    put_varint(out, u64::from(c.prog));
-    put_varint(out, u64::from(c.pcb));
-    out.extend_from_slice(&c.func);
-    put_varint(out, c.seq);
-    put_delta(out, shadow.map_or(&[][..], |s| &s.mask), &c.mask);
-    put_varint(out, c.areas.len() as u64);
-    for (i, a) in c.areas.iter().enumerate() {
+    let areas: Vec<&[u8]> = c.areas.iter().map(Vec::as_slice).collect();
+    put_call_parts(out, c.prog, c.pcb, c.func, c.seq, &c.mask, &areas, shadow);
+}
+
+/// [`put_call`] for a caller that holds the mask and the areas as slices and need not copy them.
+#[allow(clippy::too_many_arguments)]
+pub fn put_call_parts(out: &mut Vec<u8>, prog: u32, pcb: u16, func: [u8; 4], seq: u64, mask: &[u8], areas: &[&[u8]], shadow: Option<&Shadow>) {
+    put_varint(out, u64::from(prog));
+    put_varint(out, u64::from(pcb));
+    out.extend_from_slice(&func);
+    put_varint(out, seq);
+    put_delta(out, shadow.map_or(&[][..], |s| &s.mask), mask);
+    put_varint(out, areas.len() as u64);
+    for (i, a) in areas.iter().enumerate() {
         put_delta(out, shadow.and_then(|s| s.areas.get(i)).map_or(&[][..], |a| a), a);
     }
 }
@@ -265,7 +288,7 @@ pub fn compact_result(body: &[u8], base: Base<'_>) -> Result<(Vec<u8>, Shadow), 
 }
 
 /// The inverse of [`compact_result`]: the DLI_RESULT body, and the shadow.
-pub fn expand_result(body: &[u8], base: Base<'_>, limit: usize) -> Result<(Vec<u8>, Shadow), Bad> {
+pub fn expand_result<A: AsRef<[u8]>>(body: &[u8], base: (&[u8], &[A]), limit: usize) -> Result<(Vec<u8>, Shadow), Bad> {
     let mut r = Cur::new(body);
     let rc = unzigzag(r.varint()?);
     let abend = r.lp()?;
@@ -275,12 +298,12 @@ pub fn expand_result(body: &[u8], base: Base<'_>, limit: usize) -> Result<(Vec<u
     if n > 64 {
         return Err(Bad("more than 64 areas"));
     }
-    let mut shadow = Shadow { mask: mask.clone(), areas: base.1.to_vec() };
+    let mut shadow = Shadow { mask: mask.clone(), areas: base.1.iter().map(|a| a.as_ref().to_vec()).collect() };
     let mut written = vec![];
     for _ in 0..n {
         let i = r.varint()?;
         let at = usize::try_from(i).map_err(|_| Bad("an area index out of range"))?;
-        let a = get_delta(&mut r, base.1.get(at).map_or(&[][..], |a| a), limit)?;
+        let a = get_delta(&mut r, base.1.get(at).map_or(&[][..], |a| a.as_ref()), limit)?;
         if at < shadow.areas.len() {
             shadow.areas[at] = a.clone();
         }
@@ -322,7 +345,7 @@ pub fn compact_results(body: &[u8], request: Base<'_>) -> Result<(Vec<u8>, Shado
 }
 
 /// The inverse of [`compact_results`].
-pub fn expand_results(body: &[u8], request: Base<'_>, limit: usize) -> Result<(Vec<u8>, Shadow), Bad> {
+pub fn expand_results<A: AsRef<[u8]>>(body: &[u8], request: (&[u8], &[A]), limit: usize) -> Result<(Vec<u8>, Shadow), Bad> {
     let mut r = Cur::new(body);
     let (first, shadow) = expand_result(r.lp()?, request, limit)?;
     let mut out = vec![];
@@ -366,6 +389,30 @@ mod tests {
         delta_round(&old, &old[..50]);
         delta_round(&old[..50], &old);
         delta_round(&old, &[]);
+    }
+
+    /// The word-at-a-time skip finds what the byte-at-a-time loop finds.
+    #[test]
+    fn first_difference_is_the_first_byte_that_differs() {
+        let naive = |old: &[u8], new: &[u8], from: usize| (from..new.len()).find(|&i| old.get(i) != Some(&new[i])).unwrap_or(new.len());
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        let mut rnd = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..5000 {
+            let (lo, ln) = ((rnd() % 40) as usize, (rnd() % 40) as usize);
+            let old: Vec<u8> = (0..lo).map(|_| (rnd() % 3) as u8).collect();
+            let mut new: Vec<u8> = old.iter().copied().cycle().take(ln).collect();
+            if !new.is_empty() && rnd() % 2 == 0 {
+                let k = (rnd() as usize) % new.len();
+                new[k] ^= 1;
+            }
+            let from = (rnd() as usize) % (new.len() + 1);
+            assert_eq!(first_difference(&old, &new, from), naive(&old, &new, from), "{old:?} {new:?} {from}");
+        }
     }
 
     #[test]

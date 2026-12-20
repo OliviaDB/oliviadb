@@ -169,7 +169,9 @@ fn clean_marker(dir: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// What the orderly-stop marker holds: the version that stopped and the time (Unix ms), so the
-/// next start can tell that something else changed the directory since (#296).
+/// next start can tell that something else changed the directory since (#296). Written by the
+/// signal-driven stop, which exists on Unix only.
+#[cfg(unix)]
 fn clean_marker_text() -> String {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     format!("{{\"version\":\"{}\",\"stopped_unix_ms\":{ms}}}\n", env!("CARGO_PKG_VERSION"))

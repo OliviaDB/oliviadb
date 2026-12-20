@@ -50,7 +50,23 @@ pub fn dev_profile(src: &str) -> Result<String, String> {
         g.push(format!("  insert {}", a.name));
         grants(&a.name, &a.root, &mut g);
     }
-    Ok(format!("\nprofile dev for service \"{PRINCIPAL}\" {{\n{}\n  consistency strong\n  txn scope cross\n}}\n", g.join("\n")))
+    for a in &sc.aggregates {
+        g.push(format!("  watch  {}/*/**", a.name));
+    }
+    // A lookup grant names an ordered index and the aggregate it leads to; a search grant is per aggregate.
+    for ix in sc.indexes.iter().filter(|i| i.ordered()) {
+        if let Some(root) = ix.on.split('/').next() {
+            g.push(format!("  lookup {} -> {root}", ix.name));
+        }
+    }
+    let mut searched: Vec<&str> = vec![];
+    for ix in sc.indexes.iter().filter(|i| i.text.is_some()) {
+        if let Some(root) = ix.on.split('/').next().filter(|r| !searched.contains(r)) {
+            searched.push(root);
+            g.push(format!("  search {root} by text"));
+        }
+    }
+    Ok(format!("\nprofile dev for service \"{PRINCIPAL}\" {{\n{}\n  consistency strong, as_of allowed\n  txn scope cross\n}}\n", g.join("\n")))
 }
 
 /// The schema text the server loads: `src`, plus the generated profile unless `src` declares a
@@ -70,11 +86,52 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// The directory, mode 0700 when this call creates it (a key lives in it).
+fn create_private_dir(dir: &Path) -> Result<(), String> {
+    let new = !dir.exists();
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    if new {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let _ = new;
+    Ok(())
+}
+
+/// Mode 0600 on a file that holds a secret (no effect off Unix).
+fn restrict(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    let _ = path;
+    Ok(())
+}
+
+/// Write a file that no other local user may read: created with mode 0600 (not made so after the
+/// bytes are there), and an existing file is cut to that mode too.
+fn write_private(path: &Path, text: &str) -> Result<(), String> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    restrict(path)?;
+    f.write_all(text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// What `prepare` made.
 pub struct Dev {
     pub config: PathBuf,
     pub key: String,
     pub url: String,
+    /// The first aggregate of the schema, for the banner's example request.
+    pub first_type: String,
 }
 
 /// Write the directory: the schema, the key (kept when the directory has one) and the
@@ -83,17 +140,26 @@ pub fn prepare(schema: Option<&Path>, dir: &Path, port: u16) -> Result<Dev, Stri
     if std::env::var("OLIVIADB_ENVIRONMENT").is_ok_and(|e| e == "production") {
         return Err("refused: OLIVIADB_ENVIRONMENT is production, and this command starts a server with no TLS and a key that may do everything".into());
     }
+    // No schema named: the directory's own `schema.olv` when it has one (a restart), else the starter.
     let src = match schema {
         Some(p) => std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?,
-        None => STARTER.to_string(),
+        None => match std::fs::read_to_string(dir.join("schema.olv")) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => STARTER.to_string(),
+            Err(e) => return Err(format!("{}: {e}", dir.join("schema.olv").display())),
+        },
     };
     let full = dev_schema(&src)?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).map_err(|e| format!("{}: {e}", dir.join(name).display()));
+    create_private_dir(dir)?;
+    let write = |name: &str, text: &str| write_private(&dir.join(name), text);
     write("schema.olv", &full)?;
     let key_file = dir.join("api-key");
     let key = match std::fs::read_to_string(&key_file) {
-        Ok(k) if !k.trim().is_empty() => k.trim().to_string(),
+        Ok(k) if !k.trim().is_empty() => {
+            // A key file an older run wrote world-readable is closed now.
+            restrict(&key_file)?;
+            k.trim().to_string()
+        }
         _ => {
             let mut b = [0u8; 24];
             getrandom::fill(&mut b).map_err(|e| format!("random key: {e}"))?;
@@ -110,7 +176,8 @@ pub fn prepare(schema: Option<&Path>, dir: &Path, port: u16) -> Result<Dev, Stri
         "api_keys": [{"sha256": hex(&Sha256::digest(key.as_bytes())), "tenant": "dev", "principal": PRINCIPAL, "scopes": ["read", "write", "admin"]}],
     });
     write("config.json", &(serde_json::to_string_pretty(&config).expect("json") + "\n"))?;
-    Ok(Dev { config: dir.join("config.json"), key, url: format!("http://{listen}") })
+    let first_type = oliviadb_schema::parse::parse(&full).ok().and_then(|sc| sc.aggregates.first().map(|a| a.name.clone())).unwrap_or_else(|| "Note".into());
+    Ok(Dev { config: dir.join("config.json"), key, url: format!("http://{listen}"), first_type })
 }
 
 fn server_binary() -> PathBuf {
@@ -135,7 +202,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let _ = writeln!(out, "oliviadb dev: {} (no TLS, this machine only)", d.url);
     let _ = writeln!(out, "  key        {}   (also in {})", d.key, dir.join("api-key").display());
     let _ = writeln!(out, "  principal  {PRINCIPAL}, every key scope, every verb on every type of the schema ({})", dir.join("schema.olv").display());
-    let _ = writeln!(out, "  try        curl -H 'Authorization: Token {}' {}/v1/aggregates/Note/N1", d.key, d.url);
+    let _ = writeln!(out, "  try        curl -H 'Authorization: Token {}' {}/v1/aggregates/{}/N1", d.key, d.url, d.first_type);
     let _ = out.flush();
     if !start {
         return Ok(0);
@@ -207,5 +274,48 @@ aggregate Customer {
         assert_eq!(cfg["api_keys"][0]["sha256"], hex(&Sha256::digest(a.key.as_bytes())));
         assert!(std::fs::read_to_string(d.join("schema.olv")).unwrap().contains("profile dev for service \"dev\""));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Issue 582: the key is private to its user, the directory too, and a restart without a schema keeps the
+    /// directory's schema.
+    #[cfg(unix)]
+    #[test]
+    fn the_key_is_private_and_a_rerun_without_a_schema_keeps_the_schema() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let base = std::env::temp_dir().join(format!("olv-dev-priv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let src = base.join("shop.olv");
+        std::fs::write(&src, TREE).unwrap();
+        let d = base.join("dz");
+        let a = prepare(Some(&src), &d, 18081).unwrap();
+        assert_eq!(a.first_type, "Customer");
+        assert_eq!(mode(&d.join("api-key")), 0o600);
+        assert_eq!(mode(&d), 0o700);
+        let first = std::fs::read_to_string(d.join("schema.olv")).unwrap();
+        assert!(first.starts_with("schema shop version 1"));
+        // A key file an older run left world-readable is closed on the restart.
+        std::fs::set_permissions(d.join("api-key"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        let b = prepare(None, &d, 18081).unwrap();
+        assert_eq!(a.key, b.key);
+        assert_eq!(mode(&d.join("api-key")), 0o600);
+        assert_eq!(std::fs::read_to_string(d.join("schema.olv")).unwrap(), first, "the schema of the directory is kept");
+        assert_eq!(b.first_type, "Customer");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The banner says every verb: lookup, search, watch and as_of are granted too.
+    #[test]
+    fn the_dev_profile_grants_lookup_search_watch_and_as_of() {
+        let src = format!("{TREE}\nindex by_name on Customer(name)\nindex by_text text on Customer(name) language en\n");
+        let full = dev_schema(&src).unwrap();
+        let sc = oliviadb_schema::parse::parse(&full).unwrap();
+        let p = sc.profiles.iter().find(|p| p.id == PRINCIPAL).unwrap();
+        assert!(p.consistency.as_of);
+        let verbs: Vec<String> = p.grants.iter().map(|g| format!("{:?}", g.verb)).collect();
+        for v in ["Lookup", "Search", "Watch"] {
+            assert!(verbs.iter().any(|x| x == v), "{v} in {verbs:?}");
+        }
     }
 }

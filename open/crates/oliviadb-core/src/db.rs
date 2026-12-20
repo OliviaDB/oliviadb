@@ -27,7 +27,7 @@ use crate::error::{Error, Result};
 use crate::manifest::{self, Edit};
 use crate::memtable::{IKey, Memtable};
 use crate::node::{Freeze, FreezeKind, Node};
-use crate::table::{Table, TableBuilder, TableIter, TableMeta, TableRevIter, cmp_ikey};
+use crate::table::{Codec, Table, TableBuilder, TableIter, TableMeta, TableRevIter, cmp_ikey};
 use crate::vfs::{VFile, Vfs, join};
 use crate::wal;
 use std::cmp::Ordering;
@@ -42,6 +42,10 @@ pub struct Options {
     pub memtable_bytes: usize,
     pub block_size: usize,
     pub bloom_bits_per_key: usize,
+    /// How data blocks are stored in tables written from now on (`none` or `lz4`; default
+    /// `none`, or the environment variable `OLIVIADB_TABLE_COMPRESSION`); tables
+    /// already on disk are read whatever their codec, and compaction rewrites them with this one.
+    pub compression: Codec,
     /// Compact level 0 into level 1 when it holds this many tables.
     pub l0_compaction_trigger: usize,
     pub level1_bytes: u64,
@@ -52,6 +56,10 @@ pub struct Options {
     /// Sync the log on every commit (durability). Off only for bulk loads and tests.
     pub sync: bool,
     pub manifest_rotate_bytes: u64,
+    /// Most bytes of edits kept after the manifest's snapshot before it is rewritten (open
+    /// replays them all): a snapshot above `manifest_rotate_bytes` is rewritten when the edits
+    /// after it are as long as it, or this long if that is less.
+    pub manifest_replay_bytes: u64,
     /// Node-wide resources shared with other trees (block cache, open files, memtable
     /// budget); `None`: a node of this tree's own, sized by `cache_bytes`.
     pub node: Option<Arc<Node>>,
@@ -100,6 +108,7 @@ impl Default for Options {
             memtable_bytes: 8 << 20,
             block_size: 16 << 10,
             bloom_bits_per_key: 10,
+            compression: std::env::var("OLIVIADB_TABLE_COMPRESSION").ok().and_then(|v| Codec::parse(&v)).unwrap_or_default(),
             l0_compaction_trigger: 4,
             level1_bytes: 64 << 20,
             level_ratio: 10,
@@ -108,6 +117,7 @@ impl Default for Options {
             cache_bytes: 64 << 20,
             sync: true,
             manifest_rotate_bytes: 4 << 20,
+            manifest_replay_bytes: 64 << 20,
             node: None,
             background: true,
             max_immutable_memtables: 2,
@@ -148,6 +158,7 @@ impl Options {
             max_levels: 5,
             cache_bytes: 256 << 10,
             manifest_rotate_bytes: 64 << 10,
+            manifest_replay_bytes: 1 << 20,
             background: false,
             ..Options::default()
         }
@@ -171,7 +182,34 @@ pub struct Stats {
     pub stall_micros: u64,
 }
 
-type Tab = (TableMeta, Arc<Table>);
+/// A tree's state for monitoring ([`Db::diagnostics`]): sizes and debts as of the call, and
+/// the monotone counters of [`Stats`]. The growth rate of `compaction_debt_bytes` is the
+/// difference of two readings over their interval.
+#[derive(Debug, Clone, Default)]
+pub struct TreeDiag {
+    /// Tables per level (level 0 first) and their bytes.
+    pub level_tables: Vec<usize>,
+    pub level_bytes: Vec<u64>,
+    /// Bytes that compaction owes: all of level 0 once it holds `l0_compaction_trigger` tables,
+    /// and for each deeper level what it holds above its target size.
+    pub compaction_debt_bytes: u64,
+    /// The active memtable's bytes and the full memtables waiting for their flush.
+    pub memtable_bytes: u64,
+    pub immutable_memtables: usize,
+    /// The current log file's length (preallocated space included), the manifest's length.
+    pub wal_bytes: u64,
+    pub manifest_bytes: u64,
+    /// Memory the tree holds itself ([`Db::mem_usage`]).
+    pub memory_bytes: u64,
+    /// Block cache hits and misses of the tree's node (shared with the other trees of the node).
+    pub cache_hits: u64,
+    pub cache_misses: u64,
+    pub stats: Stats,
+}
+
+/// A table of a level: its metadata (shared, so that a level's catalog is two pointers per
+/// table and a splice moves little) and the open table.
+type Tab = (Arc<TableMeta>, Arc<Table>);
 
 /// A full memtable waiting for its flush, and the log that holds its commits.
 struct Imm {
@@ -187,6 +225,57 @@ struct JobError {
 }
 
 type JobResult<T> = std::result::Result<T, JobError>;
+
+/// Remove the table `id` (smallest key `smallest`) from a level above 0, which is sorted by
+/// smallest key without overlaps: by binary search, and by a scan only if the level is not
+/// as expected.
+fn remove_sorted(level: &mut Vec<Tab>, id: u64, smallest: &[u8]) {
+    let i = level.partition_point(|t| t.0.smallest.as_slice() < smallest);
+    if level.get(i).is_some_and(|t| t.0.id == id) {
+        level.remove(i);
+    } else {
+        level.retain(|t| t.0.id != id);
+    }
+}
+
+/// Replace the tables `old` of a level above 0 (a contiguous run of it, as `overlapping`
+/// found them) by `new`, in one splice of the catalog; the level stays sorted by smallest
+/// key. If the new tables do not fit between their neighbours (they always do when the
+/// level has no overlaps) the level is sorted afresh.
+fn replace_sorted(level: &mut Vec<Tab>, old: &[Tab], mut new: Vec<Tab>) {
+    new.sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
+    let at = match old.first() {
+        Some(f) => level.partition_point(|t| t.0.smallest.as_slice() < f.0.smallest.as_slice()),
+        None => match new.first() {
+            Some(n) => level.partition_point(|t| t.0.smallest.as_slice() < n.0.smallest.as_slice()),
+            None => return,
+        },
+    };
+    let run_ok = level.len() >= at + old.len() && level[at..at + old.len()].iter().zip(old).all(|(a, b)| a.0.id == b.0.id);
+    if !run_ok {
+        let dead: std::collections::HashSet<u64> = old.iter().map(|t| t.0.id).collect();
+        level.retain(|t| !dead.contains(&t.0.id));
+        level.extend(new);
+        level.sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
+        return;
+    }
+    let n = new.len();
+    level.splice(at..at + old.len(), new);
+    // In order when the run agrees with its neighbours; otherwise sort afresh.
+    let (from, to) = (at.saturating_sub(1), (at + n + 1).min(level.len()));
+    if level[from..to].windows(2).any(|w| w[0].0.smallest > w[1].0.smallest) {
+        level.sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
+    }
+}
+
+/// Whether the manifest is to be rewritten before the next edit: it is longer than
+/// `threshold` and the edits after its snapshot (`len - base`) have grown to the snapshot's
+/// size, or to `replay` bytes if that is less (the replay at open reads them all: the
+/// budget of replay work does not grow with the database). A snapshot above `threshold` is
+/// thus rewritten once per budget of edits, not by every edit.
+fn manifest_rotation_due(len: u64, base: u64, threshold: u64, replay: u64) -> bool {
+    len >= threshold && len.saturating_sub(base) >= base.min(replay)
+}
 
 /// What a flush job wrote.
 struct FlushOut {
@@ -242,6 +331,7 @@ struct Env {
     node: Arc<Node>,
     block_size: usize,
     bloom_bits_per_key: usize,
+    compression: Codec,
     table_target_bytes: usize,
     ids: Arc<AtomicU64>,
     cancel: Arc<AtomicBool>,
@@ -281,12 +371,16 @@ pub struct Db {
     wal_seq: u64,
     retain_wal: bool,
     levels: Vec<Vec<Tab>>,
+    /// The bytes of the tables of each level, kept as tables are installed and retired, so
+    /// that picking a compaction does not add up a level's tables (#471).
+    level_bytes: Vec<u64>,
     manifest: Box<dyn VFile>,
     manifest_seq: u64,
     manifest_len: u64,
-    /// The size of the manifest as it was last written whole (a creation or a rotation): the
-    /// next rotation waits until the log of edits after it is as long again, so that a
-    /// snapshot larger than `manifest_rotate_bytes` is not rewritten by every edit.
+    /// The size of the snapshot at the start of the manifest (written by a creation or a
+    /// rotation, read back at open): the edits after it are counted against it, so that a
+    /// snapshot larger than `manifest_rotate_bytes` is not rewritten by every edit
+    /// ([`manifest_rotation_due`]).
     manifest_base: u64,
     /// The next table id (background jobs take ids from it too).
     ids: Arc<AtomicU64>,
@@ -412,6 +506,16 @@ impl Db {
             mf.truncate(valid)?;
             mf.sync()?;
         }
+        // The first record of a manifest is its snapshot (a creation or a rotation writes it as
+        // one batch): its length is the base the edits after it are counted against.
+        let manifest_base = match batches.first() {
+            Some(first) => {
+                let mut b = vec![];
+                manifest::encode_batch(first, &mut b)?;
+                b.len() as u64
+            }
+            None => 0,
+        };
         let mut metas: Vec<BTreeMap<u64, TableMeta>> = vec![BTreeMap::new(); opts.max_levels];
         let (mut log_number, mut next_id, mut last_ts, mut wm) = (0, 1, 0, 0);
         let mut ptrs = vec![vec![]; opts.max_levels];
@@ -445,7 +549,7 @@ impl Db {
         for (l, m) in metas.into_iter().enumerate() {
             for (_, meta) in m {
                 let t = Table::open(meta.id, vfs.clone(), &join(dir, &table_name(meta.id)), node.clone())?;
-                levels[l].push((meta, Arc::new(t)));
+                levels[l].push((Arc::new(meta), Arc::new(t)));
             }
             if l == 0 {
                 levels[0].sort_by_key(|t| std::cmp::Reverse(t.0.id)); // newest first
@@ -531,11 +635,12 @@ impl Db {
             wal,
             wal_seq,
             retain_wal,
+            level_bytes: levels.iter().map(|l| l.iter().map(|t| t.0.size).sum()).collect(),
             levels,
             manifest: mf,
             manifest_seq,
             manifest_len,
-            manifest_base: 0,
+            manifest_base,
             ids: Arc::new(AtomicU64::new(next_id)),
             log_number,
             gc_watermark: wm,
@@ -602,6 +707,7 @@ impl Db {
             wal_seq: 1,
             retain_wal: false,
             levels: vec![vec![]; max_levels],
+            level_bytes: vec![0; max_levels],
             manifest: mf,
             manifest_seq: 1,
             manifest_len: buf.len() as u64,
@@ -971,7 +1077,7 @@ impl Db {
         let t_sync = std::time::Instant::now();
         if self.opts.sync
             && !self.defer_sync
-            && let Err(e) = if self.left_unsynced && !self.unsynced.is_empty() { self.sync_log().map(|_| ()) } else { self.wal.sync() }
+            && let Err(e) = if self.left_unsynced && !self.unsynced.is_empty() { self.sync_log().map(|_| ()) } else { self.timed_wal_sync() }
         {
             self.poison(FreezeKind::Sync, "log sync", &e);
             return Err(e);
@@ -1018,7 +1124,7 @@ impl Db {
         if self.is_poisoned() {
             return Err(Error::Poisoned);
         }
-        if self.manifest_len >= self.opts.manifest_rotate_bytes.max(self.manifest_base.saturating_mul(2)) {
+        if manifest_rotation_due(self.manifest_len, self.manifest_base, self.opts.manifest_rotate_bytes, self.opts.manifest_replay_bytes) {
             return self.rotate_manifest(edits);
         }
         let mut buf = vec![];
@@ -1046,7 +1152,7 @@ impl Db {
         ];
         for (l, lv) in self.levels.iter().enumerate() {
             for (m, _) in lv {
-                snapshot.push(Edit::AddTable { level: l as u8, meta: m.clone() });
+                snapshot.push(Edit::AddTable { level: l as u8, meta: (**m).clone() });
             }
         }
         for (l, k) in self.compact_ptr.iter().enumerate() {
@@ -1094,6 +1200,7 @@ impl Db {
             node: self.node.clone(),
             block_size: self.opts.block_size,
             bloom_bits_per_key: self.opts.bloom_bits_per_key,
+            compression: self.opts.compression,
             table_target_bytes: self.opts.table_target_bytes,
             ids: self.ids.clone(),
             cancel: self.cancel.clone(),
@@ -1148,6 +1255,12 @@ impl Db {
         Some((sync, self.hlc.last()))
     }
 
+    /// The log's sync, timed for the request that waits for it ([`oliviadb_observe::Phase::Sync`]).
+    fn timed_wal_sync(&mut self) -> Result<()> {
+        let _sync = oliviadb_observe::timed(oliviadb_observe::Phase::Sync);
+        self.wal.sync()
+    }
+
     /// Sync the log: every commit so far is durable when this returns (group commit:
     /// trees opened without `sync` commit many batches, then sync once). Returns the
     /// last version covered.
@@ -1157,6 +1270,7 @@ impl Db {
         }
         let last = self.hlc.last();
         let done = self.old_synced.load(AtOrd::SeqCst);
+        let _sync = oliviadb_observe::timed(oliviadb_observe::Phase::Sync);
         let r = self.unsynced.iter().filter(|(q, _)| *q > done).try_for_each(|(_, s)| s()).and_then(|_| self.wal.sync());
         if let Err(e) = r {
             self.poison(FreezeKind::Sync, "log sync", &e);
@@ -1179,7 +1293,7 @@ impl Db {
             return Ok(());
         }
         let id = self.ids.fetch_add(1, AtOrd::SeqCst);
-        let (bytes, meta) = build_table(&self.mem, id, self.opts.block_size, self.opts.bloom_bits_per_key);
+        let (bytes, meta) = build_table(&self.mem, id, self.opts.block_size, self.opts.bloom_bits_per_key, self.opts.compression);
         let table = match write_table(&self.env(), &bytes, id) {
             Ok(t) => t,
             Err(je) => {
@@ -1218,7 +1332,7 @@ impl Db {
         }
         self.stats.flushes += 1;
         self.stats.bytes_flushed += bytes.len() as u64;
-        self.levels[0].insert(0, (meta, table));
+        self.levels[0].insert(0, (Arc::new(meta), table));
         self.node.mem_sub(self.mem.bytes());
         self.mem = Memtable::default();
         self.epoch += 1;
@@ -1240,10 +1354,12 @@ impl Db {
             return Some((0, self.levels[0].clone()));
         }
         for l in 1..self.opts.max_levels - 1 {
-            let size: u64 = self.levels[l].iter().map(|t| t.0.size).sum();
-            if size > self.level_target(l) {
+            debug_assert_eq!(self.level_bytes[l], self.levels[l].iter().map(|t| t.0.size).sum::<u64>());
+            if self.level_bytes[l] > self.level_target(l) {
                 let ptr = &self.compact_ptr[l];
-                let pick = self.levels[l].iter().position(|t| t.0.smallest.as_slice() > ptr.as_slice()).unwrap_or(0);
+                // The level is sorted by smallest key: the first table past the pointer.
+                let pick = self.levels[l].partition_point(|t| t.0.smallest.as_slice() <= ptr.as_slice());
+                let pick = if pick == self.levels[l].len() { 0 } else { pick };
                 return Some((l, vec![self.levels[l][pick].clone()]));
             }
         }
@@ -1258,7 +1374,11 @@ impl Db {
     }
 
     fn overlapping(&self, level: usize, lo: &[u8], hi: &[u8]) -> Vec<Tab> {
-        self.levels[level].iter().filter(|t| t.0.largest.as_slice() >= lo && t.0.smallest.as_slice() <= hi).cloned().collect()
+        // Levels above 0 hold non-overlapping tables in key order (smallest and largest both
+        // ascend): the overlapping ones are a contiguous run found by binary search.
+        let lv = &self.levels[level];
+        let first = lv.partition_point(|t| t.0.largest.as_slice() < lo);
+        lv[first..].iter().take_while(|t| t.0.smallest.as_slice() <= hi).cloned().collect()
     }
 
     fn plan_compaction(&self, level: usize, inputs: Vec<Tab>) -> CompactPlan {
@@ -1307,26 +1427,42 @@ impl Db {
             edits.extend(overlaps.iter().map(|t| Edit::RemoveTable { level: out_level as u8, id: t.0.id }));
         }
         for (m, _) in &new_tabs {
-            edits.push(Edit::AddTable { level: out_level as u8, meta: m.clone() });
+            edits.push(Edit::AddTable { level: out_level as u8, meta: (**m).clone() });
         }
         edits.push(Edit::NextId(self.ids.load(AtOrd::SeqCst)));
         if !full && level > 0 {
             edits.push(Edit::CompactPointer { level: level as u8, key: hi.clone() });
         }
         self.write_manifest(&edits)?;
+        let out_size: u64 = new_tabs.iter().map(|t| t.0.size).sum();
         if full {
-            for tables in &mut self.levels {
+            for (l, tables) in self.levels.iter_mut().enumerate() {
                 tables.retain(|t| !dead.contains(&t.0.id));
+                self.level_bytes[l] = tables.iter().map(|t| t.0.size).sum();
             }
+            self.levels[out_level].extend(new_tabs);
+            self.levels[out_level].sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
         } else {
             if level > 0 {
                 self.compact_ptr[level] = hi;
             }
-            self.levels[level].retain(|t| !dead.contains(&t.0.id));
-            self.levels[out_level].retain(|t| !dead.contains(&t.0.id));
+            if level == 0 {
+                // Level 0 is short (bounded by the stop trigger) and may overlap itself.
+                self.levels[0].retain(|t| !dead.contains(&t.0.id));
+            } else {
+                for t in &inputs {
+                    remove_sorted(&mut self.levels[level], t.0.id, &t.0.smallest);
+                }
+                self.level_bytes[level] -= inputs.iter().map(|t| t.0.size).sum::<u64>();
+            }
+            self.level_bytes[out_level] -= overlaps.iter().map(|t| t.0.size).sum::<u64>();
+            replace_sorted(&mut self.levels[out_level], &overlaps, new_tabs);
         }
-        self.levels[out_level].extend(new_tabs);
-        self.levels[out_level].sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
+        if full {
+            self.level_bytes[out_level] = self.levels[out_level].iter().map(|t| t.0.size).sum();
+        } else {
+            self.level_bytes[out_level] += out_size;
+        }
         for t in inputs.iter().chain(overlaps.iter()) {
             t.1.forget();
         }
@@ -1573,7 +1709,7 @@ impl Db {
             if env.cancel.load(AtOrd::Relaxed) {
                 return Err(JobError { write: None, e: Error::Invalid("flush cancelled".into()) });
             }
-            let (bytes, meta) = build_table(&mem, id, env.block_size, env.bloom_bits_per_key);
+            let (bytes, meta) = build_table(&mem, id, env.block_size, env.bloom_bits_per_key, env.compression);
             let table = write_table(&env, &bytes, id)?;
             Ok(FlushOut { meta, table, bytes: bytes.len() as u64 })
         })?;
@@ -1608,7 +1744,7 @@ impl Db {
         }
         self.stats.flushes += 1;
         self.stats.bytes_flushed += out.bytes;
-        self.levels[0].insert(0, (out.meta, out.table));
+        self.levels[0].insert(0, (Arc::new(out.meta), out.table));
         self.node.mem_sub(done.mem.bytes());
         self.epoch += 1;
         self.compaction_held = false;
@@ -1813,7 +1949,7 @@ impl Db {
     fn bulk_load_unchecked(&self) -> BulkLoad {
         BulkLoad {
             env: self.env(),
-            b: TableBuilder::new(self.opts.block_size, self.opts.bloom_bits_per_key),
+            b: TableBuilder::new(self.opts.block_size, self.opts.bloom_bits_per_key).with_codec(self.opts.compression),
             tables: vec![],
             last: None,
             min_ts: u64::MAX,
@@ -1885,7 +2021,7 @@ impl Db {
             load.write_table()?;
         }
         let last = self.opts.max_levels - 1;
-        let mut edits: Vec<Edit> = load.tables.iter().map(|(m, _)| Edit::AddTable { level: last as u8, meta: m.clone() }).collect();
+        let mut edits: Vec<Edit> = load.tables.iter().map(|(m, _)| Edit::AddTable { level: last as u8, meta: (**m).clone() }).collect();
         let mut final_ts = last_ts.max(self.hlc.last());
         let mut rotated_wal: Option<(u64, Box<dyn VFile>)> = None;
         if self.retain_wal {
@@ -1915,6 +2051,7 @@ impl Db {
         self.hlc.observe(final_ts);
         self.gc_watermark = wm;
         let mut added = std::mem::take(&mut load.tables);
+        self.level_bytes[last] += added.iter().map(|t| t.0.size).sum::<u64>();
         self.levels[last].append(&mut added);
         self.levels[last].sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
         self.stats.bytes_compacted += load.bytes;
@@ -2041,6 +2178,32 @@ impl Db {
         self.mem.bytes() + self.imm.iter().map(|i| i.mem.bytes()).sum::<usize>() + self.levels.iter().flatten().map(|t| t.1.mem_size()).sum::<usize>()
     }
 
+    /// The tree's state for monitoring, read under the caller's hold of the tree.
+    pub fn diagnostics(&self) -> TreeDiag {
+        let level_bytes: Vec<u64> = self.levels.iter().map(|l| l.iter().map(|t| t.0.size).sum()).collect();
+        let mut debt = 0u64;
+        if self.levels[0].len() >= self.opts.l0_compaction_trigger {
+            debt = level_bytes[0];
+        }
+        for (l, b) in level_bytes.iter().enumerate().skip(1) {
+            debt = debt.saturating_add(b.saturating_sub(self.level_target(l)));
+        }
+        let (cache_hits, cache_misses) = self.cache_stats();
+        TreeDiag {
+            level_tables: self.level_counts(),
+            level_bytes,
+            compaction_debt_bytes: debt,
+            memtable_bytes: self.mem.bytes() as u64,
+            immutable_memtables: self.imm.len(),
+            wal_bytes: self.wal.len().unwrap_or(0),
+            manifest_bytes: self.manifest_len,
+            memory_bytes: self.mem_usage() as u64,
+            cache_hits,
+            cache_misses,
+            stats: self.stats,
+        }
+    }
+
     pub fn cache_stats(&self) -> (u64, u64) {
         self.node.cache.stats()
     }
@@ -2123,8 +2286,8 @@ impl Db {
 }
 
 /// The bytes and description of the table holding a memtable.
-fn build_table(mem: &Memtable, id: u64, block_size: usize, bloom_bits_per_key: usize) -> (Vec<u8>, TableMeta) {
-    let mut b = TableBuilder::new(block_size, bloom_bits_per_key);
+fn build_table(mem: &Memtable, id: u64, block_size: usize, bloom_bits_per_key: usize, codec: Codec) -> (Vec<u8>, TableMeta) {
+    let mut b = TableBuilder::new(block_size, bloom_bits_per_key).with_codec(codec);
     for (k, v) in mem.iter() {
         b.add(&k.key, k.ver.0, v.as_deref());
     }
@@ -2237,10 +2400,10 @@ fn run_compaction(mut plan: CompactPlan, env: &Env) -> JobResult<CompactOut> {
     let mut write_out = |bytes: Vec<u8>, meta: TableMeta| -> JobResult<()> {
         let t = write_table(env, &bytes, meta.id)?;
         bytes_out += bytes.len() as u64;
-        tables.push((meta, t));
+        tables.push((Arc::new(meta), t));
         Ok(())
     };
-    let mut b = TableBuilder::new(env.block_size, env.bloom_bits_per_key);
+    let mut b = TableBuilder::new(env.block_size, env.bloom_bits_per_key).with_codec(env.compression);
     let mut cur_key: Option<Vec<u8>> = None;
     let mut kept_old = false;
     let mut key_wm = wm;
@@ -2273,7 +2436,7 @@ fn run_compaction(mut plan: CompactPlan, env: &Env) -> JobResult<CompactOut> {
                 kept.get(i).is_some_and(|k| k.as_slice() < key.as_slice())
             });
             if (gap || b.approx_size() >= env.table_target_bytes) && b.entries() > 0 {
-                let full = std::mem::replace(&mut b, TableBuilder::new(env.block_size, env.bloom_bits_per_key));
+                let full = std::mem::replace(&mut b, TableBuilder::new(env.block_size, env.bloom_bits_per_key).with_codec(env.compression));
                 let (bytes, meta) = full.finish(env.ids.fetch_add(1, AtOrd::SeqCst));
                 write_out(bytes, meta)?;
             }
@@ -2544,11 +2707,11 @@ impl BulkLoad {
     }
 
     fn write_table(&mut self) -> Result<()> {
-        let full = std::mem::replace(&mut self.b, TableBuilder::new(self.env.block_size, self.env.bloom_bits_per_key));
+        let full = std::mem::replace(&mut self.b, TableBuilder::new(self.env.block_size, self.env.bloom_bits_per_key).with_codec(self.env.compression));
         let (bytes, meta) = full.finish(self.env.ids.fetch_add(1, AtOrd::SeqCst));
         let t = write_table(&self.env, &bytes, meta.id).map_err(|je| je.e)?;
         self.bytes += bytes.len() as u64;
-        self.tables.push((meta, t));
+        self.tables.push((Arc::new(meta), t));
         Ok(())
     }
 
@@ -3224,6 +3387,143 @@ mod probe_tests {
         p.set_visible_limit(Some(t1));
         assert_eq!(p.get(b"b", p.visible_ts()).unwrap(), None);
         assert_eq!(p.get(b"a", p.visible_ts()).unwrap(), Some(b"1".to_vec()));
+    }
+
+    /// A level of `n` synthetic tables (all sharing one real table object): table `i` spans the keys
+    /// `k{10 i:09}` to `k{10 i + 5:09}`.
+    fn synthetic_level(db: &Db, vfs: &Arc<dyn Vfs>, n: u64) -> Vec<Tab> {
+        let mut b = crate::table::TableBuilder::new(4096, 10);
+        b.add(b"x", 1, Some(b"v"));
+        let (bytes, _) = b.finish(1);
+        let mut f = vfs.create("dummy").unwrap();
+        f.append(&bytes).unwrap();
+        let t = Arc::new(Table::open(1, vfs.clone(), "dummy", db.node.clone()).unwrap());
+        (0..n).map(|i| (Arc::new(synth_meta(i, 1 + i % 7)), t.clone())).collect()
+    }
+
+    fn synth_meta(i: u64, size: u64) -> TableMeta {
+        TableMeta {
+            id: 1000 + i,
+            size,
+            entries: 1,
+            smallest: format!("k{:09}", 10 * i).into_bytes(),
+            smallest_ts: 1,
+            largest: format!("k{:09}", 10 * i + 5).into_bytes(),
+            largest_ts: 1,
+            max_ts: 1,
+        }
+    }
+
+    /// `overlapping`, `remove_sorted` and `replace_sorted` give what a scan, a `retain` and a
+    /// sort give, on random ranges of a level of 2,000 tables, and the level stays sorted.
+    #[test]
+    fn catalog_search_and_splice_agree_with_scans() {
+        let vfs: Arc<dyn Vfs> = SimVfs::new(1);
+        let mut db = Db::open(vfs.clone(), "cat", Options::tiny(), Arc::new(ManualClock::new(1000))).unwrap();
+        db.levels[2] = synthetic_level(&db, &vfs, 2000);
+        let mut r = crate::rng::Rng::new(5);
+        for _ in 0..500 {
+            let a = r.below(21000);
+            let b = a + r.below(300);
+            let (lo, hi) = (format!("k{a:09}").into_bytes(), format!("k{b:09}").into_bytes());
+            let want: Vec<u64> = db.levels[2].iter().filter(|t| t.0.largest >= lo && t.0.smallest <= hi).map(|t| t.0.id).collect();
+            let got: Vec<u64> = db.overlapping(2, &lo, &hi).iter().map(|t| t.0.id).collect();
+            assert_eq!(got, want, "{a}..{b}");
+        }
+        for _ in 0..200 {
+            // Replace a run of up to three tables by two new ones covering the same keys.
+            let i = r.below(db.levels[2].len() as u64 - 5) as usize;
+            let k = 2 + r.below(2) as usize;
+            let old: Vec<Tab> = db.levels[2][i..i + k].to_vec();
+            let (lo, hi) = (old[0].0.smallest.clone(), old[k - 1].0.largest.clone());
+            let mid = old[0].0.largest.clone();
+            let mut m1 = synth_meta(100_000 + r.below(1 << 30), 9);
+            m1.smallest = lo;
+            m1.largest = mid.clone();
+            let mut m2 = synth_meta(200_000 + r.below(1 << 30), 11);
+            m2.smallest = [mid.clone(), vec![b'0']].concat();
+            m2.largest = hi;
+            let t = old[0].1.clone();
+            let before = db.levels[2].len();
+            replace_sorted(&mut db.levels[2], &old, vec![(Arc::new(m2), t.clone()), (Arc::new(m1), t)]);
+            assert_eq!(db.levels[2].len(), before - k + 2);
+            assert!(db.levels[2].windows(2).all(|w| w[0].0.smallest < w[1].0.smallest && w[0].0.largest < w[1].0.smallest));
+            // And take one table out by id.
+            let j = r.below(db.levels[2].len() as u64) as usize;
+            let (id, sm) = (db.levels[2][j].0.id, db.levels[2][j].0.smallest.clone());
+            remove_sorted(&mut db.levels[2], id, &sm);
+            assert!(db.levels[2].iter().all(|t| t.0.id != id));
+        }
+    }
+
+    /// Cost of picking, finding the overlap and installing at 10,000 / 100,000 / 1,000,000
+    /// tables in one level (`cargo test --release -p oliviadb-core --lib catalog_cost -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn catalog_cost() {
+        for n in [10_000u64, 100_000, 1_000_000] {
+            let vfs: Arc<dyn Vfs> = SimVfs::new(1);
+            let mut opts = Options::tiny();
+            opts.max_levels = 4;
+            let mut db = Db::open(vfs.clone(), "cat", opts, Arc::new(ManualClock::new(1000))).unwrap();
+            db.levels[1] = synthetic_level(&db, &vfs, n);
+            db.levels[2] = synthetic_level(&db, &vfs, n);
+            db.level_bytes[1] = db.levels[1].iter().map(|t| t.0.size).sum();
+            db.level_bytes[2] = db.levels[2].iter().map(|t| t.0.size).sum();
+            db.compact_ptr[1] = format!("k{:09}", 10 * (n / 2)).into_bytes();
+            let reps = 200u32;
+            let t0 = std::time::Instant::now();
+            for _ in 0..reps {
+                std::hint::black_box(db.pick_compaction());
+            }
+            let pick = t0.elapsed() / reps;
+            let inputs = vec![db.levels[1][(n / 2) as usize].clone()];
+            let t0 = std::time::Instant::now();
+            for _ in 0..reps {
+                std::hint::black_box(db.plan_compaction(1, inputs.clone()));
+            }
+            let plan = t0.elapsed() / reps;
+            let old: Vec<Tab> = db.levels[2][(n / 2) as usize..(n / 2) as usize + 2].to_vec();
+            let t = old[0].1.clone();
+            let t0 = std::time::Instant::now();
+            for i in 0..reps {
+                let mut m = synth_meta(10 * (n / 2) + 1, 3);
+                m.id = 5_000_000 + u64::from(i);
+                m.smallest = old[0].0.smallest.clone();
+                m.largest = old[1].0.largest.clone();
+                let o = db.levels[2][(n / 2) as usize..(n / 2) as usize + 2].to_vec();
+                remove_sorted(&mut db.levels[1], inputs[0].0.id, &inputs[0].0.smallest);
+                db.levels[1].insert((n / 2) as usize, inputs[0].clone());
+                replace_sorted(&mut db.levels[2], &o, vec![(Arc::new(m), t.clone())]);
+                // Put the two back (outside the measure of interest: same splice cost).
+                let back = db.levels[2][(n / 2) as usize].clone();
+                replace_sorted(&mut db.levels[2], &[back], old.clone());
+            }
+            let install = t0.elapsed() / reps;
+            // The earlier code, for comparison: sum the level, scan it for overlap, retain and sort.
+            let t0 = std::time::Instant::now();
+            for _ in 0..reps {
+                std::hint::black_box(db.levels[1].iter().map(|t| t.0.size).sum::<u64>());
+            }
+            let old_pick = t0.elapsed() / reps;
+            let (lo, hi) = (inputs[0].0.smallest.clone(), inputs[0].0.largest.clone());
+            let t0 = std::time::Instant::now();
+            for _ in 0..reps {
+                std::hint::black_box(db.levels[2].iter().filter(|t| t.0.largest >= lo && t.0.smallest <= hi).cloned().collect::<Vec<_>>());
+            }
+            let old_plan = t0.elapsed() / reps;
+            let mut copy = db.levels[2].clone();
+            let dead: std::collections::HashSet<u64> = old.iter().map(|t| t.0.id).collect();
+            let t0 = std::time::Instant::now();
+            for _ in 0..20 {
+                copy.retain(|t| !dead.contains(&t.0.id));
+                copy.push(old[0].clone());
+                copy.sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
+            }
+            let old_install = t0.elapsed() / 20;
+            eprintln!("{n} tables per level, earlier code: pick {old_pick:?}, plan (overlap) {old_plan:?}, install (retain + sort) {old_install:?}");
+            eprintln!("{n} tables per level: pick {pick:?}, plan (overlap) {plan:?}, install (2 splices + 1 remove + 1 insert) {install:?}");
+        }
     }
 
     /// An upper bound changes nothing but where the iteration ends: over memtables, level-0

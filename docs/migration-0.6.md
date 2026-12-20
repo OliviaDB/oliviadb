@@ -1,7 +1,9 @@
 # Moving to the 0.6 typed API (API 2)
 
 The 0.6 typed facade is added beside the 0.5 one, which stays as it is (design `docs/design/sdk-0.6.md`
-on the design branch, section 17). Generated code of 0.5 keeps working against 0.6 clients and servers.
+on the design branch, section 17). Generated code of 0.5 keeps working against 0.6 clients and servers:
+the generated code itself, not always the application code around it (Rust `db.update(..)` needs
+`.send()`, a Spring application may need changes: see [Upgrading to 0.6.0](upgrade-0.6.md)).
 This page says what is available now, what each language still does, and how to move. It is written for
 the people who maintain applications on generated code.
 

@@ -839,7 +839,16 @@ fn shrink_committed(out: Result<(u16, crate::native::Reply), Problem>, max_frame
 }
 
 /// Runs one JSON request through the same authenticated dispatcher as HTTP.
+/// The `shape` parameter of a collection answer is taken here as the HTTP layer takes it (issue 586,
+/// docs/network-api.md: `?shape=v2` answers the same data under one member, `items`).
 fn run(app: &App, caller: &Caller, r: &Req) -> Result<(u16, crate::native::Reply), Problem> {
+    let kind = crate::shape::kind(&r.method, &r.path);
+    if let (Some(k), true) = (kind, r.query.contains_key("shape")) {
+        let mut q = r.query.clone();
+        let v2 = crate::shape::wanted(q.remove("shape").as_deref(), None)?;
+        let out = crate::handle_sync(app, caller, &r.method, &r.path, &q, &hyper::HeaderMap::new(), &r.body)?;
+        return Ok(if v2 && out.0 == 200 { (out.0, crate::shape::to_v2(k, out.1)) } else { out });
+    }
     crate::handle_sync(app, caller, &r.method, &r.path, &r.query, &hyper::HeaderMap::new(), &r.body)
 }
 
@@ -1310,6 +1319,33 @@ where
                             if let Some(why) = cred.as_mut().and_then(|k| k.check(&app).err()) {
                                 let p = Problem::new(401, "unauthorized", why.0);
                                 break (401, Some(frame(op::ERROR, s, &error_body(401, &p.json()))));
+                            }
+                            // STARTED does not wait for credit (issue 585): only CHANGE frames count against it. With no
+                            // credit the start is fixed without a read of records: `now` is the newest position, any
+                            // other start is repeated as given.
+                            if announce.is_some() && credit.as_ref().is_some_and(|cr| cr.available() == 0) {
+                                let from = announce.clone().unwrap();
+                                let at = if from == "now" {
+                                    let (a, c2, p2) = (app.clone(), caller.clone(), paths.clone());
+                                    let r = blocking_request(&app, move || {
+                                        a.native.as_ref().filter(|n| !p2.is_empty() && p2.iter().all(|p| n.owns(p))).map(|n| n.changes(&a, &c2, &p2, "now", 1))
+                                    })
+                                    .await;
+                                    match r {
+                                        Ok(Some(Ok((_, head)))) => Some(head),
+                                        // Anything else is reported by the first poll, once credit comes.
+                                        _ => None,
+                                    }
+                                } else {
+                                    Some(from)
+                                };
+                                if let Some(at) = at {
+                                    announce = None;
+                                    let mut b = vec![];
+                                    put_lp(&mut b, at.as_bytes());
+                                    let _ = tx.send((frame(op::STARTED, s, &b), false)).await;
+                                    pos = at;
+                                }
                             }
                             // A credit-controlled stream reads the log for at most the frames it may send; with
                             // none left it keeps its position only and waits (no buffer, no poll).

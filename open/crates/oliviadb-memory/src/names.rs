@@ -11,7 +11,11 @@
 //! | the same words after folding marks, dropping a title (Dr, Prof, Mr, Ms...) and a trailing company form (Corp, Inc, Ltd, LLC...), or after "Family, Given" is turned round | 0.98 |
 //! | a nickname of the same given name (a table of common English short forms) | 0.95 |
 //! | an initial for a given name (`J.` for `John`) | 0.90 |
-//! | two adjacent letters swapped in a word of five letters or more | 0.88 |
+//! | two adjacent letters swapped in a word of five letters or more | 0.80 |
+//!
+//! The swap scores below the default `match_threshold` (0.85) on purpose: two letters swapped
+//! often make another real name (Elisa and Elias, Kristen and Kirsten, Brian and Brain), so
+//! the rule joins only where an operator lowers the threshold to 0.80 or less (#601).
 //!
 //! At most one word of a name may differ from the other's by a rule other than the first, and
 //! only names of two words or more are matched by the lower rules; a generational suffix
@@ -170,7 +174,7 @@ pub fn name_match(a: &str, b: &str) -> f32 {
         } else if (p.chars().count() == 1 && q.starts_with(p.as_str())) || (q.chars().count() == 1 && p.starts_with(q.as_str())) {
             0.90
         } else if swapped(p, q) {
-            0.88
+            0.80
         } else {
             return 0.0;
         };
@@ -239,7 +243,7 @@ mod tests {
         assert_eq!(m("Acme Corporation", "Acme Corp"), 0.98);
         assert_eq!(m("Bob Weber", "Robert Weber"), 0.95);
         assert_eq!(m("M. Lopez", "Maria Lopez"), 0.90);
-        assert_eq!(m("Maria Lopez", "Maria Lpoez"), 0.88);
+        assert_eq!(m("Maria Lopez", "Maria Lpoez"), 0.80);
         // Different people or companies stay apart.
         assert_eq!(m("John Smith Sr.", "John Smith Jr."), 0.0);
         assert_eq!(m("John Smith", "John Smith Jr"), 0.0);

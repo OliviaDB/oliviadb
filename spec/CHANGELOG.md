@@ -6,6 +6,24 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-20
+
+### Changed
+
+- The repository is REUSE 3.3 compliant (`REUSE.toml`, `LICENSES/`, a `reuse lint` step in `check.sh` and CI) and has a REUSE badge.
+
+### Added
+
+- Storage format: table format 4, LZ4 compression of data blocks with a codec byte per block
+  (`storage-format.md`).
+- Network API: agent memory alias removal (`memory_remove_alias_request` and its route), erasure
+  scope and the related memory routes (`oliviadb-api.openapi.json`).
+
+### Changed
+
+- Server limits: a long text sent to the embedder is embedded by parts instead of refused
+  (`server-limits.md`).
+
 ## [0.6.0] - 2026-12-18
 
 ### Added

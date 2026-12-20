@@ -131,7 +131,7 @@ Each step down lets one more kind of difference join, and a lower threshold can 
 | 0.96 | + title, company form, "Family, Given" | 200 of 560 = 35.7 % | 0 of 360 = 0.0 % |
 | 0.92 | + nickname | 160 of 560 = 28.6 % | 0 of 360 = 0.0 % |
 | 0.89 | + initial | 120 of 560 = 21.4 % | 0 of 360 = 0.0 % |
-| **0.85 (default)** | + two letters swapped | **83 of 560 = 14.8 %** | **0 of 360 = 0.0 %** |
+| **0.85 (default)** | (the swap rule scores 0.80 since 0.6.1 and is no longer in this row) | **83 of 560 = 14.8 %** | **0 of 360 = 0.0 %** |
 
 (Every row was run with `DEDUP_MATCH=<threshold> tools/bench/dedup/run.sh`; the first row is the 0.5
 matching plus the same-name rule, which removes the 40 false merges alone.) What the table does not show is what each
@@ -142,8 +142,11 @@ or a company form joins `Dr. Maria Lopez` with a `Maria Lopez` who is another pe
 are: a name joins only when **exactly one** entity matches; at most one word of a name may differ
 by a rule below the first; a one-word name is not matched by the lower rules; a generational suffix
 (`Jr`, `Sr`, `III`) is a word of the name, so it never joins; names one letter apart (`Mario` and `Maria`) and companies
-sharing a first word never join. A deployment that would rather keep two entities and join them
+sharing a first word never join (as long as the threshold is a real one: a `match_threshold` of 0, which the server
+accepts, is reached by a score of 0, "no rule matched", and then any name joins the tenant's only entity). A deployment that would rather keep two entities and join them
 with `memory_add_alias` sets 1.0, or above, and loses the matches in the table.
+
+The 0 % holds for this set only. In a labelled set with transposed real names (`Elisa` and `Elias`, `Brian` and `Brain`) the 0.6.0 swap rule joined 13 of 43 different pairs at the default; since 0.6.1 the swap rule scores 0.80 and joins only below the default threshold. Known open: an apposition (`Cleo Park, the engineer` and `Cleo Park, the pianist`) is not a qualifier and a title that tells the sex of a person is not yet told apart.
 
 The same-name rule is separate from the threshold: `Ada Fox (the pianist, not the engineer)` after
 `Ada Fox (the engineer)`, or a different `date_of_birth`, makes a second entity of the same name; a
@@ -163,10 +166,10 @@ entities, to be joined with `memory_add_alias`.
   writes facts should keep to one name per attribute.
 * **Names are matched exactly after folding.** Diacritics, family-name-first order, an initial, a
   nickname, a title and a company suffix each create a second entity (40 of 40 missed in each
-  category). The library's `Memory::add_alias` joins two names deliberately; the server
-  has no route for it yet, and the entities named in `entities` of a call are resolved the same way. The merge in the other direction is deliberate too: two people with the
+  category). `Memory::add_alias` of the library, and `POST /v1/admin/memory/aliases` (`memory_add_alias`) of the server,
+  join two names deliberately, and the entities named in `entities` of a call are resolved the same way. The merge in the other direction is deliberate too: two people with the
   same full name are one entity (40 of 40 false merges), because the name is the key.
-* **Names one letter apart are never merged** (no false merge among 40 + 40 + 40 + 40 + 40 pairs of
+* **Names one letter apart are never merged** at any threshold above 0 (no false merge among 40 + 40 + 40 + 40 + 40 pairs of
   similar but different names and companies). The price is the missed duplicates above: with an
   exact key, precision costs recall, and there is no setting that trades them.
 * **A value in another notation replaces the old one** (`Supersede`, 40 of 40): `30 seconds` and `30s`

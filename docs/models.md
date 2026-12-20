@@ -335,6 +335,7 @@ Every key of an `embedder` or `reranker` object:
 | `timeout_ms` | 10000 | for one request: connecting, sending and reading |
 | `budget_ms` | 20000 | the most one request takes in all, every try and wait included (1000 to 600000); below the 30 s of most agent frameworks' HTTP clients, so the agent sees an answer, not its own timeout |
 | `retries` | 2 | tries again after no connection, a timeout, 408, 429, 500, 502, 503 or 504, waiting 250 ms, 500 ms, 1 s ... or the answer's `Retry-After`, as far as `budget_ms` allows |
+| `max_input_chars` | 6000 (embedder only) | the longest text sent as one input, 64 to 1000000. Embedding services refuse an input over the model's context (8,191 tokens for OpenAI's models), so a longer text (an episode, a state value) is embedded **by parts** of this size, the first 48,000 characters of it, and its vector is the mean of the parts' vectors. When the service still answers 400, 413 or 422 the parts are halved (down to 128 characters) and the request is made again, so a model with a small context works without a setting; set the value to your model's limit to save the extra requests. The whole text is stored either way, and recall finds what lies past the embedded part by its words |
 | `concurrency` | 4 | requests to the service at a time; more wait up to `timeout_ms` |
 | `send_masked` | `false` | mask personal data before sending (needs `"masker": true`) |
 | `insecure_http` | `false` | allow a key over plain `http` to a host other than this machine |

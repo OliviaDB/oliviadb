@@ -8,6 +8,10 @@
 # The core is OLIVIADB_CORE (default ../oliviadb).
 set -eu
 cd "$(dirname "$0")"
+echo "== REUSE compliance"
+if command -v reuse >/dev/null 2>&1; then reuse lint
+elif command -v uvx >/dev/null 2>&1; then uvx --from 'reuse[charset-normalizer]' reuse lint
+else echo "reuse not installed: skipped here (CI runs it)"; fi
 for f in $(find . -name '*.json' -not -path './.git/*'); do
   python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" || { echo "bad JSON: $f"; exit 1; }
 done

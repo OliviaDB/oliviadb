@@ -8,6 +8,9 @@ before the write, so no second round trip and no race between the read and the w
 
 The members below are for `update`, `put` and `delete` in `POST /v1/txn`, and in the body of a
 single `PATCH`, `PUT` or `DELETE` of a node. The specification is `spec/native-protocol.md` 4.11.
+A single `DELETE` reads its body like a `delete` operation (since 0.6.1; 0.6.0 ignored the body and deleted
+the node and its subtree whatever it said): a guard that does not hold is 412, an unknown member is 422, a body
+that is not an object is 400, and a `DELETE` with no body is an unguarded delete as before.
 
 ## The members
 
@@ -18,6 +21,9 @@ single `PATCH`, `PUT` or `DELETE` of a node. The specification is `spec/native-p
 | `if_version` | the node (with `scope`, its subtree) | it has not changed since that version (a lost update is refused) |
 | `scope` | `if_version`, and `unchanged` | `"node"` (default) or `"aggregate"`: the node and everything below it |
 | `returning` | `update`, `put` | `true` or field names: their values after the operation, in `values` |
+
+A single `PATCH` or `PUT` of `/v1/aggregates/{path}` takes `returning` as well: its answer then carries
+`values` next to `path` and `version`, as the result of the operation in `POST /v1/txn` does.
 
 An item of a `where` or `after` array may carry a name: `{"name": "funds", "cond": {...}}`. The name
 is only echoed in the refusal; the place of the condition in its list is always there too, so a
@@ -60,6 +66,14 @@ account was posted after the screen was read. A guard over a subtree reads the s
 records of the size of an aggregate (at most 100 000 nodes; more is 413), and a profile with `rows` rules on the
 aggregate cannot use it (a change of a node the profile hides would show).
 
+**The order of the checks.** One operation is checked in this order, and the first that fails is the
+answer: a parent that is not there is 404 `parent-missing` (also for a `put` that carries `where`, and for a
+`delete` with `if_exists`: `if_exists` forgives a node that is not there, not its parent); then `if_version`
+(a node that existed at the version and has changed or been deleted since is 412 `changed`, not 404);
+then `where`, and the node itself (404 `node-missing`; a `put` that creates the node and carries a `where` is
+refused as 412 `condition-failed` with `reason: "node-missing"`, since there is no node for the condition
+to hold of).
+
 A version older than the history kept is 410, `gone`: the caller's copy is stale either way, and a client may
 treat it as it treats the change.
 
@@ -72,7 +86,7 @@ treat it as it treats the change.
 | a malformed condition | 422 | `condition` |
 
 Every problem of an operation of a transaction has `op_index`, its place in `ops` (a single write is
-operation 0). Problems that said only a status carry `reason`: 404 `node-missing` or `parent-missing`;
+operation 0). Problems that said only a status carry `reason` (on `move` and `copy` too, and a `position` before or after a twin that does not exist is `node-missing`): 404 `node-missing` or `parent-missing`;
 409 `exists`, `unique-index` or `referenced`; 422 `alias`, a second operation of the transaction that
 names the same key as an earlier one (with `alias_of`) once its `$name` is replaced, which is one mutation
 too many for a key. Branch on `type` and `reason`; `detail` is for people. The

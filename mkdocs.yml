@@ -122,7 +122,7 @@ nav:
           - Code-first schemas: code-first.md
           - SDK parity by language: sdk-parity.md
           - Moving to the 0.6 typed API: migration-0.6.md
-          - Embedded aggregates (plan): embedded-aggregates.md
+          - Embedded aggregates: embedded-aggregates.md
           - Testing: testing.md
       - Reading and writing data:
           - Queries: queries.md

@@ -17,6 +17,94 @@ Use the sink when another system is the source of record for some data and Olivi
 read side or the working copy: orders from an event stream, customers from a Debezium capture of a
 relational database, reference data.
 
+## Install
+
+The connectors are one Maven module, `com.olivia-db:oliviadb-kafka-connect` (Maven Central, from
+0.6.0; Java 17 or later, built against the Connect API of Kafka 3.9.0):
+
+```xml
+<dependency>
+  <groupId>com.olivia-db</groupId>
+  <artifactId>oliviadb-kafka-connect</artifactId>
+  <version>0.6.1</version>
+</dependency>
+```
+
+A Connect worker loads a connector from a directory of its `plugin.path` that holds the connector
+jar and the jars it needs. That directory is the **plugin archive**
+`oliviadb-kafka-connect-<version>-plugin.zip`, attached to each release of the
+[`oliviadb-java` repository](https://github.com/OliviaDB/oliviadb-java/releases) after 0.6.0
+(it holds the connector, `oliviadb-client` and Jackson; the Connect API and the Kafka client are the
+worker's own). For 0.6.0, which has no archive, build it from the tag `v0.6.0` of that repository:
+
+```sh
+git clone --branch v0.6.0 https://github.com/OliviaDB/oliviadb-java.git
+cd oliviadb-java/oliviadb-kafka-connect
+mvn -B package -DskipTests
+```
+
+Steps:
+
+1. Unzip the archive into a directory of the worker's `plugin.path`:
+
+    ```sh
+    unzip oliviadb-kafka-connect-<version>-plugin.zip -d /opt/kafka/plugins
+    ```
+
+2. Name that directory in the worker configuration (`config/connect-standalone.properties` or
+   `config/connect-distributed.properties`):
+
+    ```properties
+    plugin.path=/opt/kafka/plugins
+    ```
+
+3. Restart the worker. The two classes are then listed by the Connect REST API:
+
+    ```sh
+    curl -s http://localhost:8083/connector-plugins | grep oliviadb
+    ```
+
+4. Create the connector: POST its configuration (the `json` examples below, in a file) to the worker,
+
+    ```sh
+    curl -s -X POST -H 'Content-Type: application/json' --data @orders-to-oliviadb.json http://localhost:8083/connectors
+    ```
+
+    or, for a standalone worker, pass the same keys as a properties file:
+
+    ```sh
+    bin/connect-standalone.sh config/connect-standalone.properties orders-to-oliviadb.properties
+    ```
+
+The API key reaches the connector through a config provider (`${file:...}` above needs
+`config.providers=file` and `config.providers.file.class=org.apache.kafka.common.config.provider.FileConfigProvider`
+in the worker configuration) or as plain text in the connector configuration.
+
+### Source: OliviaDB to Kafka
+
+The source connector `com.oliviadb.kafka.connect.OliviaDbSourceConnector` publishes the change
+stream; its key's profile needs a `watch` grant on every path:
+
+```json
+{
+  "name": "shelves-from-oliviadb",
+  "config": {
+    "connector.class": "com.oliviadb.kafka.connect.OliviaDbSourceConnector",
+    "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "false",
+    "oliviadb.url": "https://oliviadb:8443",
+    "oliviadb.api.key": "${file:/etc/oliviadb/secrets.properties:api-key}",
+    "oliviadb.source.paths": "Shelf/*",
+    "oliviadb.source.topic": "oliviadb.{aggregate}"
+  }
+}
+```
+
+`oliviadb.source.from` (`now`, the default, or `start`) says where a connector with no stored
+position begins. The sink's example is in the next section; add `"oliviadb.ca.file":
+"/etc/oliviadb/server.pem"` to either when the server's certificate is not in the JVM's trust store.
+
 ## How a record becomes a write
 
 The connector maps each record to a path and fields from its configuration, then sends one request:

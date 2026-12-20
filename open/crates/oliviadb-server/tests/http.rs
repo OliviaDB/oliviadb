@@ -927,3 +927,30 @@ async fn a_413_tells_the_client_the_connection_ends() {
     assert!(out.starts_with("HTTP/1.1 413"), "{out}");
     assert!(out.to_ascii_lowercase().contains("\r\nconnection: close\r\n"), "{out}");
 }
+
+/// OliviaDB/oliviadb#599: the erasure confirmation says that a name is another name of an entity,
+/// and an admin takes a wrong join back.
+#[tokio::test(flavor = "multi_thread")]
+async fn erasure_names_the_entity_and_a_join_is_undone() {
+    let f = fixture("alias-undo");
+    let a = start(&f).await;
+    f.core.set_confirm_base(&format!("http://{a}/v1/admin/confirmations/"));
+    let (ka, adm) = (Some("Token key-a"), Some("Token key-admin"));
+    for (step, text, name, city) in [("j1", "John Smyth lives in Lyon.", "John Smyth", "Lyon"), ("j2", "J. Smyth lives in Paris.", "J. Smyth", "Paris")] {
+        let rem = json!({"step_id": step, "thread": "t", "text": text, "entities": [name], "facts": [{"entity": name, "attr": "city", "value": city}]});
+        assert_eq!(call(a, "POST", "/v1/memory/remember", ka, Some(&rem)).await.0, 200);
+    }
+    let (st, _, r) = call(a, "POST", "/v1/admin/subjects/erase", adm, Some(&json!({"entity": "J. Smyth"}))).await;
+    assert_eq!(st, 202, "{r}");
+    let msg = r["input_required"]["confirm"]["params"]["message"].as_str().unwrap();
+    assert!(msg.contains("another name of the entity John Smyth"), "{msg}");
+    let body = json!({"entity": "John Smyth", "alias": "J. Smyth"});
+    assert_eq!(call(a, "POST", "/v1/admin/memory/aliases/remove", ka, Some(&body)).await.0, 403);
+    let (st, _, r) = call(a, "POST", "/v1/admin/memory/aliases/remove", adm, Some(&body)).await;
+    assert_eq!(st, 200, "{r}");
+    // The name is no one's now: nothing to erase under it, and John Smyth is still there.
+    let (st, _, r) = call(a, "POST", "/v1/admin/subjects/erase", adm, Some(&json!({"entity": "J. Smyth"}))).await;
+    assert_eq!(st, 404, "{r}");
+    let (st, _, r) = call(a, "POST", "/v1/admin/subjects/erase", adm, Some(&json!({"entity": "John Smyth"}))).await;
+    assert_eq!(st, 202, "{r}");
+}

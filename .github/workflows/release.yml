@@ -44,6 +44,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Editions table reviewed for this release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 tools/check_editions_reviewed.py "$TAG"
       - name: musl toolchain
         if: matrix.musl
         env:
@@ -102,9 +106,24 @@ jobs:
             if [ -f "$f" ]; then cp "$f" "dist/$name/"; fi
           done
           cp open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h open/crates/oliviadb-embedded-ffi/include/oliviadb_embedded.h LICENSE LICENSE.md NOTICE THIRD_PARTY.md README.md "dist/$name/"
+          # Linux shared libraries lose their symbol table (.symtab and .strtab: 1.1 to 1.4 MB of a
+          # 4.9 to 7.7 MB library, measured on the 0.6.0 archive; the exported C interface is in
+          # .dynsym and stays). The programs keep their symbol names, for the function names of a
+          # panic backtrace. macOS libraries are handled by tools/macos/cross-build.sh.
+          if [ "$MACOS" != "true" ]; then
+            for f in "dist/$name"/*.so; do
+              if [ -f "$f" ]; then
+                before=$(nm -D --defined-only "$f" | wc -l)
+                strip --strip-unneeded "$f"
+                if [ "$(nm -D --defined-only "$f" | wc -l)" -ne "$before" ]; then echo "::error::$f lost exported symbols"; exit 1; fi
+              fi
+            done
+          fi
           # No debug info in what ships (profile.release in Cargo.toml; OliviaDB/oliviadb#274): an
-          # ELF file `file` reports "with debug_info" fails the build, and so does one over 60 MB.
+          # ELF file `file` reports "with debug_info" fails the build, and so does one over 60 MB, and
+          # so does a shared library that still has its symbol table.
           for f in "dist/$name"/*; do
+            case "$f" in *.so) if file -b "$f" | grep -q 'not stripped'; then echo "::error::$f is not stripped"; exit 1; fi;; esac
             if file -b "$f" | grep -q 'with debug_info'; then echo "::error::$f carries debug info"; exit 1; fi
             if [ "$(wc -c < "$f")" -gt 62914560 ]; then echo "::error::$f is over 60 MB"; exit 1; fi
           done
@@ -133,6 +152,9 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+    outputs:
+      # The SLSA provenance job below attests these: sha256sum of every release file, base64.
+      hashes: ${{ steps.hashes.outputs.hashes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -193,6 +215,36 @@ jobs:
           extra=$(find dist -maxdepth 1 -type f | grep -vxF -e "dist/oliviadb-$TAG.spdx.json" -e dist/SHA256SUMS -e dist/SHA256SUMS.sigstore.json | grep -v '^dist/oliviadb-.*\.tar\.gz$' || true)
           [ -z "$extra" ] || { echo "::error::files not meant as assets: $extra"; exit 1; }
           gh release create "$TAG" "$@" --title "OliviaDB $TAG" --notes-file notes.md --verify-tag
+      - name: Hashes of the release files (subjects of the SLSA provenance)
+        id: hashes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          files="oliviadb-*.tar.gz oliviadb-$TAG.spdx.json SHA256SUMS"
+          if [ -f SHA256SUMS.sigstore.json ]; then files="$files SHA256SUMS.sigstore.json"; fi
+          # shellcheck disable=SC2086
+          echo "hashes=$(sha256sum $files | base64 -w0)" >> "$GITHUB_OUTPUT"
+
+  # SLSA Build Level 3 provenance (https://slsa.dev/spec/v1.0/levels#build-l3) over the release
+  # files, made by the generic generator in its own isolated builder (the build steps above cannot
+  # forge it) and attached to the GitHub release as `oliviadb-<tag>.intoto.jsonl`. Verify with
+  # slsa-verifier, see RELEASING.md. The generator is referenced by its release tag v2.1.0, not by
+  # a commit SHA: slsa-verifier and the generator's own builder check refuse a reference that is
+  # not a semantic version tag (https://github.com/slsa-framework/slsa-github-generator#referencing-slsa-builders-and-generators).
+  provenance:
+    needs: publish
+    if: ${{ !github.event.repository.private }}
+    permissions:
+      actions: read
+      id-token: write
+      contents: write
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
+    with:
+      base64-subjects: ${{ needs.publish.outputs.hashes }}
+      provenance-name: oliviadb-${{ github.ref_name }}.intoto.jsonl
+      upload-assets: true
+      upload-tag-name: ${{ github.ref_name }}
 
   # The crates `oliviadb-embedded` (the in-process aggregates for Rust tests, docs/testing.md) is
   # built from, to crates.io, each after the crates it depends on (crates.io resolves a dependency

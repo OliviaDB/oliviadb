@@ -151,3 +151,40 @@ none is named.
     write it as an OliviaDB schema with one type per level, and run tools/bench/trees/run.sh with my node counts
     in bench_trees.py (DEEP_BRANCH, WIDE_N) to see which operations of mine are slower or faster than ltree.
     ```
+
+
+## Profile and changes of 0.6.1
+
+Measured on the same trees (33,931-node deep tree, 943-node and 157-node subtrees) against one
+server started from the 0.6.0 sources and one with the changes, on a Mac that was heavily loaded
+(load average 80 to 380; the numbers are 3 to 5 times the 0.6.1 benchmark's own, so only the ratio
+means anything, and PostgreSQL was not run: Docker did not answer on this machine, so the gap to
+PostgreSQL is stated from the table above, not re-measured). Driver: the OliviaDB half of
+`tools/bench/trees/bench_trees.py` against `oliviadb-server` directly, TLS on, one client.
+
+What a sampling profile of the server showed (share of the request thread's samples):
+
+* Subtree move, 943 nodes: about 30% re-reading every range the transaction had read, once more
+  at commit (`still_valid`), about 10% one search for referrers per node (a point scan each, which
+  is also recorded and re-read), about 30% the subtree scan itself, 10% the log sync, the rest per-node
+  decoding and key rewriting.
+* Subtree read, 943 nodes: about 90% in the storage iterator (merging the sources, decoding each entry);
+  rendering the JSON is under 10%.
+
+What changed: no re-read at commit when nothing was committed since the transaction began (the same
+check as before otherwise); no search for referrers when no type of any aggregate declares a reference to
+this one; a range read without a write of the transaction in it skips a map merge; one-byte varints are
+decoded inline (walking a table in cache: 13.0 to 9.9 to 10.6 ns an entry, best of 300 walks,
+`walk_cost` in `table.rs`).
+
+| operation (minimum of runs, loaded machine) | 0.6.0 | with the changes |
+| --- | --- | --- |
+| move_943, ms | 32 to 57 | 18 to 25 |
+| move_157, ms | 11 to 13 | 6 to 8 |
+| subtree_943, ms | 11.8 to 18.8 | 10.6 to 12.8 (inside the noise) |
+| subtree_157, ms | 2.0 to 3.6 | 1.8 to 2.2 (inside the noise) |
+
+What is not closed: the read is dominated by the iterator's per-entry cost (merge, key copy, value
+copy), which needs its own change (borrowing keys and values from the block instead of copying them
+into the merge buffer); the gap to PostgreSQL's 1.2 to 1.7 ms for a 943-node subtree stays open.
+The remaining move cost is the subtree scan and the per-node key rewrite.

@@ -153,8 +153,8 @@ fn schema_step(store: &Path, name: &str, text: &str, hash: &str, cfg: &Config) -
         return Ok(Ok(line("already applied")));
     }
     let new = oliviadb_schema::load(text).map_err(|d| oliviadb_schema::report(&format!("{name}.olv"), &d))?;
-    let old = match sys.deployed_schema(u64::MAX).map_err(|e| e.to_string())? {
-        Some(j) => oliviadb_schema::canon::parse_json(&j).map_err(|e| format!("{}: the deployed schema: {e}", store.display()))?,
+    let old = match crate::schema_cmd::current_deployed(&sys, store)? {
+        Some(sc) => sc,
         None => oliviadb_schema::Schema { name: new.name.clone(), version: 0, aggregates: vec![], indexes: vec![], profiles: vec![] },
     };
     let p = oliviadb_schema::plan::plan(&old, &new);

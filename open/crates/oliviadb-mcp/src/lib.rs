@@ -977,6 +977,11 @@ impl Server {
             ),
             (
                 Profile::Admin,
+                json!({"name": "memory_remove_alias", "title": "Take a name off an entity", "description": "Undo a join: `alias` stops being a name of the entity `entity`, and write-time matching never joins it to that entity again, so the next write under the name makes another entity. The entity's own name cannot be removed. Facts already written under the name stay with the entity (memory does not keep which name a fact came in under): retract or rectify them.",
+                "inputSchema": obj(json!({"entity": {"type": "string"}, "alias": {"type": "string"}}), &["entity", "alias"]), "annotations": ann(false, true, true)}),
+            ),
+            (
+                Profile::Admin,
                 json!({"name": "memory_erase_subject", "title": "Erase a data subject", "description": "Erase everything about a person by destroying their key. Needs a confirmation completed outside this channel. With purge, the recall index is purged afterwards (memory_index_purge).",
                 "inputSchema": obj(json!({"entity": {"type": "string"}, "purge": {"type": "boolean"}, "request_state": {"type": "string"}, "confirm": {"type": "boolean"}}), &["entity"]), "annotations": ann(false, true, true)}),
             ),
@@ -2658,6 +2663,11 @@ impl Server {
                 self.core.mem.add_alias(&self.tenant, &entity, &alias).map_err(|e| e.to_string())?;
                 Ok(text_result(format!("{alias} is another name of {entity}"), json!({"entity": entity, "alias": alias})))
             }
+            "memory_remove_alias" => {
+                let (entity, alias) = (req("entity")?, req("alias")?);
+                self.core.mem.remove_alias(&self.tenant, &entity, &alias).map_err(|e| e.to_string())?;
+                Ok(text_result(format!("{alias} is no longer a name of {entity}"), json!({"entity": entity, "alias": alias, "removed": true})))
+            }
             "memory_erase_subject" => {
                 let entity = req("entity")?;
                 // Multi round-trip: the confirmation lives in sealed request state; the
@@ -2688,6 +2698,8 @@ impl Server {
                 if !self.core.mem.has_subject(&self.tenant, &entity).map_err(|e| e.to_string())? {
                     return Err(format!("not found: subject {entity}"));
                 }
+                let scope = self.core.mem.subject_scope(&self.tenant, &entity).map_err(|e| e.to_string())?;
+                let scope = if scope.is_empty() { scope } else { format!("{scope} ") };
                 let nonce = b64(&random::<12>());
                 let purge = a["purge"].as_bool() == Some(true);
                 let ttl = 15 * 60 * 1000;
@@ -2704,7 +2716,7 @@ impl Server {
                     },
                 );
                 Ok(
-                    json!({"resultType": "input_required", "inputRequests": {"confirm": {"method": "elicitation/create", "params": {"mode": "url", "message": format!("Erasing everything about {entity} cannot be undone. Another operator with the admin profile confirms it at the URL."), "url": url}}}, "requestState": state}),
+                    json!({"resultType": "input_required", "inputRequests": {"confirm": {"method": "elicitation/create", "params": {"mode": "url", "message": format!("Erasing everything about {entity} cannot be undone. {}Another operator with the admin profile confirms it at the URL.", scope), "url": url}}}, "requestState": state}),
                 )
             }
             "memory_index_purge" => {
@@ -2903,6 +2915,8 @@ fn describe_params(tool: &mut Value) {
             ("memory_export_subject", "entity") | ("memory_erase_subject", "entity") => "the name of the data subject (a person)",
             ("memory_add_alias", "entity") => "the entity, by any name it already has (created when new)",
             ("memory_add_alias", "alias") => "the other name to add",
+            ("memory_remove_alias", "entity") => "the entity, by any name it has",
+            ("memory_remove_alias", "alias") => "the name to take off the entity",
             ("memory_erase_subject", "purge") => "also purge the recall index right after the erasure",
             ("memory_erase_subject", "request_state") => {
                 "clients of revisions 2025-06-18 and 2025-11-25 only: the request_state of the first call's answer (status confirmation_required), after another admin confirmed at its confirm_with"

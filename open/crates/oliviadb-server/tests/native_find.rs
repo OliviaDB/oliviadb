@@ -18,8 +18,17 @@ aggregate Customer {
 index customer_by_email on Customer(email) unique
 index customer_by_name_city on Customer(name, city)
 index customer_by_name on Customer(name)
+aggregate Merchant {
+  key id: string(4)
+  1 name: string(20)
+  2 city: string(20)
+  3 tag: string(20) optional
+}
+index merchant_by_city on Merchant(city) where tag = hot
+index merchant_by_tag on Merchant(tag) async
 profile p for service "svc" {
   get Customer/{id}
+  get Merchant/{id}
   insert Customer
   lookup customer_by_email -> Customer
   lookup customer_by_name_city -> Customer
@@ -57,6 +66,32 @@ fn find_without_an_index_is_refused_not_scanned() {
     assert!(e.detail.contains("index <name> on Customer(city)"), "{}", e.detail);
     let e = t.run("GET", "/v1/find/Customer?by=email", Value::Null).unwrap_err();
     assert_eq!(e.status, 422, "{}", e.detail);
+    let e = t.run("GET", "/v1/find/Nope?by=email&key=a", Value::Null).unwrap_err();
+    assert_eq!(e.status, 404, "{}", e.detail);
+}
+
+#[test]
+fn find_on_a_type_with_no_index_or_an_unusable_one_is_422_with_the_reason() {
+    // Issue 592; queries.md: without such an index the request is refused, 422 `no-index`, naming the index to declare.
+    let t = T::with_schema(
+        "find592",
+        &SCHEMA.replace("aggregate Merchant {", "aggregate Shop {\n  key id: string(4)\n  1 name: string(20)\n}\naggregate Merchant {"),
+    );
+    let e = t.run("GET", "/v1/find/Shop?by=name&key=x", Value::Null).unwrap_err();
+    assert_eq!(e.status, 422, "{}", e.detail);
+    assert!(e.detail.contains("index <name> on Shop(name)"), "{}", e.detail);
+    assert_eq!(e.json()["type"], "https://olivia-db.com/problems/no-index");
+    // A partial or an asynchronous index is named as not used, not suggested again.
+    for (by, what) in [("city", "partial"), ("tag", "asynchronous")] {
+        let e = t.run("GET", &format!("/v1/find/Merchant?by={by}&key=x"), Value::Null).unwrap_err();
+        assert_eq!(e.status, 422, "{}", e.detail);
+        assert!(e.detail.contains(what) && !e.detail.contains("declare"), "{}", e.detail);
+    }
+    // A field the type does not have.
+    let e = t.run("GET", "/v1/find/Customer?by=nosuch&key=x", Value::Null).unwrap_err();
+    assert_eq!(e.status, 422, "{}", e.detail);
+    assert!(e.detail.contains("no field nosuch") && !e.detail.contains("declare"), "{}", e.detail);
+    // A type that does not exist stays 404.
     let e = t.run("GET", "/v1/find/Nope?by=email&key=a", Value::Null).unwrap_err();
     assert_eq!(e.status, 404, "{}", e.detail);
 }

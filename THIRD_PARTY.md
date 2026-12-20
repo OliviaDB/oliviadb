@@ -20,7 +20,7 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | microsoft/harrier-oss-v1-0.6b | MIT | 596.0M | 1203.6 MB | `config.json` eb15983a1c7f53ec…, `model.safetensors` 6bb124227f33c3db…, `tokenizer.json` def76fb086971c78… | https://huggingface.co/microsoft/harrier-oss-v1-0.6b |
 | Alibaba-NLP/gte-reranker-modernbert-base | Apache-2.0 | 149.6M | 602.0 MB | `config.json` c9316ff715158502…, `model.safetensors` 13c533d902d6a48f…, `tokenizer.json` 2aea6ff4701d063e… | https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base |
 
-## Rust crates (419)
+## Rust crates (420)
 
 | crate | version | licence | repository |
 |---|---|---|---|
@@ -196,6 +196,7 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | lock_api | 0.5.0 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot |
 | log | 0.4.35 | MIT OR Apache-2.0 | https://github.com/rust-lang/log |
 | lru-slab | 0.1.3 | MIT OR Apache-2.0 OR Zlib | https://github.com/Ralith/lru-slab |
+| lz4_flex | 0.14.2 | MIT | https://github.com/pseitz/lz4_flex |
 | macro_rules_attribute | 0.2.3 | Apache-2.0 OR MIT OR Zlib | https://github.com/danielhenrymantilla/macro_rules_attribute-rs |
 | macro_rules_attribute-proc_macro | 0.2.3 | Apache-2.0 OR MIT OR Zlib | https://github.com/danielhenrymantilla/macro_rules_attribute-rs |
 | md-5 | 0.11.0 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |

@@ -1116,6 +1116,22 @@ fn a_pattern_is_bounded_by_bytes_and_by_the_number_of_calls() {
     assert!(!few.is_empty() && few.len() < 12, "{}", few.len());
 }
 
+/// OliviaDB/oliviadb#610: a pattern whose first step is a GU, cut by its byte cap, is answered
+/// with the cut run (the results of its own steps), not with the ordinary read-ahead of the GU:
+/// that runs unqualified GNPs, which the client would give to the qualified calls of the
+/// pattern's next steps (spec/dli-programs.md 3.6: results belong to the step they are of).
+#[test]
+fn a_cut_pattern_that_starts_with_a_gu_is_not_answered_by_the_record_walk() {
+    let e = engine_opts(Options { pattern_bytes: Some(1), ..Options::default() });
+    let pt = dossier_pattern(5);
+    let (mut a, mut b) = (sched(&e), sched(&e));
+    first_call(&e, &mut a, &pt);
+    first_call(&e, &mut b, &pt);
+    let ahead = e.read_ahead_pattern(&mut a, 1, &pt, 64, 1 << 20);
+    assert_eq!(seen(&ahead), by_call(&e, &mut b, &pt, pt.advance(pt.first(), oliviadb_dli::pattern::Outcome::Found), 1));
+    assert_eq!(ahead.len(), 1, "{:?}", seen(&ahead));
+}
+
 #[test]
 fn the_switch_of_the_server_runs_no_pattern() {
     let e = engine_opts(Options { pattern_bytes: Some(0), ..Options::default() });

@@ -16,6 +16,12 @@
 //!   entry is needed by one; every logical child's logical parent exists; physically
 //!   paired logical children exist in pairs.
 //!
+//! * Record locality (issue 436): for each database, the stored bytes of a database record
+//!   (a root and its dependents, one contiguous key range) against the store's block size, the
+//!   share of records that cannot fit one block, the segment types a record spans, and an
+//!   information finding `locality-order` where a child type sits in hierarchic order behind a
+//!   sibling whose occurrences fill the record.
+//!
 //! Findings carry a severity, a stable code, the database and the key (hexadecimal).
 
 use crate::ebcdic::Charset;
@@ -62,6 +68,132 @@ pub struct DbSummary {
     pub segments: u64,
     pub index_entries: u64,
     pub link_entries: u64,
+    pub locality: Locality,
+}
+
+/// Upper bounds, in blocks, of the record-size classes of [`Locality::classes`]; the last class
+/// is everything above the last bound.
+pub const LOCALITY_CLASSES: [u64; 4] = [1, 2, 4, 16];
+
+/// What one segment type takes in the records of a database.
+#[derive(Debug, Clone, Default)]
+pub struct TypeLocality {
+    pub name: String,
+    pub level: u8,
+    pub segments: u64,
+    /// Stored bytes (key and value) of all its segments.
+    pub bytes: u64,
+    /// Records that hold at least one occurrence.
+    pub records: u64,
+    /// Sum over those records of the stored bytes before the first occurrence in the record.
+    pub first_offset_sum: u64,
+}
+
+impl TypeLocality {
+    /// Mean stored bytes between the start of a record and its first occurrence of this type.
+    pub fn mean_first_offset(&self) -> u64 {
+        self.first_offset_sum.checked_div(self.records).unwrap_or(0)
+    }
+}
+
+/// The size of the database records of one database against the block size of its store. The
+/// bytes are the stored entries as the engine counts them before block compression (the
+/// block size is a limit on those), so "blocks" is the least number of data blocks the record
+/// needs, not a count of the blocks it touches: that depends on where the record falls in its
+/// blocks and is what `stats.blocks.data_blocks` of a call reports.
+#[derive(Debug, Clone, Default)]
+pub struct Locality {
+    pub block_size: u64,
+    pub records: u64,
+    pub bytes: u64,
+    pub max_record_bytes: u64,
+    /// Records needing more than one block.
+    pub multi_block: u64,
+    /// Records by least blocks needed: up to 1, 2, 4 and 16 blocks ([`LOCALITY_CLASSES`]), and more.
+    pub classes: [u64; 5],
+    /// The types in hierarchic order.
+    pub types: Vec<TypeLocality>,
+    /// Data set groups other than the primary one: each holds some types apart from the
+    /// record's range, so a whole-record read costs one more range each (not counted above).
+    pub secondary_groups: u64,
+}
+
+impl Locality {
+    fn finish_record(&mut self, bytes: u64) {
+        self.records += 1;
+        self.bytes += bytes;
+        self.max_record_bytes = self.max_record_bytes.max(bytes);
+        let blocks = bytes.div_ceil(self.block_size.max(1)).max(1);
+        if blocks > 1 {
+            self.multi_block += 1;
+        }
+        let class = LOCALITY_CLASSES.iter().position(|&b| blocks <= b).unwrap_or(LOCALITY_CLASSES.len());
+        self.classes[class] += 1;
+    }
+
+    pub fn to_json(&self) -> Json {
+        let mut m = BTreeMap::new();
+        m.insert("block_size".into(), Json::Int(self.block_size as i64));
+        m.insert("records".into(), Json::Int(self.records as i64));
+        m.insert("record_bytes_mean".into(), Json::Int(self.bytes.checked_div(self.records).unwrap_or(0) as i64));
+        m.insert("record_bytes_max".into(), Json::Int(self.max_record_bytes as i64));
+        m.insert("records_over_one_block".into(), Json::Int(self.multi_block as i64));
+        m.insert("secondary_groups".into(), Json::Int(self.secondary_groups as i64));
+        let names = ["1", "2", "3-4", "5-16", "17+"];
+        m.insert("records_by_blocks_needed".into(), Json::Obj(names.iter().zip(self.classes).map(|(n, c)| (n.to_string(), Json::Int(c as i64))).collect()));
+        let ts = self
+            .types
+            .iter()
+            .map(|t| {
+                let mut o = BTreeMap::new();
+                o.insert("segment".into(), Json::Str(t.name.clone()));
+                o.insert("level".into(), Json::Int(t.level as i64));
+                o.insert("segments".into(), Json::Int(t.segments as i64));
+                o.insert("bytes".into(), Json::Int(t.bytes as i64));
+                o.insert("records".into(), Json::Int(t.records as i64));
+                o.insert("first_offset_mean".into(), Json::Int(t.mean_first_offset() as i64));
+                Json::Obj(o)
+            })
+            .collect();
+        m.insert("types".into(), Json::Arr(ts));
+        Json::Obj(m)
+    }
+
+    pub fn to_text(&self) -> String {
+        if self.records == 0 {
+            return String::new();
+        }
+        let pct = |n: u64| n as f64 * 100.0 / self.records as f64;
+        let mut s = format!(
+            "  record locality: {} records, mean {} bytes, largest {} bytes, block size {}; {} ({:.1}%) need more than one block\n",
+            self.records,
+            self.bytes / self.records,
+            self.max_record_bytes,
+            self.block_size,
+            self.multi_block,
+            pct(self.multi_block)
+        );
+        let names = ["1 block", "2 blocks", "3-4 blocks", "5-16 blocks", "17+ blocks"];
+        let parts: Vec<String> = names.iter().zip(self.classes).filter(|c| c.1 > 0).map(|(n, c)| format!("{n}: {c}")).collect();
+        s += &format!("    records by blocks needed: {}\n", parts.join(", "));
+        if self.secondary_groups > 0 {
+            s += &format!(
+                "    {} secondary data set group(s): a whole-record read takes one more range for each group it has segments in\n",
+                self.secondary_groups
+            );
+        }
+        for t in &self.types {
+            s += &format!(
+                "    {:<10} level {} {:>10} segments {:>12} bytes, first occurrence {} bytes into a record\n",
+                t.name,
+                t.level,
+                t.segments,
+                t.bytes,
+                t.mean_first_offset()
+            );
+        }
+        s
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -133,6 +265,7 @@ impl CheckReport {
                 m.insert("segments".into(), Json::Int(d.segments as i64));
                 m.insert("index_entries".into(), Json::Int(d.index_entries as i64));
                 m.insert("link_entries".into(), Json::Int(d.link_entries as i64));
+                m.insert("locality".into(), d.locality.to_json());
                 Json::Obj(m)
             })
             .collect();
@@ -163,6 +296,7 @@ impl CheckReport {
         }
         for d in &self.databases {
             s += &format!("database {}: {} segments, {} index entries, {} logical-link entries\n", d.name, d.segments, d.index_entries, d.link_entries);
+            s += &d.locality.to_text();
         }
         for f in &self.findings {
             s += &format!(
@@ -390,6 +524,10 @@ impl System {
         let mut sum = DbSummary { name: dbn.clone(), ..Default::default() };
         let mut pass = Pass::default();
         let mut known_layouts: HashMap<u32, bool> = HashMap::new();
+        sum.locality.block_size = db.options().block_size as u64;
+        sum.locality.secondary_groups = st.dbd.groups.len().saturating_sub(1) as u64;
+        sum.locality.types = st.dbd.segments.iter().map(|g| TypeLocality { name: g.name.clone(), level: g.level, ..Default::default() }).collect();
+        let (mut rec_bytes, mut seen_in_record) = (0u64, vec![false; st.dbd.segments.len()]);
         let lp_key = |d: &str, s: &str, ck: &[u8]| self.lp_key(d, s, ck);
         while it.valid() && it.key().starts_with(&pre) {
             let key = it.key().to_vec();
@@ -418,6 +556,21 @@ impl System {
             path.resize(depth - 1, None);
             path.push(Some(key.clone()));
             let stored = it.value();
+            // Record locality: a root starts a record; every segment adds its stored entry.
+            if depth == 1 && rec_bytes > 0 {
+                sum.locality.finish_record(rec_bytes);
+                rec_bytes = 0;
+                seen_in_record.iter_mut().for_each(|b| *b = false);
+            }
+            let tl = &mut sum.locality.types[ty];
+            tl.segments += 1;
+            tl.bytes += (key.len() + stored.len()) as u64;
+            if !seen_in_record[ty] {
+                seen_in_record[ty] = true;
+                tl.records += 1;
+                tl.first_offset_sum += rec_bytes;
+            }
+            rec_bytes += (key.len() + stored.len()) as u64;
             let data = st.data(stored);
             // Data length by the DBD.
             if seg.is_variable() {
@@ -524,7 +677,59 @@ impl System {
             }
             it.next()?;
         }
+        if rec_bytes > 0 {
+            sum.locality.finish_record(rec_bytes);
+        }
+        self.locality_advice(st, &sum.locality, sink);
         Ok((sum, pass))
+    }
+
+    /// `locality-order` (information): a child type whose first occurrence lies, on average, more
+    /// than a block into the record because an earlier sibling type, with its dependents, takes
+    /// at least a block of every record. The position of a segment in a record follows hierarchic
+    /// order (the order of the SEGM statements), and twins of a type are unbounded, so what is
+    /// declared behind such a type is not in the first block of the record. Whether it matters
+    /// depends on how often programs read it: confirm with `stats.blocks` of the calls
+    /// (docs/storage-layout.md, "Whole-record reads").
+    fn locality_advice(&self, st: &Arc<Store>, l: &Locality, sink: &mut Sink) {
+        if l.records == 0 || l.block_size == 0 {
+            return;
+        }
+        let segs = &st.dbd.segments;
+        // Stored bytes of a type and of all its dependents.
+        let mut sub: Vec<u64> = l.types.iter().map(|t| t.bytes).collect();
+        for i in (0..segs.len()).rev() {
+            if let Some(p) = segs[i].parent {
+                sub[p] += sub[i];
+            }
+        }
+        let dbn = &st.dbd.name;
+        for x in 0..segs.len() {
+            let Some(p) = segs[x].parent else { continue };
+            if l.types[x].records == 0 || l.types[x].mean_first_offset() < l.block_size {
+                continue;
+            }
+            let Some(y) = (0..x).filter(|&y| segs[y].parent == Some(p)).find(|&y| sub[y] / l.records >= l.block_size && sub[y] > sub[x]) else { continue };
+            sink.add(
+                Severity::Info,
+                "locality-order",
+                st.db_ix,
+                Some(dbn),
+                None,
+                format!(
+                    "segment {} begins on average {} bytes into a record (block size {}) because {} and its dependents, declared before it under {}, take {} bytes per record; \
+                     declare {} before {} if programs read it often",
+                    segs[x].name,
+                    l.types[x].mean_first_offset(),
+                    l.block_size,
+                    segs[y].name,
+                    segs[p].name,
+                    sub[y] / l.records,
+                    segs[x].name,
+                    segs[y].name
+                ),
+            );
+        }
     }
 
     /// Compare the stored secondary-index and logical-link entries of a database with the

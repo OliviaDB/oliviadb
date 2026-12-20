@@ -61,7 +61,7 @@ state; `CURRENT` is replaced by writing `CURRENT.tmp` and renaming it.
 ## Table
 
 ```
-table  = (data_block filter_partition)* index_partition* top_index footer   (format 3)
+table  = (data_block filter_partition)* index_partition* top_index footer   (format 3 and 4)
 table  = data_block* filter_partition* index_block footer                  (format 2, read only)
 ```
 
@@ -87,6 +87,23 @@ entry   = shared:varint unshared:varint vlen:varint ts:u64 key_suffix:unshared b
 A writer puts a restart point every 8 entries (every 16 before 2026-12-03); a reader takes
 the restart points from the restart array, so it reads any interval. `vlen = 0` is a tombstone; otherwise the value has `vlen - 1` bytes.
 The CRC covers everything before it.
+
+Format 4 (magic `HDBTBL04`, written when a codec other than `none` is chosen) replaces the
+last 4 bytes of a data block by a codec trailer. The stored block is
+`payload ulen:u32 codec:u8 crc:u32`: `payload` is the block above without its CRC (entries,
+restart array, restart count), compressed when `codec` is 1 (LZ4 block format, lz4_flex
+0.14.2 pinned, so equal input gives equal bytes on every replica) and as it is when `codec` is
+0 (a block that does not shrink is kept as it is); `ulen` is the uncompressed size; the CRC
+covers all stored bytes before it, so damage is found before decompression. A reader checks
+the CRC, then the codec (an unknown one, such as 2, reserved for ZSTD, is corruption), then
+that `ulen` is at most 1 GiB and at most 255 times the stored size, before it allocates
+anything, and that the decompressed size equals `ulen`. A table with a codec packs its data
+blocks (no padding to 4096; a block closes at the block size uncompressed) and a block's filter
+partition follows it; index partitions keep their alignment. Format 3 tables (codec `none`,
+byte for byte what earlier versions wrote) and format 4 tables are both read, a tree may hold
+both, and compaction writes the tables of the current `compression` option. Room for
+encryption (compress, then encrypt) and range deletes is not reserved yet: either is a new
+format version.
 
 **Filter partition** (one per data block): a Bloom filter over the distinct user keys of
 that block, `bits ‖ k:u8 ‖ crc:u32`. Key hash: FNV-1a 64 of the key followed by the

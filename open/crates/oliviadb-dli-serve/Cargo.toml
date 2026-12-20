@@ -8,10 +8,10 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.0" }
-oliviadb-core = { path = "../oliviadb-core", version = "=0.6.0" }
-oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.6.0" }
-oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.0" }
+oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.1" }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.6.1" }
+oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.6.1" }
+oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.1" }
 
 # mmap/dlopen: Unix only (elsewhere the functions fail saying so).
 [target.'cfg(unix)'.dependencies]

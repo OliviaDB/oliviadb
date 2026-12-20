@@ -195,7 +195,8 @@ The customer Acme prefers invoices in EUR.
 
 * **Stores:** one document per memory record (content, scope, categories, importance, times and
   the embedding), one namespace per scope path, under `root` (default `["crewai", "memory"]`).
-* **Limits:** OliviaDB takes vectors of any length, so the adapter keeps the first vector length
+* **Limits:** `save(records)` is not atomic: it writes the records one by one, and a record the server refuses
+  leaves the ones before it stored. OliviaDB takes vectors of any length, so the adapter keeps the first vector length
   written under a root and refuses a write or search with another one (`ValueError`): keep one
   embedding model per root. CrewAI's `Memory` needs a real LLM for consolidation (a `remember`
   that finds a similar record) and for `depth="deep"` recall; the adapter does not call one. The search is by CrewAI's embeddings, not OliviaDB's
@@ -270,7 +271,8 @@ I play the cello on Sundays.
   not only from `thread`. `OliviaDBMemoryBlock(..., thread_only=True)` recalls only the episodes of
   `thread` (facts are then left out; needs a server of 0.6.0).
 * **Source:** [`adapters/llamaindex`](https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/llamaindex).
-  Tested with llama-index-core 0.14.
+  Tested with llama-index-core 0.14.26; the package requires `llama-index-core>=0.14.24,<0.15` (a resolver
+  refuses 0.14.23).
 
 !!! agent "Ask your agent"
     ```text
@@ -340,7 +342,13 @@ I am allergic to peanuts.
 * **Stores:** under `root` (default `["google-adk"]`): a document per session, the session's
   events appended one document each, one document of app state and one per user's state; memory
   is one searchable document per event with text, per app and user.
-* **Limits:** one event over 1 MiB is refused with 413.
+* **Limits:** one event over 1 MiB is refused with 413. `append_event` raises ADK's `StaleSessionError` for a
+  `Session` object that is behind the stored session (another writer appended since it was loaded, or two
+  appends on one `Session` object at once), and stores nothing; as of 0.6.0, load the session again and append
+  to that. `OliviaDBMemoryService(client, root=..., only_matches=True, min_score=None)`: by default only
+  memories that share a word with the query are returned (as ADK's in-memory service does); `only_matches=False`
+  ranks every memory of the user, so an unrelated query still returns some. `min_score` is on the rank-fusion
+  scale, about 0.01 to 0.05, so a value such as 0.5 returns nothing, even for an exact match.
 * **Source:** [`adapters/google-adk`](https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/google-adk).
   Built and tested against google-adk 2.15.1 (accepts 2.15 up to 3); needs Python 3.11 or later.
 
@@ -396,7 +404,11 @@ asyncio.run(main())
 
 * **Stores:** one document per item under `root` (default `["openai-agents", "sessions"]`,
   one namespace per session id); `ttl_ms=` makes items expire.
-* **Limits:** a single item over 1 MiB is refused with 413.
+* **Limits:** a single item over 1 MiB is refused with 413. `add_items` is all or nothing only where the
+  server refuses an item and within one process: a batch is appended item by item under a lock of the process,
+  and the items already appended are deleted again when one fails. Two processes that add to one session
+  interleave their items, and a connection that drops mid-batch can leave part of it (the deletes are
+  best effort).
 * **Source:** [`adapters/openai-agents`](https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/openai-agents).
   Tested with openai-agents 0.26.
 
@@ -636,7 +648,11 @@ It prints `1 [ { type: 'text', text: 'My order 1234 is late.' } ]`.
 * **Pending signals:** `enqueuePendingSignal`, `claimPendingSignals`, `listPendingSignals`,
   `cancelPendingSignals`, `setSignalRun`, `getSignalRun`, `closeSignalRun` and
   `releaseQueuedRows` keep Mastra's pending signals in OliviaDB with the other rows, under the same
-  `root`, so they survive a restart and are seen by every process over the same root.
+  `root`, so they survive a restart and are seen by every process over the same root. They are safe with one
+  storage object in a process (Mastra's conformance suite for pending signals passes with one object). Across
+  storage objects over one root, as with two processes, one case is not: a claim that races with `closeSignalRun`
+  from the other can leave signals claimed by a closed run, which are then no longer pending and are lost
+  (OliviaDB/oliviadb#405, open). Until that is closed, claim and close the signals of one run from one process.
 * **Limits:** a concurrent change to the same thread is reported (`OliviaDbConflictError`), not
   lost; retry it. Every operation first reads **all rows of the root** (every thread, message and
   resource of every user under it) and operations of one storage object run one at a time, so the
@@ -663,12 +679,12 @@ It prints `1 [ { type: 'text', text: 'My order 1234 is late.' } ]`.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-langchain4j</artifactId>
-  <version>0.6.0</version>
+  <version>0.6.1</version>
 </dependency>
 ```
 
 `OliviaDbChatMemoryStore` is LangChain4j's `ChatMemoryStore`: the messages of one memory id are
-one document, replaced by `updateMessages`. `OliviaDbEmbeddingStore` is an
+one document each, and `updateMessages` writes only what changed. `OliviaDbEmbeddingStore` is an
 `EmbeddingStore<TextSegment>` (vectors searched by cosine similarity in OliviaDB, with metadata
 filters). Pass the chat store to `MessageWindowChatMemory.builder().chatMemoryStore(store)`.
 
@@ -707,8 +723,11 @@ It prints `2 messages, the first: Give me an email receipt.`
 * **Memory ids:** the id is the document key as text: `42` (Integer) and `"42"` (String) are one
   chat (LangChain4j's in-memory store keeps them apart), and a null or blank id is refused with an
   `IllegalArgumentException`.
-* **Limits:** a single message over 1 MiB (1,048,576 bytes) is refused with 413. A chat stored as one
-  document by versions before 0.6 is still read, and replaced at the next update.
+* **Limits:** a single message over 1 MiB (1,048,576 bytes) of request body is refused with 413. The message is
+  LangChain4j's JSON, stored as a JSON string in the document, so it is escaped twice: about 1 MiB of plain text
+  fits (1,048,389 characters were accepted), and text with quotes or backslashes reaches the limit at about a
+  quarter of that (262,097 characters of quotes were). A chat stored as one document by versions before 0.6 is
+  still read, and replaced at the next update.
 * **Source:** [`adapters/langchain4j`](https://github.com/OliviaDB/oliviadb-java/tree/main/adapters/langchain4j).
   Tested with LangChain4j 1.24. The Java client is shared by threads; make one per process.
 
@@ -725,7 +744,7 @@ It prints `2 messages, the first: Give me an email receipt.`
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-spring-ai</artifactId>
-  <version>0.6.0</version>
+  <version>0.6.1</version>
 </dependency>
 ```
 
@@ -776,11 +795,21 @@ It prints `2 messages, the first: Give me an email receipt.` and `true`.
   A single message over 1 MiB is refused. A message's metadata (user and system messages) or
   properties (assistant messages) and its media (URI, text or bytes) are stored and read back;
   tool calls and tool responses are not kept. `saveAll` sends one request per message.
-* **Deprecation:** in Spring AI 2.1.0 `ChatMemoryRepository`, `MessageWindowChatMemory` and
-  `InMemoryChatMemoryRepository` are deprecated for removal; the replacement is `SessionRepository`
-  (spring-ai-session). This adapter implements `ChatMemoryRepository` only: there is no OliviaDB
-  `SessionRepository` yet, and `OliviaDbVectorStore` does not yet support `upsert` or a search by
-  query embedding (both are open gaps).
+* **The orphan sweep uses the writers' clocks.** A generation's id carries the writer's time
+  (`System.currentTimeMillis()`), and a sweep removes the generations older than `orphanGrace` by that time, so
+  the clocks of the processes that save to one conversation must agree to within the grace (default 5
+  minutes), or a save that is still writing can be swept.
+* **Deprecation, and `OliviaDbSessionRepository`:** in Spring AI 2.1.0 `ChatMemoryRepository`,
+  `MessageWindowChatMemory` and `InMemoryChatMemoryRepository` are deprecated for removal; the replacement is
+  `SessionRepository` (spring-ai-session). The adapter has both: `OliviaDbChatMemoryRepository` above, and
+  `com.oliviadb.springai.OliviaDbSessionRepository`, Spring AI's `SessionRepository` on agent state:
+  `new OliviaDbSessionRepository(db)` or `new OliviaDbSessionRepository(db, root)`, root namespace by default
+  `["spring-ai", "sessions"]`. Session and event ids are keyed by their SHA-256, so any id is a valid key.
+  Every change of a session is a compare-and-set on its document, which makes `saveIfAbsent` and
+  `appendEvents` atomic against other writers; a write that fails part way (an event over the 1 MiB document
+  limit, a dropped connection) undoes what it wrote on a best-effort basis, and if the connection stays down
+  while it does, what it could not delete is left. It needs a server of 0.6.0 or later. `OliviaDbVectorStore` has `upsert(List<EmbeddedDocument>)` and
+  `similaritySearch(float[] queryEmbedding, SearchRequest)`.
 * **Source:** [`adapters/spring-ai`](https://github.com/OliviaDB/oliviadb-java/tree/main/adapters/spring-ai).
   Tested with Spring AI 2.1.
 
@@ -815,15 +844,15 @@ It prints `2 messages, the first: Give me an email receipt.` and `true`.
 * The limit is on the **request body**: 1 MiB (1,048,576 bytes), HTTP 413 `body-too-large`, see
   [limits](limits.md). The body is the JSON of the whole request, so the value's JSON encoding
   counts (quotes and backslashes are escaped, and a JSON string inside a document is escaped
-  twice); the Python client in 0.5.5 also writes every non-ASCII character as a `\uXXXX` escape,
-  6 bytes for a character in the Basic Multilingual Plane and 12 for an emoji. What the adapters
-  do about it:
+  twice); before 0.6.0 the Python client also wrote every non-ASCII character as a `\uXXXX` escape (6 bytes for a character in
+  the Basic Multilingual Plane, 12 for an emoji); 0.6.0 sends UTF-8 over HTTP, so a character counts as its 2 to 4
+  UTF-8 bytes and the adapters are no longer affected. What the adapters do about it:
 
   | Adapter | Large values |
   | --- | --- |
   | LangGraph (`OliviaDBSaver`) | A channel value, a pending write, a checkpoint or its metadata over 256 K characters of base64 is split into pieces in the `parts` namespace of the thread; the document that names them is written last. |
   | Vercel AI SDK (`saveChat`) | A chat over 256 K characters of JSON is split by messages into pieces next to the chat document, replaced as a whole. One message over 1 MiB is refused with the server's 413. |
-  | LangChain4j (`OliviaDbChatMemoryStore`) | One document per message, in the namespace of the chat (a counter key); `updateMessages` writes only what changed (an added message is one write, a window that drops the oldest is one delete and one write). A single message over 1 MiB is refused with 413. A chat stored as one document by versions before 0.6 is still read and replaced at the next update. |
+  | LangChain4j (`OliviaDbChatMemoryStore`) | One document per message, in the namespace of the chat (a counter key); `updateMessages` writes only what changed (an added message is one write, a window that drops the oldest is one delete and one write, as long as the list keeps its first messages: a `SystemMessage` kept at the front, as `MessageWindowChatMemory` does by default, makes every add once the window is full rewrite the whole window, because the list no longer matches the stored one from its front; the result is the same, the cost is a write per message). A single message over 1 MiB is refused with 413. A chat stored as one document by versions before 0.6 is still read and replaced at the next update. |
   | Other adapters | One document per value, message or item (the Spring AI repository, one per message, as the LangChain4j store now): a single item over 1 MiB is refused with 413 (the Python client raises `OliviaDbError` with status 413, not `OutcomeUnknownError`, also for a body of several MiB). |
 
 * The AI SDK middleware (`withOliviaDbMemory`) remembers each exchange of `generateText` and of
@@ -842,7 +871,7 @@ It prints `2 messages, the first: Give me an email receipt.` and `true`.
 
 | You see | Cause and fix |
 | --- | --- |
-| `CERTIFICATE_VERIFY_FAILED`, `unable to verify the first certificate`, `PKIX path building failed` | The client does not trust the server's certificate. Pass the certificate file as the CA: `ca_file=` (Python), `caFile` (Node.js), `.caFile(Path.of(...))` on the Java builder. A server behind a certificate from a public authority needs none. Use the host name the certificate names (`localhost` for the examples). The Python client retries a failed connection, and with a wrong CA it ends with `UnavailableError: 503 unavailable: POST /v1/state/list: localhost: [SSL: CERTIFICATE_VERIFY_FAILED] ...`: the status 503 and the exception type say "server unavailable", but the server was never reached; read the text after the colon. |
+| `CERTIFICATE_VERIFY_FAILED`, `unable to verify the first certificate`, `PKIX path building failed` | The client does not trust the server's certificate. Pass the certificate file as the CA: `ca_file=` (Python), `caFile` (Node.js), `.caFile(Path.of(...))` on the Java builder. A server behind a certificate from a public authority needs none. Use the host name the certificate names (`localhost` for the examples). The Python client does not retry a certificate failure: it ends at once with `UnavailableError` (status 503, `retryable=False`) whose text is `... localhost: [SSL: CERTIFICATE_VERIFY_FAILED] ... (the request did not reach the server: its certificate is not trusted; pass ca_file=)`: the status 503 and the exception type say "server unavailable", but the server was never reached; read the text after the colon. |
 | `403` (`ForbiddenError`; the server's text is `state_append is not granted to this caller`, or the same with the operation's name, `state_put` and so on) | The key's profile does not allow the call: writing state and memory needs the `write` scope, reading `read`; an agent policy may also limit namespaces and fields. Create a key with the profiles the adapter needs ([the container image](docker.md), [Agent state](agent-memory.md#agent-state)). |
 | `401 https://olivia-db.com/problems/unauthorized: unknown API key` (Python: `OliviaDbError`, no subclass) | The key is missing or wrong: check `OLIVIADB_KEY` (the file's content, no trailing text) and that the server has the hash of that key. |
 | A second process, or another application, sees nothing the first saved | State is private to the principal that wrote it. Use the same key (or one of the same principal) and the same `root` namespace and the same session, thread or memory id. A different `root` is a different, empty space. |
@@ -865,7 +894,7 @@ every method the adapter implements, what is not supported, and runnable example
 in [`adapters/langgraph`](https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/langgraph)
 of the Python client's repository (PyPI: `oliviadb-langgraph`).
 
-The vector store is the entry for LangChain's
-[vector stores](https://docs.langchain.com/oss/python/integrations/vectorstores) page; the catalog does not list
+LangChain's [vector stores](https://docs.langchain.com/oss/python/integrations/vectorstores) page has no OliviaDB
+entry yet; the catalog does not list
 message histories, so the chat history is documented here only: [the vector store](framework-adapters/langchain.md#langchain-vectorstore)
 and [the chat history](framework-adapters/langchain.md#langchain-history) have a section each.

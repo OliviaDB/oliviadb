@@ -125,6 +125,48 @@ its stored key.
 The reload writes each group in key order; allow for the time of a load. The default layout is unchanged for every
 database that declares no groups, and such a database needs nothing done on upgrade.
 
+## Whole-record reads: check the locality, order the types
+
+A program that reads a whole record (a GU of the root, then GNP over its children) is fastest when the record is in one or
+two data blocks. The position of a segment in the record follows **hierarchic order**, the order of the `SEGM` statements
+(of the `record` types of a schema): under one parent, every occurrence of the first child type comes before the first
+occurrence of the second, whatever the sequence fields say. Twins of a type are unbounded, so a type declared behind one
+with many large twins starts far into the record, in a later block.
+
+`oliviadb check` reports it for every physical database, from the stored data, beside the integrity findings (read only; the
+same section is in the JSON report and in `GET /v1/admin/check`). From a test database of two records (one with 1 HIST, one
+with 100) and a 512-byte block:
+
+```text
+database ACCTDB: 105 segments, 0 index entries, 0 logical-link entries
+  record locality: 2 records, mean 3277 bytes, largest 6396 bytes, block size 512; 1 (50.0%) need more than one block
+    records by blocks needed: 1 block: 1, 5-16 blocks: 1
+    ACCT       level 1          2 segments           66 bytes, first occurrence 0 bytes into a record
+    HIST       level 2        101 segments         6363 bytes, first occurrence 33 bytes into a record
+    NOTE       level 2          2 segments          126 bytes, first occurrence 3214 bytes into a record
+INFO locality-order store 0 ACCTDB: segment NOTE begins on average 3214 bytes into a record (block size 512) because HIST and its dependents, declared before it under ACCT, take 3181 bytes per record; declare NOTE before HIST if programs read it often
+```
+
+- **Record bytes against the block size.** The bytes of a record are its stored entries (key and value of each segment, before
+  block compression), counted from the root to its last dependent. "Blocks needed" is the least number of data blocks that
+  many bytes occupy (`ceil(bytes / block size)`); a record also touches one more block when it does not start at a block
+  boundary. The classes are 1, 2, 3 to 4, 5 to 16 and more than 16 blocks. The share needing more than one block is the share
+  of whole-record reads that cannot be served from one block.
+- **Types a record spans.** Per segment type: its level, its segments, its bytes, and how many bytes into a record its first
+  occurrence lies on average. A type with a large offset is not in the first block of its record. Secondary data set groups
+  are counted as a number: each is one more range a whole-record read visits (the offsets cover the primary range only).
+- **`locality-order` (information, never changes the exit code).** A child type that begins, on average, at least one block
+  into the record because an earlier sibling type, with its dependents, takes at least one block of every record. The advice
+  is to declare the small type first. It is not a defect of the data: whether it matters depends on how often programs read
+  the type, which the check cannot see. Confirm with the block counters of a real call (`stats.blocks` in `profile=stats` and
+  `DLI_EXPLAIN`, see [Observability](observability.md)): `data_blocks` and `block_span` of the walk of a record before and
+  after the reorder.
+
+**Rule of thumb for the schema.** Declare the small, hot child types before the unbounded ones (the history, the
+transactions, the log), and keep the types a program reads together in one subtree. Changing the order of the `SEGM`
+statements changes the stored keys, so for an existing database it is a
+[layout change](#change-the-layout-of-an-existing-database) (unload and reload), not an edit.
+
 ## What groups cost and do not change
 
 - A record read whole touches one more range per group. Measure before grouping: `docs/benchmarks.md` has the batch-update

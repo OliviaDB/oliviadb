@@ -1025,12 +1025,16 @@ impl Native {
                         let given = o.fields.as_ref();
                         let mut fields: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
                         for (n, x) in given.into_iter().flatten() {
-                            if old_fields.as_ref().and_then(|f| f.iter().find(|(m, _)| m == n)).is_none_or(|(_, was)| was != x) {
+                            // An absent field and a field sent as null are the same value: no change (#581).
+                            if old_fields.as_ref().and_then(|f| f.iter().find(|(m, _)| m == n)).map_or(!matches!(x, Json::Null), |(_, was)| was != x) {
                                 fields.insert(n.clone());
                             }
                         }
-                        for (n, _) in old_fields.iter().flatten() {
-                            if given.is_none_or(|g| !g.contains_key(n)) {
+                        // A field left out is cleared: a change, unless it was absent already (absent to
+                        // absent is no change; adding an optional field to a schema must not make a
+                        // client that does not know it fail under a field-restricted grant, #581).
+                        for (n, was) in old_fields.iter().flatten() {
+                            if !matches!(was, Json::Null) && given.is_none_or(|g| !g.contains_key(n)) {
                                 fields.insert(n.clone());
                             }
                         }
@@ -1411,7 +1415,7 @@ impl Native {
             if p.key.as_ref() != Some(&s.key) {
                 return Err(inv("position: a twin with the same key"));
             }
-            ords.iter().position(|x| *x == o).ok_or_else(|| Problem::new(404, "not-found", "position: no such twin"))
+            ords.iter().position(|x| *x == o).ok_or_else(|| Problem::new(404, "not-found", "position: no such twin").with("reason", "node-missing"))
         };
         let between = |lo: Option<&Vec<u8>>, hi: Option<&Vec<u8>>| oliviadb_core::pathkey::ordinal_between(lo.map(|x| x.as_slice()), hi.map(|x| x.as_slice()));
         // Twins of one key list in the key's direction: a new twin goes after the older ones, but before
@@ -1452,6 +1456,7 @@ impl Native {
             let nodes = Src::scan(tx, &top, end.as_deref())?;
             gone.push(top.clone());
             let ns = agg.ns(tenant).len();
+            let referenced = self.is_referenced(agg);
             for (k, stored) in &nodes {
                 let steps = agg.steps_of(&k[ns..])?;
                 b.records.insert((agg.name.clone(), agg.seg_text(&steps[0])));
@@ -1471,7 +1476,8 @@ impl Native {
                 // Nodes that refer to this one.
                 let rp = super::index::ref_prefix(tenant, k);
                 let end = oliviadb_core::pathkey::prefix_successor(&rp);
-                for (rk, field) in Src::scan(tx, &rp, end.as_deref())? {
+                let referrers = if referenced { Src::scan(tx, &rp, end.as_deref())? } else { vec![] };
+                for (rk, field) in referrers {
                     let referrer = rk[rp.len()..].to_vec();
                     if gone.iter().any(|g| referrer.starts_with(g)) {
                         continue;

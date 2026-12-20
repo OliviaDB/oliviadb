@@ -241,15 +241,16 @@ is not limited to agent memory. A key with only `read` reads.
 | route | tool / meaning | profile (scope) |
 |---|---|---|
 | `POST /v1/memory/remember` | `memory_remember` (`Idempotency-Key` = step id when the body has none) | memory |
-| `POST /v1/memory/recall` | `memory_recall` (`valid_at`, `known_at`, `min_ts`) | read |
+| `POST /v1/memory/recall` | `memory_recall` (`query`, `budget`, `thread`, `thread_only` (with `thread`: only that thread's episodes, else 422), `valid_at`, `known_at`, `min_ts`, `only_matches`, `min_score`) | read |
 | `POST /v1/memory/expand` | `memory_expand` | read |
 | `POST /v1/memory/feedback` | `memory_feedback` | memory |
 | `POST /v1/memory/facts`, `/facts/retract`, `/attributes` | `memory_assert`, `memory_retract`, `memory_attribute` | memory |
 | `POST /v1/memory/consolidate` | `memory_consolidate` | admin |
 | `POST /v1/admin/subjects/export`, `/erase` | export; erase: 202 with the confirmation URL and `request_state`, repeated after approval (`purge`: the recall index's purge after it) | admin |
 | `GET`, `POST /v1/admin/confirmations/{nonce}` | the confirmation URL of an erasure (`<public_url>/v1/admin/confirmations/<nonce>`, `public_url` in the configuration, default the listen address): GET shows the waiting request, POST confirms it; another principal than the one that asked (403 for that one), 404 when unknown, expired or used | admin |
+| `POST /v1/admin/memory/aliases` | `memory_add_alias` (`entity`, `alias`): make a name another name of an entity (created when new); an alias that already names another entity is refused | admin |
 | `POST /v1/admin/memory/index/purge` | `memory_index_purge`: flush and full compaction of the memory trees (spec `memory-index.md`, "Erasure") | admin |
-| `POST /v1/state/put`, `/update`, `/append`, `/delete`, `/get`, `/list`, `/namespaces`, `/search` | [agent state](agent-memory.md#agent-state): namespaced JSON documents (`state_*` tools); a tenant-visible item is read under each caller's masks; only its creator deletes it, and only its creator changes it unless it is `"shared": true` and the change is conditional on its version (403 `forbidden` otherwise) | memory (writes) / read |
+| `POST /v1/state/put`, `/update`, `/append`, `/delete`, `/get`, `/get_many`, `/list`, `/namespaces`, `/search` | [agent state](agent-memory.md#agent-state): namespaced JSON documents (`state_*` tools; `/get_many` takes `namespace` and 1 to 100 `keys` and answers `items`, one entry per key in the order asked, `null` where there is none, each read on its own and not as one snapshot; `/search` takes `lexical` (BM25 only, no embedder), `min_score` and `only_matches`, see [MCP](mcp.md#searching-agent-state)); a tenant-visible item is read under each caller's masks; only its creator deletes it, and only its creator changes it unless it is `"shared": true` and the change is conditional on its version (403 `forbidden` otherwise) | memory (writes) / read |
 | `GET /v1/path?p=` | the path language (memory and layer 1, `?as_of=`, pages) | read |
 | `GET /v1/data/catalog`, `POST /v1/data/recall` | layer-1 catalog and search | read |
 | `POST /v1/watches`, `GET /v1/watches/{id}`, `GET /v1/watches/{id}/events` | watches; events as SSE (`id:` position, resume with `Last-Event-ID`) | memory / read |
@@ -338,7 +339,9 @@ Listings, `batchGet`, `lookup`, `find` and the memory `facts/list` name their co
 `results` and `facts`. `?shape=v2` (or `Accept: application/vnd.oliviadb.v2+json`) answers the same
 data under one member, `items`, with `next` where the route pages; a lookup's `root` is `node`. The
 default is the old shape, with a `Deprecation: true` header. `shape` is accepted on those routes only;
-any value but `v1` and `v2` is 422. See [moving to 0.6](migration-0.6.md).
+any value but `v1` and `v2` is 422. Over the native protocol the request parameter `shape` does the
+same for FIND, BATCH_GET and the facts request (an answer sent as JSON); the row form of GET and LOOKUP
+is not shaped. See [moving to 0.6](migration-0.6.md).
 
 ## Authentication
 
@@ -755,8 +758,11 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   <aggregate>` grant, within its token budget) ranks, by BM25, the nodes the caller may
   `get`, each by the text its profile shows (masked values are searched masked, fields
   taken out are not searched), and returns the best within the budget (about four
-  characters a token). It reads the tenant's nodes of the aggregate at each call (at most
-  100 000; beyond that 501: a text index is not built yet).
+  characters a token). It reads the tenant's nodes of the aggregate at each call: at most
+  100 000 nodes and 64 MiB of keys and values. The read stops at the first limit it passes
+  (one entry beyond it), so memory and bytes read stay bounded however large the aggregate is,
+  and the answer is 501: a text index is not built yet. A large aggregate does not belong in
+  the payment path of a search; use a declared index (`find`, `lookup`, a text or vector index).
 * **Vector search.** `POST /v1/vector-search/<index>` takes either `query` (text) or
   `vector`, optional equality `filter`, `limit`, `min_version`, `wait_ms`, `budget` and
   `rerank`. It returns visible neighbors with cosine `distance` and an `applied_through`

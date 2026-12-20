@@ -36,7 +36,19 @@ pub struct MaintReport {
     pub index_ops: usize,
     /// The history watermark after the pass.
     pub gc_watermark: u64,
+    /// Change journal entries trimmed by the pass, in how many commits, and whether entries
+    /// at or before the watermark remain (the pass stopped at its time or portion limit; the
+    /// next one continues).
+    pub journal_trimmed: usize,
+    pub journal_portions: usize,
+    pub journal_left: bool,
 }
+
+/// Most journal entries, and most key bytes, one trimming commit deletes.
+pub const TRIM_PORTION_KEYS: usize = 1000;
+pub const TRIM_PORTION_BYTES: usize = 256 << 10;
+/// How long a pass spends trimming; the rest is left for the next pass.
+pub const TRIM_PASS_MS: u64 = 2000;
 
 type Ops = Vec<(Vec<u8>, Option<Vec<u8>>)>;
 
@@ -71,7 +83,7 @@ impl Native {
         for ix in self.indexes.iter().filter(|i| i.asynchronous) {
             rep.index_ops += self.apply_async(&ix.name).map_err(|p| p.detail)?;
         }
-        rep.gc_watermark = self.collect_history().map_err(|p| p.detail)?;
+        rep.gc_watermark = self.collect_history(&mut rep).map_err(|p| p.detail)?;
         rep.index_ops += self.maintain_vectors().map_err(|p| p.detail)?;
         Ok(rep)
     }
@@ -422,18 +434,37 @@ impl Native {
         Ok(n)
     }
 
-    /// Give versions older than the history window up; the watermark.
-    fn collect_history(&self) -> Result<u64, Problem> {
+    /// Give versions older than the history window up; the watermark. The change journal's
+    /// entries at or before it are trimmed in portions bounded by keys and bytes, each in its
+    /// own commit under the write guard, and by the pass's time. The watermark is persisted
+    /// first and the journal is its own progress record (the oldest entries go first): a pass
+    /// after a crash, or after a pass that stopped at its limit, trims what is left of the
+    /// entries at or before the watermark, whether or not the watermark moved. A reader or an
+    /// index behind the watermark is refused or rebuilt (`apply_async`), never skipped past.
+    fn collect_history(&self, rep: &mut MaintReport) -> Result<u64, Problem> {
         let window = self.aggs.values().filter_map(|a| a.history_ms).max().unwrap_or(0).max(self.min_history_ms.load(Ordering::Relaxed));
         let cutoff = super::now_ms().saturating_sub(window) << oliviadb_core::clock::LOGICAL_BITS;
-        self.mem.state.with_tree(|db| -> Result<u64, Problem> {
+        let wm = self.mem.state.with_tree(|db| -> Result<u64, Problem> {
             let target = cutoff.min(db.last_ts());
             if target > db.gc_watermark() {
                 db.set_gc_watermark(target).map_err(internal)?;
-                oliviadb_core::journal::trim(db, NATIVE_JOURNAL, target).map_err(internal)?;
             }
             Ok(db.gc_watermark())
-        })
+        })?;
+        let started = std::time::Instant::now();
+        let (keys, bytes) = (self.trim_portion_keys.load(Ordering::Relaxed) as usize, TRIM_PORTION_BYTES);
+        let max_portions = self.trim_pass_portions.load(Ordering::Relaxed) as usize;
+        rep.journal_left = true;
+        while rep.journal_portions < max_portions && started.elapsed().as_millis() < u128::from(TRIM_PASS_MS) {
+            let (n, more) = self.mem.state.with_tree(|db| oliviadb_core::journal::trim_some(db, NATIVE_JOURNAL, wm, keys, bytes)).map_err(internal)?;
+            rep.journal_trimmed += n;
+            rep.journal_portions += usize::from(n > 0);
+            if !more {
+                rep.journal_left = false;
+                break;
+            }
+        }
+        Ok(wm)
     }
 
     /// `POST /v1/admin/aggregates/erase`: like `memory_erase_subject`, in two calls. The first

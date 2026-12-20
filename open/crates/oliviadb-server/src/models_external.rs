@@ -104,6 +104,9 @@ pub struct ExternalModel {
     pub budget: Duration,
     pub retries: u32,
     pub concurrency: usize,
+    /// Longest text (characters) sent as one input (embedder only); a longer text is embedded
+    /// by parts of this size.
+    pub max_input_chars: usize,
     pub send_masked: bool,
     pub insecure_http: bool,
     /// Certificates (PEM) trusted besides the system's, for a service with a private CA.
@@ -126,6 +129,7 @@ impl ExternalModel {
             "budget_ms",
             "retries",
             "concurrency",
+            "max_input_chars",
             "send_masked",
             "insecure_http",
             "ca_file",
@@ -192,6 +196,7 @@ impl ExternalModel {
             budget: Duration::from_millis(n("budget_ms", 20_000, 1_000, 600_000)?),
             retries: n("retries", 2, 0, 10)? as u32,
             concurrency: n("concurrency", 4, 1, 256)? as usize,
+            max_input_chars: n("max_input_chars", 6000, 64, 1_000_000)? as usize,
             send_masked: flag("send_masked")?,
             insecure_http: flag("insecure_http")?,
             ca_file,
@@ -388,11 +393,13 @@ impl Client {
                 let _slot = self.limit.take(until).map_err(Failure::transient)?;
                 self.once(&bytes, until)
             };
+            let mut status_seen = None;
             let (retry, wait, err) = match r {
                 Ok((200..=299, _, b)) => {
                     return serde_json::from_slice(&b).map_err(|e| Failure::lasting(format!("{} answered with JSON that does not parse: {e}", self.cfg.url)));
                 }
                 Ok((status, retry_after, b)) => {
+                    status_seen = Some(status);
                     // The provider's body is for the operator's log, not for the caller: it
                     // goes to the log here and the error carries the status alone.
                     let text = self.scrub(&String::from_utf8_lossy(&b[..b.len().min(300)]));
@@ -404,7 +411,7 @@ impl Client {
             };
             let tries = if attempt > 0 { format!(" (after {} tries)", attempt + 1) } else { String::new() };
             if !retry || attempt >= self.cfg.retries {
-                return Err(Failure { transient: retry, msg: format!("{err}{tries}") });
+                return Err(Failure { transient: retry, status: status_seen, msg: format!("{err}{tries}") });
             }
             let backoff = Duration::from_millis(250u64 << attempt.min(4)).min(Duration::from_secs(4));
             let wait = wait.map(|w| w.min(Duration::from_secs(10))).unwrap_or(backoff + jitter(backoff));
@@ -426,7 +433,7 @@ impl Client {
     fn note<T>(&self, r: Result<T, Failure>) -> Result<T, Failure> {
         let r = r.map_err(|f| {
             crate::elog!("oliviadb-server: models.{}: {}", self.what, f.msg);
-            Failure { transient: f.transient, msg: f.msg.replace(&self.cfg.url, &format!("the {} model service", self.what)) }
+            Failure { transient: f.transient, status: f.status, msg: f.msg.replace(&self.cfg.url, &format!("the {} model service", self.what)) }
         });
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let mut h = self.health.lock_ok();
@@ -509,6 +516,8 @@ impl Client {
 #[derive(Debug)]
 pub struct Failure {
     pub transient: bool,
+    /// The HTTP status of the service's answer, when it answered.
+    pub status: Option<u16>,
     pub msg: String,
 }
 
@@ -519,10 +528,10 @@ impl Failure {
         if self.transient { self.msg } else { format!("{}: {}", oliviadb_memory::text::MODEL_REFUSED, self.msg) }
     }
     fn transient(msg: String) -> Failure {
-        Failure { transient: true, msg }
+        Failure { transient: true, status: None, msg }
     }
     fn lasting(msg: String) -> Failure {
-        Failure { transient: false, msg }
+        Failure { transient: false, status: None, msg }
     }
 }
 
@@ -752,14 +761,64 @@ impl OpenAiEmbedder {
         Ok(OpenAiEmbedder { client: Client::new("embedder", cfg, masker)?, id: cfg.id() })
     }
 
-    /// One request of the texts (at most `batch`).
-    fn request(&self, texts: &[&str], begun: Instant) -> Result<Vec<Vec<f32>>, Failure> {
+    /// One request of the texts (at most `batch`), not yet counted in the health report.
+    fn request_raw(&self, texts: &[&str], begun: Instant) -> Result<Vec<Vec<f32>>, Failure> {
         let c = &self.client;
         let input: Vec<String> = texts.iter().map(|t| c.outgoing(t)).collect();
-        c.note(
-            c.post(&json!({"model": c.cfg.model, "input": input, "encoding_format": "float"}), begun)
-                .and_then(|v| self.vectors(&v, texts.len()).map_err(Failure::lasting)),
-        )
+        c.post(&json!({"model": c.cfg.model, "input": input, "encoding_format": "float"}), begun)
+            .and_then(|v| self.vectors(&v, texts.len()).map_err(Failure::lasting))
+    }
+
+    /// One request of the texts (at most `batch`).
+    fn request(&self, texts: &[&str], begun: Instant) -> Result<Vec<Vec<f32>>, Failure> {
+        self.client.note(self.request_raw(texts, begun))
+    }
+
+    /// The vector of one text of any length. A text up to `max_input_chars` is one input. A
+    /// longer text is cut into parts of that size (at a line or word end where there is one
+    /// near), at most [`MAX_EMBED_CHARS`] characters of it in all, each part embedded, and the
+    /// vector is the mean of the parts' unit vectors at unit length (the OpenAI embeddings
+    /// API refuses an input over the model's context, 8,191 tokens for OpenAI's models;
+    /// platform.openai.com/docs/api-reference/embeddings). When the service still answers
+    /// 400, 413 or 422 (its context is smaller than the setting), the parts are halved and
+    /// the request is made again, down to 128 characters; a service that refuses even those
+    /// is refused as not retryable.
+    fn embed_text(&self, s: &str) -> Result<Vec<f32>, Failure> {
+        let begun = Instant::now();
+        let mut size = self.client.cfg.max_input_chars;
+        loop {
+            let parts = split_parts(s, size, MAX_EMBED_CHARS.max(size));
+            let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+            let mut vs: Vec<Vec<f32>> = Vec::with_capacity(refs.len());
+            let mut failed = None;
+            for c in refs.chunks(self.client.cfg.batch) {
+                match self.request_raw(c, begun) {
+                    Ok(v) => vs.extend(v),
+                    Err(f) => {
+                        failed = Some(f);
+                        break;
+                    }
+                }
+            }
+            match failed {
+                None => {
+                    let mut sum = vec![0f32; self.client.cfg.dims];
+                    for v in &vs {
+                        for (a, b) in sum.iter_mut().zip(v) {
+                            *a += b;
+                        }
+                    }
+                    if vs.len() > 1 {
+                        unit(&mut sum);
+                    }
+                    return self.client.note(Ok(sum));
+                }
+                Some(f) if matches!(f.status, Some(400 | 413 | 422)) && size > 128 && s.chars().count() > 128 => {
+                    size = (size / 2).max(128);
+                }
+                Some(f) => return self.client.note(Err(f)),
+            }
+        }
     }
 
     /// The vectors of an answer to `n` texts, in their order.
@@ -824,7 +883,7 @@ impl Embedder for OpenAiEmbedder {
         self.client.cfg.dims
     }
     fn try_embed(&self, s: &str) -> Result<Vec<f32>, String> {
-        self.request(&[s], Instant::now()).map(|mut v| v.remove(0)).map_err(Failure::text)
+        self.embed_text(s).map_err(Failure::text)
     }
     fn try_embed_query(&self, s: &str) -> Result<Vec<f32>, String> {
         self.try_embed(s)
@@ -832,11 +891,47 @@ impl Embedder for OpenAiEmbedder {
     fn try_embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
         let mut out = Vec::with_capacity(texts.len());
         let begun = Instant::now();
+        let max = self.client.cfg.max_input_chars;
+        if texts.iter().any(|t| t.chars().count() > max) {
+            // a text that needs parts is embedded as one text; the others batch as before
+            for t in texts {
+                out.push(self.embed_text(t).map_err(Failure::text)?);
+            }
+            return Ok(out);
+        }
         for c in texts.chunks(self.client.cfg.batch) {
             out.extend(self.request(c, begun).map_err(Failure::text)?);
         }
         Ok(out)
     }
+}
+
+/// The most characters of one text that are embedded (the part sizes divide it); the rest of a
+/// longer text is stored and found by its words, but has no part in its vector.
+const MAX_EMBED_CHARS: usize = 48_000;
+
+/// `s` cut into parts of at most `size` characters, from its start, `total` characters at
+/// most; a cut falls after the last line or word end in the last quarter of a part, else at
+/// the size.
+fn split_parts(s: &str, size: usize, total: usize) -> Vec<String> {
+    if s.chars().count() <= size {
+        return vec![s.to_string()];
+    }
+    let chars: Vec<char> = s.chars().take(total).collect();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < chars.len() {
+        let mut end = (i + size).min(chars.len());
+        if end < chars.len() {
+            let floor = i + size - size / 4;
+            if let Some(p) = (floor..end).rev().find(|&p| chars[p].is_whitespace()) {
+                end = p + 1;
+            }
+        }
+        out.push(chars[i..end].iter().collect());
+        i = end;
+    }
+    out
 }
 
 /// The reranker of a Cohere-compatible rerank API.

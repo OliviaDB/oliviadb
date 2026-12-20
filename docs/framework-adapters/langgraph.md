@@ -174,9 +174,10 @@ What each part does:
   first write. They are part of each checkpoint tuple (`pending_writes`).
 * **`list`** (what `get_state_history` calls) takes LangGraph's `filter` (equality on metadata
   keys), `before` (a config: only older checkpoints) and `limit`; with no thread in the config it
-  lists every thread under the root. **Order:** newest first within a graph namespace of a
-  thread (by checkpoint id); with no thread, thread after thread in the order of the thread ids
-  (so `limit=3` gives the 3 newest checkpoints of the first thread, not of all threads). The
+  lists every thread under the root. **Order:** newest first (by checkpoint id) within a graph
+  namespace of a thread; with no thread, the streams of all threads are merged by checkpoint id, so
+  `limit=3` gives the 3 newest checkpoints over all threads, as PostgresSaver does (0.6.0; 0.5.5
+  gave the newest of the first thread by name). The
   graph namespaces of one thread follow in the order of their stored names: the root graph first,
   then the subgraphs by name.
 
@@ -366,7 +367,8 @@ serialized form, base64 in JSON.
   with three channels, 102 checkpoints on a local server) `get_state_history` took 106 requests
   against 359 before, and `get_state` 3 against 8. Writing a step is one request per changed channel
   plus one for the checkpoint, and one compare-and-set per pending write (a value in pieces is read
-  first). `list` with no thread still reads thread by thread.
+  first). A `list` with no thread still reads every thread's stream (its requests grow with the number of
+  threads), though it now merges them by checkpoint id.
 * **Limits:** a document is at most 1 MiB (values are split as above); the server's [limits](../limits.md) apply.
 * **Access:** the key's profile applies: it needs `read` and `write`. State written by one
   principal is private to it ([Agent state](../agent-memory.md#agent-state)).
@@ -386,12 +388,16 @@ learned about a user, preferences, facts. Items live under a **namespace** (a tu
 for example `("users", "ann")`) with a **key**; the value is a JSON object.
 
 ```python
-OliviaDBStore(client, *, root=("langgraph-store",), index=None, search_mode="hybrid", min_score=None)
+OliviaDBStore(client, *, root=("langgraph-store",), index=None, search_mode="hybrid", min_score=None, ttl=None)
 ```
 
 * `client`: an `OliviaDbClient`.
 * `search_mode`: how the server ranks a search `query` (below): `"hybrid"` (default), `"semantic"`
   or `"lexical"`. `min_score`: leave out hits that score less, on the scale of the mode.
+* `ttl`: a `TTLConfig` as PostgresStore takes it, such as `ttl={"default_ttl": 60}`: the TTL in minutes of a
+  `put` that gives none (`put(..., ttl=None)` still means no expiry). `default_ttl` must be positive (`0` is a
+  `ValueError`: "default_ttl is in minutes and must be positive"); `refresh_on_read` in the config is honoured
+  by `get` and `search` (see `refresh_ttl` below). Of `TTLConfig` only these two keys are read.
 * `root`: the OliviaDB namespace the store keeps everything under; a LangGraph namespace is
   appended to it. Give each application its own, and use a root that is not the checkpointer's
   own root (a sub-root of it is fine, as in the examples: the saver writes only its own namespaces
@@ -507,6 +513,7 @@ None
   configured embedder keep `"hybrid"`: the server's default lexical embedder gives `"semantic"`
   little to add. `min_score` is not applied to a search without a query. An item put with
   `index=False` is not in the ranking and is never returned by a search that has a query.
+
 * **`list_namespaces`** takes `prefix`, `suffix`, `max_depth`, `limit` and `offset`, with `"*"`
   as a wildcard component (`prefix=("users", "*", "prefs")`), and returns the distinct
   namespaces (truncated to `max_depth`) sorted as tuples of strings.
@@ -621,9 +628,8 @@ missing or `null` member.
 Each item is one OliviaDB state document: namespace `root + namespace`, key `key`, the value as
 JSON, with its creation and update times.
 
-* **Not supported:** of `TTLConfig` only `default_ttl` works, because LangGraph's `BaseStore.put`
-  applies `store.ttl_config["default_ttl"]` when a `put` has no `ttl=`; the store takes no `ttl=`
-  constructor argument. Set `ttl=` on each `put` to be explicit. Values must be JSON objects
+* **Not supported:** of `TTLConfig` only `default_ttl` and `refresh_on_read` are read (the store takes
+  `ttl=` in its constructor, above; set `ttl=` on a `put` to override it for one item). Values must be JSON objects
   (dicts). `index` takes one vector per item (above).
 * **Limits:** a value is at most 1 MiB (HTTP 413 `body-too-large`). A search sees only what the
   key's profile lets it see; masked values come back masked
@@ -656,7 +662,22 @@ client's repository (npm: `@olivia-db/langgraph`). The checkpointer passes LangG
 | | Class | Interface | Options |
 | --- | --- | --- | --- |
 | Checkpointer | `OliviaDBSaver` | `BaseCheckpointSaver` | `root` (default `["langgraph", "default"]`), `serde`, `singleWriter` |
-| Store | `OliviaDBStore` | `BaseStore` | `root` (default `["langgraph-store"]`) |
+| Store | `OliviaDBStore` | `BaseStore` | `root` (default `["langgraph-store"]`), `searchMode` (`"hybrid"`, `"semantic"`, `"lexical"`), `minScore`, `defaultTtl` (minutes, applied to every put; 0, negative and NaN are refused in the constructor) |
+
+Notes on the JavaScript package (0.6.0):
+
+* `@langchain/core` (1.5.6) and `@langchain/langgraph-checkpoint` (1.2.3) are regular dependencies of the
+  package, at exact versions, not peer dependencies: an application on another `@langchain/core` version gets a
+  second copy under `node_modules/@olivia-db/langgraph/node_modules`. The examples work with two copies; keep
+  the application's `@langchain/core` at the version the package names, to have one.
+* `checkpointer.list()` with no thread orders by checkpoint id over all threads, as the Python one does.
+* The store passes `limit` and `offset` to the server's search as they are: a `limit` over 1000 is refused
+  with 422 (`limit must be 1 to 1000`), where the Python store follows the server's cursors. Page with `offset`
+  in steps of at most 1000.
+* The package's README lists `@langchain/langgraph-checkpoint` and `@langchain/core` in its install line and
+  omits `@langchain/langgraph`; use the line above. The README example reads `OLIVIADB_API_KEY`, where this page
+  reads `OLIVIADB_URL`, `OLIVIADB_KEY` and `OLIVIADB_CA_FILE`. The published package contains `dist`, `src` and the
+  README, not its tests.
 
 ### Checkpointer: run, resume, history {#langgraph-js-checkpointer}
 
@@ -673,7 +694,11 @@ const State = Annotation.Root({
   reply: Annotation<string>(),
 });
 
-const client = new OliviaDbClient({ baseUrl: process.env.OLIVIADB_URL!, apiKey: process.env.OLIVIADB_KEY });
+const client = new OliviaDbClient({
+  baseUrl: process.env.OLIVIADB_URL!,
+  apiKey: process.env.OLIVIADB_KEY,
+  caFile: process.env.OLIVIADB_CA_FILE,
+});
 const saver = new OliviaDBSaver(client, { root: ["langgraph-js", "docs"] });
 const app = new StateGraph(State)
   .addNode("answer", (s) => ({ reply: `${s.said.length} message(s) in this thread` }))
@@ -706,7 +731,11 @@ const State = Annotation.Root({
 });
 
 // A fresh process: the same graph over the same root continues the thread.
-const client = new OliviaDbClient({ baseUrl: process.env.OLIVIADB_URL!, apiKey: process.env.OLIVIADB_KEY });
+const client = new OliviaDbClient({
+  baseUrl: process.env.OLIVIADB_URL!,
+  apiKey: process.env.OLIVIADB_KEY,
+  caFile: process.env.OLIVIADB_CA_FILE,
+});
 const saver = new OliviaDBSaver(client, { root: ["langgraph-js", "docs"] });
 const app = new StateGraph(State)
   .addNode("answer", (s) => ({ reply: `${s.said.length} message(s) in this thread` }))
@@ -735,7 +764,7 @@ for await (const t of saver.list(config)) console.log(t.metadata?.step, JSON.str
 Values over 256 KiB of base64 are stored in pieces under `parts/` (as in Python). `singleWriter: true` lets a
 checkpoint take one child: a second run that continues from the same parent gets `ConcurrentRunError` before it
 writes anything. `deleteThread(id)` removes every document of the thread. Not in the JavaScript package, because
-LangGraph.js's interfaces have no counterpart: transcripts, delete by run, copy, prune, a TTL on the store, and the
+LangGraph.js's interfaces have no counterpart: transcripts, delete by run, copy, prune, a TTL per put (the store has one `defaultTtl` for all puts), and the
 client-side embedding function of the Python store (the server's search ranks a `query`).
 
 ### Store {#langgraph-js-store}
@@ -745,7 +774,11 @@ client-side embedding function of the Python store (the server's search ranks a 
 import { OliviaDbClient } from "@olivia-db/client";
 import { OliviaDBStore } from "@olivia-db/langgraph";
 
-const client = new OliviaDbClient({ baseUrl: process.env.OLIVIADB_URL!, apiKey: process.env.OLIVIADB_KEY });
+const client = new OliviaDbClient({
+  baseUrl: process.env.OLIVIADB_URL!,
+  apiKey: process.env.OLIVIADB_KEY,
+  caFile: process.env.OLIVIADB_CA_FILE,
+});
 const store = new OliviaDBStore(client, { root: ["langgraph-js-store", "docs"] });
 
 await store.delete(["users", "u1"], "pref"); // start clean when you run this page again

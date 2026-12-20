@@ -11,8 +11,20 @@ pub fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 
-/// Decode a varint at `*pos`, advancing it.
+/// Decode a varint at `*pos`, advancing it. The one-byte case (every length of a short key
+/// or value) is inlined into the block decoder; longer ones take the loop.
+#[inline]
 pub fn get_varint(buf: &[u8], pos: &mut usize) -> Result<u64> {
+    if let Some(&b) = buf.get(*pos)
+        && b < 0x80
+    {
+        *pos += 1;
+        return Ok(u64::from(b));
+    }
+    get_varint_long(buf, pos)
+}
+
+fn get_varint_long(buf: &[u8], pos: &mut usize) -> Result<u64> {
     let mut v = 0u64;
     let mut shift = 0;
     loop {

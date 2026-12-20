@@ -23,14 +23,15 @@ run the `oliviadb` command in the same container, and remove everything afterwar
 | **Container** (`OliviaDbContainer`) | about two seconds | yes (the container's directory) | Docker and the image |
 | **Ephemeral container** (`OliviaDbContainer` with `ephemeral`) | about the same; a write costs no sync | no, and `restartWith` is refused | Docker and an image of 0.5.0 or newer |
 | **In process, Rust** (`oliviadb-embedded`) | no process to start | not applicable | the crate; no Docker, no socket |
+| **In process, Java and JavaScript** (`com.olivia-db:oliviadb-embedded`, `@olivia-db/embedded`; Python: `oliviadb.embedded`, see [Embedded aggregates](embedded-aggregates.md)) | no process to start | not applicable | the package, which carries a native library per platform; no Docker, no socket; no change stream |
 
 Take the container when the test restarts the server or evolves the schema, the ephemeral container for
-everything else that runs in a container, and the in-process mode for a Rust service's own tests. The same
+everything else that runs in a container, and the in-process mode for a service's own tests in Rust, Java or JavaScript. The same
 ephemeral server also runs without Docker: see [An ephemeral server](#an-ephemeral-server).
 
 ## What you need
 
-Docker (or a compatible daemon) and an image of the server, `ghcr.io/oliviadb/oliviadb:0.6.0`
+Docker (or a compatible daemon) and an image of the server, `ghcr.io/oliviadb/oliviadb:0.6.1`
 or one you built ([Docker](docker.md)). The libraries below run the image's `oliviadb-server`
 with a configuration of their own, so the image's start variables (`OLIVIADB_*`) do not apply.
 
@@ -48,7 +49,7 @@ a client of each protocol per principal, `restartWith(schema)`, `cli(...)` and `
 
 ```java
 @Container
-static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.0")
+static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.1")
         .withSchema(Path.of("src/main/resources/ledger.olv"))
         .withKey("teller", Map.of())                       // principal, attributes
         .withKey("support", Map.of("branch", "B1"));
@@ -74,6 +75,11 @@ void postsAnEntry() {
   `db.freshTenant("teller")` mints an ephemeral ES256 bearer JWT for a new tenant (`test-1`,
   `test-2`, ...) using a test key set configured in the container automatically, and returns a
   `TenantSession` with `http()`, `connect()`, and `loadNdjson(...)`.
+* **A fresh tenant for the Spring Boot beans.** `withFreshTenantConnection(principal)`, given before the
+  container starts, makes the `@ServiceConnection` connection of a `@SpringBootTest` (native address,
+  HTTPS URL) carry the bearer token of a fresh tenant of that principal instead of the default key;
+  `db.connectionTenant()` returns that `TenantSession` (minted at the first call), for seeding the
+  same tenant, and is `null` without `withFreshTenantConnection`. See [Spring Boot](spring.md#the-slice-test-dataoliviadbtest).
 * **NDJSON fixtures.** `db.loadNdjson("teller", Path.of("fixtures/accounts.ndjson"))`,
   `session.loadNdjson(...)`, or `OliviaDbFixtures.loadNdjson(httpClient, ...)` seeds through
   `POST /v1/txn` (one JSON operation per line, skipping blank lines and `#` comments) in atomic
@@ -117,7 +123,7 @@ from oliviadb.testing import OliviaDbContainer
 class LedgerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.db = OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.0", schema="ledger.olv",
+        cls.db = OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.1", schema="ledger.olv",
                                    keys={"teller": {}, "support": {"branch": "B1"}}).start()
 
     @classmethod
@@ -174,7 +180,7 @@ with session.http() as http, session.connect() as native: ...
 ```ts
 import { OliviaDbContainer } from "@olivia-db/client/testing";
 
-const db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.0", { schema: "ledger.olv" });
+const db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.1", { schema: "ledger.olv" });
 db.addKey("teller");
 db.addKey("support", { attrs: { branch: "B1" } });
 await db.start();
@@ -219,7 +225,7 @@ oliviadb = { version = "0.6", features = ["testing"] }
 ```rust
 use oliviadb::testing::OliviaDbContainer;
 
-let mut db = OliviaDbContainer::new("ghcr.io/oliviadb/oliviadb:0.6.0").schema("ledger.olv");
+let mut db = OliviaDbContainer::new("ghcr.io/oliviadb/oliviadb:0.6.1").schema("ledger.olv");
 db.add_key("teller")?;
 db.add_key_with("support", &[("branch", "B1")], &["read", "memory"])?;
 db.start()?;                       // keys are configuration: give them before start
@@ -408,17 +414,16 @@ assertEquals(0, db.cli("schema", "check", "/data/schema.olv").getExitCode());
   ```
 
   It is applied in transactions of 16 lines, and a refused transaction is an error that names its first
-  line and applies none of it. Under the default `txn scope aggregate` a batch of several roots is
+  line. The load is **not all-or-nothing**: the transactions before it stay applied. Under the default `txn scope aggregate` a batch of several roots is
   refused (403, nothing applied) and is sent again as one transaction for each run of operations on the
   same root, as the loaders of the clients do; a profile with `txn scope cross` takes the batch whole
   (the records a `txn scope cross` without `max` allows).
-* **Java, Python and JavaScript have no in-process mode.** The aggregates' store lives in the
-  server process, with the access profiles, the keys and the audit log, and there is no second
-  implementation of them to link into other languages: a binding would put the whole server
-  (its HTTP stack and its store) into each language's native library, with a native package per
-  platform to build and publish for each. Use the ephemeral container, or the server binary in
-  ephemeral mode, for the same effect: the same code as production, on a store that costs no
-  syncs. The DL/I engine is embedded already (see [Spring Boot](spring.md)).
+* **In process in Java and JavaScript** (since 0.6.0; Python's `oliviadb.embedded` is described on the page
+  and is not in the 0.6.0 package): the server's handlers run in the test's own process behind a native library
+  that each package carries ([Embedded aggregates](embedded-aggregates.md)). They have no change stream and no
+  memory or state routes. For those, use the ephemeral container, or the server binary in ephemeral mode: the
+  same code as production, on a store that costs no syncs. The DL/I engine is embedded already (see [Spring
+  Boot](spring.md)).
 
 !!! agent "Ask your agent"
     ```text

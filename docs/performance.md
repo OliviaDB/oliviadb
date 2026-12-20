@@ -136,3 +136,7 @@ Over the native protocol the p99 of the customer read was 6.3 and 3.1 ms in the 
     ```
 
 The measurements of every workload, run by run, are in the [lab notes](benchmarks.md).
+
+### A qualified GU in a long unit of work (0.6.1)
+
+A program that inserts for a long time without a sync point and reads back with a qualified GU of a dependent used to pay, per read, for the number of its own uncommitted inserts: the check for another program's pending insert walked the caller's own entries. They are kept per program now, so the check costs the number of other programs. Measured in process (the load of the issue: PART with 6 STOCK and 3 DESC, a `GU PART(key) DESC` after each DESC insert, one sync point at the end): 1,000 roots took 125 ms before and 55 ms after; 4,000 roots took 1,995 ms before (16 times for 4 times the roots) and 12,000 roots take 667 ms after (12 times for 12 times). The test `pending_between_does_not_walk_the_callers_own_inserts` in `oliviadb-dli` counts the work. Refs OliviaDB/oliviadb#490

@@ -86,24 +86,49 @@ pub fn before_after(db: &Db, key: &[u8], v: u64) -> Result<BeforeAfter> {
 /// Delete the entries of commits at or before version `upto` (the journal's own keys
 /// are not journaled).
 pub fn trim(db: &mut Db, prefix: &[u8], upto: u64) -> Result<usize> {
+    let mut n = 0;
+    loop {
+        let (deleted, more) = trim_some(db, prefix, upto, usize::MAX, usize::MAX)?;
+        n += deleted;
+        if !more {
+            return Ok(n);
+        }
+    }
+}
+
+/// Delete at most `max_keys` entries of commits at or before version `upto`, and stop
+/// collecting after their keys total `max_bytes` (at least one entry is taken), in one commit.
+/// The oldest entries go first, so the deletion needs no record of its progress: what is left
+/// is the progress, and a call after a crash continues from it. Returns the entries deleted and
+/// whether entries at or before `upto` remain.
+pub fn trim_some(db: &mut Db, prefix: &[u8], upto: u64, max_keys: usize, max_bytes: usize) -> Result<(usize, bool)> {
     let mut keys = vec![];
+    let mut more = false;
     {
         let mut it = db.iter(u64::MAX);
         it.seek(prefix)?;
+        let mut bytes = 0usize;
         while it.valid() && it.key().starts_with(prefix) {
             match it.key()[prefix.len()..].try_into().ok().map(u64::from_be_bytes) {
-                Some(t) if t <= upto => keys.push(it.key().to_vec()),
+                Some(t) if t <= upto => {
+                    if keys.len() >= max_keys || (!keys.is_empty() && bytes >= max_bytes) {
+                        more = true;
+                        break;
+                    }
+                    bytes = bytes.saturating_add(it.key().len());
+                    keys.push(it.key().to_vec());
+                }
                 _ => break,
             }
             it.next()?;
         }
     }
     if keys.is_empty() {
-        return Ok(0);
+        return Ok((0, false));
     }
     let n = keys.len();
     db.commit(&keys.into_iter().map(|k| (k, None)).collect::<Vec<_>>())?;
-    Ok(n)
+    Ok((n, more))
 }
 
 #[cfg(test)]

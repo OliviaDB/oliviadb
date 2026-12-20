@@ -123,3 +123,37 @@ fn one_opener_within_a_process_too() {
     open(&dir).expect("closing the tree releases the store");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The operating system's lock outlives a close while a child forked from this process still has a copy of the
+/// lock file (a thread that starts a program does it in the instants between fork and exec): the next open in this
+/// process must not be refused for that (the CI failure of `export_plan_and_apply_against_a_store`: "is open in
+/// this process" between two commands, while another test of the binary started a program). The copy is made
+/// here by a second open file description of the lock file, locked with this process's id in it, released
+/// after a moment; this process holds the store in no other way, so the open waits for it. A store this process
+/// does hold is still refused at once (`one_opener_within_a_process_too`).
+#[test]
+fn a_copy_of_the_lock_in_a_child_that_has_not_executed_is_waited_for() {
+    if std::env::var(HOLDER).is_ok() {
+        return;
+    }
+    let dir = tmp("forkcopy");
+    std::fs::create_dir_all(&dir).unwrap();
+    let lock = std::path::Path::new(&dir).join("LOCK");
+    std::fs::write(&lock, format!("{}\n", std::process::id())).unwrap();
+    let copy = std::fs::OpenOptions::new().read(true).write(true).open(&lock).unwrap();
+    copy.try_lock().unwrap();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let closer = std::thread::spawn(move || {
+        ready_tx.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(copy);
+    });
+    ready_rx.recv().unwrap();
+    let db = open(&dir).expect("the store opens once the copy is gone");
+    // And a store this process holds is refused at once, as before.
+    let started = std::time::Instant::now();
+    assert!(in_use(open(&dir)).contains("this process"));
+    assert!(started.elapsed() < std::time::Duration::from_millis(500), "a hold of this process is refused at once");
+    drop(db);
+    closer.join().unwrap();
+}

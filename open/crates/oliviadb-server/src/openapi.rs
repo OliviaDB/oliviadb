@@ -27,6 +27,7 @@ pub const TOOL_ROUTES: &[(&str, &str)] = &[
     ("/v1/admin/subjects/export", "memory_export_subject"),
     ("/v1/admin/subjects/erase", "memory_erase_subject"),
     ("/v1/admin/memory/aliases", "memory_add_alias"),
+    ("/v1/admin/memory/aliases/remove", "memory_remove_alias"),
     ("/v1/admin/memory/index/purge", "memory_index_purge"),
     ("/v1/data/recall", "data_recall"),
     ("/v1/state/put", "state_put"),

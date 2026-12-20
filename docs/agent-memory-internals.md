@@ -221,6 +221,17 @@ journal together with the tree history it releases. Network API: `GET
 session-class records are not streamed; a record shows the present state, not the state
 at its commit.
 
+The native maintenance pass trims the expired entries of a native aggregate's journal in
+portions: at most 1,000 entries or 256 KiB of keys in one commit, each commit under the write
+guard of its own, and at most two seconds of trimming a pass (`MaintReport` says how many
+entries and commits, and whether entries at or before the watermark remain). The oldest go
+first, so the journal itself is the progress record: a pass after a crash (the watermark is
+persisted before the first portion) or after a pass that stopped at its limit trims what is
+left, also when the watermark did not move. A change-stream position or an asynchronous index
+behind the watermark is refused (410) or rebuilt, never skipped past. Before 0.6.1 one pass
+collected every expired key under the write guard and deleted them in one commit, which after
+a long maintenance stall was one unbounded transaction that held every writer.
+
 Native aggregates (typed-node trees, `oliviadb_core::typednodes`) have the same journal:
 `TypedTree::changes` gives each node inserted, replaced or deleted (typed path, data
 before and after) after a version. No server hosts native aggregates yet, so there is no

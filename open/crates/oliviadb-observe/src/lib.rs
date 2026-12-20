@@ -292,9 +292,13 @@ pub enum Phase {
     Embed,
     Rerank,
     Replication,
+    /// Time a storage lock is held (the serial section a writer queues for).
+    LockHold,
+    /// Time in a log sync (fsync) made on behalf of the request.
+    Sync,
 }
 
-pub const PHASES: [Phase; 10] = [
+pub const PHASES: [Phase; 12] = [
     Phase::Read,
     Phase::Write,
     Phase::Commit,
@@ -305,6 +309,8 @@ pub const PHASES: [Phase; 10] = [
     Phase::Embed,
     Phase::Rerank,
     Phase::Replication,
+    Phase::LockHold,
+    Phase::Sync,
 ];
 
 impl Phase {
@@ -320,6 +326,8 @@ impl Phase {
             Self::Embed => "model.embed",
             Self::Rerank => "model.rerank",
             Self::Replication => "replication",
+            Self::LockHold => "storage.lock_hold",
+            Self::Sync => "storage.sync",
         }
     }
 }
@@ -331,7 +339,76 @@ pub struct Stats {
     pub reads: u64,
     pub bytes: u64,
     times_ns: [u64; PHASES.len()],
+    counts: [u64; PHASES.len()],
     pub dli: DliPlan,
+    pub blocks: BlockStats,
+}
+
+/// Which kind of storage block a lookup is for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BlockKind {
+    Data,
+    Filter,
+    IndexPartition,
+}
+
+/// What one operation cost at the block level (diagnostics, issue 434): every lookup in the
+/// node's block cache the operation made, counted on the thread that runs it, so that other
+/// requests running at the same time are not in it (the process-wide counters of the DL/I STAT
+/// call are).
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct BlockStats {
+    /// Distinct data blocks touched.
+    pub data_blocks: u64,
+    /// Cache lookups of blocks of every kind, and how many were found / not found.
+    pub cache_hits: u64,
+    pub cache_misses: u64,
+    /// Blocks of every kind read from disk (the misses that were read).
+    pub disk_reads: u64,
+    /// Distinct tables (sorted string tables) consulted.
+    pub tables: u64,
+    /// Lookups of index partitions and of filter partitions (hit or miss).
+    pub index_partitions: u64,
+    pub filter_partitions: u64,
+    /// The data blocks the operation's reads span: for each table, the distance from its
+    /// first to its last data block touched, inclusive, summed over the tables. The blocks
+    /// of a record stored together span few; one spread over a table spans many.
+    pub block_span: u64,
+    seen_data: std::collections::BTreeSet<(u64, u32)>,
+    seen_tables: std::collections::BTreeSet<u64>,
+    ranges: std::collections::BTreeMap<u64, (u32, u32)>,
+}
+
+/// Count one lookup of block `slot` of table `table` in the block cache: found (`hit`) or
+/// not, and read from disk when not. A no-op unless the thread is inside [`profile`].
+#[inline]
+pub fn block_access(kind: BlockKind, table: u64, slot: u32, hit: bool, read: bool) {
+    ACTIVE.with_borrow(|a| {
+        let Some(stats) = &a.stats else { return };
+        let mut stats = stats.lock().unwrap();
+        let b = &mut stats.blocks;
+        if hit {
+            b.cache_hits += 1;
+        } else {
+            b.cache_misses += 1;
+        }
+        b.disk_reads += u64::from(read);
+        b.seen_tables.insert(table);
+        b.tables = b.seen_tables.len() as u64;
+        match kind {
+            BlockKind::Data => {
+                if b.seen_data.insert((table, slot)) {
+                    b.data_blocks += 1;
+                }
+                let r = b.ranges.entry(table).or_insert((slot, slot));
+                r.0 = r.0.min(slot);
+                r.1 = r.1.max(slot);
+                b.block_span = b.ranges.values().map(|(lo, hi)| u64::from(hi - lo) + 1).sum();
+            }
+            BlockKind::Filter => b.filter_partitions += 1,
+            BlockKind::IndexPartition => b.index_partitions += 1,
+        }
+    });
 }
 
 /// Catalog names and counts only; no keys, SSAs or I/O areas.
@@ -370,6 +447,11 @@ impl DliProbe {
 impl Stats {
     pub fn nanos(&self, phase: Phase) -> u64 {
         self.times_ns[phase as usize]
+    }
+
+    /// How many times the request entered the phase (sections timed, not spans exported).
+    pub fn count(&self, phase: Phase) -> u64 {
+        self.counts[phase as usize]
     }
 }
 
@@ -411,6 +493,14 @@ pub fn phase(phase: Phase) -> PhaseGuard {
     })
 }
 
+/// A section timed for the request's statistics only (no span of its own): for sections too
+/// short and too frequent to export, such as the hold of a lock. Nothing is recorded when no
+/// request collects statistics.
+#[inline]
+pub fn timed(phase: Phase) -> PhaseGuard {
+    ACTIVE.with_borrow(|active| PhaseGuard { phase, stats: active.stats.as_ref().map(|s| (s.clone(), Instant::now())), reads: None, _span: None })
+}
+
 impl PhaseGuard {
     /// Record one storage read, passing only its length (zero for a miss).
     #[inline]
@@ -436,6 +526,8 @@ impl Drop for PhaseGuard {
             let mut s = stats.lock().unwrap();
             let ns = &mut s.times_ns[self.phase as usize];
             *ns = ns.saturating_add(start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64);
+            let n = &mut s.counts[self.phase as usize];
+            *n = n.saturating_add(1);
         }
     }
 }

@@ -399,3 +399,29 @@ fn transactions_over_several_records_match_a_serial_model() {
 fn fnv(s: &str) -> u64 {
     s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
 }
+
+/// A commit between an attempt's reads and its commit is found, whatever kind of read it
+/// was (a key, a range): the attempt is retried. The check is skipped only when nothing was
+/// committed since the attempt began (OliviaDB/oliviadb#426).
+#[test]
+fn a_commit_between_the_reads_and_the_commit_is_a_conflict() {
+    for range in [false, true] {
+        let db = txdb(7);
+        db.write(&[(b"e/1".to_vec(), Some(b"1".to_vec()))], Duration::from_secs(1)).unwrap();
+        let interfered = std::cell::Cell::new(false);
+        let (_, r) = db
+            .transact(TxPolicy::default(), |tx| {
+                let seen = if range { tx.scan(b"e/", Some(b"e0"), usize::MAX)?.len() } else { tx.get(b"e/1")?.map_or(0, |v| v.len()) };
+                if !interfered.replace(true) {
+                    let (k, v) = if range { (b"e/2".to_vec(), Some(b"2".to_vec())) } else { (b"e/1".to_vec(), Some(b"22".to_vec())) };
+                    db.write(&[(k, v)], Duration::from_secs(1)).unwrap();
+                }
+                tx.put(b"seen", seen.to_string().as_bytes());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(r.attempts, 2, "range {range}");
+        // The retry saw the interfering commit: two entries in the range, a value of two bytes.
+        assert_eq!(db.lock().unwrap().get(b"seen", u64::MAX).unwrap(), Some(b"2".to_vec()), "range {range}");
+    }
+}

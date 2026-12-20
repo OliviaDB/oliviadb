@@ -121,7 +121,11 @@ asks by the fields of a node type and lets the server choose the index:
   `by`, then a unique one, then the first name.
 * **Without such an index the request is refused**, 422 `no-index`, and the message names the index to
   declare. It never turns into a scan, so every answer still has a cheap plan. The same field of an
-  asynchronous index is not used: its answer may be late, ask it by name with `lookup`.
+  asynchronous index is not used: its answer may be late, ask it by name with `lookup`. This holds for
+  a type with no index at all (422, not 404), and when the only index on the fields is partial or
+  asynchronous the message says that index is not used by a find instead of asking you to declare a
+  duplicate. A field in `by` that the type does not have is 422 `no field <name>`; a type that does not
+  exist is 404.
 * The answer is the lookup's, and its `index` member says which index served it. `limit`, `after`,
   `count` and `where` mean what they mean for a lookup. The grant is still the `lookup` of the index
   (a profile that grants no lookup on any index of the type gets 403).

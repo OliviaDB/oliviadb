@@ -10,6 +10,10 @@
 set -eu
 cd "$(dirname "$0")"
 step() { printf '\n== %s\n' "$*"; }
+step "REUSE compliance"
+if command -v reuse >/dev/null 2>&1; then reuse lint
+elif command -v uvx >/dev/null 2>&1; then uvx --from 'reuse[charset-normalizer]' reuse lint
+else echo "reuse not installed: skipped here (CI runs it)"; fi
 step rustfmt
 cargo fmt --all --check
 step build
@@ -37,6 +41,9 @@ python3 tools/docs_snippets_test.py
 python3 tools/api_parity.py
 step "docs name the current release image"
 python3 tools/check_version_refs.py
+step "editions table reviewed for this release"
+python3 tools/check_editions_reviewed_test.py
+python3 tools/check_editions_reviewed.py
 step "image entrypoint"
 python3 tools/docker-entrypoint-test.py
 step "release smoke scripts"

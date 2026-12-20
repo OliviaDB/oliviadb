@@ -64,9 +64,11 @@ profile threads for service "threads" {
 * **Move up or down**: a [`move`](moving-a-subtree.md) of the node to its own parent's list with
   `"position": {"before": ...}` or `{"after": ...}` naming the sibling it passes. A move is one
   transaction: a reader never sees the node twice or not at all. A node that has replies moves
-  with them when the moves of the node and of its replies are in one transaction (one `move` each,
-  in display order, after the same sibling); the replies of a comment are the contiguous nodes
-  that follow it.
+  with them when the moves of the node and of its replies are in one transaction, one `move` each.
+  A move to `{"after": S}` lands right behind `S`, so the move made last comes first: to move comment `c1`
+  with its replies `r1` and `r2` behind `c2`, move in **reverse display order** (`r2`, `r1`, then `c1`),
+  each `after` `c2`, and the result is `c2, c1, r1, r2`; moving in display order, each after `c2`, gives
+  `c2, r2, r1, c1`. The replies of a comment are the contiguous nodes that follow it.
 * **Promote or demote**: an `update` of `depth` (one less or one more), in one transaction with
   the same update of each of its replies to keep the structure.
 * **Read in display order**: the listing `GET /v1/aggregates/Thread/T1/Comment?limit=50` is the

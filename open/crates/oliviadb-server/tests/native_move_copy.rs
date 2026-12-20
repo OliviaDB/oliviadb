@@ -275,3 +275,43 @@ fn two_moves_to_the_same_place_leave_one_winner_and_the_other_refused() {
         assert_eq!(t.ok("GET", "/v1/aggregates/Org/O2/Dept/D5", Value::Null)["fields"]["name"], if moved_d1 { "Sales" } else { "Ops" });
     }
 }
+
+#[test]
+fn move_and_copy_refusals_carry_the_reason_member_of_the_other_operations() {
+    // docs/write-conditions.md: 404 `node-missing` or `parent-missing`; 409 `exists` or `unique-index`.
+    // Issue 584: move and copy answered the same statuses without `reason`.
+    let t = T::with_schema("mv-reason", SCHEMA);
+    seed(&t);
+    put(&t, "Org/O1/Dept/D2", json!({"name": "Ops", "code": "O2"}));
+    let reason = |op: Value| {
+        let e = t.txn(json!([op])).unwrap_err();
+        (e.status, e.json()["reason"].clone())
+    };
+    assert_eq!(reason(json!({"op": "move", "path": "Org/O1/Dept/D1/Team/T1", "to": "Org/NOPE/Dept/D1/Team/T1"})), (404, json!("parent-missing")));
+    assert_eq!(reason(json!({"op": "move", "path": "Org/O1/Dept/D1/Team/NOPE", "to": "Org/O1/Dept/D1/Team/T9"})), (404, json!("node-missing")));
+    assert_eq!(reason(json!({"op": "copy", "path": "Org/O1/Dept/D1/Team/T1", "to": "Org/O1/Dept/D1/Team/T2"})), (409, json!("exists")));
+    assert_eq!(reason(json!({"op": "copy", "path": "Org/O1/Dept/D1", "to": "Org/O2/Dept/D1"})), (409, json!("unique-index")));
+}
+
+/// A node that a reference points at is not moved (409), and a schema that declares no reference
+/// to an aggregate moves and deletes its nodes without a search for referrers (OliviaDB/oliviadb#426):
+/// the result is the same, the work is not.
+#[test]
+fn a_referred_node_stays_and_an_unreferenced_subtree_moves() {
+    let t = T::with_schema("mv-referred", SCHEMA);
+    seed(&t);
+    put(&t, "Org/O1/Dept/D1/Link/L1", json!({"peer": "T1"}));
+    let e = t.txn(json!([{"op": "move", "path": "Org/O1/Dept/D1/Team/T1", "to": "Org/O1/Dept/D1/Team/T9"}])).unwrap_err();
+    assert_eq!(e.status, 409, "{}", e.detail);
+    assert!(e.detail.contains("referred to"), "{}", e.detail);
+    assert!(exists(&t, "Org/O1/Dept/D1/Team/T1/Member/M1") && !exists(&t, "Org/O1/Dept/D1/Team/T9"));
+
+    let plain = SCHEMA.replace("    child Link [id: string(4)] unique { 1 peer: ref ../Team }\n", "").replace("  insert Org/{id}/Dept/{d}/Link\n", "");
+    assert!(!plain.contains("ref "), "the schema declares no reference");
+    let t = T::with_schema("mv-unreferenced", &plain);
+    seed(&t);
+    t.txn(json!([{"op": "move", "path": "Org/O1/Dept/D1/Team/T1", "to": "Org/O1/Dept/D1/Team/T9"}])).unwrap();
+    assert!(exists(&t, "Org/O1/Dept/D1/Team/T9/Member/M2") && !exists(&t, "Org/O1/Dept/D1/Team/T1"));
+    t.txn(json!([{"op": "delete", "path": "Org/O1/Dept/D1/Team/T9"}])).unwrap();
+    assert!(!exists(&t, "Org/O1/Dept/D1/Team/T9/Member/M1"));
+}

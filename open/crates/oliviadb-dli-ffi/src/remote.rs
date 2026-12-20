@@ -79,7 +79,9 @@ pub struct Settings {
     pub pattern: Option<bool>,
     /// `compact` (`OLIVIADB_DLI_COMPACT=0` turns it off): ask for the compact call frames
     /// (spec/dli-programs.md 3.9): a call's PCB mask and areas go as the bytes that differ from
-    /// the program's last call on the PCB. `None`: on.
+    /// the program's last call on the PCB. `None`: on, except on a Unix socket and on a loopback
+    /// address, where the bytes it saves cost nothing and the work of finding them does (see
+    /// [`is_local`]); `Some(true)` asks for them there too.
     pub compact: Option<bool>,
     /// `defer_repl` (`OLIVIADB_DLI_DEFER_REPL=1`): a REPL right after a successful GHU, GHN or
     /// GHNP answers blank at once and is sent with the program's next call (docs/integration.md,
@@ -254,7 +256,7 @@ impl Conn {
         let mut b = 1u16.to_be_bytes().to_vec();
         b.extend_from_slice(&1u16.to_be_bytes());
         let want_pattern = !control && ahead > 0 && set.pattern.unwrap_or(true);
-        let want_compact = !control && set.compact.unwrap_or(true);
+        let want_compact = !control && set.compact.unwrap_or_else(|| !is_local(&set.address));
         put_varint(&mut b, 1 + u64::from(want_compact) + 2 * u64::from(!control) + u64::from(ahead > 0) + u64::from(want_pattern));
         put_lp(&mut b, b"dli_session");
         put_lp(&mut b, session.as_bytes());
@@ -494,6 +496,21 @@ impl Drop for Watcher {
     }
 }
 
+/// Whether `address` (`unix:/path` or `host:port`) is on this host: a Unix socket, `localhost`, or
+/// a loopback IP address. Compact call frames (spec/dli-programs.md 3.9) save bytes, and on such a
+/// connection a byte costs next to nothing, while finding the differing bytes of every call cost
+/// 11,000 to 13,000 instructions on each side of a GU (issue 625: a GU over a Unix socket ran
+/// 7 to 33 % slower than in 0.5.5), so a connection like that does not ask for them unless
+/// `compact` says so.
+pub fn is_local(address: &str) -> bool {
+    if address.starts_with("unix:") {
+        return true;
+    }
+    let Some((host, _)) = address.rsplit_once(':') else { return false };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback())
+}
+
 /// The TLS connection to a `host:port` address (spec/native-protocol.md, section 1): the
 /// platform's roots or a certificate authority's file, and the server name.
 #[allow(clippy::type_complexity)]
@@ -724,17 +741,16 @@ impl Remote {
         use oliviadb_dli::compact;
         let mut f = [b' '; 4];
         f[..func.len().min(4)].copy_from_slice(&func[..func.len().min(4)]);
-        let call = compact::Call { prog, pcb, func: f, seq, mask: mask.to_vec(), areas: areas.iter().map(|a| a.to_vec()).collect() };
         let mut b = vec![];
         let max = {
             let c = self.conn.as_ref().ok_or_else(|| Fail::Lost("the connection to the DL/I server ended earlier".into()))?;
-            compact::put_call(&mut b, &call, c.shadows.get(&(prog, pcb)));
+            compact::put_call_parts(&mut b, prog, pcb, f, seq, mask, areas, c.shadows.get(&(prog, pcb)));
             c.max_frame as usize
         };
         b.extend_from_slice(tail);
         let (o, a) = if ahead { (op::DLI_CALL_AHEAD_C, op::DLI_RESULTS_C) } else { (op::DLI_CALL_C, op::DLI_RESULT_C) };
         let body = self.expect(o, &b, a)?;
-        let base = (&call.mask[..], &call.areas[..]);
+        let base = (mask, areas);
         let bad = |e: compact::Bad| Fail::Refused(e.to_string());
         let (std, shadow) =
             if ahead { compact::expand_results(&body, base, max.max(1 << 20)) } else { compact::expand_result(&body, base, max.max(1 << 20)) }.map_err(bad)?;
@@ -1073,6 +1089,17 @@ impl<'a> Rd<'a> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// Compact frames are for connections where bytes cost something (issue 625).
+    #[test]
+    fn unix_sockets_and_loopback_are_local() {
+        for a in ["unix:/tmp/s.sock", "127.0.0.1:7655", "localhost:7655", "LOCALHOST:7655", "[::1]:7655", "127.1.2.3:1"] {
+            assert!(is_local(a), "{a}");
+        }
+        for a in ["db.example.com:7655", "10.0.0.5:7655", "[2001:db8::1]:7655", "noport"] {
+            assert!(!is_local(a), "{a}");
+        }
+    }
 
     /// Issue 288: a socket whose other end never answers HELLO (the `oliviadb serve --local` socket
     /// speaks the library's local call path) fails the open with the reason instead of hanging.

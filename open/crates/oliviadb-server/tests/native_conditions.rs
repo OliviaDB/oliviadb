@@ -188,6 +188,22 @@ fn returning_answers_fields_of_the_node_after_the_operation() {
 }
 
 #[test]
+fn a_single_patch_or_put_answers_returning_as_a_transaction_does() {
+    // spec/native-protocol.md, "returning": the answer's `values` holds the fields after the operation.
+    let t = setup("cond-returning-http");
+    let r = t.ok("PATCH", "/v1/aggregates/Account/A1", json!({"fields": {"hits": 4}, "returning": ["hits", "status"]}));
+    assert_eq!(r["values"], json!({"hits": 4, "status": "open"}));
+    let r = t.ok("PATCH", "/v1/aggregates/Account/A1", json!({"add": {"balance": "1.00"}, "returning": true}));
+    assert_eq!((r["values"]["balance"].clone(), r["values"]["hits"].clone()), (json!("11.00"), json!(4)));
+    // Without `returning` the answer is as it was.
+    let r = t.ok("PATCH", "/v1/aggregates/Account/A1", json!({"fields": {"hits": 5}}));
+    assert!(r.get("values").is_none());
+    // PUT answers the same way.
+    let r = t.ok("PUT", "/v1/aggregates/Account/A1", json!({"fields": {"balance": "2.00", "status": "open", "owner": "Z", "hits": 6}, "returning": ["hits"]}));
+    assert_eq!(r["values"], json!({"hits": 6}));
+}
+
+#[test]
 fn refusals_say_which_operation_and_why() {
     let t = setup("cond-provenance");
     let e = t.txn(json!([{"op": "update", "path": "Account/A1", "add": {"hits": 1}}, {"op": "insert", "path": "Account/A1", "fields": {"balance": "1.00", "status": "open", "owner": "Z", "hits": 0}}])).unwrap_err();
@@ -225,4 +241,35 @@ fn two_mutations_that_alias_after_a_name_is_replaced_are_refused() {
     t.txn(json!([bump, entry("a")])).unwrap();
     let up = json!({"op": "update", "path": "Account/A1", "add": {"balance": "1.00"}});
     t.txn(json!([up.clone(), up])).unwrap();
+}
+
+/// Issue 579: the body of a single DELETE is read like the body of a `delete` operation of POST /v1/txn
+/// (docs write-conditions: "in the body of a single PATCH, PUT or DELETE of a node"). A guard that does
+/// not hold refuses with 412 and deletes nothing; an unknown member is 422; a body that is not an object is 400.
+#[test]
+fn a_single_delete_honours_where_if_version_and_scope_and_refuses_unknown_members() {
+    let t = setup("cond-single-delete");
+    t.ok("POST", "/v1/aggregates/Account/A1/Entry/1", json!({"fields": {"amount": "2.00"}}));
+    let exists = |p: &str| t.run("GET", p, Value::Null).is_ok();
+    // where that does not hold, on the node and on a field that does not exist.
+    let e = t.run("DELETE", "/v1/aggregates/Account/A1", json!({"where": {"status": "closed"}})).unwrap_err();
+    assert_eq!((e.status, e.kind), (412, "condition-failed"));
+    assert_eq!(t.run("DELETE", "/v1/aggregates/Account/A1", json!({"where": {"nope": 1}})).unwrap_err().status, 422);
+    // unknown member, a member of another operation, a body that is not an object.
+    assert_eq!(t.run("DELETE", "/v1/aggregates/Account/A1", json!({"bogus": 1})).unwrap_err().status, 422);
+    assert_eq!(t.run("DELETE", "/v1/aggregates/Account/A1", json!({"after": {"hits": 0}})).unwrap_err().status, 422);
+    assert_eq!(t.run("DELETE", "/v1/aggregates/Account/A1", json!([1])).unwrap_err().status, 400);
+    assert!(exists("/v1/aggregates/Account/A1") && exists("/v1/aggregates/Account/A1/Entry/1"), "nothing was deleted");
+    // if_version with scope aggregate after a child was added.
+    let v = t.ok("GET", "/v1/aggregates/Account/A1", Value::Null)["version"].clone();
+    t.ok("POST", "/v1/aggregates/Account/A1/Entry/2", json!({"fields": {"amount": "3.00"}}));
+    let e = t.run("DELETE", "/v1/aggregates/Account/A1", json!({"if_version": v, "scope": "aggregate"})).unwrap_err();
+    assert_eq!((e.status, e.kind), (412, "precondition-failed"));
+    assert!(exists("/v1/aggregates/Account/A1/Entry/2"), "nothing was deleted");
+    // A guard that holds, and a delete with no body, still delete.
+    t.ok("DELETE", "/v1/aggregates/Account/A1/Entry/2", json!({"where": {"amount": "3.00"}}));
+    t.ok("DELETE", "/v1/aggregates/Account/A1/Entry/1", Value::Null);
+    let v = t.ok("GET", "/v1/aggregates/Account/A1", Value::Null)["version"].clone();
+    t.ok("DELETE", "/v1/aggregates/Account/A1", json!({"if_version": v, "scope": "aggregate", "where": {"status": "open"}}));
+    assert!(!exists("/v1/aggregates/Account/A1"));
 }

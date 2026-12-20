@@ -468,7 +468,7 @@ Every server has agent memory; no setting switches it on. Page: Agent memory.
   `memory_watch` (`expires_ms`), `memory_watch_list` and `memory_watch_delete` manage watches
   (old names `oliviadb_path`, `watch_create` are deprecated aliases for one release).
 * Framework adapters: use one when the application already uses that framework (table on the
-  Agent memory page). How to install each (0.6.0):
+  Agent memory page). How to install each (0.6.1):
   * PyPI: `pip install oliviadb-langgraph`, `oliviadb-llamaindex`, `oliviadb-crewai`,
     `oliviadb-agent-framework`, `oliviadb-google-adk`, `oliviadb-openai-agents`.
   * npm: `npm install @olivia-db/ai-sdk`, `@olivia-db/mastra`.

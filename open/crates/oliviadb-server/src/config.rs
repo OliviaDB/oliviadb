@@ -441,7 +441,7 @@ fn map(v: &Value) -> std::collections::HashMap<String, String> {
 /// every member is optional and overrides the memory's default (`oliviadb_memory::Config`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MemoryMatching {
-    /// `match_threshold`: 0 to 1; 1 matches names as 0.5 did (case, spacing and punctuation only).
+    /// `match_threshold`: 0 and up; 1 matches names as 0.5 did (case, spacing and punctuation only), above 1 only the exact alias.
     pub match_threshold: Option<f32>,
     /// `dedupe_cos`: 0 to 1; a candidate of a recall pack more similar than this to a better one is dropped.
     pub dedupe_cos: Option<f32>,
@@ -495,7 +495,17 @@ impl MemoryMatching {
             Value::Bool(b) => Some(*b),
             _ => return Err("memory_matching.split_large: true or false".into()),
         };
-        Ok(MemoryMatching { match_threshold: unit("match_threshold")?, dedupe_cos: unit("dedupe_cos")?, identity_attrs, attribute_aliases, split_large })
+        // `match_threshold` above 1.0 is allowed: only the exact alias joins (docs/agent-memory.md).
+        let match_threshold = match &v["match_threshold"] {
+            Value::Null => None,
+            x => Some(
+                x.as_f64()
+                    .filter(|f| f.is_finite() && *f >= 0.0)
+                    .ok_or("memory_matching.match_threshold: a number from 0 up (1 matches case, spacing and punctuation only, above 1 only the exact alias)")?
+                    as f32,
+            ),
+        };
+        Ok(MemoryMatching { match_threshold, dedupe_cos: unit("dedupe_cos")?, identity_attrs, attribute_aliases, split_large })
     }
 
     /// Apply the members that are set.
@@ -523,6 +533,145 @@ fn refuse_unknown(v: &Value, section: &str, valid: &[&str]) -> Result<(), String
         let name = if section.is_empty() { format!("{k:?}") } else { format!("{section}.{k}") };
         return Err(format!("{name}: unknown configuration key (valid: {})", valid.join(", ")));
     }
+    Ok(())
+}
+
+/// The JSON type a member must have.
+#[derive(Clone, Copy)]
+enum Ty {
+    /// A string that names something (`what`).
+    Str(&'static str),
+    Bool,
+    Obj,
+    Arr,
+    /// An array of strings.
+    Strs,
+    /// An object whose values are strings.
+    StrMap,
+}
+
+/// Refuse a member that is present with a value of the wrong JSON type, `null` included: the setting
+/// would otherwise run on its default (`"audit_log": true` started a server with no audit log, #588).
+/// The members that read their own value with a bounded range (`cache_mb`, the limits) keep their own messages.
+fn check_types(v: &Value, section: &str, table: &[(&str, Ty)]) -> Result<(), String> {
+    let Value::Object(o) = v else { return Ok(()) };
+    for (k, ty) in table {
+        let Some(x) = o.get(*k) else { continue };
+        let name = if section.is_empty() { (*k).to_string() } else { format!("{section}.{k}") };
+        let (ok, want) = match ty {
+            Ty::Str(what) => (x.is_string(), format!("{what} (a string)")),
+            Ty::Bool => (x.is_boolean(), "true or false".to_string()),
+            Ty::Obj => (x.is_object(), "an object".to_string()),
+            Ty::Arr => (x.is_array(), "an array".to_string()),
+            Ty::Strs => (x.as_array().is_some_and(|a| a.iter().all(Value::is_string)), "an array of strings".to_string()),
+            Ty::StrMap => (x.as_object().is_some_and(|m| m.values().all(Value::is_string)), "an object whose values are strings".to_string()),
+        };
+        if !ok {
+            let got = match x {
+                Value::Null => "null".to_string(),
+                x => x.to_string().chars().take(40).collect(),
+            };
+            return Err(format!("{name}: {want} is required, not {got}"));
+        }
+    }
+    Ok(())
+}
+
+fn check_config_types(v: &Value) -> Result<(), String> {
+    use Ty::*;
+    check_types(
+        v,
+        "",
+        &[
+            ("listen", Str("an address")),
+            ("dir", Str("a directory")),
+            ("tls", Obj),
+            ("jwt", Obj),
+            ("api_keys", Arr),
+            ("audit_log", Str("a path")),
+            ("audit_fail", Str("open or closed")),
+            ("schema", Str("a path")),
+            ("environment", Str("production or staging")),
+            ("upgrade_backup", Str("a directory")),
+            ("resp_listen", Str("an address")),
+            ("native_listen", Str("an address")),
+            ("native_socket", Str("a path")),
+            ("native_plaintext_remote", Bool),
+            ("native_limits", Obj),
+            ("http_limits", Obj),
+            ("watch_limits", Obj),
+            ("stream_limits", Obj),
+            ("txn_limits", Obj),
+            ("pitr_archive", Obj),
+            ("audit_proposal_text", Str("full or redacted")),
+            ("cdc_sinks", Arr),
+            ("dli", Obj),
+            ("public_url", Str("a URL")),
+            ("models", Obj),
+            ("memory_matching", Obj),
+        ],
+    )?;
+    check_types(&v["tls"], "tls", &[("cert", Str("a path")), ("key", Str("a path"))])?;
+    check_types(
+        &v["jwt"],
+        "jwt",
+        &[
+            ("issuer", Str("the issuer")),
+            ("audience", Str("the audience")),
+            ("jwks_file", Str("a path")),
+            ("jwks_url", Str("a URL")),
+            ("jwks_ca_file", Str("a path")),
+            ("tenant_claim", Str("a claim name")),
+            ("default_tenant", Str("a tenant")),
+            ("teams_claim", Str("a claim name")),
+            ("attr_claims", StrMap),
+            ("memory_view_teams", Strs),
+        ],
+    )?;
+    for (i, k) in v["api_keys"].as_array().into_iter().flatten().enumerate() {
+        let sect = format!("api_keys[{i}]");
+        if !k.is_object() {
+            return Err(format!("{sect}: an object is required, not {}", k.to_string().chars().take(40).collect::<String>()));
+        }
+        check_types(
+            k,
+            &sect,
+            &[
+                ("id", Str("a key id")),
+                ("sha256", Str("a SHA-256 in hex")),
+                ("tenant", Str("a tenant")),
+                ("principal", Str("a principal")),
+                ("profile", Str("a profile name")),
+                ("scopes", Strs),
+                ("profiles", Strs),
+                ("teams", Strs),
+                ("attrs", StrMap),
+                ("act_for", Strs),
+                ("expires", Str("an RFC 3339 timestamp")),
+            ],
+        )?;
+    }
+    for (i, k) in v["cdc_sinks"].as_array().into_iter().flatten().enumerate() {
+        check_types(
+            k,
+            &format!("cdc_sinks[{i}]"),
+            &[("tenant", Str("a tenant")), ("principal", Str("a principal")), ("paths", Strs), ("file", Str("a path")), ("from", Str("start or now"))],
+        )?;
+    }
+    check_types(
+        &v["dli"],
+        "dli",
+        &[
+            ("store", Str("a path")),
+            ("library", Str("a path")),
+            ("databases", Obj),
+            ("runtime", Str("the runtime")),
+            ("views", Obj),
+            ("randomizers", Obj),
+            ("programs", Obj),
+        ],
+    )?;
+    check_types(&v["dli"]["programs"], "dli.programs", &[("unix", Str("a path")), ("grants", Obj)])?;
     Ok(())
 }
 
@@ -609,7 +758,16 @@ fn refuse_unknown_keys(v: &Value) -> Result<(), String> {
     refuse_unknown(
         &v["native_limits"],
         "native_limits",
-        &["max_frame", "max_streams", "max_connections", "max_connections_per_address", "max_descriptors", "handshake_timeout_ms", "idle_timeout_ms"],
+        &[
+            "max_frame",
+            "max_streams",
+            "max_connections",
+            "max_connections_per_address",
+            "max_descriptors",
+            "handshake_timeout_ms",
+            "idle_timeout_ms",
+            "credit_timeout_ms",
+        ],
     )?;
     refuse_unknown(
         &v["http_limits"],
@@ -652,6 +810,7 @@ impl Config {
     pub fn from_value(base: &Path, v: Value) -> Result<Config, String> {
         let rel = |p: &str| -> PathBuf { if Path::new(p).is_absolute() { PathBuf::from(p) } else { base.join(p) } };
         refuse_unknown_keys(&v)?;
+        check_config_types(&v)?;
         let s = |k: &str| v[k].as_str().map(String::from);
         let tls = match &v["tls"] {
             Value::Object(t) => Some((
@@ -1160,10 +1319,16 @@ mod tests {
         .unwrap();
         c.memory_matching.apply(&mut mc);
         assert_eq!((mc.match_threshold, mc.dedupe_cos, mc.split_large), (0.95, 0.9, false));
+        // Above 1.0: exact-alias matching only (OliviaDB/oliviadb#601).
+        let c = load(r#"{"dir": "x", "memory_matching": {"match_threshold": 1.5}}"#).unwrap();
+        let mut m2 = oliviadb_memory::Config::new("/tmp/x", [0; 32]);
+        c.memory_matching.apply(&mut m2);
+        assert_eq!(m2.match_threshold, 1.5);
         assert_eq!(mc.identity_attrs, vec!["badge".to_string()]);
         assert_eq!(mc.attribute_aliases, vec![("employed_by".to_string(), "employer".to_string())]);
         for (bad, says) in [
-            (r#"{"match_threshold": 2}"#, "memory_matching.match_threshold: a number from 0 to 1"),
+            (r#"{"match_threshold": -1}"#, "memory_matching.match_threshold: a number from 0 up"),
+            (r#"{"match_threshold": "high"}"#, "memory_matching.match_threshold: a number from 0 up"),
             (r#"{"dedupe_cos": "high"}"#, "memory_matching.dedupe_cos: a number from 0 to 1"),
             (r#"{"identity_attrs": "badge"}"#, "memory_matching.identity_attrs"),
             (r#"{"attribute_aliases": {"a": 1}}"#, "memory_matching.attribute_aliases.a"),
@@ -1574,6 +1739,52 @@ mod tests {
         assert!(e.contains("requests_per_second_per_caller") && e.contains("burst_per_caller"), "{e}");
         // The keys the documentation lists load.
         load(r#"{"dir": "x", "http_limits": {"requests_per_second_per_caller": 4, "burst_per_caller": 8}, "txn_limits": {"max_records": 32}}"#).unwrap();
+        // Issue 585: `native_limits.credit_timeout_ms` (spec/native-protocol.md 3, docs/limits.md) loads; 0 is refused.
+        std::fs::write(&p, r#"{"dir": "x", "native_limits": {"credit_timeout_ms": 5000}}"#).unwrap();
+        assert_eq!(Config::load(&p).unwrap().native_limits.credit_timeout, std::time::Duration::from_millis(5000));
+        let e = load(r#"{"dir": "x", "native_limits": {"credit_timeout_ms": 0}}"#).unwrap_err();
+        assert!(e.contains("credit_timeout_ms"), "{e}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A known member with a value of the wrong JSON type is refused at start, naming the member and the
+    /// type it needs (#588): `"audit_log": true` started a server that wrote no audit file.
+    #[test]
+    fn a_value_of_the_wrong_type_is_refused() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-types-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let load = |text: &str| {
+            std::fs::write(&p, text).unwrap();
+            Config::load(&p).map(|_| ())
+        };
+        for (text, want) in [
+            (r#"{"dir": "x", "audit_log": true}"#, "audit_log: a path (a string) is required, not true"),
+            (r#"{"dir": "x", "http_limits": "x"}"#, "http_limits: an object is required, not \"x\""),
+            (r#"{"dir": "x", "txn_limits": [1]}"#, "txn_limits: an object is required, not [1]"),
+            (r#"{"dir": "x", "http_limits": null}"#, "http_limits: an object is required, not null"),
+            (r#"{"dir": "x", "schema": null}"#, "schema: a path (a string) is required, not null"),
+            (r#"{"dir": "x", "native_listen": 18565}"#, "native_listen: an address (a string) is required, not 18565"),
+            (r#"{"dir": "x", "native_plaintext_remote": "yes"}"#, "native_plaintext_remote: true or false is required"),
+            (r#"{"dir": "x", "dli": {"programs": "x"}}"#, "dli.programs: an object is required, not \"x\""),
+            (r#"{"dir": "x", "dli": {"programs": [{"bogus": 1}]}}"#, "dli.programs: an object is required"),
+            (r#"{"dir": "x", "dli": "x"}"#, "dli: an object is required"),
+            (
+                r#"{"dir": "x", "api_keys": [{"sha256": "00", "tenant": "t", "principal": "p", "attrs": ["a"]}]}"#,
+                "api_keys[0].attrs: an object whose values are strings is required",
+            ),
+            (
+                r#"{"dir": "x", "api_keys": [{"sha256": "00", "tenant": "t", "principal": "p", "teams": "ops"}]}"#,
+                "api_keys[0].teams: an array of strings is required",
+            ),
+            (
+                r#"{"dir": "x", "api_keys": [{"sha256": "00", "tenant": "t", "principal": "p", "id": 5}]}"#,
+                "api_keys[0].id: a key id (a string) is required, not 5",
+            ),
+        ] {
+            let e = load(text).unwrap_err();
+            assert!(e.starts_with(want), "{text}: {e}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -147,6 +147,25 @@ impl Src for Snap<'_> {
 }
 
 impl Snap<'_> {
+    /// The entries of `[start, end)` when there are at most `max_n` of them and their keys and
+    /// values total at most `max_bytes`; `None` as soon as either is passed, having read no
+    /// more than one entry beyond the limit.
+    pub(crate) fn scan_budget(&mut self, start: &[u8], end: Option<&[u8]>, max_n: usize, max_bytes: usize) -> Result<Option<Kvs>, Problem> {
+        let mut it = self.txn.iter(self.db);
+        it.set_upper_bound(end.map(<[u8]>::to_vec));
+        it.seek(start).map_err(internal)?;
+        let (mut out, mut bytes) = (vec![], 0usize);
+        while it.valid() && end.is_none_or(|e| it.key() < e) {
+            bytes = bytes.saturating_add(it.key().len() + it.value().len());
+            if out.len() >= max_n || bytes > max_bytes {
+                return Ok(None);
+            }
+            out.push((it.key().to_vec(), it.value().to_vec()));
+            it.next().map_err(internal)?;
+        }
+        Ok(Some(out))
+    }
+
     /// At most `n` entries of `[start, end)`.
     pub(crate) fn scan_n(&mut self, start: &[u8], end: Option<&[u8]>, n: usize) -> Result<Kvs, Problem> {
         let mut it = self.txn.iter(self.db);

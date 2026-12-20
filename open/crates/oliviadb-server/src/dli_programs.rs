@@ -167,7 +167,7 @@ pub struct ConnPrograms {
     shadows: Shadows,
 }
 
-type Shadows = Arc<Mutex<HashMap<(u32, u16), Shadow>>>;
+type Shadows = Arc<Mutex<HashMap<(u32, u16), Arc<Shadow>>>>;
 
 /// A scheduled program and whether a call of it is in flight. The claim, not the mutex,
 /// marks the call in flight: a call tried on the connection's task that must wait for a lock
@@ -1106,7 +1106,7 @@ fn compact_bad(e: oliviadb_dli::compact::Bad) -> Problem {
 fn expand_request(shadows: &Shadows, body: &[u8], limit: usize) -> Result<(Call, Vec<u8>), Problem> {
     let (p, pcb) = compact::peek_call(body).map_err(compact_bad)?;
     let shadow = shadows.lock_ok().get(&(p, pcb)).cloned();
-    let (call, rest) = compact::get_call(body, shadow.as_ref(), limit).map_err(compact_bad)?;
+    let (call, rest) = compact::get_call(body, shadow.as_deref(), limit).map_err(compact_bad)?;
     let mut std = vec![];
     compact::put_std_call(&mut std, &call);
     std.extend_from_slice(rest);
@@ -1130,7 +1130,7 @@ fn compact_answer(shadows: &Shadows, call: &Call, out: Result<(u8, Vec<u8>), Pro
         }
         _ => return Ok((aop, b)),
     };
-    shadows.lock_ok().insert((call.prog, call.pcb), shadow);
+    shadows.lock_ok().insert((call.prog, call.pcb), Arc::new(shadow));
     Ok((op, body))
 }
 

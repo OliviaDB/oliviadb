@@ -88,6 +88,21 @@ sampled whatever the ratio, so a client can raise your export volume; set the ra
 to ignore upstream decisions. The server does not import arbitrary baggage or
 `tracestate` into telemetry.
 
+### Client spans (Java)
+
+The module `com.olivia-db:oliviadb-otel` (OpenTelemetry API 1.68) puts the client side of a request in the same
+trace as the server's:
+
+* `db.instrument(new OtelRequestInstrumentation(openTelemetry))` (or `OtelRequestInstrumentation.global()`)
+  makes a typed `Db` open a client span for each request, named `oliviadb <operation>` (`read`, `write`, `txn`,
+  `lookup`, `search`, `changes`). It is a child of the span current on the calling thread, is current while the
+  request is sent, and ends with it: status error and the exception recorded when the request failed. Its
+  attributes are `db.system.name=oliviadb`, `db.operation.name` and `oliviadb.outcome` (`ok`, the HTTP status
+  of a refusal, or `error`); a key or a path is never an attribute.
+* `OliviaDbClient.builder(url).traceparent(OtelTraceparent.current())` (and `NativeClient.traceparent(..)`)
+  sends the current span as the request's `traceparent`, so the server's spans become its children.
+  `OtelTraceparent.current()` answers `null` when there is no current span.
+
 ### Metrics
 
 The admin-only `/metrics` scrape includes HTTP requests by route template and status,
@@ -105,6 +120,11 @@ request paths or caller identities.
 | `oliviadb_native_refusals_total{reason}` | rejected sockets (`connections`) and requests over the `max_streams` limit (`streams`, P09/429) |
 | `oliviadb_native_change_streams`, `oliviadb_http_change_streams` | open native CHANGES streams and open HTTP change event streams (not JSON batches) |
 | `oliviadb_stream_polls_total` | event-stream polls, including native CHANGES |
+| `oliviadb_tree_l0_tables{tree}`, `oliviadb_tree_compaction_debt_bytes{tree}` | level 0 tables of a storage tree and the bytes compaction owes (all of level 0 once it holds its trigger, plus each deeper level's bytes above its target). The growth rate of the debt is the difference of two scrapes |
+| `oliviadb_tree_memtable_bytes{tree}`, `oliviadb_tree_immutable_memtables{tree}`, `oliviadb_tree_memory_bytes{tree}` | the active memtable, full memtables waiting for their flush, and the memory the tree holds |
+| `oliviadb_tree_wal_bytes{tree}`, `oliviadb_tree_sst_bytes{tree}`, `oliviadb_tree_manifest_bytes{tree}` | the current log file (preallocated space included), table files, manifest |
+| `oliviadb_tree_stalls_total{tree}`, `oliviadb_tree_stall_microseconds_total{tree}`, `oliviadb_tree_flushes_total{tree}`, `oliviadb_tree_compactions_total{tree}`, `oliviadb_tree_bytes_logged_total{tree}` | commits stalled at a flush or compaction limit and for how long, flushes, compactions, log bytes |
+| `oliviadb_tree_cache_hits_total{tree}`, `oliviadb_tree_cache_misses_total{tree}` | block cache hits and misses of the node the tree runs on (trees on one `cache_mb` share the counts) |
 | `oliviadb_native_request_duration_seconds` | Prometheus histogram by `op`, from dispatch to completion, including blocking-pool wait; for CHANGES it measures the lifetime of the stream |
 
 ## Diagnose one request
@@ -128,7 +148,16 @@ limits and omits the rows. It takes work, unlike a SQL `EXPLAIN` without `ANALYZ
   response is `JSON`, not a PCB mask or an I/O area. It includes the DL/I status and
   whether the call abended. This is a real retrieval, so it advances the program's
   position. Use a separate diagnostic program rather than replacing a call in an
-  application. The MCP `dli_read` tool is the read-view diagnostic, not a way to invoke a
+  application. Its `stats` (and every `profile=stats` / `explain=stats` answer) carry `blocks`,
+  the block-level cost of that call counted on the thread that ran it, not process-wide like
+  the STAT call's `BLKREQ`/`INPOOL`/`READS`: `data_blocks` (distinct data blocks touched),
+  `cache_hits` and `cache_misses` (lookups of blocks of every kind in the block cache),
+  `disk_reads` (blocks of every kind read from disk), `tables` (distinct tables consulted),
+  `index_partitions` and `filter_partitions` (lookups of those partitions, hit or miss) and
+  `block_span` (for each table, the distance from its first to its last data block touched,
+  inclusive, summed: a record stored together spans few blocks, one spread over a table many).
+  A GU and the GNPs under it on a record that fits one block touch one or two data blocks;
+  a record of 150 segments of 40 bytes in 512-byte blocks touches more than eleven. The MCP `dli_read` tool is the read-view diagnostic, not a way to invoke a
   scheduled program's PCB.
 * **SQL:** add `"profile": true` to the SQL user's server configuration. `EXPLAIN
   SELECT ...` reports the access path, key pushdown and available index, with literals
@@ -139,6 +168,17 @@ limits and omits the rows. It takes work, unlike a SQL `EXPLAIN` without `ANALYZ
   reports actual output rows, entries examined and phase timings. A SQL user without
   the grant gets SQLSTATE `42501`. For the MCP `memory_query` tool the grant is `admin`.
   See [PostgreSQL EXPLAIN][pg-explain] for the distinction between planning and execution.
+
+`stats.phase_ns` and `stats.phase_count` carry, per phase, the time and the number of sections
+timed. Besides `storage.lock_wait` there is `storage.lock_hold`: the time the request held a
+storage lock, which is what a queued writer waits behind (a long read guard blocks a writer
+even on a fast network, so read both). `storage.sync` is the time in a log sync the request ran
+itself; a write that joined another request's group commit shows `storage.group_commit_wait`
+instead. The `tree` label of the storage metrics is the tree's name (`durable`, `session`,
+`state`) and nothing else: no tenant, account number or key appears in a label.
+Not yet covered (open under issue 474): per-class replication stage costs and queue age on the
+HA nodes, decryption and access-check times per request, retries and conflicts per request, tree
+open and eviction counts, and per-tree figures for the native aggregate and DL/I trees.
 
 Aggregate and DL/I read-view plan paths contain only catalog type names. `index` is
 `primary` or `listing` for aggregate reads and can name a secondary processing sequence

@@ -120,7 +120,8 @@ A DL/I call of section 3.2 of the DL/I programs specification carries the PCB's 
 and every SSA whole, and its answer the mask and the I/O area whole, though from one call to the
 next a program changes a few bytes of them (issue 202). The compact frames (`dli_compact`, section
 3.9) send the bytes that differ from what both ends held after the program's last call on the PCB.
-The library asks for them (`OLIVIADB_DLI_COMPACT=0` or the connect option `compact` turns that off);
+The library asks for them on a connection to another host, and not over a Unix socket or to a loopback address, where bytes cost
+nothing (`OLIVIADB_DLI_COMPACT=0` or `1`, or the connect option `compact`, decides);
 a server that does not offer them, and a client that does not ask, use the old frames, so old and
 new ends interoperate. Counted:
 
@@ -137,6 +138,28 @@ counts at the server, `srvcount::DLI_BYTES_IN` and `DLI_BYTES_OUT`, and fails on
 The saving grows with the PCB mask and the I/O area: a database PCB with a long key feedback area
 is a few hundred bytes per call in the old frames. The Python and Java DL/I bindings use the
 library, so they send compact frames with the library of this version and need no change.
+
+Cost of the compact frames, counted as instructions retired (macOS `proc_pid_rusage` for the server,
+`time -l` for the bench, which do not depend on the load of the host) per `GU` by key: one caller, Unix
+socket, 5,000 DL/I customers (`oliviadb-bench run --target olivia-dli --workload get`, the difference
+between a 2 s and an 8 s run over the difference of their calls). Thousands of instructions per call,
+the range of three rounds in which the versions alternated (`OLIVIADB_DLI_COMPACT=1` forces the
+frames in the bench):
+
+| | server | client |
+|---|---|---|
+| 0.5.5 | 60.8 to 62.0 | 38.6 to 41.2 |
+| this version, default (no compact frames over a Unix socket) | 60.0 to 61.6 | 40.1 to 41.9 |
+| this version, `OLIVIADB_DLI_COMPACT=1` (what 0.6.0 did by default) | 74.4 to 78.5 | 51.8 to 54.8 |
+
+The codec itself, in isolation (`cargo build --release -p oliviadb-engine-dli --example codec_bench`, then
+`/usr/bin/time -l` on it: instructions retired for 200,000 repetitions of one GU's work, the client
+encoding the call, the server decoding it and encoding the answer, the client decoding it; three
+runs, no spread beyond 0.2 %): 32,500 instructions per GU before and 23,200 after the codec compares
+eight bytes at a time, builds a field once and no longer copies the call for the client.
+
+An earlier session on a busier host, with 0.6.0 itself: server 63 to 69, client 52 to 58 against 56 and
+42 to 43 for 0.5.5 (the absolute figures move with the length of the runs, the ratios do not).
 
 ## Native layouts and operator routes
 

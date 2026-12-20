@@ -231,6 +231,11 @@ impl OTx<'_> {
         drop(g);
         let span = Span { start: start.to_vec(), end: stop };
         self.scans.push((span.clone(), base.clone()));
+        let range = (Bound::Included(start), end.map_or(Bound::Unbounded, Bound::Excluded));
+        if self.txn.writes().range::<[u8], _>(range).next().is_none() {
+            // No write of this attempt in the range (a read of a subtree): the entries as read.
+            return Ok(base.into_iter().take(limit).collect());
+        }
         let mut merged: BTreeMap<Vec<u8>, Vec<u8>> = base.into_iter().collect();
         for (k, w) in self.txn.writes().range::<[u8], _>((Bound::Included(start), end.map_or(Bound::Unbounded, Bound::Excluded))) {
             if !span.contains(k) {
@@ -269,7 +274,15 @@ impl OTx<'_> {
 }
 
 /// Whether every read still holds at the newest committed version.
-fn still_valid(db: &Db, reads: &BTreeMap<Vec<u8>, Option<Vec<u8>>>, scans: &[Scan]) -> Result<bool> {
+///
+/// `read_ts` is the version the attempt read at. The caller holds the tree's write lock, and
+/// every commit takes a version newer than all before it (`Db::commit`, `apply_replicated`), so
+/// when the newest version is still `read_ts` nothing was committed since the attempt began
+/// and every read holds without being repeated; only then is the comparison skipped.
+fn still_valid(db: &Db, read_ts: u64, reads: &BTreeMap<Vec<u8>, Option<Vec<u8>>>, scans: &[Scan]) -> Result<bool> {
+    if db.last_ts() == read_ts {
+        return Ok(true);
+    }
     {
         for (k, v) in reads {
             if db.get(k, u64::MAX)? != *v {
@@ -432,7 +445,7 @@ impl TxDb {
         }
         let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
         drop(l);
-        if !still_valid(&db, &tx.reads, &tx.scans)? {
+        if !still_valid(&db, read_ts, &tx.reads, &tx.scans)? {
             return Ok(Attempt::Conflict(fp));
         }
         let v = if writes.is_empty() { 0 } else { db.commit(&writes)? };

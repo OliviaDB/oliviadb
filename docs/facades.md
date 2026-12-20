@@ -180,9 +180,9 @@ strings (or inline), replies in RESP2, or RESP3 after `HELLO 3`.
 | `JSON.GET key [$]` | the node with its subtree (`?tree=true`), as JSON text |
 | `HGETALL`, `HGET`, `HMGET`, `HLEN`, `HEXISTS`, `HKEYS`, `HVALS` | the node's fields as the profile shows them, as a hash (values as text: decimals at their scale, enums by name, masked values masked); an absent node is an empty hash |
 | `EXISTS key...` | how many of the nodes exist (and are visible) |
-| `SET key {fields} [NX\|XX]` | the node's fields as a JSON object: `NX` inserts (nil when it exists), `XX` updates (nil when absent), neither inserts or replaces (`put`) |
+| `SET key {fields} [NX\|XX]` | the node's fields as a JSON object: `NX` inserts (nil when it exists), `XX` updates (nil when absent), neither inserts or replaces (`put`): **since 0.6.0 a plain `SET` replaces the node, so every required field must be given** (0.5 merged the fields into the node; use `XX` to update some fields) |
 | `HSET key field value...`, `HMSET` | `put` with `"merge": true` and these fields (typed by the node type: booleans `true`/`false` or `1`/`0`, floats as numbers, everything else as text, as the native API reads it); a field the node type does not have is refused (`ERR Type has no field f`); `HSET` answers the number of fields when it inserted the node, 0 when it updated it |
-| `DEL key...`, `UNLINK` | deletes the nodes with their subtrees in one transaction; answers how many existed. With the default `txn scope aggregate` of a profile, keys of two different records are refused (`NOPERM`), even if one does not exist: `DEL k1 k2` across records needs a wider `txn scope` (see MULTI/EXEC) |
+| `DEL key...`, `UNLINK` | deletes the nodes with their subtrees in one transaction; answers how many existed. With `txn scope aggregate` (the scope of a profile that writes one aggregate; since 0.6.0 a profile with no `txn scope` line whose writes name several aggregates gets an inferred `cross`, see [upgrade 0.6](upgrade-0.6.md)), keys of two different records are refused (`NOPERM`), even if one does not exist: `DEL k1 k2` across records needs a wider `txn scope` (see MULTI/EXEC) |
 | `SCAN cursor MATCH <listing>[/*] [COUNT n]` | one listing (`Customer/*`, `Customer/C1/Account/*`) in key order, `COUNT` a page (a hint: at most 1000, and at most the `limit` of the profile's `list` grant); cursors are numbers the connection keeps |
 | `KEYS <listing>[/*]` | the whole listing (at most 10 000 keys), paged within the profile's `list ... limit` |
 | `MULTI`, `EXEC`, `DISCARD` | writes queued and run as one transaction (`POST /v1/txn`): all or none |
@@ -201,7 +201,8 @@ strings (or inline), replies in RESP2, or RESP3 after `HELLO 3`.
 * **Transactions are all or none.** In Redis a command of `EXEC` that fails leaves the
   others applied; here a failing write aborts the transaction and `EXEC` answers
   `EXECABORT Transaction discarded: <reason>`, nothing written. Under `txn scope
-  aggregate` (the default) one transaction writes one aggregate record (`NOPERM`
+  aggregate` (the scope of a profile that writes one aggregate; a profile with no `txn scope` line that writes
+  several aggregates gets an inferred `cross` in 0.6.0) one transaction writes one aggregate record (`NOPERM`
   otherwise); under `txn scope cross` any records the profile may write, within its bound. Reads cannot be queued (`ERR GET is not queued`, and the transaction is
   discarded): read before `MULTI`, protected by `WATCH`.
 * **`WATCH` is a precondition in the transaction.** `WATCH` records the version the

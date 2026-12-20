@@ -62,7 +62,10 @@ fn fail(f: oliviadb_dli_ffi::remote::Fail) -> String {
 impl Dli {
     /// `addr`: `host:port` (TLS, the server's certificate in `ca`) or `unix:/path`.
     pub fn connect(addr: &str, key: &str, ca: Option<&str>) -> Result<Dli, String> {
-        let set = Settings { address: addr.to_string(), key: Some(key.to_string()), ca_file: ca.map(String::from), ..Settings::default() };
+        // OLIVIADB_DLI_COMPACT=1|0 forces the compact call frames on or off (the library's own default is
+        // off on a Unix socket and loopback, on elsewhere), to measure what they cost on this connection.
+        let compact = std::env::var("OLIVIADB_DLI_COMPACT").ok().map(|v| !matches!(v.as_str(), "0" | "off" | "false" | "no"));
+        let set = Settings { address: addr.to_string(), key: Some(key.to_string()), ca_file: ca.map(String::from), compact, ..Settings::default() };
         let mut r = Remote::connect(set)?;
         // Runtime 2: ASCII, little-endian binary fields (the Java harness's Runtime.ASCII_LE).
         let (prog, masks) = r.schedule("BANKPSB", 2, &[]).map_err(fail)?;

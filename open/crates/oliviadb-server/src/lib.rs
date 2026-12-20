@@ -1109,6 +1109,7 @@ fn tool_of(method: &str, path: &str) -> Option<&'static str> {
         ("POST", "/v1/memory/facts/retract") => "memory_retract",
         ("POST", "/v1/memory/attributes") => "memory_attribute",
         ("POST", "/v1/admin/memory/aliases") => "memory_add_alias",
+        ("POST", "/v1/admin/memory/aliases/remove") => "memory_remove_alias",
         ("POST", "/v1/memory/episodes/retract") => "memory_episode_retract",
         ("POST", "/v1/memory/facts/list") => "memory_list_facts",
         ("POST", "/v1/memory/episodes/list") => "memory_list_episodes",
@@ -1556,6 +1557,46 @@ fn metrics_text(app: &App) -> String {
     t
 }
 
+/// The storage trees in the metrics, one series per tree (`tree="durable"|"session"|"state"`) and
+/// no other label: level 0 tables, compaction debt (the growth rate is the difference of two
+/// scrapes), memtable, log and manifest bytes, table bytes, stalls, flushes, compactions, block cache hits and misses.
+fn tree_metrics(app: &App, t: &mut String) {
+    use std::fmt::Write as _;
+    type Reading = (&'static str, fn(&oliviadb_core::TreeDiag) -> u64);
+    let diag = app.core.memory().tree_diagnostics();
+    let gauges: [Reading; 8] = [
+        ("oliviadb_tree_l0_tables", |d| d.level_tables.first().copied().unwrap_or(0) as u64),
+        ("oliviadb_tree_compaction_debt_bytes", |d| d.compaction_debt_bytes),
+        ("oliviadb_tree_memtable_bytes", |d| d.memtable_bytes),
+        ("oliviadb_tree_immutable_memtables", |d| d.immutable_memtables as u64),
+        ("oliviadb_tree_wal_bytes", |d| d.wal_bytes),
+        ("oliviadb_tree_manifest_bytes", |d| d.manifest_bytes),
+        ("oliviadb_tree_sst_bytes", |d| d.level_bytes.iter().sum()),
+        ("oliviadb_tree_memory_bytes", |d| d.memory_bytes),
+    ];
+    for (name, f) in gauges {
+        let _ = writeln!(t, "# TYPE {name} gauge");
+        for (tree, d) in &diag {
+            let _ = writeln!(t, "{name}{{tree=\"{tree}\"}} {}", f(d));
+        }
+    }
+    let counters: [Reading; 7] = [
+        ("oliviadb_tree_stalls_total", |d| d.stats.stalls),
+        ("oliviadb_tree_stall_microseconds_total", |d| d.stats.stall_micros),
+        ("oliviadb_tree_flushes_total", |d| d.stats.flushes),
+        ("oliviadb_tree_compactions_total", |d| d.stats.compactions),
+        ("oliviadb_tree_bytes_logged_total", |d| d.stats.bytes_logged),
+        ("oliviadb_tree_cache_hits_total", |d| d.cache_hits),
+        ("oliviadb_tree_cache_misses_total", |d| d.cache_misses),
+    ];
+    for (name, f) in counters {
+        let _ = writeln!(t, "# TYPE {name} counter");
+        for (tree, d) in &diag {
+            let _ = writeln!(t, "{name}{{tree=\"{tree}\"}} {}", f(d));
+        }
+    }
+}
+
 /// The key lifecycle in the metrics: per API key with an expiry the seconds left (negative
 /// once it has expired; alert on a value below your rotation lead time), the reloads of the
 /// keys, and the state of a JWKS fetched from a URL.
@@ -1574,6 +1615,7 @@ fn key_metrics(app: &App, t: &mut String) {
             let _ = writeln!(t, "oliviadb_api_key_expires_in_seconds{{key=\"{}\"}} {}", auth::key_label(k).replace(['\\', '"', '\n'], "_"), e / 1000 - now);
         }
     }
+    tree_metrics(app, t);
     let _ = writeln!(t, "# TYPE oliviadb_lock_order_breaches_total counter\noliviadb_lock_order_breaches_total {}", oliviadb_memory::lock_order_breaches());
     use std::sync::atomic::Ordering::Relaxed;
     let _ = writeln!(t, "# TYPE oliviadb_api_key_reloads_total counter");

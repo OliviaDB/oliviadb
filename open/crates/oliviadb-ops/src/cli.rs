@@ -28,6 +28,7 @@ pub const USAGE: &str = "usage:
   oliviadb pitr fetch   --backup BASE --out LOG --s3 s3://BUCKET[/PREFIX] [--s3-endpoint URL] [--s3-region R]
   oliviadb pitr restore --backup BASE --log LOG (--at VERSION | --timestamp-ms MS) --out NEW [--keys-from DIR]
   oliviadb pitr verify  [--server-dir REFERENCE] [--store DIR [--map DBD=DIR]...] --restored NEW
+  oliviadb pitr check-archive --backup BASE --log LOG      (read every shipped piece against its manifest)
   oliviadb pitr end     [--server-dir DIR] [--store DIR [--map DBD=DIR]...] --backup BASE
   oliviadb reorg   --native-socket FILE [--status [--id ID]]   (API key on standard input)
   oliviadb bulk export  --native-socket FILE --kind aggregate|dli --path LISTING|DBD --format ndjson|csv|csv-table|parquet|ims-unload --out DIR [--tree] [--dbd FILE] [--runtime ebcdic|ascii-be|ascii-le] [--as-of VERSION] [--part-records N]   (API key on standard input)
@@ -38,7 +39,7 @@ pub const USAGE: &str = "usage:
   oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE]
   oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii]
               [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
-              [--chunk N] [--sorted|--unsorted]
+              [--chunk N] [--sorted|--unsorted] [--replace]
               (F: a format of the build's readers; oliviadb-migrate: hd, hisam, shisam, dedb)
   oliviadb apply   --store DIR [--map DBD=DIR]... --lib DIR... --in FILE [--format ims-changes] [--after SOURCE_TIME] [--ascii]
               (committed changes from a source system, one unit of work per commit; applying a file again skips what it already applied)
@@ -56,7 +57,7 @@ pub const USAGE: &str = "usage:
   oliviadb schema  export --lib DIR... [--name NAME] [--json]
   oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json]
   oliviadb schema  apply FILE --store DIR [--lib DIR...]
-  oliviadb codegen FILE --lang rust|ts|python|java|openapi --out DIR [--profile NAME] [--sdk version:REQ|path:DIR|git:URL[#REV]] [--plural Type=word]... [--package NAME] [--validation] [--spring]
+  oliviadb codegen FILE --lang rust|ts|python|java|openapi --out DIR [--profile NAME] [--sdk version:REQ|path:DIR|git:URL[#REV]] [--plural Type=word]... [--package NAME] [--validation] [--spring] [--api 1|2] [--admin]
   oliviadb schema  client FILE --lang rust|ts|python|java|openapi --profile NAME --out DIR [the options of codegen]
   oliviadb profile check FILE [--profile NAME]
   oliviadb migrate --dir DIR [--store DIR] [--server URL] [--key-file FILE] [--ca-file FILE] [--dry-run] [--allow-breaking] [--page N] [--concurrency N] [--json]
@@ -160,10 +161,13 @@ const FLAGS: &[(&str, &str)] = &[
     ("--package", "the package or crate name of the generated code"),
     ("--validation", "generate validation annotations"),
     ("--spring", "generate Spring Data mappings (java)"),
+    ("--api", "1 (the default) or 2: the typed facade of 0.6 (2 needs --profile or --admin)"),
+    ("--admin", "with --api 2: the whole schema with every grant, in place of --profile"),
+    ("--replace", "load, text format: put the input in place of the store's contents, all or nothing in one commit (not with --chunk, --sorted or --unsorted)"),
     ("--against", "the store or schema file to compare with"),
     ("--write", "write the formatted text back to the file"),
     ("--name", "schema export: the database to export"),
-    ("--dir", "the directory of migration files"),
+    ("--dir", "the directory of migration files (dev: the server's working directory: schema, key, config, data)"),
     ("--dry-run", "plan and print, change nothing"),
     ("--allow-breaking", "apply a breaking change too"),
     ("--help", "print this text"),
@@ -423,6 +427,17 @@ pub fn run(argv: &[String], out: &mut dyn Write) -> i32 {
 /// [`run`] with the build's readers of source system formats (`load --format`, `apply`): the open
 /// build has the portable unload and change file formats only; the enterprise command `oliviadb-migrate` passes the IMS readers.
 pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -> i32 {
+    run_with_err(argv, out, &mut std::io::stderr(), ingest)
+}
+
+/// [`run`] that also takes the writer of the failure message (standard error for the program): exit code 3 is
+/// always a refusal with a message, `oliviadb COMMAND: WHY`, and a caller that runs commands in process (a test)
+/// can read it.
+pub fn run_capturing(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    run_with_err(argv, out, err, &oliviadb_dli::ingest::Ingest::open_build())
+}
+
+fn run_with_err(argv: &[String], out: &mut dyn Write, err: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -> i32 {
     let Some(cmd) = argv.first() else {
         let _ = writeln!(out, "{USAGE}");
         return 3;
@@ -438,7 +453,9 @@ pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ing
     if cmd == "dli" {
         let rest: Vec<String> = argv[1..].to_vec();
         return match rest.first().map(String::as_str) {
-            Some("serve" | "status" | "stats" | "unfreeze" | "check" | "load" | "extract" | "apply" | "backup" | "restore") => run_with(&rest, out, ingest),
+            Some("serve" | "status" | "stats" | "unfreeze" | "check" | "load" | "extract" | "apply" | "backup" | "restore") => {
+                run_with_err(&rest, out, err, ingest)
+            }
             _ => {
                 let _ = writeln!(out, "oliviadb dli: serve, status, stats, unfreeze, check, load, extract, apply, backup or restore\n{USAGE}");
                 3
@@ -496,7 +513,7 @@ pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ing
     match r {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("oliviadb {cmd}: {e}");
+            let _ = writeln!(err, "oliviadb {cmd}: {e}");
             3
         }
     }
@@ -513,6 +530,7 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         "ship" => &["--backup", "--out", "--at"],
         "fetch" => &["--backup", "--out", "--s3"],
         "restore" => &["--backup", "--log", "--out"],
+        "check-archive" => &["--backup", "--log"],
         "verify" => &["--restored"],
         "end" => &["--backup"],
         _ => return Err(format!("unknown pitr command {sub}")),
@@ -523,7 +541,9 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         let flag = arg[0].as_str();
         let v = arg.get(1).filter(|v| !v.starts_with("--")).ok_or_else(|| format!("{flag} needs a value"))?;
         let allowed = needed.contains(&flag)
-            || if sub == "restore" {
+            || if sub == "check-archive" {
+                false
+            } else if sub == "restore" {
                 matches!(flag, "--at" | "--timestamp-ms" | "--keys-from")
             } else {
                 matches!(flag, "--server-dir" | "--store" | "--map") && sub != "fetch"
@@ -609,6 +629,10 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
             };
             let applied = pitr::restore(path("--backup"), path("--log"), path("--out"), version, values.get("--keys-from").map(Path::new))?;
             writeln!(out, "restored version {version}: {applied} WAL batches in {} ms", t0.elapsed().as_millis())
+        }
+        "check-archive" => {
+            let (ships, pieces, bytes) = pitr::check_archive(path("--backup"), path("--log"))?;
+            writeln!(out, "archive ok: {ships} ships, {pieces} pieces, {bytes} bytes read")
         }
         "verify" => {
             let (v, rows) = pitr::verify(path("--restored"), &inv)?;

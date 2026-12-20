@@ -420,8 +420,10 @@ fetched against another baseline.
 
 !!! note "What has been run"
     The client is tested against a local stand-in for the store and its signatures against those
-    of botocore. It has not yet been run against Amazon S3 or MinIO; try a restore drill from your
-    own store before you depend on it.
+    of botocore. A tester of 0.6.0 ran `pitr ship --s3`, `pitr fetch` and the scheduled `pitr_archive` with
+    `s3` against MinIO and restored every acknowledged write (OliviaDB/oliviadb#598); it has not been run
+    against Amazon S3 itself. Try a restore drill from your own store before you depend on it. Give an
+    `https://` endpoint: the client accepts an `http://` one without a warning.
 
 ### Let the server do it on a timer
 
@@ -465,7 +467,15 @@ What is checked, on every ship and again on every restore:
   pieces of a tree follow each other byte for byte and log file by log file; a retained log
   that is missing from the server is a gap, and the ship stops.
 * **Integrity.** Every piece has its length and SHA-256 in its manifest; a changed byte fails the
-  restore before anything is replayed.
+  restore before anything is replayed. A ship (`oliviadb pitr ship`, the scheduled `pitr_archive`) checks the pieces
+  already in the archive before it adds to it, and fails with the path of a piece that is changed, cut short
+  or gone (scheduled: `result="failed"` in `oliviadb_pitr_archive_runs_total`, and the reason in the log).
+  To keep a ship's cost independent of the archive's size, each piece is read once: the archive keeps
+  `.verified.json` (length, SHA-256 and modification time of every piece a ship has verified), and a ship reads
+  only pieces that are new or whose length or modification time differ from it; every piece's length is
+  checked on every ship. Damage that keeps both length and time (bit rot on the disk) is found by
+  `oliviadb pitr check-archive --backup BASE --log LOG`, which reads every piece and ignores the record: run
+  it periodically, and always before relying on an archive.
 * **One consistent point.** The version you give must be present in every tree (the seal puts it
   there); a tree that has not reached it makes the ship fail instead of archiving a cut that is
   complete in one tree and not in another. The newest ship's version is the newest version you can

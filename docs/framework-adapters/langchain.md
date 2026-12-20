@@ -18,7 +18,10 @@ python -m pip install langchain-oliviadb
 ```
 
 Python 3.10 or later; the package accepts `langchain-core` 1.x. The examples on this page run in CI against
-langchain-core 1.9.5. Source and README:
+langchain-core 1.9.5 (on Python 3.10 the resolver installs langchain-core 1.7.7, because 1.8 and later need 3.11;
+the examples pass there too, and the package's `test` extra, which needs `langchain-tests` 1.2, cannot be installed
+on 3.10). The package's own tests read `OLIVIADB_SERVER_URL` and `OLIVIADB_API_KEY` and pass no CA file, where
+this page reads `OLIVIADB_URL`, `OLIVIADB_KEY` and `OLIVIADB_CA_FILE`. Source and README:
 [`adapters/langchain`](https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/langchain)
 (PyPI: `langchain-oliviadb`). Both classes have asynchronous methods (`aadd_texts`,
 `asimilarity_search`, `aadd_messages`, ...) that run on the event loop with an `httpx` client, no thread per call.
@@ -99,15 +102,34 @@ the customer is allergic to peanuts
   returns `k` results: `{"kind": "pet"}`, `{"n": {"$gt": 1}}`, `{"$or": [...]}` (the operators of
   `/v1/state/search`).
 * **Also:** `from_texts`, `get_by_ids`, `delete(ids)`, `add_documents`, `as_retriever`, and the async twins.
-* **Not supported:** the vector indexes a schema declares for typed aggregates; this store works on agent-state
+* **Not supported:** max marginal relevance search: `max_marginal_relevance_search`,
+  `amax_marginal_relevance_search` and `as_retriever(search_type="mmr")` raise `NotImplementedError`
+  (LangChain's `InMemoryVectorStore` has them), so code that uses `"mmr"` breaks when it switches to this store.
+  The vector indexes a schema declares for typed aggregates; this store works on agent-state
   documents. Use those indexes through the SDK's typed queries.
 * **Limits:** a document is at most 1 MiB; the server's [limits](../limits.md) apply.
+* **Relevance scores are the cosine as it is**, from -1 to 1, not mapped to [0, 1]:
+  `similarity_search_with_relevance_scores` can return a negative value (with a fake embedding: -0.131 to 1.0),
+  and LangChain then warns "Relevance scores must be between 0 and 1". A `similarity_score_threshold`
+  retriever works on the cosine scale; choose its threshold on that scale.
+* **Input checks are the server's, not the adapter's.** `add_texts` with `metadatas` or `ids` shorter than
+  `texts` raises a bare `IndexError` (`InMemoryVectorStore` raises `ValueError`): pass lists of the same
+  length. An id with NUL or U+0001 is refused by the server (422 "key must be non-empty and without control
+  bytes 0 and 1"; `oliviadb-langgraph` refuses it before any request). Metadata must be JSON (a `datetime` is a
+  `TypeError`: convert it), and a NaN in a query vector is a 400 `malformed-json`. A metadata key that holds a dot
+  (`"a.b"`) cannot be filtered on: the filter `{"a.b": 1}` reads the path `metadata.a.b` and finds nothing.
+* **Async clients are not closed.** Each event loop gets its own `httpx.AsyncClient`, and the store has no
+  `aclose()`: a script that ends an `asyncio.run(...)` of many concurrent calls prints `ResourceWarning: unclosed
+  transport` lines at exit. They are warnings; nothing is lost.
 
 ## Chat history: `OliviaDBChatMessageHistory` {#langchain-history}
 
 `OliviaDBChatMessageHistory(client, session_id, root=("langchain", "history"))` keeps one document per message
 under `root + session_id`, under increasing keys, so a session reads back in the order it was written, from any
-process. `clear()` deletes the session. Use it as the `get_session_history` of `RunnableWithMessageHistory`.
+process. `clear()` deletes the session. Use it as the `get_session_history` of `RunnableWithMessageHistory`. Both are deprecated by LangChain
+(`BaseChatMessageHistory` since langchain-core 1.6.4, removal in 2.0: `RunnableWithMessageHistory` warns "Use
+LangGraph's built-in persistence instead"); for new code use the [LangGraph checkpointer](langgraph.md#langgraph-checkpointer).
+A session id with NUL or U+0001 gets the server's 422.
 
 <!-- test: adapters/langchain/2-history.py -->
 ```python

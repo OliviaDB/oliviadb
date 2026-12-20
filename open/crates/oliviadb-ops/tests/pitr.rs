@@ -595,3 +595,57 @@ fn a_crashed_ship_leaves_nothing_the_next_ship_trusts() {
     fs::copy(log.join("SHIP-00000001.json"), log.join("SHIP-00000004.json")).unwrap();
     assert!(pitr::restore(&base, &log, &scratch.path("out2"), v2, None).unwrap_err().contains("gap in the archive"));
 }
+
+/// #593: a piece of the archive that was changed, cut short or removed after it was shipped is found by the
+/// next ship, with the piece's path, and nothing is added to the archive; the runbook says the pieces are
+/// checked on every ship. The expected refusal is the one the restore gives for the same piece.
+#[test]
+fn a_ship_finds_a_damaged_piece_of_the_archive() {
+    let scratch = Scratch::new();
+    let src = scratch.path("src");
+    let inv = inventory(src.clone());
+    let (base, log) = (scratch.path("base"), scratch.path("log"));
+    open(&src, Options::default()).commit(&[put(b"k", b"base")]).unwrap();
+    pitr::begin(&inv, &base).unwrap();
+    let mut live = open(&src, Options::default());
+    let v1 = live.commit(&[put(b"k", b"one")]).unwrap();
+    live.sync_log().unwrap();
+    pitr::ship(&inv, &base, &log, v1).unwrap();
+    let v2 = live.commit(&[put(b"k", b"two")]).unwrap();
+    live.sync_log().unwrap();
+    let part = fs::read_dir(log.join("0")).unwrap().map(|e| e.unwrap().path()).min().unwrap();
+    let saved = fs::read(&part).unwrap();
+    let ships = || fs::read_dir(&log).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("SHIP-")).count();
+    for damage in ["flip", "truncate", "remove"] {
+        match damage {
+            "flip" => {
+                let mut b = saved.clone();
+                let m = b.len() / 2;
+                b[m] ^= 1;
+                fs::write(&part, b).unwrap();
+            }
+            "truncate" => fs::write(&part, &saved[..saved.len() - 1]).unwrap(),
+            _ => fs::remove_file(&part).unwrap(),
+        }
+        let e = pitr::ship(&inv, &base, &log, v2).unwrap_err();
+        assert!(e.contains(part.file_name().unwrap().to_str().unwrap()), "{damage}: {e}");
+        assert_eq!(ships(), 1, "{damage}: nothing was added to a damaged archive");
+        // The same words as the restore's.
+        let r = pitr::restore(&base, &log, &scratch.path(&format!("r-{damage}")), v1, None).unwrap_err();
+        assert!(r.contains(part.file_name().unwrap().to_str().unwrap()), "{damage}: {r}");
+    }
+    fs::write(&part, &saved).unwrap();
+    assert_eq!(pitr::ship(&inv, &base, &log, v2).unwrap().0, 2, "the repaired archive ships again");
+    // A ship reads a piece only when it is new or its length or time changed since it was verified (its cost does
+    // not grow with the archive); damage that keeps both is found by the full check, which ignores that record.
+    let (ships, pieces, bytes) = pitr::check_archive(&base, &log).unwrap();
+    assert_eq!((ships, pieces > 0, bytes > 0), (2, true, true));
+    let when = fs::metadata(&part).unwrap().modified().unwrap();
+    let mut b = saved.clone();
+    let m = b.len() / 2;
+    b[m] ^= 1;
+    fs::write(&part, b).unwrap();
+    fs::OpenOptions::new().write(true).open(&part).unwrap().set_modified(when).unwrap();
+    let e = pitr::check_archive(&base, &log).unwrap_err();
+    assert!(e.contains(part.file_name().unwrap().to_str().unwrap()), "{e}");
+}

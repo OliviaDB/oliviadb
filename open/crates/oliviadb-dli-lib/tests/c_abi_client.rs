@@ -333,11 +333,12 @@ fn hold_walk_c_in_client_mode() {
 /// server answers them, and the same program reads and writes the same data in fewer bytes: the
 /// run's DL/I request and answer bytes are counted at the server for both. read_ahead.c, with its
 /// own expectations (it says where each comes from), passes in both; the bytes with the frames off
-/// are the old encoding's.
+/// are the old encoding's. The test connects over a Unix socket, where the library asks for them
+/// only when told to (`OLIVIADB_DLI_COMPACT=1`, issue #625), so it says so.
 #[test]
 fn compact_frames_send_fewer_bytes_for_the_same_run() {
     let off = counted("read_ahead.c", "compact-off", vec![], &[("OLIVIADB_DLI_COMPACT", "0")], &[]);
-    let on = counted("read_ahead.c", "compact-on", vec![], &[], &[]);
+    let on = counted("read_ahead.c", "compact-on", vec![], &[("OLIVIADB_DLI_COMPACT", "1")], &[]);
     if on.text.starts_with("skipped") {
         return;
     }
@@ -345,6 +346,21 @@ fn compact_frames_send_fewer_bytes_for_the_same_run() {
     println!("read_ahead.c: {} requests; request bytes {} -> {}, answer bytes {} -> {}", on.requests, off.bytes.0, on.bytes.0, off.bytes.1, on.bytes.1);
     assert!(on.bytes.0 * 10 < off.bytes.0 * 7, "request bytes {} against {}", on.bytes.0, off.bytes.0);
     assert!(on.bytes.1 * 10 < off.bytes.1 * 8, "answer bytes {} against {}", on.bytes.1, off.bytes.1);
+}
+
+/// Issue #625: over a Unix socket (and loopback) the library does not ask for compact frames by
+/// itself: a byte costs nothing there and finding the differing bytes cost 11,000 to 13,000
+/// instructions on each side of a GU. Counted, not timed: with no setting the run sends exactly the
+/// bytes of the standard frames (`OLIVIADB_DLI_COMPACT=0`), not the fewer bytes of compact frames.
+#[test]
+fn compact_frames_are_not_asked_for_on_a_unix_socket_unless_told_to() {
+    let off = counted("read_ahead.c", "compact-local-off", vec![], &[("OLIVIADB_DLI_COMPACT", "0")], &[]);
+    let default = counted("read_ahead.c", "compact-local-default", vec![], &[], &[]);
+    if default.text.starts_with("skipped") {
+        return;
+    }
+    assert_eq!(default.text, off.text, "the same program output");
+    assert_eq!(default.bytes, off.bytes, "a Unix socket with no setting sends the standard frames");
 }
 
 /// What dossier.c prints: the digest of everything it read and how many segments.

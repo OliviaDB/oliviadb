@@ -282,6 +282,9 @@ impl W<'_> {
         self.line("        \"\"\"The typed path of this node, as the server named it: what ``update``, ``delete`` and ``get`` take.\"\"\"");
         self.line("        if self.path is None:");
         self.line(&format!("            raise ValueError(\"{name} was not read from the server: it has no path\")"));
+        // The path is the one the server gave when it read the node, at every level (OliviaDB/oliviadb#557);
+        // a model built or copied with another path is refused, also for an ordered type, which has no key.
+        self.line(&format!("        _d.require_server_path(self.path, {})", q(&name)));
         self.line("        p = _d.Path.from_text(self.path)");
         let keys: Vec<String> = Self::key_fields(&n).iter().map(|k| format!("self.{}", id(&k.name))).collect();
         if !keys.is_empty() {
@@ -657,6 +660,7 @@ pub fn render(m: &Dsl) -> Vec<(String, String)> {
         "Db",
         "DecodeError",
         "LookupHit",
+        "Named",
         "Node",
         "Page",
         "Path",
@@ -667,6 +671,11 @@ pub fn render(m: &Dsl) -> Vec<(String, String)> {
         "Twin",
         "Txn",
         "Written",
+        "coalesce",
+        "fld",
+        "minus",
+        "neg",
+        "plus",
     ] {
         if taken(n) {
             continue;

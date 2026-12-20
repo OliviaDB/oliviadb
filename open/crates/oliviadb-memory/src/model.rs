@@ -129,6 +129,10 @@ pub struct EntityRec {
     /// qualifier a text gave), folded; recorded by write-time matching (`Config::match_threshold`).
     #[serde(default)]
     pub ident: Vec<(String, String)>,
+    /// Names (alias pseudonyms, hex) an operator removed from this entity
+    /// (`Memory::remove_alias`): write-time matching never joins them to it again.
+    #[serde(default)]
+    pub apart: Vec<String>,
 }
 
 /// How many current values an attribute holds for an entity (and scope). `One`: a new value
@@ -323,6 +327,10 @@ pub struct ConsolidateReport {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct EraseReport {
     pub entity: String,
+    /// Every entity the erased name resolved to (a name can have several: two people of one
+    /// name, OliviaDB/oliviadb#600); `entity` is the first.
+    #[serde(default)]
+    pub entities: Vec<String>,
     pub key_destroyed: bool,
     pub claims_deleted: usize,
     pub aliases_deleted: usize,

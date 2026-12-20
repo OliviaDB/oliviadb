@@ -22,7 +22,7 @@ when you would do this: [Legacy & DL/I](legacy.md).
   you unpacked and put it on `PATH`:
 
     ```sh
-    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.0-x86_64-unknown-linux-gnu
+    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.1-x86_64-unknown-linux-gnu
     export PATH=$OLIVIADB_HOME:$PATH
     ```
 
@@ -320,7 +320,10 @@ curl -fsS http://127.0.0.1:8080/readyz
   `ascii-be`, `ascii-le`).
 * `programs.grants`: the PSBs each principal may schedule (`batch`, the principal of the API
   key). `programs.unix`: a Unix socket for programs on the server's host (no TLS: its file
-  permissions guard it; the key is still checked). Programs on other hosts use the native
+  permissions guard it; the key is still checked). The operating system limits the length of the socket's
+  path (`sun_path`: 104 bytes on macOS, 108 on Linux; `unix(7)`, `unix(4)`); a longer path stops the server at
+  its start with `path must be shorter than SUN_LEN`. A relative path is resolved against the directory of the
+  configuration, so a deep directory cannot make it shorter: give a short absolute path (`/run/oliviadb/dli.sock`). Programs on other hosts use the native
   protocol over TLS (`native_listen`, port 7655, with `tls` configured).
 * `programs.record_prefetch_bytes`: the most bytes the server sends ahead of a program that
   reads a whole database record (see "Fewer round trips" below); 262144 is the default, 0 turns it
@@ -522,13 +525,17 @@ Fast Path or GSAM PCB is not run ahead; and the answer stops at `programs.patter
 the window, which follows the program as the walk's does.
 
 A pattern run that `programs.pattern_bytes` cuts short while the pattern has steps left is not
-answered: the server runs the ordinary read-ahead of the same call instead (the whole record
-walk after a GU, the next calls after a GN or GNP), so a small `pattern_bytes` does not turn one
-request into two. It is then not counted as a pattern hit.
+answered when every step of the pattern is the same call as its first and that call is a GN or
+GNP: the server runs the ordinary read-ahead of that call instead (the next calls), so a small
+`pattern_bytes` does not turn one request into two. It is then not counted as a pattern hit. A
+pattern that starts with a GU, or has other steps, is answered with the cut run itself: the
+ordinary read-ahead of a GU is the unqualified GNPs of the record walk, and the client gives a
+result only to the call of the step it belongs to (0.6.0 answered it with the record walk, and
+a qualified GNP was given the segments of other types).
 
 | Switch | Where | Effect |
 |---|---|---|
-| `OLIVIADB_DLI_COMPACT=0` | library (also the connect option `compact`) | do not ask for the compact call frames: every call sends its mask and areas whole |
+| `OLIVIADB_DLI_COMPACT=0` / `1` | library (also the connect option `compact`) | `0`: do not ask for the compact call frames: every call sends its mask and areas whole. `1`: ask for them on a Unix socket or loopback address too, where the library does not by itself |
 | `OLIVIADB_DLI_PATTERN=0` | library (also the connect option `pattern`) | learn no patterns and send none |
 | `programs.pattern_bytes` | server configuration | the most bytes of one pattern's results sent ahead; `0` turns it off and the server does not offer it |
 
@@ -566,7 +573,7 @@ the table below, and the `programs.record_prefetch_bytes` key is in the configur
 | `OLIVIADB_DLI_STORE` | the server's default store | the store, when the server serves several | unset |
 | `OLIVIADB_DLI_READ_AHEAD` | 1024 | the most calls asked of the server to run ahead of a GN, GNP, GHN, GHNP or after a GU; the window follows the program (above) | `0` |
 | `OLIVIADB_DLI_RECORD_PREFETCH` | on | the database record after a GU in the GU's answer, when the program was seen to read it | `0` |
-| `OLIVIADB_DLI_COMPACT` | on | call and answer frames as the bytes that differ from the program's last call on the PCB (`spec/dli-programs.md` 3.9) | `0` |
+| `OLIVIADB_DLI_COMPACT` | on, except over a Unix socket and loopback (off there) | call and answer frames as the bytes that differ from the program's last call on the PCB (`spec/dli-programs.md` 3.9) | `0` (off everywhere), `1` (on everywhere) |
 | `OLIVIADB_DLI_PATTERN` | on | the call patterns of a program, learned and sent with its first call of a repetition (above) | `0` |
 | `OLIVIADB_DLI_LIB` | the system's library search path (Rust); the copy in the wheel (Python) | the `liboliviadb_dli` file the Rust and Python bindings load | unset |
 | `OLIVIADB_JNI_LIB`, system property `oliviadb.jni.lib` | the copy in the jar | the JNI library the Java binding loads | unset |
@@ -752,7 +759,7 @@ prints.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-dli</artifactId>
-  <version>0.6.0</version>
+  <version>0.6.1</version>
 </dependency>
 ```
 
@@ -762,8 +769,8 @@ classes alone and on that platform's library, each its own classifier of the sam
 library on the class path whichever jar holds it:
 
 ```xml
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.0</version><classifier>slim</classifier></dependency>
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.0</version><classifier>linux-x86_64</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.1</version><classifier>slim</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.1</version><classifier>linux-x86_64</classifier></dependency>
 ```
 
 <!-- test: dli-java/Main.java -->

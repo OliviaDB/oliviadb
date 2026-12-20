@@ -64,3 +64,47 @@ profile svc for service "svc" {
     let f = get();
     assert_eq!((f["name"].clone(), f["phone"].clone()), (json!("A2"), json!("3")), "{f}");
 }
+
+/// #581: under a field-restricted `update` grant, a replacement that leaves out an optional field that is
+/// already absent changes nothing, so it is not refused; one that leaves out (or clears) a field that holds a
+/// value is a change the grant must cover. `upgrade-0.6.md`: "a field sent with the value it already has is no
+/// change"; absent before and absent after is no change, whether the body omits the field or sends null.
+#[test]
+fn a_put_that_leaves_out_an_absent_optional_field_is_no_change_under_a_narrow_grant() {
+    let schema = r#"schema cust version 1
+aggregate Customer {
+  key id: string(12)
+  1 name: string(40)
+  2 credit: decimal(18,2)
+  3 email: string(60) optional
+  4 tier: string(10) optional
+}
+profile svc for service "svc" {
+  get Customer/{id}
+  insert Customer
+  update Customer/{id} fields(name, credit, email)
+}
+"#;
+    let t = T::with_schema("putabsent", schema);
+    t.ok("POST", "/v1/aggregates/Customer/P1", json!({"fields": {"name": "Ada", "credit": "1.00", "email": "p1@x.test"}}));
+    let body = |name: &str| json!({"fields": {"name": name, "credit": "1.00", "email": "p1@x.test"}});
+    // tier is absent and left out: PUT and txn put both pass.
+    assert_eq!(t.ok("PUT", "/v1/aggregates/Customer/P1", body("Ada2"))["op"], "update");
+    t.txn(json!([{"op": "put", "path": "Customer/P1", "fields": body("Ada4")["fields"]}])).unwrap();
+    // Sent as null (absent to absent) passes too.
+    t.ok("PUT", "/v1/aggregates/Customer/P1", json!({"fields": {"name": "Ada3", "credit": "1.00", "email": "p1@x.test", "tier": null}}));
+    // A field outside the grant is still protected: setting it is a change the grant does not cover.
+    let e = t.run("PUT", "/v1/aggregates/Customer/P1", json!({"fields": {"name": "x", "credit": "1.00", "email": "p1@x.test", "tier": "gold"}})).unwrap_err();
+    assert_eq!(e.status, 403, "{}", e.detail);
+    assert!(e.detail.contains("tier"), "{}", e.detail);
+    // Leaving out a field outside the grant that holds a value clears it: refused.
+    t.ok("POST", "/v1/aggregates/Customer/P3", json!({"fields": {"name": "C", "credit": "1.00", "tier": "gold"}}));
+    let e = t.run("PUT", "/v1/aggregates/Customer/P3", body("C2")).unwrap_err();
+    assert_eq!(e.status, 403, "{}", e.detail);
+    let e = t.txn(json!([{"op": "put", "path": "Customer/P3", "fields": body("C3")["fields"]}])).unwrap_err();
+    assert_eq!(e.status, 403, "{}", e.detail);
+    // Sending it as null clears it as well: refused. And nothing was changed by any of these.
+    let e = t.txn(json!([{"op": "put", "path": "Customer/P3", "fields": {"name": "C", "credit": "1.00", "tier": null}}])).unwrap_err();
+    assert_eq!(e.status, 403, "{}", e.detail);
+    assert_eq!(t.ok("GET", "/v1/aggregates/Customer/P3", Value::Null)["fields"]["tier"], "gold");
+}

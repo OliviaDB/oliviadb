@@ -12,6 +12,8 @@ extend-ignore-re = [
 ]
 
 [default.extend-words]
+# in-toto, the attestation format of the SLSA provenance file (oliviadb-<tag>.intoto.jsonl)
+intoto = "intoto"
 # LangChain async method names: aadd_texts, aadd_messages (docs/framework-adapters/langchain.md)
 aadd = "aadd"
 # EDN, the data format of Elle's histories (tools/elle)

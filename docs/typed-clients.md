@@ -666,7 +666,7 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
   only on a 412 of `unchanged_since` or `update_checked`, never on a failed check.
 * **Paths and limits.** A model read from the server carries its `path`, and `node()`
   (`Account.node(m)` in TypeScript) gives the typed path of that node, so a child read in a
-  tree can be updated or deleted without rebuilding its key. A unique `lookup` gives the hit
+  tree can be updated or deleted without rebuilding its key. `node()` refuses a model whose `path` is not the one the server named when it read the node, at every level of the path and for every type (so one whose `path` was changed to another parent is refused): in Python the path of a read model is a `ServerPath` that `dataclasses.replace` of other fields keeps; in TypeScript the model object is remembered, so a copy (`{ ...model }`), a model built by the program and one made from JSON are refused too (`RequestRefusedError`; read the node again). A unique `lookup` gives the hit
   (`path`, `record`, `root`), as a `lookup` on an index that is not unique does. A listing
   without `limit` asks for the profile's `list ... limit N`; a `limit` above it is refused by the
   client before anything is sent (`Error::Config` in Rust, `RequestRefusedError` in TypeScript
@@ -732,7 +732,7 @@ client you opt into: nothing here changes a program that does not use them, exce
 point for Python callers that passed `None`.
 
 **Leaving a field out of a patch (Python).** A generated `Patch` field defaults to
-`UNSET` (`from oliviadb import UNSET`), not `None`: a field you do not give is not sent, and
+`UNSET` (`from oliviadb.dsl import UNSET`; the name is not exported by the `oliviadb` package), not `None`: a field you do not give is not sent, and
 `None` is refused with a `ValueError` that names the field, because a field cannot be set to
 null. A `Patch` with nothing given is refused too. Callers that passed `None` meaning "not
 given" must stop passing it.
@@ -847,15 +847,22 @@ the event stream's `started`) the start is unconfirmed: the position is empty (`
 ## Newest first, from a key, counts per value, bulk inserts
 
 A listing of a typed client takes the parameters of [queries](queries.md): reverse key order,
-an inclusive start key, and counts (with exact sums) per value of one to four fields in one
-read, the pages merged.
+an inclusive `from` key, an inclusive `to` key, and counts (with exact sums) per value of one to four
+fields in one read, the pages merged.
 
 | | Rust | Java | TypeScript | Python |
 |---|---|---|---|---|
 | reverse key order | `List::desc()` | `ListReq.descending()` | `order: "desc"` | `order="desc"` |
-| start at a key | `List::from_key(..)` | `ListReq.from(parts)` | `from` | `from_=` |
+| the low end of the listing (where an ascending one starts and a descending one stops) | `List::from_key(..)` | `ListReq.from(parts)` | `from` | `from_=` |
+| the high end (where an ascending one stops and a descending one starts) | `List::to(..)` | `ListReq.to(parts)` | `to` | `to=` |
 | continue | `next` | `Page.cursor()`, `ListReq.after(Cursor)` | `cursor` | `next` |
 | per value of fields | `group_by(&[..])`, `group_sum(&[..], field)` | not in 0.6.0 | not in 0.6.0 | `db.group_by(..)`, `sum=` |
+
+**`from` is the low end, in either order.** `from` is the first key a listing can return in ascending
+order, and the key where a descending listing stops ("the parts below which a descending listing stops": the
+native protocol, `from` of a listing, and [queries](queries.md)). It does not say where a descending
+listing starts: Java `from("k250").descending().limit(3)` lists the three highest keys of the listing, not
+the three at `k250`. To start a descending listing at a key K, give `to(K)`.
 
 A bulk load in Rust is `Db::insert_all(c, items)`: `insert_many` in chunks of 16 records, what a
 transaction may write when the profile names no `max`, so a load into a default profile is
@@ -907,7 +914,13 @@ and Python clients.
   must say `idempotency keep <duration>`. A repeat of the same request inside that time answers the
   stored result with `Written.replayed` true (Rust `Some(true)`) and writes nothing; the same key with
   another request is 409 `idempotency-conflict`. A request that got no answer is sent again under its
-  key; without a key a write is never sent again (`OutcomeUnknown`).
+  key; without a key a write is never sent again (`OutcomeUnknown`). "The same request" means the same
+  operations with the same values (the server compares a hash of them): a repeat must be what the first
+  attempt sent, so a value that differs between attempts, such as a client-side timestamp in the body,
+  makes the repeat a different request and answers 409 `idempotency-conflict` instead of the stored result.
+  Build the body once for a business operation and send that same body on every retry of it; where the
+  time is the server's, let the server assign it (`auto commit_time` is not available from typed code yet,
+  OliviaDB/oliviadb#560).
 * **Typed refusals.** Python: `OliviaDbError` has subclasses by status and type (`ConditionFailedError`,
   `StaleRecordError`, `DuplicateKeyError`, `UniqueViolationError`, `ReferencedError`,
   `IdempotencyConflictError`, `NotYetVisibleError`, `GoneError`; `IntegrityError` is the base of the ones
@@ -921,8 +934,10 @@ and Python clients.
   conditions), `if_version` (a lost update; `aggregate` also a change below the node), and for an update
   `returning` (the values after it, in `Written.values`). A condition may compare a field with another
   field (`fld`, `neg`, `plus`, `minus`, `coalesce`). The refusal is a 412 that names the operation and the
-  condition. Python: keyword arguments of `update` and `delete`. Rust: `dsl::Guards` with
-  `Db::update_guarded`, `Txn::update_guarded`, `Delete::guards`; `Db::update` itself still sends at once.
+  condition. Python: keyword arguments of `update` and `delete`. Rust: `dsl::Guards`, given to `Db::update(..)`
+  as `.guards(..)` of the `Update` builder (`Db::update(..)` returns a `#[must_use]` `Update` that sends at
+  `.send()`), to `Db::update_guarded` and `Txn::update_guarded` in one call, and to a delete as
+  `Delete::guards`.
   A server lists `txn.conditions` and `txn.returning` in `GET /v1/capabilities`.
 
 ```python

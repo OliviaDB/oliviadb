@@ -20,7 +20,7 @@
 
 use oliviadb_core::fxhash::FxHashMap as HashMap;
 use parking_lot::{Mutex, RwLock};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 
@@ -115,7 +115,9 @@ struct Ctl {
     waits_seen: u64,
     /// Segments inserted and not yet committed: (store, key) -> inserting program. Other
     /// programs whose calls would reach them wait for the inserter's sync point.
-    pending: BTreeMap<(usize, Vec<u8>), u64>,
+    /// Kept per inserting program, so that a program's own entries (a long unit of work holds
+    /// many) are never walked when looking for another program's.
+    pending: HashMap<u64, BTreeSet<(usize, Vec<u8>)>>,
     /// Programs that issued INIT STATUS GROUPB (they can take a BC).
     groupb: HashSet<u64>,
     /// Programs chosen as deadlock victims by another program's request.
@@ -211,6 +213,8 @@ pub struct LockManager {
     revokes_n: AtomicUsize,
     /// How many uncommitted inserts there are, readable without the lock table.
     pending_n: Arc<AtomicUsize>,
+    /// Entries of the pending-insert table that `pending_between` examined (tests).
+    pending_examined: AtomicU64,
 }
 
 /// The count of deadlock victims not yet told ([`LockManager::victims`]).
@@ -239,6 +243,7 @@ impl Default for LockManager {
             ahead_n: AtomicUsize::new(0),
             revokes_n: AtomicUsize::new(0),
             pending_n: Arc::default(),
+            pending_examined: AtomicU64::new(0),
         }
     }
 }
@@ -664,9 +669,9 @@ impl LockManager {
         for v in c.waits.values_mut() {
             v.retain(|&p| p != prog);
         }
-        if !c.pending.is_empty() {
-            c.pending.retain(|_, p| *p != prog);
-            self.pending_n.store(c.pending.len(), Ordering::Release);
+        if c.pending.remove(&prog).is_some() {
+            let n = c.pending.values().map(BTreeSet::len).sum();
+            self.pending_n.store(n, Ordering::Release);
         }
         c.victims.remove(&prog);
         c.batches.remove(&prog);
@@ -900,8 +905,9 @@ impl LockManager {
     /// An insert of `prog` at `key` of store `dx`, uncommitted until its sync point.
     pub fn add_pending(&self, dx: usize, key: Vec<u8>, prog: u64) {
         let mut c = self.ctl.lock();
-        c.pending.insert((dx, key), prog);
-        self.pending_n.store(c.pending.len(), Ordering::Release);
+        if c.pending.entry(prog).or_default().insert((dx, key)) {
+            self.pending_n.fetch_add(1, Ordering::AcqRel);
+        }
     }
 
     /// The count of uncommitted inserts, shared: read without the lock table.
@@ -913,10 +919,19 @@ impl LockManager {
     pub fn pending_between(&self, prog: u64, dx: usize, lo: &[u8], hi: Option<&[u8]>) -> Option<Vec<u8>> {
         let c = self.ctl.lock();
         c.pending
-            .range((dx, lo.to_vec())..)
-            .take_while(|((d, k), _)| *d == dx && hi.is_none_or(|h| k.as_slice() <= h))
-            .find(|(_, p)| **p != prog)
-            .map(|((_, k), _)| k.clone())
+            .iter()
+            .filter(|(p, _)| **p != prog)
+            .filter_map(|(_, set)| {
+                self.pending_examined.fetch_add(1, Ordering::Relaxed);
+                set.range((dx, lo.to_vec())..).take_while(|(d, k)| *d == dx && hi.is_none_or(|h| k.as_slice() <= h)).next().map(|(_, k)| k.clone())
+            })
+            .min()
+    }
+
+    /// How many programs' pending-insert sets `pending_between` has looked into.
+    #[doc(hidden)]
+    pub fn pending_examined(&self) -> u64 {
+        self.pending_examined.load(Ordering::Relaxed)
     }
 
     /// Records locked now (for tests and monitoring).
@@ -1008,6 +1023,31 @@ impl LockManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #490: a program's own uncommitted inserts are not walked when it asks whether
+    /// another program has an insert in a range; the work does not depend on how many it holds.
+    #[test]
+    fn pending_between_does_not_walk_the_callers_own_inserts() {
+        let m = LockManager::default();
+        let (p, _tp) = m.register();
+        let (q, _tq) = m.register();
+        for n in 0..20_000u32 {
+            m.add_pending(0, n.to_be_bytes().to_vec(), p);
+        }
+        let before = m.pending_examined();
+        for _ in 0..100 {
+            assert_eq!(m.pending_between(p, 0, &[0], None), None);
+        }
+        assert_eq!(m.pending_examined(), before, "the caller's own entries are never looked into");
+        // Another program's entry in the range is found, and one outside it is not.
+        m.add_pending(0, 7u32.to_be_bytes().to_vec(), q);
+        m.add_pending(1, vec![0], q);
+        assert_eq!(m.pending_between(p, 0, &[0], None), Some(7u32.to_be_bytes().to_vec()));
+        assert_eq!(m.pending_between(p, 0, &8u32.to_be_bytes(), Some(&9u32.to_be_bytes())), None);
+        assert_eq!(m.pending_hint().load(Ordering::Acquire), 20_002);
+        m.release_all(q);
+        assert_eq!(m.pending_hint().load(Ordering::Acquire), 20_000);
+    }
 
     /// Programs read ahead at the same time (a DL/I server runs their read-aheads on several
     /// threads beside each other): each one's read-ahead state is its own. P's calls going

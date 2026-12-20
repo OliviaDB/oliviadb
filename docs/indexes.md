@@ -217,8 +217,11 @@ indexed segment gets the condition `where FIELD != "<the character repeated over
 (IMS does not index a source whose search fields all hold the null character); a `NULLVAL` the
 condition cannot say (several search fields, a raw byte such as `ZERO`, another field type) stays
 in the index's `ims` member, which the DL/I engine reads. `EXTRTN` (an index maintenance exit
-routine) is never turned into a condition: it runs only in the DL/I engine, and a native index
-built from such a definition is refused with an error naming the exit.
+routine) is never turned into a condition: it runs only in the DL/I engine. The check that refuses a native
+index built from such a definition, with an error naming the exit, is `oliviadb_dli::ir::native_index_refusal`
+of the library; in 0.6.0 no command calls it (`oliviadb schema check` and `schema plan` accept the
+definition and print nothing), so the native index is made without the exit's effect
+(OliviaDB/oliviadb#613).
 
 **An expression index** orders the records by a function of a field, as PostgreSQL's index on an
 expression does (`CREATE INDEX ON t (lower(email))`). Write the function around the field in the
@@ -676,8 +679,10 @@ index XCOLOR on ITEMDB(COLOR) where COLOR != "        " ims {"dbd":"ITEMDB","ext
 
 A `NULLVAL` the condition cannot say (several search fields, `ZERO` or a hexadecimal value, a field
 that is not `TYPE=C`) and an `EXTRTN=` exit routine are not conditions. The DL/I engine still
-applies both (the exit must be registered); building a native index from such a definition is
-refused with an error that names the exit or `NULLVAL`.
+applies both (the exit must be registered). The library has the refusal of a native index built from such a
+definition, naming the exit or `NULLVAL` (`oliviadb_dli::ir::native_index_refusal`), but no command calls it in
+0.6.0: the schema is accepted and the native index has no condition for the exit or the `NULLVAL`
+(OliviaDB/oliviadb#613).
 
 **Costs on write.** A secondary index entry is maintained in the same call that changes the
 segment. A group adds one key range that a whole-record read has to visit.
@@ -707,7 +712,6 @@ Each item is planned and tracked; none of them can be used today.
 | Missing | Tracked in |
 |---|---|
 | An advisor that says which indexes are missing or unused, from real usage | [#216](https://github.com/OliviaDB/oliviadb/issues/216) |
-| Partial (filtered) secondary indexes, and IMS sparse indexes from the DBD | [#217](https://github.com/OliviaDB/oliviadb/issues/217) |
 | Using an expression index from SQL and `where` (`lower(email) = ...`), and a concatenation of fields as a part | [#218](https://github.com/OliviaDB/oliviadb/issues/218) |
 | Enforcing uniqueness of `async unique` indexes | [#219](https://github.com/OliviaDB/oliviadb/issues/219) |
 | A full-text index on schema fields, with hybrid ranking next to vector search | [#220](https://github.com/OliviaDB/oliviadb/issues/220) |

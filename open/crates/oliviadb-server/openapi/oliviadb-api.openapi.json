@@ -1144,6 +1144,23 @@
         ],
         "type": "object"
       },
+      "memory_remove_alias_request": {
+        "properties": {
+          "alias": {
+            "description": "the name to take off the entity",
+            "type": "string"
+          },
+          "entity": {
+            "description": "the entity, by any name it has",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "alias"
+        ],
+        "type": "object"
+      },
       "memory_retract_request": {
         "properties": {
           "fact_id": {
@@ -3536,6 +3553,155 @@
           }
         ],
         "summary": "Add another name for an entity"
+      }
+    },
+    "/v1/admin/memory/aliases/remove": {
+      "post": {
+        "description": "Undo a join: `alias` stops being a name of the entity `entity`, and write-time matching never joins it to that entity again, so the next write under the name makes another entity. The entity's own name cannot be removed. Facts already written under the name stay with the entity (memory does not keep which name a fact came in under): retract or rectify them.",
+        "operationId": "memory_remove_alias",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/memory_remove_alias_request"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "the tool's result"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "oliviadb.admin"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Take a name off an entity"
       }
     },
     "/v1/admin/memory/index/purge": {

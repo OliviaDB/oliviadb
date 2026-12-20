@@ -589,6 +589,14 @@ fn retrieval_diagnostics_are_admin_only_and_do_not_return_data() {
     assert_eq!(data["plan"], serde_json::json!({"path":["ACCT"], "access":"point", "index":"primary", "segments_visited":1}));
     assert_eq!(data["abended"], false);
     assert!(data["stats"]["reads"].as_u64().unwrap() >= 1);
+    // Issue 434: the block counters of the call are reported. The fixture's data is still in the
+    // memtable, so no block is looked up (the counts themselves are tested in oliviadb-dli,
+    // `block_counters.rs`, on flushed tables).
+    let blocks = &data["stats"]["blocks"];
+    for k in ["data_blocks", "cache_hits", "cache_misses", "disk_reads", "tables", "index_partitions", "filter_partitions", "block_span"] {
+        assert!(blocks[k].as_u64().is_some(), "{k}: {blocks}");
+    }
+    assert_eq!(blocks["disk_reads"], blocks["cache_misses"], "{blocks}");
     let rendered = data.to_string();
     assert!(!rendered.contains("A00001") && !rendered.contains("\"678\""));
 

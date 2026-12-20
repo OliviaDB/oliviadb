@@ -200,6 +200,38 @@ fn history_is_collected_after_its_window() {
     assert_eq!(t.ok("GET", "/v1/aggregates/Doc/D1/Line/1@0", Value::Null)["fields"]["qty"], 1);
 }
 
+/// Issue 468: a backlog of expired change journal entries is trimmed in bounded commits, a pass
+/// that stops at its limit leaves the rest for the next one (also when the watermark did not
+/// move again, as after a crash between the watermark and the trim), and nothing is skipped.
+#[test]
+fn expired_journal_is_trimmed_in_portions_and_resumes() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let t = T::new("trim");
+    let n = t.app.native.as_ref().unwrap();
+    n.min_history_ms.store(0, Relaxed);
+    for i in 0..60 {
+        t.ok("POST", &format!("/v1/aggregates/Doc/D{i}/"), json!({"fields": {}}));
+    }
+    let (recs, _) = n.changes(&t.app, &t.caller, &["Doc".to_string()], "start", 100).unwrap();
+    assert_eq!(recs.len(), 60);
+    std::thread::sleep(std::time::Duration::from_millis(1300));
+    // Portions of 10 entries, two commits per pass.
+    n.trim_portion_keys.store(10, Relaxed);
+    n.trim_pass_portions.store(2, Relaxed);
+    let r1 = n.maintain().unwrap();
+    assert_eq!((r1.journal_trimmed, r1.journal_portions, r1.journal_left), (20, 2, true), "{r1:?}");
+    // The watermark is already persisted and does not move; the next pass still continues.
+    let r2 = n.maintain().unwrap();
+    assert_eq!((r2.journal_trimmed, r2.journal_portions, r2.journal_left), (20, 2, true), "{r2:?}");
+    n.trim_pass_portions.store(u64::MAX, Relaxed);
+    let r3 = n.maintain().unwrap();
+    assert_eq!((r3.journal_trimmed, r3.journal_portions, r3.journal_left), (20, 2, false), "{r3:?}");
+    let r4 = n.maintain().unwrap();
+    assert_eq!((r4.journal_trimmed, r4.journal_left), (0, false), "{r4:?}");
+    let (recs, _) = n.changes(&t.app, &t.caller, &["Doc".to_string()], "start", 100).unwrap();
+    assert_eq!(recs.len(), 0);
+}
+
 /// `/v1/txn` operations beyond insert, update and delete: `put` (an insert when the node
 /// is absent, an update when present, each under its own grant), `delete` with
 /// `if_exists`, and `unchanged` (a precondition: the node as it was at a version; 412

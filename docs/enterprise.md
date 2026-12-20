@@ -1,4 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- editions-reviewed: 0.6.1 -->
 # OliviaDB Enterprise
 
 OliviaDB Enterprise is the commercial edition of OliviaDB. It is the open core, unchanged, with
@@ -38,13 +39,20 @@ open core and the same in both editions.
 | High availability: primary, standby and witness, automatic failover ([high availability](ha.md)) | no: one node | yes |
 | Fast Path: DEDB, MSDB, FLD, subset pointers ([Fast Path and HALDB](fastpath-haldb.md)) | refused, naming the extension | yes |
 | HALDB: PHDAM, PHIDAM, PSINDEX, partition selection exits ([Fast Path and HALDB](fastpath-haldb.md)) | refused, naming the extension | yes |
-| IMS unload readers (HD, HISAM, SHISAM, DEDB, MSDBINIT): `oliviadb-migrate load` ([operations](operations.md#ims-unloads-and-data-sets-oliviadb-migrate-load-format)) | OliviaDB's own text extract only | yes |
+| IMS unload readers (HD, HISAM, SHISAM, DEDB, MSDBINIT): `oliviadb-migrate load` ([operations](operations.md#ims-unloads-and-data-sets-oliviadb-migrate-load-format)) | OliviaDB's portable unload format (`ims-unload`, `HDBUNL01`/`HDBUNL02`) and bulk formats (NDJSON, CSV, Parquet) only | yes, also the IMS HD, HISAM, SHISAM, DEDB and MSDBINIT unload layouts |
 | A replica kept current from IMS logs with data capture records | no | yes |
 | Agent data access: IMS databases under agent PSBs over MCP and HTTP ([agent data access](agent-data.md)), the semantic catalog from COBOL ([semantic catalog](semantic-catalog.md)) | no | yes |
 | Distributed engine: data spread over many nodes by key ranges ([multi-Raft plan](multi-raft.md)) | no | in development: a preview that runs on one host ([performance](performance.md#the-distributed-engine-is-a-preview-with-no-performance-claim)) |
 
 What the open core refuses it refuses loudly: a DEDB or HALDB database, or an IMS unload
 format, gets an error naming the extension it needs, never a silent fallback.
+
+## Pricing
+
+The open core is free under the Apache License 2.0. OliviaDB Enterprise is priced on request,
+per deployment: write to **sales@olivia-db.com** with what you run (databases, the HA pair or
+not, the IMS formats you load) and you get a quote and an evaluation. This page publishes no
+prices and no support terms; both are in the agreement.
 
 ## How it is delivered
 
@@ -73,8 +81,8 @@ and the client libraries are the same.
   that uses them is yours, under any licence.
 * **Enterprise** is proprietary and licensed by agreement only.
 
-For a licence, an evaluation, or a question about terms, write to **legal@olivia-db.com**.
-The licence files of the repositories (`LICENSE`) are what applies; this page explains them
+For a licence, an evaluation, or a question about terms, write to **sales@olivia-db.com**
+(**legal@olivia-db.com** is for legal matters only). The licence files of the repositories (`LICENSE`) are what applies; this page explains them
 in plain words, and [Licensing](licensing.md) lists what is in each edition.
 
 !!! agent "Ask your agent"

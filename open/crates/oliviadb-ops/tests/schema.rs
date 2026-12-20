@@ -3,7 +3,7 @@
 //! plan against a store (breaking changes refused, exit 2), deploy, and profile checks.
 //! Expected outcomes follow from spec/schema.md 4.5 and the definitions below.
 
-use oliviadb_ops::cli::run;
+use oliviadb_ops::cli::run_capturing;
 use std::path::{Path, PathBuf};
 
 const DBD: &str = "         DBD   NAME=BANKDB,ACCESS=(HIDAM,VSAM)
@@ -33,9 +33,14 @@ fn tmp(tag: &str) -> PathBuf {
 }
 
 fn oliviadb(args: &[&str]) -> (i32, String) {
-    let mut out = vec![];
-    let code = run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &mut out);
-    (code, String::from_utf8(out).unwrap())
+    let (mut out, mut err) = (vec![], vec![]);
+    let code = run_capturing(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &mut out, &mut err);
+    let mut text = String::from_utf8(out).unwrap();
+    // A refusal (exit 3) says why on standard error; a failing test shows it with the output.
+    if code != 0 {
+        text.push_str(&String::from_utf8_lossy(&err));
+    }
+    (code, text)
 }
 
 fn p(x: &Path) -> &str {
@@ -203,6 +208,20 @@ fn openapi_generation() {
     let (c, o) = oliviadb(&["codegen", bank, "--lang", "openapi", "--out", p(&d)]);
     assert_eq!(c, 2, "{o}");
     assert!(o.contains("--profile NAME is required for --lang openapi"), "{o}");
+}
+
+/// Exit 3 is a refusal that says why: the message `oliviadb COMMAND: WHY` is written to the error writer, and
+/// the helper of these tests shows it with the output (the CI failure of the apply test printed nothing).
+#[test]
+fn an_exit_3_always_says_why() {
+    let d = tmp("exit3");
+    for args in
+        [vec!["schema", "plan", "no-such.olv", "--against", p(&d)], vec!["schema", "apply", "no-such.olv"], vec!["schema", "plan"], vec!["nosuchcommand"]]
+    {
+        let (c, o) = oliviadb(&args);
+        assert_eq!(c, 3, "{args:?}: {o}");
+        assert!(o.contains("oliviadb ") && o.len() > "oliviadb x: ".len(), "{args:?}: exit 3 without a message: {o:?}");
+    }
 }
 
 /// Issue 22: `--help` and `-h` print the usage with exit 0, for the whole program and for a

@@ -98,14 +98,34 @@ pub const LOCK_FILE: &str = "LOCK";
 /// process, not other programs that write the store's files.
 pub struct StoreLock {
     _file: Option<std::fs::File>,
+    /// The store's entry in [`HELD_HERE`], removed when the hold ends.
+    here: Option<std::path::PathBuf>,
 }
 
 impl StoreLock {
     /// No hold (a file system without locks).
     pub fn none() -> StoreLock {
-        StoreLock { _file: None }
+        StoreLock { _file: None, here: None }
     }
 }
+
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        if let Some(k) = self.here.take() {
+            HELD_HERE.lock().unwrap_or_else(|e| e.into_inner()).remove(&k);
+        }
+    }
+}
+
+/// The stores this process holds, by the canonical path of their lock file: a second open in this process is
+/// refused from here, at once and exactly. The operating system's lock alone cannot say this: it stays on while
+/// any process that was forked from this one still has a copy of the file (the few instants between a `fork` of
+/// a thread that starts a program and its `exec`), so a store just closed can look held for a moment.
+static HELD_HERE: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// How long a lock that the operating system still shows, with this process as its holder and no hold of this
+/// process on record, is waited for: it is a copy of the file in a child process that has not yet executed.
+const FORK_COPY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl std::fmt::Debug for StoreLock {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -360,24 +380,52 @@ impl Vfs for OsVfs {
         use std::io::{Read, Seek, SeekFrom, Write};
         let path = join(dir, LOCK_FILE);
         let mut f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(os_path(&path).as_ref())?;
-        match try_lock_store(&f) {
-            Ok(()) => {
-                f.set_len(0)?;
-                f.seek(SeekFrom::Start(0))?;
-                f.write_all(format!("{}\n", std::process::id()).as_bytes())?;
-                Ok(StoreLock { _file: Some(f) })
+        let key = std::fs::canonicalize(os_path(&path).as_ref()).unwrap_or_else(|_| std::path::PathBuf::from(&path));
+        let in_use = |holder: String| Error::InUse(format!("store {dir} is open in {holder}; one process opens a store at a time"));
+        if !HELD_HERE.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
+            return Err(in_use(format!("this process (pid {})", std::process::id())));
+        }
+        // From here the entry in HELD_HERE is ours: a failure removes it.
+        let release = |key: &std::path::PathBuf| {
+            HELD_HERE.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+        };
+        let started = std::time::Instant::now();
+        loop {
+            match try_lock_store(&f) {
+                Ok(()) => {
+                    let r = f.set_len(0).and_then(|()| f.seek(SeekFrom::Start(0))).and_then(|_| f.write_all(format!("{}\n", std::process::id()).as_bytes()));
+                    if let Err(e) = r {
+                        release(&key);
+                        return Err(e.into());
+                    }
+                    return Ok(StoreLock { _file: Some(f), here: Some(key) });
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    let _ = f.seek(SeekFrom::Start(0));
+                    let mut text = String::new();
+                    let _ = f.read_to_string(&mut text);
+                    match text.trim().parse::<u32>() {
+                        // This process holds no hold of the store (HELD_HERE said so): the lock the system still
+                        // shows is a copy of the file in a child that has not executed yet.
+                        Ok(pid) if pid == std::process::id() && started.elapsed() < FORK_COPY_WAIT => {
+                            std::thread::sleep(std::time::Duration::from_millis(2));
+                        }
+                        other => {
+                            release(&key);
+                            let holder = match other {
+                                Ok(pid) if pid == std::process::id() => format!("this process (pid {pid})"),
+                                Ok(pid) => format!("process {pid}"),
+                                Err(_) => "another process (its lock file names none yet)".to_string(),
+                            };
+                            return Err(in_use(holder));
+                        }
+                    }
+                }
+                Err(std::fs::TryLockError::Error(e)) => {
+                    release(&key);
+                    return Err(Error::Io(e));
+                }
             }
-            Err(std::fs::TryLockError::WouldBlock) => {
-                let mut text = String::new();
-                let _ = f.read_to_string(&mut text);
-                let holder = match text.trim().parse::<u32>() {
-                    Ok(pid) if pid == std::process::id() => format!("this process (pid {pid})"),
-                    Ok(pid) => format!("process {pid}"),
-                    Err(_) => "another process (its lock file names none yet)".to_string(),
-                };
-                Err(Error::InUse(format!("store {dir} is open in {holder}; one process opens a store at a time")))
-            }
-            Err(std::fs::TryLockError::Error(e)) => Err(Error::Io(e)),
         }
     }
 }

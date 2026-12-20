@@ -57,7 +57,11 @@ notes.olv` (the second says how each grant is served).
     (`oliviadb-dev/`) with the configuration and a key, adds an access profile for the principal
     `dev` that grants every verb on every type of the schema, prints the address and the key, and
     runs the server on `127.0.0.1` with no TLS. Without a file it uses a one-type `Note` schema.
-    `--dir`, `--port` and `--no-start` (write the files, start nothing) are its options. It
+    `--dir` (the server's working directory: schema, key, configuration, data), `--port` and
+    `--no-start` (write the files, start nothing) are its options. The key file and the directory
+    are private to your user (0600, 0700). Run again with no file and the directory's own
+    `schema.olv` is used, so `oliviadb dev --dir DIR` restarts what was there. The profile also
+    grants `lookup`, `watch`, `search` (text indexes) and `as_of`. It
     refuses to run when `OLIVIADB_ENVIRONMENT` is `production`; it is for development only, and
     the real setup below is what you deploy.
 

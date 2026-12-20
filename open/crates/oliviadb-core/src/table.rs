@@ -18,7 +18,7 @@
 use crate::codec::{get_bytes, get_u64, get_varint, put_varint};
 use crate::crc32c::crc32c;
 use crate::error::{Error, Result, corrupt};
-use crate::fxhash::FxHashMap;
+use crate::fxhash::{FxHashMap, FxHashSet};
 use crate::node::Node;
 use crate::vfs::Vfs;
 use std::cmp::Ordering;
@@ -29,6 +29,41 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering as AtomicOrdering};
 pub const MAGIC2: u64 = 0x3230_4C42_5442_4448; // "HDBTBL02" little-endian
 /// Format 3 (written): a two-level index, partitions paged through the node cache.
 pub const MAGIC: u64 = 0x3330_4C42_5442_4448; // "HDBTBL03" little-endian
+/// Format 4: format 3 whose data blocks end in a codec trailer (`HDBTBL04`).
+pub const MAGIC4: u64 = 0x3430_4C42_5442_4448;
+
+/// How data blocks are stored (`spec/storage-format.md`, "Data block"). The codec of a block
+/// is recorded in the block, so a table may mix them and a reader needs no option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Codec {
+    /// Stored as they are (format 3 tables, byte for byte).
+    #[default]
+    None,
+    /// LZ4 block format (lz4_flex 0.14.2, pinned: the same entries give the same bytes).
+    Lz4,
+}
+
+impl Codec {
+    const ID_NONE: u8 = 0;
+    const ID_LZ4: u8 = 1;
+    /// The codec trailer of a format 4 block: `ulen:u32 codec:u8 crc:u32`.
+    const TRAILER: usize = 9;
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Codec::None => "none",
+            Codec::Lz4 => "lz4",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Codec> {
+        match s.to_ascii_lowercase().as_str() {
+            "none" | "off" => Some(Codec::None),
+            "lz4" => Some(Codec::Lz4),
+            _ => None,
+        }
+    }
+}
 /// Target size of an index partition (a partition is closed before it would exceed it).
 const PART_TARGET: usize = 4096;
 /// Data blocks (with their filter partition) and index partitions of a table whose block size is
@@ -133,6 +168,7 @@ pub struct TableBuilder {
     entries: u64,
     smallest: Option<(Vec<u8>, u64)>,
     max_ts: u64,
+    codec: Codec,
 }
 
 impl TableBuilder {
@@ -152,7 +188,20 @@ impl TableBuilder {
             entries: 0,
             smallest: None,
             max_ts: 0,
+            codec: Codec::None,
         }
+    }
+
+    /// Store data blocks with `codec`. With a codec the table is format 4 and its data blocks
+    /// are packed (not padded to pages: a block of 4 KiB that compresses to 2 KiB takes 2 KiB)
+    /// and close when they reach the block size uncompressed.
+    pub fn with_codec(mut self, codec: Codec) -> TableBuilder {
+        self.codec = codec;
+        self
+    }
+
+    fn packed(&self) -> bool {
+        self.codec != Codec::None
     }
 
     /// Add an entry; entries must arrive in internal-key order.
@@ -160,7 +209,7 @@ impl TableBuilder {
         if self.entries > 0 {
             debug_assert_eq!(cmp_ikey(&self.last_key, self.last_ts, key, ts), Ordering::Less);
         }
-        if self.aligned() && self.in_block > 0 {
+        if self.aligned() && !self.packed() && self.in_block > 0 {
             // Close the block when this entry would not leave it, with its trailer and its
             // filter, within the block size: the unit starts at a page and ends within it.
             let vl = |n: usize| {
@@ -206,7 +255,7 @@ impl TableBuilder {
         self.last_key.clear();
         self.last_key.extend_from_slice(key);
         self.last_ts = ts;
-        if !self.aligned() && self.block.len() >= self.block_size {
+        if (!self.aligned() || self.packed()) && self.block.len() >= self.block_size {
             self.finish_block();
         }
     }
@@ -232,9 +281,32 @@ impl TableBuilder {
             self.block.extend_from_slice(&r.to_le_bytes());
         }
         self.block.extend_from_slice(&(self.restarts.len() as u32).to_le_bytes());
-        let crc = crc32c(&self.block);
-        self.block.extend_from_slice(&crc.to_le_bytes());
-        self.pad();
+        if self.packed() {
+            // Codec trailer; the checksum covers the bytes as stored (compressed), so damage
+            // is found before anything is decompressed.
+            let ulen = self.block.len();
+            let mut stored = match self.codec {
+                Codec::Lz4 => lz4_flex::compress(&self.block),
+                Codec::None => unreachable!(),
+            };
+            let id = if stored.len() < ulen {
+                Codec::ID_LZ4
+            } else {
+                stored = std::mem::take(&mut self.block);
+                Codec::ID_NONE
+            };
+            stored.extend_from_slice(&(ulen as u32).to_le_bytes());
+            stored.push(id);
+            let crc = crc32c(&stored);
+            stored.extend_from_slice(&crc.to_le_bytes());
+            self.block = stored;
+        } else {
+            let crc = crc32c(&self.block);
+            self.block.extend_from_slice(&crc.to_le_bytes());
+        }
+        if !self.packed() {
+            self.pad();
+        }
         let off = self.out.len() as u64;
         self.out.extend_from_slice(&self.block);
         // The block's filter partition follows it (one page with the block when they fit).
@@ -295,7 +367,7 @@ impl TableBuilder {
         let index_off = self.out.len() as u64;
         self.out.extend_from_slice(&index);
         let mut f = Vec::with_capacity(FOOTER);
-        for v in [index_off, index.len() as u64, nblocks as u64, 0, self.entries, self.max_ts, MAGIC] {
+        for v in [index_off, index.len() as u64, nblocks as u64, 0, self.entries, self.max_ts, if self.packed() { MAGIC4 } else { MAGIC }] {
             f.extend_from_slice(&v.to_le_bytes());
         }
         let crc = crc32c(&f);
@@ -393,7 +465,9 @@ struct RestartEntry {
 }
 
 impl Block {
-    fn parse(mut data: Vec<u8>) -> Result<Block> {
+    /// A data block as stored. `trailer`: format 4 (codec trailer), else format 2 or 3.
+    fn parse(data: Vec<u8>, trailer: bool) -> Result<Block> {
+        let mut data = if trailer { Block::unpack(data)? } else { data };
         if data.len() < 8 {
             return corrupt("table: block too short");
         }
@@ -401,10 +475,17 @@ impl Block {
         if n > u32::MAX as usize {
             return corrupt("table: block too large");
         }
-        let crc = u32::from_le_bytes(data[n - 4..].try_into().unwrap());
-        if crc32c(&data[..n - 4]) != crc {
-            return corrupt("table: block checksum mismatch");
+        if !trailer {
+            let crc = u32::from_le_bytes(data[n - 4..].try_into().unwrap());
+            if crc32c(&data[..n - 4]) != crc {
+                return corrupt("table: block checksum mismatch");
+            }
+        } else {
+            // `unpack` verified the stored bytes and left the block body (entries, restarts,
+            // count), followed by 4 bytes so the layout below is the same for both formats.
+            data.extend_from_slice(&[0; 4]);
         }
+        let n = data.len();
         let count = u32::from_le_bytes(data[n - 8..n - 4].try_into().unwrap()) as usize;
         let Some(rs) = count.checked_mul(4).and_then(|b| b.checked_add(8)).and_then(|t| n.checked_sub(t)) else {
             return corrupt("table: bad restart count");
@@ -443,6 +524,37 @@ impl Block {
             rkeys.push(RestartEntry { key: key as u32, key_len: unshared as u32, ts, val, next: p as u32 });
         }
         Ok(Block { data, restarts, end: rs, rkeys, parts: vec![] })
+    }
+
+    /// A format 4 block: the checksum over the stored bytes first, then the codec, the
+    /// declared size (bounded before it is allocated) and the decompression.
+    fn unpack(mut data: Vec<u8>) -> Result<Vec<u8>> {
+        let n = data.len();
+        if n < Codec::TRAILER {
+            return corrupt("table: block too short");
+        }
+        let crc = u32::from_le_bytes(data[n - 4..].try_into().unwrap());
+        if crc32c(&data[..n - 4]) != crc {
+            return corrupt("table: block checksum mismatch");
+        }
+        let id = data[n - 5];
+        let ulen = u32::from_le_bytes(data[n - 9..n - 5].try_into().unwrap()) as usize;
+        data.truncate(n - Codec::TRAILER);
+        match id {
+            Codec::ID_NONE if data.len() == ulen => Ok(data),
+            Codec::ID_NONE => corrupt("table: stored block size differs from its declared size"),
+            Codec::ID_LZ4 => {
+                // An LZ4 block expands at most 255 times (and a block is far below 1 GiB).
+                if ulen > 1 << 30 || ulen > data.len().saturating_mul(255) {
+                    return corrupt(format!("table: block declares {ulen} bytes uncompressed from {} stored", data.len()));
+                }
+                match lz4_flex::decompress(&data, ulen) {
+                    Ok(d) if d.len() == ulen => Ok(d),
+                    _ => corrupt("table: block does not decompress"),
+                }
+            }
+            other => corrupt(format!("table: unknown block codec {other}")),
+        }
     }
 
     /// An index partition held in the cache (checksum verified), its entries decoded.
@@ -619,6 +731,8 @@ pub struct Table {
     pub max_ts: u64,
     /// Where the index starts: every block and filter partition lies before it.
     data_end: u64,
+    /// Format 4: data blocks end in a codec trailer.
+    trailer: bool,
 }
 
 /// Does `len` bytes at `off` end at or before `end` (without overflow)?
@@ -707,7 +821,7 @@ impl Table {
         let entries = get_u64(&f, &mut p)?;
         let max_ts = get_u64(&f, &mut p)?;
         let magic = get_u64(&f, &mut p)?;
-        if magic != MAGIC && magic != MAGIC2 {
+        if magic != MAGIC && magic != MAGIC2 && magic != MAGIC4 {
             return corrupt(format!("table {id}: bad magic"));
         }
         // The footer's checksum only shows it was written whole, not that its numbers are
@@ -750,7 +864,7 @@ impl Table {
                 top.push(TopEntry { last_key, last_ts, off, len, first });
             }
         }
-        if magic == MAGIC {
+        if magic != MAGIC2 {
             if nblocks3 == 0 {
                 if !top.is_empty() {
                     return corrupt(format!("table {id}: top-level index entries in empty table"));
@@ -772,6 +886,7 @@ impl Table {
             entries,
             max_ts,
             data_end: index_off,
+            trailer: magic == MAGIC4,
         })
     }
 
@@ -782,9 +897,20 @@ impl Table {
 
     fn cached(&self, slot: u32, off: u64, len: u64, filter: bool) -> Result<Arc<Block>> {
         let pool = &self.node.cache;
+        let kind = if slot & PART_TAG != 0 && slot & FILTER_TAG == 0 {
+            oliviadb_observe::BlockKind::IndexPartition
+        } else if filter {
+            oliviadb_observe::BlockKind::Filter
+        } else {
+            oliviadb_observe::BlockKind::Data
+        };
+        // The block number of a data block, without the tags of the other kinds.
+        let number = slot & !(PART_TAG | FILTER_TAG);
         if let Some(b) = pool.get(self.cache_id, slot) {
+            oliviadb_observe::block_access(kind, self.cache_id, number, true, false);
             return Ok(b);
         }
+        oliviadb_observe::block_access(kind, self.cache_id, number, false, true);
         // Locations come from the index (format 3: from an index partition), whose checksum
         // does not make them sane: one outside the table's data is damage like a bad
         // checksum, never a read (or an allocation) of that size.
@@ -799,7 +925,7 @@ impl Table {
             } else if filter {
                 Block::filter(data)
             } else {
-                Block::parse(data)
+                Block::parse(data, self.trailer)
             }
         };
         let b = Arc::new(parsed.map_err(|err| match err {
@@ -866,37 +992,6 @@ impl Table {
         self.cached(i as u32, l.off, l.len, false)
     }
 
-    /// A cold point lookup needs block `i` and its filter, which a page-aligned table keeps
-    /// next to each other: when neither is cached, read both with one request (the filter
-    /// was a second `pread` of the page the block read already brought in) and put both
-    /// into the cache. Nothing changes when either is cached or the table is not laid out so.
-    fn read_block_and_filter(&self, i: usize) -> Result<()> {
-        let pool = &self.node.cache;
-        if pool.contains(self.cache_id, i as u32) || pool.contains(self.cache_id, i as u32 | FILTER_TAG) {
-            return Ok(());
-        }
-        let l = self.loc(i)?;
-        if l.flen == 0 || l.foff != l.off.saturating_add(l.len) || !within(l.off, l.len + l.flen, self.data_end) {
-            return Ok(());
-        }
-        let mut data = vec![0u8; (l.len + l.flen) as usize];
-        self.node.read(self.vfs.as_ref(), &self.path, l.off, &mut data)?;
-        let fdata = data.split_off(l.len as usize);
-        for (slot, bytes, filter) in [(i as u32, data, false), (i as u32 | FILTER_TAG, fdata, true)] {
-            let parsed = if filter { Block::filter(bytes) } else { Block::parse(bytes) };
-            let blk = Arc::new(parsed.map_err(|err| match err {
-                crate::Error::Corruption(s) => {
-                    let s = format!("table {} slot {slot:#x}: {s}", self.id);
-                    self.node.freeze(crate::node::FreezeKind::Checksum, format!("{}: {s}", self.path));
-                    crate::Error::Corruption(s)
-                }
-                other => other,
-            })?);
-            pool.put_prio(self.cache_id, slot, blk, if filter { FILTER_PRIO } else { 1 });
-        }
-        Ok(())
-    }
-
     /// Whether block `i` may hold `key` (its Bloom filter partition).
     fn block_may_contain(&self, i: usize, key: &[u8]) -> Result<bool> {
         let l = self.loc(i)?;
@@ -944,7 +1039,8 @@ impl Table {
         if b >= self.nblocks {
             return Ok(None);
         }
-        self.read_block_and_filter(b)?;
+        // The filter partition is checked before the data block is read: a cold miss reads
+        // the filter (one small page) and not the block (#473).
         if !self.block_may_contain(b, key)? {
             return Ok(None);
         }
@@ -1011,7 +1107,7 @@ impl Table {
                 prev = None;
                 continue;
             };
-            let block = match raw(l.off, l.len).and_then(Block::parse) {
+            let block = match raw(l.off, l.len).and_then(|d| Block::parse(d, self.trailer)) {
                 Ok(b) => Arc::new(b),
                 Err(e) => {
                     sc.problems.push(format!("block {i} at offset {}: {e}", l.off));
@@ -1408,6 +1504,9 @@ pub struct BlockCache {
     cap: usize,
     used: usize,
     map: FxHashMap<(u64, u32), usize>,
+    /// The cached block numbers of each table, so that dropping a table visits its blocks
+    /// and not every slot of the cache (#470).
+    by_table: FxHashMap<u64, FxHashSet<u32>>,
     slots: Vec<Slot>,
     hand: usize,
     free: Vec<usize>,
@@ -1427,7 +1526,17 @@ struct Slot {
 
 impl BlockCache {
     pub fn new(cap: usize) -> BlockCache {
-        BlockCache { cap, used: 0, map: FxHashMap::default(), slots: vec![], hand: 0, free: vec![], hits: HitStripes::default(), misses: AtomicU64::new(0) }
+        BlockCache {
+            cap,
+            used: 0,
+            map: FxHashMap::default(),
+            by_table: FxHashMap::default(),
+            slots: vec![],
+            hand: 0,
+            free: vec![],
+            hits: HitStripes::default(),
+            misses: AtomicU64::new(0),
+        }
     }
 
     pub fn get(&self, table: u64, block: u32) -> Option<Arc<Block>> {
@@ -1466,7 +1575,14 @@ impl BlockCache {
             }
             let b = s.block.take().unwrap();
             self.used -= b.mem_size();
-            self.map.remove(&s.key);
+            let key = s.key;
+            self.map.remove(&key);
+            if let Some(set) = self.by_table.get_mut(&key.0) {
+                set.remove(&key.1);
+                if set.is_empty() {
+                    self.by_table.remove(&key.0);
+                }
+            }
             self.free.push(i);
             return true;
         }
@@ -1500,17 +1616,19 @@ impl BlockCache {
             }
         };
         self.map.insert((table, block), i);
+        self.by_table.entry(table).or_default().insert(block);
         self.used += size;
     }
 
-    /// Drop every block of a table (after it was deleted).
+    /// Drop every block of a table (after it was deleted): the cost is the table's cached
+    /// blocks, not the cache's slots.
     pub fn forget_table(&mut self, table: u64) {
-        for i in 0..self.slots.len() {
-            if self.slots[i].key.0 == table
+        let Some(blocks) = self.by_table.remove(&table) else { return };
+        for block in blocks {
+            if let Some(i) = self.map.remove(&(table, block))
                 && let Some(b) = self.slots[i].block.take()
             {
                 self.used -= b.mem_size();
-                self.map.remove(&self.slots[i].key);
                 self.free.push(i);
             }
         }
@@ -1635,31 +1753,93 @@ mod tests {
         }
     }
 
-    /// A cold point lookup reads a block and its filter with one request and caches both; the
-    /// answers are those of the lookup that reads them separately (present, absent, older version).
+    /// Bytes read through the file system by cold lookups (#473).
+    struct CountVfs {
+        inner: Arc<SimVfs>,
+        bytes: Arc<std::sync::atomic::AtomicU64>,
+    }
+    struct CountFile {
+        inner: Box<dyn crate::vfs::VFile>,
+        bytes: Arc<std::sync::atomic::AtomicU64>,
+    }
+    impl crate::vfs::VFile for CountFile {
+        fn len(&self) -> Result<u64> {
+            self.inner.len()
+        }
+        fn read_at(&self, off: u64, buf: &mut [u8]) -> Result<()> {
+            self.bytes.fetch_add(buf.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            self.inner.read_at(off, buf)
+        }
+        fn append(&mut self, data: &[u8]) -> Result<()> {
+            self.inner.append(data)
+        }
+        fn sync(&mut self) -> Result<()> {
+            self.inner.sync()
+        }
+        fn truncate(&mut self, len: u64) -> Result<()> {
+            self.inner.truncate(len)
+        }
+    }
+    impl Vfs for CountVfs {
+        fn create(&self, p: &str) -> Result<Box<dyn crate::vfs::VFile>> {
+            self.inner.create(p)
+        }
+        fn open(&self, p: &str) -> Result<Box<dyn crate::vfs::VFile>> {
+            Ok(Box::new(CountFile { inner: self.inner.open(p)?, bytes: self.bytes.clone() }))
+        }
+        fn exists(&self, p: &str) -> bool {
+            self.inner.exists(p)
+        }
+        fn remove(&self, p: &str) -> Result<()> {
+            self.inner.remove(p)
+        }
+        fn rename(&self, a: &str, b: &str) -> Result<()> {
+            self.inner.rename(a, b)
+        }
+        fn list(&self, d: &str) -> Result<Vec<String>> {
+            self.inner.list(d)
+        }
+        fn mkdir_all(&self, d: &str) -> Result<()> {
+            self.inner.mkdir_all(d)
+        }
+        fn sync_dir(&self, d: &str) -> Result<()> {
+            self.inner.sync_dir(d)
+        }
+    }
+
+    /// A cold point miss reads fewer bytes than a cold hit: the Bloom filter is read first and
+    /// the data block only when it does not rule the key out. 20,000 keys of 512-byte values,
+    /// 4 KiB blocks, a cache too small to keep anything (so every lookup is cold). Measured on
+    /// this test before the change: 4096+ bytes per miss and per hit alike (block and filter in
+    /// one read); after: a hit reads the same bytes, a miss only the filter page.
     #[test]
-    fn a_cold_lookup_caches_the_block_and_its_filter_together() {
-        let vfs = SimVfs::new(4);
+    fn a_cold_miss_reads_less_than_a_cold_hit() {
+        let sim = SimVfs::new(4);
+        let bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let mut b = TableBuilder::new(4096, 10);
-        for i in 0..5000u32 {
-            b.add(format!("key{:07}", i * 2).as_bytes(), 10, Some(format!("v{i}").as_bytes()));
+        let val = vec![7u8; 512];
+        for i in 0..20000u32 {
+            b.add(format!("key{:07}", i * 2).as_bytes(), 10, Some(&val));
         }
-        let (bytes, _) = b.finish(7);
-        let mut f = vfs.create("t").unwrap();
-        f.append(&bytes).unwrap();
-        let v: Arc<dyn Vfs> = vfs.clone();
-        let t = Table::open(7, v, "t", Node::new(1 << 22, 8, usize::MAX)).unwrap();
-        let blk = t.find_block_with(b"key0004000", 99, &mut None).unwrap();
-        let pool = &t.node.cache;
-        assert!(!pool.contains(t.cache_id, blk as u32) && !pool.contains(t.cache_id, blk as u32 | FILTER_TAG));
-        assert_eq!(t.get(b"key0004000", 99).unwrap(), Some(Some(b"v2000".to_vec())));
-        assert!(pool.contains(t.cache_id, blk as u32), "the block is cached");
-        assert!(pool.contains(t.cache_id, blk as u32 | FILTER_TAG), "its filter is cached by the same read");
-        assert_eq!(t.get(b"key0004000", 5).unwrap(), None, "not visible at an older timestamp");
-        assert_eq!(t.get(b"key0004001", 99).unwrap(), None);
-        for i in (0..5000u32).step_by(97) {
-            assert_eq!(t.get(format!("key{:07}", i * 2).as_bytes(), 10).unwrap(), Some(Some(format!("v{i}").into_bytes())));
-        }
+        let (data, _) = b.finish(7);
+        let mut f = sim.create("t").unwrap();
+        f.append(&data).unwrap();
+        let v: Arc<dyn Vfs> = Arc::new(CountVfs { inner: sim.clone(), bytes: bytes.clone() });
+        let t = Table::open(7, v, "t", Node::new(1 << 16, 8, usize::MAX)).unwrap();
+        let n = 400u32;
+        let run = |odd: u32| {
+            let before = bytes.load(std::sync::atomic::Ordering::Relaxed);
+            for j in 0..n {
+                let i = j * 49 % 20000;
+                let got = t.get(format!("key{:07}", i * 2 + odd).as_bytes(), 99).unwrap();
+                assert_eq!(got.is_some(), odd == 0);
+            }
+            (bytes.load(std::sync::atomic::Ordering::Relaxed) - before) / n as u64
+        };
+        let hit = run(0);
+        let miss = run(1);
+        eprintln!("bytes per cold lookup: hit {hit}, miss {miss}");
+        assert!(miss * 2 < hit, "a miss ({miss} bytes) reads far less than a hit ({hit} bytes)");
     }
 
     #[test]
@@ -1709,6 +1889,167 @@ mod tests {
         f.resize(FOOTER, 0);
         out.extend_from_slice(&f);
         out
+    }
+
+    /// Entries of a table that compresses: repeated names and statuses, a counter in each.
+    fn sample(n: u32) -> Vec<(String, Vec<u8>)> {
+        (0..n)
+            .map(|i| {
+                (
+                    format!("acct/{i:07}"),
+                    format!("{{\"name\":\"Customer {}\",\"status\":\"ACTIVE\",\"branch\":\"NORTH-{}\",\"n\":{i}}}", i % 50, i % 7).into_bytes(),
+                )
+            })
+            .collect()
+    }
+
+    fn open_bytes(vfs: &Arc<SimVfs>, name: &str, bytes: &[u8]) -> Table {
+        let mut f = vfs.create(name).unwrap();
+        f.append(bytes).unwrap();
+        let v: Arc<dyn Vfs> = vfs.clone();
+        Table::open(1, v, name, Node::new(1 << 16, 8, usize::MAX)).unwrap()
+    }
+
+    #[test]
+    fn lz4_blocks_read_and_scan_as_stored_ones_do() {
+        for block in [512usize, 4096, 16384] {
+            let vfs = SimVfs::new(3);
+            let rows = sample(4000);
+            let mut plain = TableBuilder::new(block, 10);
+            let mut lz = TableBuilder::new(block, 10).with_codec(Codec::Lz4);
+            for (k, v) in &rows {
+                plain.add(k.as_bytes(), 1, Some(v));
+                lz.add(k.as_bytes(), 1, Some(v));
+            }
+            let (pb, _) = plain.finish(1);
+            let (lb, _) = lz.finish(1);
+            assert!(lb.len() < pb.len() * 3 / 4, "block {block}: {} stored bytes, {} plain", lb.len(), pb.len());
+            let t = open_bytes(&vfs, "t", &lb);
+            assert!(t.trailer);
+            for (k, v) in rows.iter().step_by(13) {
+                assert_eq!(t.get(k.as_bytes(), 5).unwrap(), Some(Some(v.clone())));
+            }
+            assert_eq!(t.get(b"zzz", 5).unwrap(), None);
+            let mut it = TableIter::new(&t);
+            it.seek_first().unwrap();
+            let mut n = 0;
+            while it.valid() {
+                assert_eq!(it.key(), rows[n].0.as_bytes());
+                assert_eq!(it.value(), Some(rows[n].1.as_slice()));
+                n += 1;
+                it.next().unwrap();
+            }
+            assert_eq!(n, rows.len());
+            assert!(t.scrub().problems.is_empty());
+        }
+    }
+
+    /// An incompressible block is stored as it is inside a format 4 table.
+    #[test]
+    fn an_incompressible_block_is_stored_with_codec_none() {
+        let vfs = SimVfs::new(3);
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut b = TableBuilder::new(4096, 10).with_codec(Codec::Lz4);
+        let mut vals = vec![];
+        for i in 0..40u32 {
+            let v: Vec<u8> = (0..200)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    x as u8
+                })
+                .collect();
+            b.add(format!("k{i:03}").as_bytes(), 1, Some(&v));
+            vals.push(v);
+        }
+        let (bytes, _) = b.finish(1);
+        let t = open_bytes(&vfs, "t", &bytes);
+        for (i, v) in vals.iter().enumerate() {
+            assert_eq!(t.get(format!("k{i:03}").as_bytes(), 5).unwrap(), Some(Some(v.clone())));
+        }
+    }
+
+    #[test]
+    fn damaged_compressed_blocks_are_corruption() {
+        let rows = sample(500);
+        let build = || {
+            let mut b = TableBuilder::new(1024, 10).with_codec(Codec::Lz4);
+            for (k, v) in &rows {
+                b.add(k.as_bytes(), 1, Some(v));
+            }
+            b.finish(1).0
+        };
+        // A flipped byte inside the stored block: the checksum, before any decompression.
+        let mut bytes = build();
+        bytes[30] ^= 0x10;
+        let vfs = SimVfs::new(2);
+        let t = open_bytes(&vfs, "t", &bytes);
+        let mut it = TableIter::new(&t);
+        assert!(matches!(it.seek_first(), Err(crate::Error::Corruption(m)) if m.contains("checksum")));
+        // A declared size out of proportion, with a checksum that matches the stored bytes.
+        let mut blk: Vec<u8> = lz4_flex::compress(&[7u8; 100]);
+        blk.extend_from_slice(&u32::MAX.to_le_bytes());
+        blk.push(Codec::ID_LZ4);
+        let crc = crc32c(&blk);
+        blk.extend_from_slice(&crc.to_le_bytes());
+        assert!(matches!(Block::parse(blk, true), Err(Error::Corruption(m)) if m.contains("declares")));
+        // An unknown codec and a size that does not match what the codec gives.
+        for (id, ulen) in [(9u8, 100u32), (Codec::ID_LZ4, 99), (Codec::ID_NONE, 5)] {
+            let mut blk: Vec<u8> = lz4_flex::compress(&[7u8; 100]);
+            blk.extend_from_slice(&ulen.to_le_bytes());
+            blk.push(id);
+            let crc = crc32c(&blk);
+            blk.extend_from_slice(&crc.to_le_bytes());
+            assert!(matches!(Block::parse(blk, true), Err(Error::Corruption(_))), "codec {id} size {ulen}");
+        }
+    }
+
+    /// Codec none writes the bytes the previous version wrote: format 3, no trailer.
+    /// The digests (FNV-1a 64 of the whole file) were taken from a build before the codecs.
+    #[test]
+    fn codec_none_writes_the_previous_format_byte_for_byte() {
+        for (block, want) in [(512usize, 0xe956_e48c_95c8_7bf4u64), (4096, 0x86ef_9fee_3ea7_ece4)] {
+            let mut b = TableBuilder::new(block, 10);
+            for (k, v) in sample(3000) {
+                b.add(k.as_bytes(), 1, Some(&v));
+            }
+            let (bytes, _) = b.finish(1);
+            assert_eq!(u64::from_le_bytes(bytes[bytes.len() - FOOTER + 48..bytes.len() - FOOTER + 56].try_into().unwrap()), MAGIC);
+            let digest = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &c| (h ^ c as u64).wrapping_mul(0x0100_0000_01b3));
+            assert_eq!(digest, want, "block size {block}");
+        }
+    }
+
+    /// Cost of walking every entry of a table held in the cache (the best of 300 walks),
+    /// run with `--ignored --nocapture`; used for OliviaDB/oliviadb#426.
+    #[test]
+    #[ignore = "timing measurement"]
+    fn walk_cost() {
+        let vfs = SimVfs::new(5);
+        let mut b = TableBuilder::new(4096, 10);
+        for i in 0..20000u32 {
+            b.add(format!("Part/P1/L2/c{:06}/L3/c{:06}", i / 50, i).as_bytes(), 1, Some(format!("{{\"name\":\"node {i}\",\"qty\":{}}}", i % 100).as_bytes()));
+        }
+        let (bytes, _) = b.finish(1);
+        let mut f = vfs.create("t").unwrap();
+        f.append(&bytes).unwrap();
+        let v: Arc<dyn Vfs> = vfs.clone();
+        let t = Table::open(1, v, "t", Node::new(64 << 20, 8, usize::MAX)).unwrap();
+        let mut best = u128::MAX;
+        for _ in 0..300 {
+            let s = std::time::Instant::now();
+            let mut it = TableIter::new(&t);
+            it.seek_first().unwrap();
+            let mut n = 0u64;
+            while it.valid() {
+                n += it.key().len() as u64 + it.value().map_or(0, |v| v.len()) as u64;
+                it.next().unwrap();
+            }
+            std::hint::black_box(n);
+            best = best.min(s.elapsed().as_nanos());
+        }
+        eprintln!("WALK best {} ns per entry", best as f64 / 20000.0);
     }
 
     #[test]
@@ -1876,7 +2217,7 @@ mod tests {
             d.extend_from_slice(&1u32.to_le_bytes());
             let crc = crc32c(&d);
             d.extend_from_slice(&crc.to_le_bytes());
-            Arc::new(Block::parse(d).unwrap())
+            Arc::new(Block::parse(d, false).unwrap())
         };
         for t in 1..=3u64 {
             for b in 0..40u32 {
@@ -1893,6 +2234,59 @@ mod tests {
         assert_eq!(c.stats(), (41, 41));
     }
 
+    fn small_block(n: u8) -> Arc<Block> {
+        let mut d = vec![0u8; n as usize];
+        d.extend_from_slice(&u32::from(n).to_le_bytes());
+        d.extend_from_slice(&1u32.to_le_bytes());
+        let crc = crc32c(&d);
+        d.extend_from_slice(&crc.to_le_bytes());
+        Arc::new(Block::parse(d, false).unwrap())
+    }
+
+    /// Dropping a table finds its blocks through the per-table index, also after some of them
+    /// were evicted or replaced, and leaves the accounting and other tables intact.
+    #[test]
+    fn forgetting_a_table_after_evictions_and_reinsertions() {
+        let mut c = BlockCache::new(3000);
+        for round in 0..3 {
+            for t in 1..=4u64 {
+                for b in 0..30u32 {
+                    c.put_prio(t, b, small_block(10 + (b % 5) as u8), 1 + (round % 2) as u8);
+                }
+            }
+        }
+        c.forget_table(2);
+        c.forget_table(2);
+        c.forget_table(99);
+        assert!((0..30).all(|b| c.get(2, b).is_none()));
+        assert!(!c.by_table.contains_key(&2));
+        let live: usize = c.slots.iter().filter_map(|s| s.block.as_ref()).map(|b| b.mem_size()).sum();
+        assert_eq!(c.used(), live);
+        assert_eq!(c.map.len(), c.slots.iter().filter(|s| s.block.is_some()).count());
+        assert_eq!(c.by_table.values().map(|s| s.len()).sum::<usize>(), c.map.len());
+        // Slots freed by the drop are reused.
+        c.put_prio(2, 0, small_block(10), 1);
+        assert!(c.get(2, 0).is_some());
+    }
+
+    /// Cost of dropping small tables from a cache of 10,000 / 100,000 / 1,000,000 blocks
+    /// (`cargo test --release -p oliviadb-core --lib forget_cost -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn forget_cost() {
+        for n in [10_000u32, 100_000, 1_000_000] {
+            let mut c = BlockCache::new(usize::MAX);
+            for b in 0..n {
+                c.put_prio(u64::from(b / 100), b % 100, small_block(8), 1);
+            }
+            let t0 = std::time::Instant::now();
+            for t in 0..10u64 {
+                c.forget_table(t);
+            }
+            eprintln!("cache of {n} blocks: 10 table drops in {:?}", t0.elapsed());
+        }
+    }
+
     #[test]
     fn malformed_block_restart_count_is_corruption() {
         for bad_count in [0u32, 100, u32::MAX] {
@@ -1900,7 +2294,7 @@ mod tests {
             blk.extend_from_slice(&bad_count.to_le_bytes());
             let crc = crc32c(&blk);
             blk.extend_from_slice(&crc.to_le_bytes());
-            assert!(matches!(Block::parse(blk), Err(Error::Corruption(_))), "count {bad_count} must be corruption");
+            assert!(matches!(Block::parse(blk, false), Err(Error::Corruption(_))), "count {bad_count} must be corruption");
         }
 
         // A table whose data block has a valid checksum but a restart count past the block start.

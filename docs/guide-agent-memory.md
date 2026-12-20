@@ -241,10 +241,40 @@ OliviaDB deduplicates at **these layers** (verified in
 | Layer | Mechanism | Exact threshold / rule | Where configured |
 |---|---|---|---|
 | **1. Step idempotency** | `(principal, step_id)` + request hash | Exact match on request hash replays the first result (`replayed: true`); a different payload under the same `step_id` fails with HTTP `422`. | Always on (per call `step_id`). |
-| **2a. Entity matching** (write time) | The name of a claim's entity against the tenant's entities | A name that no entity has joins the one entity whose name matches it with a score of at least `match_threshold` (default **0.85**): the same words after folding case, marks, punctuation, a title (Dr, Prof, Mr, Ms) and a company form (Corp, Inc, Ltd, LLC) or after "Family, Given" is turned round (0.98 to 1.0); a nickname of the same given name, from a table of about 40 (`Bob` and `Robert`, 0.95); an initial for a given name (`J. Smith`, 0.90); two letters swapped in a word of five or more (0.88). At most one word of a name may differ by a rule below the first, a one-word name is not matched by the lower rules, a generational suffix (Jr, Sr, II) is a word of the name, and when **two or more** entities match, none is chosen: a new one is made. The new form becomes an alias of the entity, so reads under it find it. | `match_threshold` of `memory_matching` in the server configuration, `Config::match_threshold` in the library; `1.0` keeps only the equal-after-folding names, above `1.0` only the exact alias. `POST /v1/admin/memory/aliases` (`memory_add_alias`, admin) joins names the rules cannot. |
+| **2a. Entity matching** (write time) | The name of a claim's entity against the tenant's entities | A name that no entity has joins the one entity whose name matches it with a score of at least `match_threshold` (default **0.85**): the same words after folding case, marks, punctuation, a title (Dr, Prof, Mr, Ms) and a company form (Corp, Inc, Ltd, LLC) or after "Family, Given" is turned round (0.98 to 1.0); a nickname of the same given name, from a table of about 40 (`Bob` and `Robert`, 0.95); an initial for a given name (`J. Smith`, 0.90); two letters swapped in a word of five or more (0.80, below the default, so it joins only where an operator lowers the threshold: `Elisa` and `Elias`, `Brian` and `Brain` are two real names). At most one word of a name may differ by a rule below the first, a one-word name is not matched by the lower rules, a generational suffix (Jr, Sr, II) is a word of the name, and when **two or more** entities match, none is chosen: a new one is made. The new form becomes an alias of the entity, so reads under it find it. | `match_threshold` of `memory_matching` in the server configuration, `Config::match_threshold` in the library; `1.0` keeps only the equal-after-folding names, above `1.0` (for example `1.5`) only the exact alias. `POST /v1/admin/memory/aliases` (`memory_add_alias`, admin) joins names the rules cannot; `POST /v1/admin/memory/aliases/remove` (`memory_remove_alias`, admin) takes a wrong join back (matching does not join the name to that entity again; facts already written under it stay with the entity). Export and erasure of a name reach every entity filed under it (two people of one name); `Name [value]` addresses the one told apart by that value, in the subject routes and `GET /v1/path`. The erasure confirmation says when the name is another name of an entity and which entities it takes. |
 | **2b. Same name, other person** | The qualifier after a name in the episode text, and identity attributes | `Ada Fox (the pianist, not the engineer) lives in Rome.` names a person by the first clause of the parenthesis after the name; a claim about `date_of_birth`, `employee_id` and the other identity attributes names one by its value. An entity found by name that already has a **different** value of the same kind is another entity of that name: a new one is made, filed under the name and that value, and the first keeps the bare name. A call that gives neither goes to the first entity, as before. | `identity_attrs` of `memory_matching` (default `date_of_birth`, `birth_date`, `birthdate`, `employee_id`, `national_id`, `passport_number`, `tax_id`). |
 | **2c. Fact claim deduplication** | `(tenant, entity, canonical_attr, visibility scope)` at the covering valid-time interval | Normalized value match (`normalize(value)`, case/whitespace folded) triggers **`Reinforce`** instead of creating a new fact: `support_n += 1` and `conf = min(1.0, conf + (1.0 - conf) * 0.3)`. Common attribute aliases fold automatically (`city`/`home`/`residence`/`lives_in` -> `location`; `company`/`workplace`/`works_at` -> `employer`), and `attribute_aliases` adds more. A different value with equal or higher trust triggers **`Supersede`**; lower trust triggers **`Dispute`**. Multi-valued attributes (`cardinality: "many"`) deduplicate per distinct normalized value in the set. | Always on; `attribute_aliases` of `memory_matching`; use `POST /v1/memory/attributes` (`cardinality: "many"`, admin profile) for set-valued attributes. |
 | **3. Recall near-duplicate suppression** | Embedding cosine similarity between candidate items in one recall pack | After ranking and packing, any candidate whose embedding vector has **`cosine(kept, candidate) > dedupe_cos`** with an already-kept higher-ranked item is dropped from the pack. Default **`dedupe_cos = 0.97`**. | `dedupe_cos` of `memory_matching` in the server configuration (0 to 1), or `oliviadb_memory::Config::dedupe_cos` (above `1.0`, e.g. `2.0`, disables it). |
+
+**What the rules cover, exactly, and what they do not.**
+
+* *Titles* (dropped before the name): Dr, Prof, Professor, Mr, Mrs, Ms, Mx, Miss, Sir, Dame. *Company forms*
+  (dropped as the last word): Corp, Corporation, Inc, Incorporated, Ltd, Limited, LLC, GmbH, Co, Company, PLC,
+  AG, SA. A form written another way (`Initech, L.L.C.`, `Soylent S.A.`) and a suffix after a person's name
+  (`Alan Reed PhD`: the suffix is a word of the name) were not joined to the bare name in a trial of 0.6.0.
+* *Nicknames* are the 40 short forms of the table, each for one given name: Bob, Rob, Bobby (Robert); Bill,
+  Will, Billy (William); Liz, Beth, Betty (Elizabeth); Dick, Rick (Richard); Peggy, Meg, Maggie (Margaret);
+  Jim, Jimmy (James); Kate, Kathy, Katie (Katherine); Alex (Alexander); Tom, Tommy (Thomas); Ted, Ed, Eddie
+  (Edward); Mike (Michael); Dave (David); Joe (Joseph); Jack, Johnny (John); Steve (Stephen); Chris
+  (Christopher); Nick (Nicholas); Sam (Samuel); Tony (Anthony); Andy (Andrew); Dan (Daniel); Matt (Matthew);
+  Pat (Patrick); Sue (Susan); Jen (Jennifer). Another short form (`Teddy`, `Betsy`, `Sasha`) is not joined:
+  join it with `memory_add_alias`.
+* *Marks* are folded from a table of Latin letters with diacritics (`Søren` and `Łukasz` are in it). A letter
+  that is not in the table stays as it is: the `ễ` of `Nguyễn` is not, so `Nguyễn Văn An` is not joined to
+  `Nguyen Van An`.
+* *Two people of one name* are told apart by a qualifier in a **parenthesis** right after the name, or by an
+  identity attribute. An apposition between commas (`Cleo Park, the engineer, works at Zentrix.`) is not read as a
+  qualifier, so two people introduced that way are one entity.
+* *`match_threshold` must be above 0.* A score of 0 means that no rule matched, and a threshold of 0 (accepted
+  when the server starts) is reached by it: any name then joins the one entity of the tenant, `Maria Rossi`
+  after `Mario Rossi`. The lowest score of a rule is 0.88.
+* *`memory_matching.attribute_aliases`* maps an attribute name to another, **once**: the name is first reduced
+  to its canonical form (`works_at`, `workplace`, `company` and `job_company` are `employer`; `lives_in`, `home`,
+  `residence` and `city` are `location`), then the first alias that matches is applied, and the result is not
+  looked up again. So a chain (`employed_by` to `employer` to `location`) stops after one step, a cycle
+  (`a` to `b`, `b` to `a`) swaps the two names, and an alias that names a built-in canonical attribute
+  (`employer` to `location`) moves every fact of it: the server does not refuse these at start. Map each alias
+  straight to the name you want to keep, and not from or to `employer` and `location` unless you mean it.
 
 What the rules do and do not catch, with the numbers of a labelled set of 920 pairs, is on
 [Write-time deduplication, measured](benchmarks-dedup.md): the trade is that a lower
@@ -262,6 +292,8 @@ in reading order, joined by `…`, under a `[N of M parts; memory_expand reads a
 with `split_large: false` in `memory_matching` (the pack is then empty and `needs_budget` says
 what the episode needs, as in 0.5). A part is shown only when at least 80 tokens are left for it
 (half of what is left when other items are already in the pack).
+
+With an external embedder the same episode is embedded by parts (the first 48,000 characters of it, in parts of `models.embedder.max_input_chars`), so its size does not decide whether it can be written; see [Your own models](models.md).
 
 ### How token budgets work on `recall`
 

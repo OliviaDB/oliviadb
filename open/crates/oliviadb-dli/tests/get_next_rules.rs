@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OliviaDB-Commercial
+// SPDX-License-Identifier: Apache-2.0
 //! GU, GN and GNP rules taken from the IMS 15.5 manuals, each test naming its source:
 //!
 //! * Application Programming APIs, "GNP/GHNP call", Usage

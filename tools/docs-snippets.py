@@ -79,6 +79,7 @@ FILE in GROUP's directory; each group is then run:
 Exit status 0 only when every group that ran passed. `--only GROUP` runs one group.
 """
 
+import atexit
 import json
 import os
 import pathlib
@@ -777,6 +778,10 @@ def main():
     if PORTS != DOC_PORTS:
         print(f"docs-snippets: ports {DOC_PORTS[0]}/{DOC_PORTS[1]} are in use; the guides run on {PORTS[0]}/{PORTS[1]}")
     work = pathlib.Path(tempfile.mkdtemp(prefix="docs-snippets-"))
+    # Removed at exit, failed runs included: each run leaves about 270 MB (servers' data, client
+    # builds), and the acceptance runs it many times a day. DOCS_SNIPPETS_KEEP=1 keeps it to debug.
+    if os.environ.get("DOCS_SNIPPETS_KEEP") != "1":
+        atexit.register(shutil.rmtree, work, ignore_errors=True)
     dirs = {}
     for g, files in groups.items():
         for name, text in files.items():

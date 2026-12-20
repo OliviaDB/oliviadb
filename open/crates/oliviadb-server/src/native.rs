@@ -234,6 +234,14 @@ pub struct Native {
     store: Option<Arc<dyn Store>>,
     /// History kept at least (ms; [`MIN_HISTORY_MS`] unless a test lowers it).
     pub min_history_ms: AtomicU64,
+    /// Most nodes and most bytes (keys and values) a search reads
+    /// ([`index::MAX_SEARCH_NODES`], [`index::MAX_SEARCH_BYTES`] unless a test lowers them).
+    pub search_max_nodes: AtomicU64,
+    pub search_max_bytes: AtomicU64,
+    /// Most journal entries one trimming commit deletes, and most commits one maintenance pass
+    /// makes ([`maint::TRIM_PORTION_KEYS`], no limit but its time unless a test lowers them).
+    pub trim_portion_keys: AtomicU64,
+    pub trim_pass_portions: AtomicU64,
     /// The schema as deployed (canonical JSON, every node type's code in it), and whether
     /// the registry holds it: the first write records it in its transaction.
     deployed: Vec<u8>,
@@ -827,6 +835,10 @@ impl Native {
             mem: mem.clone(),
             store,
             min_history_ms: AtomicU64::new(MIN_HISTORY_MS),
+            search_max_nodes: AtomicU64::new(index::MAX_SEARCH_NODES as u64),
+            search_max_bytes: AtomicU64::new(index::MAX_SEARCH_BYTES as u64),
+            trim_portion_keys: AtomicU64::new(maint::TRIM_PORTION_KEYS as u64),
+            trim_pass_portions: AtomicU64::new(u64::MAX),
             deployed,
             deployed_recorded,
             schema_name: schema.name.clone(),
@@ -1357,10 +1369,14 @@ impl Native {
     /// member `{field: node}`; a target the caller may not read, or that is gone, is
     /// `{field: {"error": problem}}`, never a null. A node with no value in the field has no entry.
     fn get_included(&self, app: &App, caller: &Caller, p: &str, q: &BTreeMap<String, String>, field: &str) -> Result<Reply, Problem> {
+        let bad = |why: String| Problem::new(422, "invalid-request", format!("include: {why}")).with("field", field.to_string());
+        // docs/multiple-hierarchies.md: a tree, a count and an ancestors read are refused, also on a leaf node.
+        if let Some(k) = ["tree", "count", "ancestors", "descendants"].into_iter().find(|k| q.get(*k).is_some_and(|v| v == "true")) {
+            return Err(bad(format!("answers for one node or a listing of nodes, not for a tree, a count or an ancestor read ({k}=true)")));
+        }
         let mut plain = q.clone();
         plain.remove("include");
         let mut reply = self.get(app, caller, p, &plain)?.into_value();
-        let bad = |why: String| Problem::new(422, "invalid-request", format!("include: {why}")).with("field", field.to_string());
         let nodes: Vec<&mut Value> = if reply.get("nodes").is_some_and(Value::is_array) {
             reply["nodes"].as_array_mut().unwrap().iter_mut().collect()
         } else if reply.get("fields").is_some() && reply.get("type").is_some() && reply.get("children").is_none() {
@@ -2964,15 +2980,28 @@ pub fn handle_cond(
                 let o = body_obj(body)?;
                 let r = n.write(app, caller, &[write::WriteOp::from_body("put", p, &o)?.with_cond(&cond)])?;
                 let st = if r["results"][0]["op"] == "insert" { 201 } else { 200 };
-                Ok((st, Reply::Json(json!({"path": r["results"][0]["path"], "op": r["results"][0]["op"], "version": r["version"]}))))
+                let mut reply = json!({"path": r["results"][0]["path"], "op": r["results"][0]["op"], "version": r["version"]});
+                if let Some(v) = r["results"][0].get("values") {
+                    reply["values"] = v.clone();
+                }
+                Ok((st, Reply::Json(reply)))
             }
             ("PATCH", Some(p)) => {
                 let o = body_obj(body)?;
                 let r = n.write(app, caller, &[write::WriteOp::from_body("update", p, &o)?.with_cond(&cond)])?;
-                Ok((200, Reply::Json(json!({"path": r["results"][0]["path"], "version": r["version"]}))))
+                let mut reply = json!({"path": r["results"][0]["path"], "version": r["version"]});
+                // `returning` (and `add`): the fields after the operation (spec/native-protocol.md, "returning").
+                if let Some(v) = r["results"][0].get("values") {
+                    reply["values"] = v.clone();
+                }
+                Ok((200, Reply::Json(reply)))
             }
             ("DELETE", Some(p)) => {
-                let r = n.write(app, caller, &[write::WriteOp::from_body("delete", p, &BTreeMap::new())?.with_cond(&cond)])?;
+                // The body is the `delete` operation's members (`where`, `if_version`, `scope`, `if_exists`),
+                // read by the code of the transaction's operation, unknown members refused (issue 579). No body is
+                // an unguarded delete.
+                let o = if body.iter().all(u8::is_ascii_whitespace) { BTreeMap::new() } else { body_obj(body)? };
+                let r = n.write(app, caller, &[write::WriteOp::from_body("delete", p, &o)?.with_cond(&cond)])?;
                 Ok((200, Reply::Json(json!({"path": r["results"][0]["path"], "deleted": r["results"][0]["deleted"], "version": r["version"]}))))
             }
             ("POST", None) => {

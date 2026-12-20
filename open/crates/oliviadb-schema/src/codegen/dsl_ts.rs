@@ -310,6 +310,9 @@ impl W<'_> {
             "  /** The typed path of a node read from the server: what `update`, `delete` and `get` take. */\n  node(m: {name}): {name}Path {{"
         ));
         self.line(&format!("    if (m.path === undefined) throw new Error(\"{name} was not read from the server: it has no path\");"));
+        // The path is the one the server gave when it read the node, at every level (OliviaDB/oliviadb#557);
+        // a model built or copied with another path is refused, also for an ordered type, which has no key.
+        self.line(&format!("    requireServerPath(m, {});", q(&name)));
         self.line("    const p = Path.fromText(m.path);");
         if !n.key.is_empty() {
             // A path of the same type with another key would send a write to another node
@@ -782,7 +785,7 @@ pub fn render(m: &Dsl) -> Vec<(String, String)> {
     w.line("/* eslint-disable */");
     w.line("import {");
     w.line("  CollPath, Decimal, Instant, Many, NodePath, OrdField, Path, PlainDate, Ref, RequestRefusedError, Searchable, SumField, Unique, V,");
-    w.line("  CHECK, DELETE, FILTER, GET, INSERT, LIST, PUT, TREE, UPDATE, WATCH, enc, encodeFields, keyText, twinSuffix,");
+    w.line("  CHECK, DELETE, FILTER, GET, INSERT, LIST, PUT, TREE, UPDATE, WATCH, enc, encodeFields, keyText, requireServerPath, twinSuffix,");
     w.line("  type Cmp, type ModelType, type PatchOf, type Twin,");
     w.line("} from \"@olivia-db/client/dsl\";");
     w.line("export * from \"@olivia-db/client/dsl\";");

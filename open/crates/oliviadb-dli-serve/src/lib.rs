@@ -1142,7 +1142,15 @@ impl Engine {
             }
         }
         let p = s.prog.as_mut().unwrap();
-        if let Some(pat) = pattern.filter(|_| cut_by_pattern_cap && !out.is_empty()) {
+        // Only where the ordinary read-ahead of the first step runs the pattern's own calls: the
+        // same call again (GN, GNP) for every step. A GU first step runs unqualified GNPs
+        // instead, and the client gives results to the step they belong to: those would be
+        // given to the qualified calls of the next steps (OliviaDB/oliviadb#610).
+        let ordinary_is_the_pattern = |pt: &Pattern| {
+            let first = &pt.steps[0].call;
+            !matches!(&p.rt.charset.decode(&first.func)[..4], b"GU  ") && pt.steps.iter().all(|st| st.call == *first)
+        };
+        if let Some(pat) = pattern.filter(|pt| cut_by_pattern_cap && !out.is_empty() && ordinary_is_the_pattern(pt)) {
             // The pattern's own byte cap ended a run that had steps left: what it carries is
             // less than the ordinary read-ahead of the same call would, and answering it costs
             // the program a second request for the rest (OliviaDB/oliviadb#288). It is taken

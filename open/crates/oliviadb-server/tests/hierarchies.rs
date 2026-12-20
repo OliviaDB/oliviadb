@@ -103,6 +103,11 @@ fn include_reads_the_referenced_person_with_the_callers_grants() {
     assert_eq!(e.status, 422, "{}", e.detail);
     let e = t.run("GET", "/v1/aggregates/Family/f1?include=person&tree=true", Value::Null).unwrap_err();
     assert_eq!(e.status, 422, "{}", e.detail);
+    // Issue 587: also on a leaf node (docs/multiple-hierarchies.md: a tree, a count, an ancestors read are refused).
+    for q in ["tree=true", "count=true", "ancestors=true", "descendants=true"] {
+        let e = t.run("GET", &format!("/v1/aggregates/Family/f1/Child/2?include=person&{q}"), Value::Null).unwrap_err();
+        assert_eq!(e.status, 422, "{q}: {}", e.detail);
+    }
 }
 
 #[test]

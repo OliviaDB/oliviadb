@@ -101,3 +101,27 @@ fn errors_are_those_of_postgresql() {
         assert!(e.starts_with(code), "{sql}: {e}");
     }
 }
+
+fn rows(s: &mut oliviadb_sql::exec::Session, sql: &str) -> Vec<Vec<String>> {
+    let rs = memsql::run(s, sql, 100).unwrap_or_else(|e| panic!("{sql}: {e}")).0;
+    rs.rows.iter().map(|r| r.iter().map(|v| v.as_text().unwrap_or_else(|| "NULL".into())).collect()).collect()
+}
+
+/// OliviaDB/oliviadb#614: ORDER BY, min/max, DISTINCT and GROUP BY order and group intervals as
+/// `<` and `=` do (a month is 30 days, a day 24 hours), not by their text. The expected rows are
+/// the answers of PostgreSQL 16 given in the issue.
+#[test]
+fn intervals_order_group_and_aggregate_as_they_compare() {
+    let mut s = session("order");
+    assert_eq!(
+        rows(&mut s, "SELECT max(x), min(x) FROM (VALUES (interval '99 days'), (interval '598 days'), (interval '1 mon')) v(x)"),
+        [["598 days", "1 mon"]]
+    );
+    let o = rows(&mut s, "SELECT x FROM (VALUES (interval '1 mon'), (interval '29 days'), (interval '31 days'), (interval '2 days')) v(x) ORDER BY x");
+    assert_eq!(o.concat(), ["2 days", "29 days", "1 mon", "31 days"]);
+    let o = rows(&mut s, "SELECT x FROM (VALUES (interval '1 mon'), (interval '29 days'), (interval '31 days'), (interval '2 days')) v(x) ORDER BY x DESC");
+    assert_eq!(o.concat(), ["31 days", "1 mon", "29 days", "2 days"]);
+    assert_eq!(rows(&mut s, "SELECT x, count(*) FROM (VALUES (interval '1 day'), (interval '24 hours')) v(x) GROUP BY x"), [["1 day", "2"]]);
+    assert_eq!(rows(&mut s, "SELECT DISTINCT x FROM (VALUES (interval '1 day'), (interval '24 hours')) v(x)"), [["1 day"]]);
+    assert_eq!(rows(&mut s, "SELECT count(DISTINCT x) FROM (VALUES (interval '1 day'), (interval '24 hours'), (interval '2 days')) v(x)"), [["2"]]);
+}

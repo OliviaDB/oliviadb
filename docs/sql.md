@@ -838,13 +838,23 @@ transactions are refused with `25006`; with [writes as DL/I calls](#writes-as-dl
   cut to a shorter month: `2026-01-31 + 1 month` is `2026-02-28`), `date ± interval` (a
   `timestamp`), `interval ± interval`, `-interval`, `interval * n`, `n * interval`, `interval
   / n`, `timestamp - timestamp` (an interval of days and time, never months), `date - date`
-  (days), `date ± integer`, and `=`, `<>`, `<`, `>`, `BETWEEN`, `IN` on intervals (a month
-  counts as 30 days). So `ts >= now() - interval '1 month'` works. Not supported:
+  (days), `date ± integer`, and `=`, `<>`, `<`, `>`, `BETWEEN`, `IN` on intervals, and `ORDER BY`, `GROUP BY`, `DISTINCT`, `min`, `max` and `count(DISTINCT)` of an interval value (a month
+  counts as 30 days, a day 24 hours: `1 day` and `24:00:00` are one group). So `ts >= now() - interval '1 month'` works. Not supported:
   `extract(... FROM interval)`, `justify_*`, `age()`, `interval(p)` precision, the
-  `sql_standard` and `iso_8601` output styles, intervals as columns or in `ORDER BY`, a `$n`
-  parameter as an operand of `timestamp ± $n` without a cast (write `$1::interval`);
+  `sql_standard` and `iso_8601` output styles, intervals as columns, a `$n`
+  parameter as an operand of `timestamp ± $n` without a cast (write `$1::interval`), and `sum` or `avg` of an
+  interval. What is not supported is not always refused with `0A000`; the answers a client sees are:
+  `extract(day FROM interval '3 days 04:00:00')` is 22007 (`invalid input syntax for type timestamp with time
+  zone`), `sum(t1 - t2)` over intervals is 22P02 (`invalid input syntax for type numeric`), and the field
+  qualifiers `interval '1-2' year to month`, `interval '1 2:03:04' day to second` and `interval(0) '1.7 seconds'` are
+  42601 (a syntax error at the qualifier). Read each of them as "not supported";
 * types of expressions follow PostgreSQL: `10/3` is `int4` (integer division), `10.0/3`
-  `numeric`, `1.5::float8` `float8`, an aggregate or scalar subquery over `count` `int8`;
+  `numeric`, `1.5::float8` `float8`, an aggregate or scalar subquery over `count` `int8`. One
+  exception: `sum` of an integer column is `numeric` here, where PostgreSQL's is `bigint` (PostgreSQL 16
+  documentation, 9.21 "Aggregate Functions": `bigint` for `smallint` or `int` arguments). So the division
+  that follows it is not an integer division: `sum(score) * 100 / 7` gives `9485.7142857142857143` where
+  PostgreSQL gives `9485`, and `sum(CASE WHEN ... THEN 1 ELSE 0 END) * 100 / count(*)` gives
+  `25.0000000000000000` for PostgreSQL's `25`;
   integer arithmetic stays in its width and fails with 22003 past it (`integer out of range`,
   `bigint out of range`), also in the RowDescription of a Describe;
 * `SET`, `RESET`, `SHOW`, `BEGIN`/`COMMIT`/`ROLLBACK` (each statement reads the newest
@@ -856,6 +866,10 @@ is SQLSTATE 42703 whatever the rows are, also on an empty result, with a false `
 and in the columns a client's Describe asks for (PostgreSQL 16 documentation, Appendix A).
 
 Not supported (refused by name): `UNION`/`INTERSECT`/`EXCEPT`, `RIGHT`/`FULL` joins,
+a join group that is not left-deep (`FROM a JOIN (b JOIN c ON ...) ON ...`) and an alias on a group
+(`FROM (a JOIN b ON ...) AS j`), which answer 42601 (a left-deep group
+in parentheses, `((a JOIN b ON ..) JOIN c ON ..)`, is read), an `ORDER BY` inside an aggregate
+(`string_agg(x, ',' ORDER BY y)`, 42601), `count(*) FILTER (WHERE ...)` (42601),
 window functions other than `row_number`, floating-point literals, `COPY` (0A000, also
 `COPY (SELECT ...) TO STDOUT`), the function call protocol. Texts compare by code points (no collations).
 
@@ -900,7 +914,24 @@ driver jar named by `OLIVIADB_PGJDBC_JAR`; `OLIVIADB_PSQL`, which may be
 `psql_and_jdbc_catalog_queries_answer` runs the recorded queries of both clients
 (`tests/fixtures/sql_clients/`, taken from the log of a PostgreSQL 16 server) in the session.
 Index metadata beyond the primary key, `pg_description` comments and privileges
-(`datacl`) are empty or absent.
+(`datacl`) are empty or absent. Where the catalogs differ from PostgreSQL's in a way a tool can see:
+
+* `pg_class.relacl` and `pg_attribute.attacl` are `'{}'` (an empty list), where PostgreSQL's are NULL for
+  the default privileges: pgJDBC reads NULL as the owner's default of every privilege, so an empty list is what
+  keeps it from showing the tables as writable. psql's `\dp` prints a `col:` line per column under "Column
+  privileges" where PostgreSQL prints an empty cell.
+* The owner's privileges are what ODBC's `SQLTablePrivileges` and `SQLColumnPrivileges` (psqlodbc 17) report: INSERT,
+  UPDATE, DELETE and REFERENCES = YES on the read-only projection, while pgJDBC's `getTablePrivileges` and
+  `getColumnPrivileges` answer no rows for the same tables. A tool that takes the ODBC answer for the truth treats the
+  tables as writable; they are not (a write is `25006`).
+* psql 16 `\dx` works (no extensions); psql 19's `\dx` fails with `the function pg_available_extensions() in FROM is
+  not supported`. The tested psql is 16.
+* `pg_tables` lists the tables of the projection only, not the `pg_catalog` and `information_schema` tables
+  PostgreSQL lists, and `information_schema.columns` has no rows for `pg_tables`; `pg_matviews` and
+  `information_schema.constraint_column_usage` do not exist (42P01).
+* `::regclass` gives the name as text, not an oid: `'customer.customer'::regclass` alone works, and
+  `WHERE a.attrelid = 'customer.customer'::regclass` (the usual client form) answers 42883 (`cannot compare
+  16384 with customer.customer`).
 
 ### ETL and BI tools
 

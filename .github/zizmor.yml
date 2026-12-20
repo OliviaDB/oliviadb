@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # The SLSA generator must be referenced by its release tag: its own checks and
+        # slsa-verifier refuse a commit SHA (see the comment on the `provenance` job in release.yml).
+        slsa-framework/slsa-github-generator/*: ref-pin
+        "*": hash-pin

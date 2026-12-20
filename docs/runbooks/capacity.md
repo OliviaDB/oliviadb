@@ -252,6 +252,18 @@ billion segments on one node, with the distributed engine on several ([issue
 not a feature: do not size a production system on it. The supported ways to more capacity today are a bigger
 machine, and the Enterprise pair for availability, not for more data ([high availability](high-availability.md)).
 
+### Choosing `memtable_mb`: measured
+
+Policy compared at the same writes (`cargo bench -p oliviadb-core --bench memtable_policy`: 64 trees of 4 MiB own memtable, 500000 two-key commits skewed to a quarter of the trees, background flush and compaction, writer commit latency; two runs, each value shown as run 1 / run 2, on a loaded laptop, so indicative only):
+
+| Policy | Peak memtables (MiB) | p99.9 commit (ms) | Flushes / compactions |
+| --- | --- | --- | --- |
+| per tree (no `memtable_mb`) | 78.2 / 78.0 | 0.069 / 0.062 | 16 / 0 |
+| shared, a quarter of the sum of the trees' own sizes | 64.0 / 64.0 | 0.064 / 0.036 | 21 / 0 |
+| shared, a sixteenth | 27.3 / 26.8 | 4.05 / 3.96 | 193 / 32 |
+
+A budget of about a quarter of the sum bounds memory at no cost in the tail; a sixteenth bounds it harder but the many small tables and the compaction they cause raise the p99.9 by about 60 times and cut throughput by a third to a half. Set `memtable_mb` from the memory you can spare, not below about a quarter of (trees x 8 MiB) unless memory forces it; the default stays per tree, as the engine's behaviour without the option is unchanged.
+
 ## What can go wrong
 
 | You see | Cause | Do |

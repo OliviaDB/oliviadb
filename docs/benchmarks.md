@@ -3280,3 +3280,29 @@ boundary), was not measured here.
     and Java scenario tests of the bindings, add the tables to docs/benchmarks.md with the machine
     and build stated, and say which scenario's work or time grew faster than its size.
     ```
+
+
+## Data block compression (LZ4)
+
+Conditions: `cargo bench -p oliviadb-core --bench compression`, 300,000 bank-like records
+(`bank/cust/acct/tx` keys, JSON values with names, a random 19-digit number, an amount, a date,
+a status and a memo; 53.0 MiB of keys and values), one tree compacted into tables, an 8 MiB
+block cache, one client, a laptop that was heavily loaded (load average above 300: the times are
+the best of five rounds and still vary by tens of percent; the sizes are exact).
+
+| codec | block | tables MiB | ratio | point read, us (cache miss) | scan MiB/s |
+| --- | --- | --- | --- | --- | --- |
+| none | 4 KiB | 53.0 | 1.00 | 3.4 to 15 | 220 to 1000 |
+| lz4 | 4 KiB | 19.5 | 2.72 | 5.6 to 14 | 220 to 320 |
+| none | 16 KiB | 51.0 | 1.04 | 6 to 15 | 170 to 1280 |
+| lz4 | 16 KiB | 15.9 | 3.34 | 9.5 to 49 | 70 to 330 |
+| none | 32 KiB | 50.7 | 1.05 | 9 to 46 | 200 to 1250 |
+| lz4 | 32 KiB | 15.0 | 3.54 | 36 to 66 | 120 to 950 |
+
+Load plus compaction took 5.4 to 7.8 s with lz4 against 2.4 to 4.0 s without. The default stays
+`none`: the saving is large, but writes cost up to twice the time, point reads on a cold cache
+cost more, and a tree with format 4 tables cannot be opened by a 0.6.0 build. Choose `lz4`
+(`compression` option, or `OLIVIADB_TABLE_COMPRESSION=lz4`) when disk, backups or replication
+traffic dominate. A table with a codec packs its blocks instead of padding them to 4 KiB; the
+block cache holds decompressed blocks, so a hit costs the same as without compression.
+Not measured: ZSTD (not offered), a compression level (LZ4 has one fixed setting here).

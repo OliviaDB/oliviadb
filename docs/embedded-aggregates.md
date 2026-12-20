@@ -13,6 +13,11 @@ a network listener.
 | Java | `com.olivia-db:oliviadb-embedded` (`Embedded`, `EmbeddedClient`) over `liboliviadb_embedded_jni` | this page |
 | JavaScript | `@olivia-db/embedded` (`Embedded`, `EmbeddedClient`) over the N-API addon `liboliviadb_embedded_node` | this page |
 
+The embedded client serves the aggregate routes only: agent state, agent memory and the change stream answer
+`404` (`no native route POST /v1/state/put`, `POST /v1/memory/remember`, `GET /v1/changes`), so the framework
+adapters, which use state and memory, cannot be tested in process: use the container or `OliviaDbServer`
+for them.
+
 Where the change stream (`watch`) is needed, `OliviaDbServer` (all four SDKs) with
 `oliviadb-server --ephemeral` is the fast path; it needs no Docker (`docs/testing.md`).
 
@@ -29,10 +34,26 @@ theirs), and a panic is caught at the boundary and returned as an error, never u
 | `oliviadb_embedded_open(schema, len, &err, &err_len)` | Opens a store for the schema source; `NULL` and a message when the schema is refused. |
 | `oliviadb_embedded_fresh_tenant(h, &out, &len)` | The name of a tenant no request has used. |
 | `oliviadb_embedded_request(h, tenant, principal, method, path, body, &status, &out, &len)` | One request of the network API's native routes as `principal` of `tenant`: the HTTP status (a refusal too) and the JSON answer or problem document. `-1` and a message when the call itself failed (a body that is not JSON, a panic). |
-| `oliviadb_embedded_load_ndjson(h, tenant, principal, text, len, &out, &len)` | Loads NDJSON operations as the fixture loader does; the count or `-1`. |
+| `oliviadb_embedded_load_ndjson(h, tenant, principal, text, len, &out, &len)` | Loads NDJSON operations as the fixture loader does; the count or `-1`. **Not all-or-nothing:** the lines are applied in transactions of at most 16, and a refused transaction leaves the ones before it written (40 inserts with a missing parent at line 38: 32 lines stay applied, and the message is `fixture lines from 33: 404 ...`, the first line of the transaction that was refused). Under `txn scope aggregate` a batch of several roots is sent again as one transaction per root. Malformed JSON is found before anything is written. |
 | `oliviadb_embedded_free(buf, len)`, `oliviadb_embedded_close(h)` | Free a returned buffer; close the store and remove its files. |
 
-Strings are UTF-8 with their length, not NUL-terminated. The answer of a request is the server's: the
+A line of the NDJSON that `load_ndjson` takes is one operation of `POST /v1/txn`, as in the fixtures of
+[Testing](testing.md): `{"op": "insert", "path": "Customer/C1", "fields": {"name": "Ann"}}` (blank lines and lines
+that start with `#` are skipped).
+
+
+Strings are UTF-8 with their length, not NUL-terminated. A string that is not UTF-8 is read as an **empty**
+string, not refused as such: a request body of the bytes `ff fe` answers `400 malformed json`, and the same
+holds for the tenant, the principal and the path. Only the native aggregate routes are served (the handler
+`oliviadb_server::native::handle`): any other route (the change stream `GET /v1/changes`, `/v1/memory/*`,
+state, SQL, admin) answers `404 not-found` with `no native route METHOD PATH`; for those use the ephemeral
+server. Opening a store turns syncing off in the whole process that holds the library
+(`oliviadb_core::vfs::disable_sync`: nothing is synced from then on), which is what makes a test fast. The Java,
+JavaScript and C bindings each load their own copy of the library, so only the embedded library is affected; a
+Rust program that links `oliviadb-embedded` **and** opens a store it needs durable (DL/I in process, an embedded
+server) loses durability in that process. The store's directory is `oliviadb-embedded-<pid>-<n>` in the
+temporary directory, and `open` removes a directory of that name first: two processes that share one temporary
+directory and have the same process id (containers that run `node` as PID 1) must be given a `TMPDIR` each. The answer of a request is the server's: the
 same status, body and version as `POST /v1/txn` or `GET /v1/aggregates/...` over HTTP, produced by
 the same handler (`oliviadb_server::native::handle`) with a caller built from the tenant and principal.
 Tests: `open/crates/oliviadb-embedded-ffi/tests/abi.rs` calls the functions as a C caller does.
@@ -95,17 +116,27 @@ try (Embedded store = Embedded.open(Files.readString(Path.of("ledger.olv")))) {
 }
 ```
 
+Import `com.oliviadb.client.dsl.Db`. Generated typed **paths and models** run unchanged; the generated
+`<Schema>Db` class (`ShopDb`) does not: it has constructors for `OliviaDbClient` and `NativeTransport` only, so
+`new ShopDb(embeddedClient)` does not compile. Use the base `Db` as above, with the generated paths. On JDK 24 and
+later the JVM warns about loading the native library unless it runs with `--enable-native-access=ALL-UNNAMED`
+([Spring Boot](spring.md#java-24-and-later-native-access) has the same note).
 * `Db` takes any `com.oliviadb.client.JsonTransport` (`OliviaDbClient` is one; `EmbeddedClient` is the in-process
   one). A refusal is the `OliviaDbException` the HTTP client throws (status, problem document); a failure of
   the library itself (not found, another ABI version, a refused schema, a closed store) is an `EmbeddedException`.
 * The library is found at `-Doliviadb.embedded.lib=FILE`, else `OLIVIADB_EMBEDDED_LIB`, else the jar's copy for the
   platform, else the library path. An ABI version other than 1 is refused at load.
-* Not available: the change stream (`watch`). The tests (`EmbeddedTest`) skip without the library and fail with
+* Not available: the change stream (`watch`) and the memory and state routes: they answer `404 not-found`
+  (`no native route ...`), not an exception that names the embedded mode. The tests (`EmbeddedTest`) skip without the library and fail with
   `OLIVIADB_REQUIRE_EMBEDDED=1`, which `check.sh` and CI set.
 
 ## JavaScript
 
 ```ts
+import { readFileSync } from "node:fs";
+import { Embedded } from "@olivia-db/embedded";
+import { Db } from "@olivia-db/client/dsl";
+
 const store = Embedded.open(readFileSync("ledger.olv", "utf8"));
 const client = store.freshTenant("svc"); // a tenant no other client sees
 client.loadNdjson(readFileSync("seed.ndjson", "utf8"));
@@ -116,9 +147,11 @@ store.close();
 * `Db` takes any `HttpTransport` (`request`, `requestRead`; `OliviaDbClient` is one, `EmbeddedClient` the
   in-process one). A refusal rejects with the `OliviaDbError` subclass the HTTP client throws; a failure of the
   library itself is an `EmbeddedError`.
+* The package needs Node 22.18 or later (`engines` of `@olivia-db/embedded`).
 * The addon is found at `OLIVIADB_EMBEDDED_LIB`, else the package's `native/<os>-<arch>/embedded.node`. Calls are
   synchronous inside the process (the engine answers in memory).
-* Not available: the change stream (`watch`). The tests skip without the addon and fail with
+* Not available: the change stream (`watch`) and the memory and state routes: they answer `404 not-found`
+  (`no native route ...`), not an error that names the embedded mode. The tests skip without the addon and fail with
   `OLIVIADB_REQUIRE_EMBEDDED=1`, which `check.sh` and CI set.
 
 ## Next

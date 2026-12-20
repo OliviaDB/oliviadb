@@ -250,3 +250,42 @@ fn without_materialize_a_backfill_alone_is_accepted() {
     assert_eq!(l, pairs(&[("V001_crm", "applied"), ("V002_required", "applied")]));
     assert!(matches!(end, End::Done));
 }
+
+/// #580: a store whose schema the server deployed (its record `deployed` in the native layouts, written when it
+/// starts on a schema file) is planned against by `migrate` and `schema plan`/`apply`: a breaking step is refused
+/// and nothing is recorded; a store with no record at all is planned against nothing, as before. The server's record
+/// is written here the way the server writes it (the canonical JSON of the schema under that key).
+#[test]
+fn a_schema_the_server_deployed_is_the_one_steps_are_planned_against() {
+    let d = tmp("served");
+    let mut sys = oliviadb_dli::System::open(oliviadb_core::vfs::OsVfs::arc(), d.join("store").to_str().unwrap(), oliviadb_core::Options::default()).unwrap();
+    let key = [oliviadb_memory::state::NATIVE_LAYOUTS, b"deployed"].concat();
+    let v1 = oliviadb_schema::load(V1).unwrap();
+    sys.db_mut(0).commit(&[(key, Some(oliviadb_schema::canon::canonical(&v1).into_bytes()))]).unwrap();
+    drop(sys);
+    // migrate: the breaking step is refused, nothing is recorded, the deployed record is untouched.
+    put(&d, "V002_break.olv", BREAK);
+    let (l, end) = step(&d, None, false, false).unwrap();
+    assert!(l.is_empty(), "{l:?}");
+    let End::Refused(m) = end else { panic!("{end:?}") };
+    assert!(m.contains("REFUSED") && m.contains("plan refused: breaking changes"), "{m}");
+    assert_eq!(deployed_version(&d), None, "an offline record was not written");
+    // schema plan --against the data directory plans against version 1 (the same refusal), and a compatible
+    // version 2 plans and applies; the next plan then sees version 2.
+    std::fs::write(d.join("v2.olv"), V2).unwrap();
+    std::fs::write(d.join("brk.olv"), BREAK).unwrap();
+    let store = d.join("store");
+    let go = |args: &[&str]| {
+        let mut out = vec![];
+        let code = run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &mut out);
+        (code, String::from_utf8(out).unwrap())
+    };
+    let (code, text) = go(&["schema", "plan", d.join("brk.olv").to_str().unwrap(), "--against", store.to_str().unwrap()]);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("REFUSED"), "{text}");
+    let (code, text) = go(&["schema", "apply", d.join("v2.olv").to_str().unwrap(), "--store", store.to_str().unwrap()]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(deployed_version(&d), Some(2));
+    let (code, text) = go(&["schema", "plan", d.join("v2.olv").to_str().unwrap(), "--against", store.to_str().unwrap()]);
+    assert_eq!(code, 0, "{text}");
+}

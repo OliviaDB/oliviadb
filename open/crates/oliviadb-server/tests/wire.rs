@@ -797,7 +797,8 @@ async fn find_is_the_http_route() {
     assert_eq!(f.op, op::ERROR);
     let (st, b) = answer(&f);
     let (hst, hb) = http(&app, "GET", "/v1/find/Doc", &q, b"");
-    assert_eq!((st, hst), (404, 404), "{}", String::from_utf8_lossy(&b));
+    // A type with no index is 422 no-index (issue 592; docs/queries.md), over both routes.
+    assert_eq!((st, hst), (422, 422), "{}", String::from_utf8_lossy(&b));
     assert_eq!(serde_json::from_slice::<Value>(&b).unwrap()["detail"], serde_json::from_slice::<Value>(&hb).unwrap()["detail"]);
 }
 
@@ -1140,4 +1141,45 @@ async fn a_change_stream_says_once_that_it_has_caught_up() {
         }
         c.send(op::CANCEL, 0, &70u32.to_be_bytes()).await;
     }
+}
+
+/// Issue 586: FIND takes `shape` over the native protocol as `GET /v1/find` does (docs/network-api.md:
+/// `?shape=v2` answers the same data under one member, `items`, each entry's `root` as `node`), and the
+/// refusal of an unknown parameter names the find route, not the lookup route.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn find_takes_shape_v2_over_the_native_protocol() {
+    let schema = SCHEMA
+        .replace("index doc_vec", "index doc_by_title on Doc(title)\nindex doc_vec")
+        .replace("  watch Person/**\n}", "  watch Person/**\n  lookup doc_by_title -> Doc\n}");
+    let app = app_with("find-shape", &schema);
+    let a = start(app, Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    let txn = json!({"ops": [{"op": "insert", "path": "Doc/D1", "fields": {"title": "t1"}}]}).to_string();
+    c.json_request(route::TXN, "", txn.as_bytes(), 200).await;
+    let ask = |q: Vec<(&str, &str)>| {
+        let mut b = vec![route::FIND];
+        wire::put_lp(&mut b, b"Doc");
+        wire::put_map(&mut b, &q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect());
+        wire::put_lp(&mut b, b"");
+        b
+    };
+    let q = ask(vec![("by", "title"), ("key", "t1"), ("shape", "v2")]);
+    c.send(op::REQUEST, 7, &q).await;
+    let f = c.recv().await.unwrap();
+    let (st, b) = answer(&f);
+    let v: Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!((f.op, st), (op::JSON, 200), "{v}");
+    assert_eq!(v["items"][0]["node"]["path"], "Doc/D1", "{v}");
+    assert!(v.get("results").is_none(), "{v}");
+    let q = ask(vec![("by", "title"), ("key", "t1")]);
+    c.send(op::REQUEST, 9, &q).await;
+    let f = c.recv().await.unwrap();
+    let v: Value = serde_json::from_slice(&answer(&f).1).unwrap();
+    assert_eq!(v["results"][0]["root"]["path"], "Doc/D1", "{v}");
+    let q = ask(vec![("by", "title"), ("key", "t1"), ("nosuch", "1")]);
+    c.send(op::REQUEST, 11, &q).await;
+    let f = c.recv().await.unwrap();
+    let v: Value = serde_json::from_slice(&answer(&f).1).unwrap();
+    assert_eq!(f.op, op::ERROR, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("GET /v1/find/<type>"), "{v}");
 }

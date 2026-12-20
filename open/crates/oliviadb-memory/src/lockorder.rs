@@ -69,6 +69,8 @@ fn check(rank: u8) {
 pub(crate) struct Ranked<G> {
     g: G,
     rank: u8,
+    /// Declared after `g`, so dropped after the lock is released: the time the lock was held.
+    _hold: oliviadb_observe::PhaseGuard,
 }
 
 impl<G> Drop for Ranked<G> {
@@ -93,20 +95,20 @@ impl<G: DerefMut> DerefMut for Ranked<G> {
 pub(crate) fn read<T>(l: &RwLock<T>, rank: u8) -> Ranked<RwLockReadGuard<'_, T>> {
     check(rank);
     let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::LockWait);
-    Ranked { g: l.read().unwrap_or_else(|e| e.into_inner()), rank }
+    Ranked { g: l.read().unwrap_or_else(|e| e.into_inner()), rank, _hold: oliviadb_observe::timed(oliviadb_observe::Phase::LockHold) }
 }
 
 pub(crate) fn write<T>(l: &RwLock<T>, rank: u8) -> Ranked<RwLockWriteGuard<'_, T>> {
     check(rank);
     let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::LockWait);
-    Ranked { g: l.write().unwrap_or_else(|e| e.into_inner()), rank }
+    Ranked { g: l.write().unwrap_or_else(|e| e.into_inner()), rank, _hold: oliviadb_observe::timed(oliviadb_observe::Phase::LockHold) }
 }
 
 pub(crate) fn try_read<T>(l: &RwLock<T>, rank: u8) -> Option<Ranked<RwLockReadGuard<'_, T>>> {
     check(rank);
     match l.try_read() {
-        Ok(g) => Some(Ranked { g, rank }),
-        Err(TryLockError::Poisoned(e)) => Some(Ranked { g: e.into_inner(), rank }),
+        Ok(g) => Some(Ranked { g, rank, _hold: oliviadb_observe::timed(oliviadb_observe::Phase::LockHold) }),
+        Err(TryLockError::Poisoned(e)) => Some(Ranked { g: e.into_inner(), rank, _hold: oliviadb_observe::timed(oliviadb_observe::Phase::LockHold) }),
         Err(TryLockError::WouldBlock) => {
             HELD.with(|h| h.set(h.get() & !(1 << rank)));
             None
