@@ -3477,6 +3477,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3565,6 +3581,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3677,6 +3889,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5062,6 +5302,8 @@
       
         
       
+        
+      
     
     
     
@@ -5415,6 +5657,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -5530,8 +5800,9 @@
   under its profile: only the granted types and fields, masked values (a tax id shown as its
   last four characters) and row rules (only the branch of the person it acts for). A change
   it wants is a <code>propose</code> grant: the agent proposes, a person or a service applies
-  (<a href="../proposals/">Proposals</a>, <a href="../schema-language/">schema language</a>). Agent PSBs over IMS data are part of OliviaDB
-  Enterprise (<a href="../agent-data/">Agent data access</a>).</li>
+  (<a href="../proposals/">Proposals</a>, <a href="../schema-language/">schema language</a>). Over IMS data, a view PSB with masks and row rules is
+  in the open core; search, watches and reads as of a past time over a replica are OliviaDB Enterprise
+  (<a href="../agent-data/#open-core-and-enterprise">Agent data access</a>).</li>
 </ul>
 <p>The agent comes in through the <strong>MCP server</strong>, the way in for AI agents and the one to use
 first: Claude, ChatGPT, IDE agents and agent runtimes list its tools and call them, with the
@@ -5631,7 +5902,7 @@ a live server in CI:</p>
 <td><a href="../framework-adapters/">Framework adapters</a></td>
 </tr>
 <tr>
-<td>Serve replicated IMS DL/I data to agents (Enterprise)</td>
+<td>Serve IMS DL/I data to agents under a view PSB (open core); serve a replica with search and watches (Enterprise)</td>
 <td><a href="../agent-data/">Agent data access</a></td>
 </tr>
 <tr>
@@ -5775,6 +6046,8 @@ against a local server.
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

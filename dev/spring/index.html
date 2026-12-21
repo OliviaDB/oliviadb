@@ -3725,6 +3725,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3813,6 +3829,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3925,6 +4137,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5310,6 +5550,8 @@
       
         
       
+        
+      
     
     
     
@@ -5650,6 +5892,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6120,9 +6390,11 @@ keys <code>oliviadb-client</code> and <code>oliviadb</code>; the timer switches 
 <code>management.metrics.enable.&lt;prefix&gt;</code> (<a href="https://docs.spring.io/spring-boot/reference/actuator/metrics.html">Actuator, Metrics, "Per-meter
 Properties"</a>).</p>
 <h2 id="add-it-to-your-build">Add it to your build<a class="headerlink" href="#add-it-to-your-build" title="Permanent link">&para;</a></h2>
-<p>Maven Central, the version of your OliviaDB release (Java 17 or later, Spring Boot 4.2). On Spring Boot 3.x the application stops at start with
-a message that names the version it runs and the one the starter needs (there is no Boot 3
-variant; the client and the generated <code>Db</code> class work without the starter):</p>
+<p>Maven Central, the version of your OliviaDB release (Java 17 or later, Spring Boot 4.2). For Spring Boot 3.5 use the artifact ids
+<code>oliviadb-spring-boot3-starter</code>, <code>oliviadb-spring-boot3-starter-test</code> and <code>spring-data-oliviadb-boot3</code> (the same sources and
+packages; supported versions and the upgrade note are in the Java SDK's <code>docs/spring-boot-versions.md</code>). An application on the
+wrong line of Spring Boot, or on a Spring Boot older than 3.5, stops at start with a message that names the version it runs
+and the artifact it needs (the client and the generated <code>Db</code> class work without the starter):</p>
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-spring-boot-starter<span class="nt">&lt;/artifactId&gt;</span>
@@ -6401,8 +6673,12 @@ during the call a read at that commit version.</p>
 <span class="w">        </span><span class="k">this</span><span class="p">.</span><span class="na">parts</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">parts</span><span class="p">;</span>
 <span class="w">    </span><span class="p">}</span>
 
-<span class="w">    </span><span class="cm">/** The stock list is read lazily, in the unit of work that read the part: inside this method. */</span>
-<span class="w">    </span><span class="nd">@Transactional</span><span class="p">(</span><span class="n">readOnly</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="p">)</span>
+<span class="w">    </span><span class="cm">/**</span>
+<span class="cm">     * The stock list is read lazily, in the unit of work that read the part: inside this method.</span>
+<span class="cm">     * With the typed client in the same application a plain @Transactional is the typed client's</span>
+<span class="cm">     * manager, so the DL/I side names its own.</span>
+<span class="cm">     */</span>
+<span class="w">    </span><span class="nd">@Transactional</span><span class="p">(</span><span class="n">transactionManager</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"transactionManager"</span><span class="p">,</span><span class="w"> </span><span class="n">readOnly</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="p">)</span>
 <span class="w">    </span><span class="kd">public</span><span class="w"> </span><span class="kt">long</span><span class="w"> </span><span class="nf">onHand</span><span class="p">(</span><span class="n">String</span><span class="w"> </span><span class="n">part</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
 <span class="w">        </span><span class="k">return</span><span class="w"> </span><span class="n">parts</span><span class="p">.</span><span class="na">findById</span><span class="p">(</span><span class="n">part</span><span class="p">).</span><span class="na">orElseThrow</span><span class="p">().</span><span class="na">stock</span><span class="p">().</span><span class="na">stream</span><span class="p">().</span><span class="na">mapToLong</span><span class="p">(</span><span class="n">Parts</span><span class="p">.</span><span class="na">Stock</span><span class="p">::</span><span class="n">quantity</span><span class="p">).</span><span class="na">sum</span><span class="p">();</span>
 <span class="w">    </span><span class="p">}</span>
@@ -6624,10 +6900,13 @@ oliviadb.client.requests timer on /actuator.
 <h2 id="transactions">Transactions<a class="headerlink" href="#transactions" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>One manager per side.</strong> With only the typed client, <code>aggregateTransactionManager</code> is the
-  application's transaction manager and a plain <code>@Transactional</code> uses it. With DL/I in process
-  too, the DL/I manager (bean <code>transactionManager</code>) is the default: plain <code>@Transactional</code> and
-  the Spring Data repositories use it, and the typed client's transactions are named,
-  <code>@Transactional("aggregateTransactionManager")</code>.</li>
+  application's transaction manager and a plain <code>@Transactional</code> uses it. With only DL/I in
+  process, the DL/I manager (bean <code>transactionManager</code>) is. With both in one application (as in
+  this guide) an unqualified <code>@Transactional</code> gets <code>aggregateTransactionManager</code>, so a DL/I
+  method names its manager, <code>@Transactional("transactionManager")</code> (this guide's <code>Inventory</code>
+  does), and the typed client's transactions need no name. Set
+  <code>oliviadb.client.primary-transaction-manager=dli</code> to make the DL/I manager the default
+  instead (the 0.5 choice; OliviaDB/oliviadb#260).</li>
 <li><strong>What a transaction holds.</strong> The template's writes inside the method are sent together at
   commit: all or none. A write of the template inside the other manager's transaction, or in a
   read-only one, is refused instead of being sent on its own. What one transaction may write is
@@ -6955,7 +7234,7 @@ Reference, Service Connections</a>):</p>
 <span class="kd">class</span> <span class="nc">ShopTest</span><span class="w"> </span><span class="p">{</span>
 <span class="w">    </span><span class="nd">@Container</span>
 <span class="w">    </span><span class="nd">@ServiceConnection</span>
-<span class="w">    </span><span class="kd">static</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s">"ghcr.io/oliviadb/oliviadb:0.6.1"</span><span class="p">)</span>
+<span class="w">    </span><span class="kd">static</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s">"ghcr.io/oliviadb/oliviadb:0.6.4"</span><span class="p">)</span>
 <span class="w">            </span><span class="p">.</span><span class="na">withSchema</span><span class="p">(</span><span class="n">Path</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="s">"src/main/resources/shop.olv"</span><span class="p">))</span>
 <span class="w">            </span><span class="p">.</span><span class="na">withKey</span><span class="p">(</span><span class="s">"app"</span><span class="p">,</span><span class="w"> </span><span class="n">Map</span><span class="p">.</span><span class="na">of</span><span class="p">());</span>
 <span class="p">}</span>
@@ -7164,6 +7443,8 @@ entry in its own manifest, which therefore matters only when that jar is started
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

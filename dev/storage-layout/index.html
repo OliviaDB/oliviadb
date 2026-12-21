@@ -3557,6 +3557,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3645,6 +3661,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3757,6 +3969,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5142,6 +5382,8 @@
       
         
       
+        
+      
     
     
     
@@ -5495,6 +5737,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -5802,7 +6072,8 @@ two data blocks. The position of a segment in the record follows <strong>hierarc
 occurrence of the second, whatever the sequence fields say. Twins of a type are unbounded, so a type declared behind one
 with many large twins starts far into the record, in a later block.</p>
 <p><code>oliviadb check</code> reports it for every physical database, from the stored data, beside the integrity findings (read only; the
-same section is in the JSON report and in <code>GET /v1/admin/check</code>). From a test database of two records (one with 1 HIST, one
+same section is in the JSON report, and in <code>GET /v1/admin/check</code> of a server with a <code>dli</code> section: its <code>databases</code> list
+the DL/I databases with their locality, and the report holds the server's trees and the DL/I stores together). From a test database of two records (one with 1 HIST, one
 with 100) and a 512-byte block:</p>
 <div class="highlight"><pre><span></span><code>database ACCTDB: 105 segments, 0 index entries, 0 logical-link entries
   record locality: 2 records, mean 3277 bytes, largest 6396 bytes, block size 512; 1 (50.0%) need more than one block
@@ -5813,6 +6084,10 @@ with 100) and a 512-byte block:</p>
 INFO locality-order store 0 ACCTDB: segment NOTE begins on average 3214 bytes into a record (block size 512) because HIST and its dependents, declared before it under ACCT, take 3181 bytes per record; declare NOTE before HIST if programs read it often
 </code></pre></div>
 <ul>
+<li><strong>The reorder the advice asks for</strong> is an unload and a load under the changed declaration: <code>oliviadb unload</code> the
+  database, declare the type before the one that pushes it back, and <code>oliviadb load --unsorted</code> the extract (the default
+  sorted load refuses an extract that is not in key order under the new hierarchic order). The check then reports the
+  type near the start of the record and the finding is gone.</li>
 <li><strong>Record bytes against the block size.</strong> The bytes of a record are its stored entries (key and value of each segment, before
   block compression), counted from the root to its last dependent. "Blocks needed" is the least number of data blocks that
   many bytes occupy (<code>ceil(bytes / block size)</code>); a record also touches one more block when it does not start at a block
@@ -5963,6 +6238,8 @@ statements changes the stored keys, so for an existing database it is a
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

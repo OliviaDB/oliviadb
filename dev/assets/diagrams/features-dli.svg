@@ -34,5 +34,5 @@
 <text x="422.5" y="321.5" font-size="13" text-anchor="middle">SQL and HTTP beside</text>
 </g>
 <path class="d-l" d="M422,220 L422,270" marker-end="url(#a)"/>
-<text class="d-n" x="10" y="366" font-size="12" text-anchor="start">Read-ahead: OLIVIADB_DLI_READ_AHEAD (64 calls, 0 = off). Group commit: always on.</text>
+<text class="d-n" x="10" y="366" font-size="12" text-anchor="start">Read-ahead: OLIVIADB_DLI_READ_AHEAD (up to 1024 calls, 0 = off). Group commit: always on.</text>
 </svg>

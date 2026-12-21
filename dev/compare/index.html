@@ -3656,6 +3656,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3744,6 +3760,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3856,6 +4068,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5241,6 +5481,8 @@
       
         
       
+        
+      
     
     
     
@@ -5581,6 +5823,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6014,7 +6284,7 @@ aggregate unless a profile says <code>txn scope cross</code> (<a href="../concep
 <p><strong>An access rule.</strong> Grants on tables and columns, and row-level security policies, in the
 databases that have them. OliviaDB's profiles are written against paths of the aggregate (<code>get
 Customer/{id}/**</code>, <code>update Customer/{id}/Account/{n} fields(status)</code>) and cover applications
-and AI agents alike (<a href="../features/#4-access-profiles-and-masking">access profiles</a>).</p>
+and AI agents alike (<a href="../features/#access-profiles-and-masking">access profiles</a>).</p>
 <p><strong>Where it is the better choice.</strong></p>
 <ul>
 <li>Questions that cross entities: "all accounts in any branch whose balance is under zero",
@@ -6077,7 +6347,7 @@ are on paths and fields.</p>
 <p>OliviaDB is a tree with references. A record has one parent. If a question starts with "how
 are these two connected", use a graph database.</p>
 <p><strong>With OliviaDB.</strong> Keep the business records in OliviaDB and feed the relationships you need
-to walk into a graph database from the <a href="../features/#2-stored-data-indexes-and-what-eventually-means">change stream</a>
+to walk into a graph database from the <a href="../features/#stored-data-indexes-and-what-eventually-means">change stream</a>
 that follows every commit. Each store keeps what it is good at.</p>
 <h2 id="key-value-and-wide-column-stores">Key-value and wide-column stores<a class="headerlink" href="#key-value-and-wide-column-stores" title="Permanent link">&para;</a></h2>
 <p><strong>How it models a customer.</strong> A key and a value (key-value), or a row key with sets of
@@ -6552,6 +6822,8 @@ and agent-memory layers</a> above.</p>
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

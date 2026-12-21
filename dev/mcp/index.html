@@ -3759,6 +3759,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3847,6 +3863,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3959,6 +4171,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5344,6 +5584,8 @@
       
         
       
+        
+      
     
     
     
@@ -5684,6 +5926,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6098,8 +6368,9 @@ person. Nothing to write in the agent: the tools describe themselves.</p>
   profile grants writes, changes) the data described by an OliviaDB schema (DDL) and reads the
   data described by a DBD/PSB, under its access profile or view PSB, exactly as the network
   API and the native protocol serve them to it (<a href="#data-of-the-server">Data of the server</a>).</li>
-<li><strong>Agents over replicated IMS data</strong> (Enterprise): the same tools read IMS databases replicated
-  into OliviaDB through an agent PSB (<a href="../agent-data/">Agent data access</a>).</li>
+<li><strong>Agents over IMS data</strong>: <code>dli_read</code> reads the DL/I databases the server serves under the caller's view
+  PSB (open core); search, watches and catalog navigation over a replica of IMS databases are Enterprise
+  (<a href="../agent-data/#open-core-and-enterprise">Agent data access</a>).</li>
 </ul>
 <h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
 <figure class="olv-diagram">
@@ -6156,7 +6427,7 @@ offered.</figcaption>
   callers, each identified by its API key or OAuth token, beside the REST routes that do the
   same. The key scopes of the caller select from <strong>55</strong> tools in all (the <a href="#all-tools">table of all tools</a> lists them; one server with a schema, access profiles and an app, an admin and an agent key offers 50 of them together): those of the
   stdio server (with <code>memory_query</code>; <code>data_recall</code> and <code>data_watch</code> only where the server serves
-  DL/I data, with <code>dli_read</code>) plus the data tools <code>aggregate_*</code>,
+  an agent view of a replica (Enterprise), and <code>dli_read</code> where it serves DL/I data) plus the data tools <code>aggregate_*</code>,
   <code>dli_read</code> (<code>read</code>; <code>aggregate_txn</code> needs <code>write</code>), the <code>proposal_*</code> tools (<code>read</code> lists and
   gets, <code>write</code> submits, withdraws, approves and rejects, each as the caller's grants allow) and
   the <code>admin_*</code> tools (<code>admin</code>).</li>
@@ -6457,7 +6728,7 @@ details; remember decisions with <code>memory_remember</code>.</em> The three re
 </tr>
 <tr>
 <td>memory</td>
-<td><code>state_delete</code> (one document, or every document under a namespace with <code>prefix</code>)</td>
+<td><code>state_delete</code> (one document; every document of exactly one namespace, in one write, with <code>all</code>; or every document under a namespace with <code>prefix</code>)</td>
 <td>destructive</td>
 </tr>
 <tr>
@@ -6501,7 +6772,7 @@ completion offers only catalogue names (path types), never values.</p>
 <p>Generated from the tool definitions of the code, so that this table cannot drift (the test
 <code>mcp::tests::tool_table_in_docs</code> of <code>oliviadb-server</code> fails when it does). Which of them a
 key is offered depends on its key scopes and on the server: <code>memory_query</code> needs the SQL engine;
-<code>data_recall</code>, <code>data_watch</code> and <code>dli_read</code> need DL/I data (a <code>dli</code> section);
+<code>dli_read</code> needs DL/I data (a <code>dli</code> section); <code>data_recall</code> and <code>data_watch</code> need an agent view of an IMS replica (Enterprise, <code>oliviadb-agent-server</code>);
 <code>aggregate_vector_search</code> needs a vector index; <code>admin_type_stats</code> needs a schema;
 <code>proposal_*</code> need access profiles with <code>propose</code> grants (or <code>approve proposals of</code>);
 <code>profile_hot</code> needs the hot-key profile switched on; the <code>admin_*</code> tools need the <code>admin</code>
@@ -6821,7 +7092,7 @@ with the same input hash).</p>
 <tr>
 <td><code>state_delete</code></td>
 <td>write</td>
-<td><code>key</code>, <code>namespace*</code>, <code>prefix</code></td>
+<td><code>all</code>, <code>key</code>, <code>namespace*</code>, <code>prefix</code></td>
 <td>destructive, idempotent</td>
 </tr>
 <tr>
@@ -6851,7 +7122,7 @@ with the same input hash).</p>
 <tr>
 <td><code>state_put</code></td>
 <td>write</td>
-<td><code>expected_revision</code>, <code>expected_version</code>, <code>index</code>, <code>key*</code>, <code>namespace*</code>, <code>shared</code>, <code>ttl_ms</code>, <code>value*</code>, <code>vector</code>, <code>visibility</code></td>
+<td><code>expected_revision</code>, <code>expected_version</code>, <code>index</code>, <code>items</code>[<code>index, key, ttl_ms, value*, vector</code>], <code>key</code>, <code>namespace*</code>, <code>shared</code>, <code>ttl_ms</code>, <code>value</code>, <code>vector</code>, <code>visibility</code></td>
 <td>not destructive, idempotent</td>
 </tr>
 <tr>
@@ -6888,6 +7159,7 @@ with the same input hash).</p>
 </table>
 <!-- tool-table:end -->
 
+<p><code>explain</code> on <code>aggregate_txn</code> (admin only, as on the read tools) takes <code>stats</code> alone: the answer carries the request's statistics, and the transaction is <strong>applied</strong> as without it; there is no dry run, and <code>plan</code> exists on the read tools only (<code>profile</code> is the deprecated name of the same argument).</p>
 <h3 id="results-ids-and-names">Results, ids and names<a class="headerlink" href="#results-ids-and-names" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>The text form is the structured form.</strong> A tool that returns <code>structuredContent</code> returns the
@@ -7421,8 +7693,8 @@ server (<code>oliviadb-mcp</code> opens a memory directory only).</p>
 <p><code>ghcr.io/oliviadb/oliviadb-mcp</code> is the stdio server alone (the binary <code>oliviadb-mcp</code>, non-root,
 memory in the volume <code>/data</code>), for clients that start an MCP server from an image:</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-i<span class="w"> </span>--rm<span class="w"> </span>-v<span class="w"> </span>oliviadb-mcp-data:/data<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_TENANT</span><span class="o">=</span>acme<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_PRINCIPAL</span><span class="o">=</span>agent-a<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_PROFILES</span><span class="o">=</span>read,write<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>ghcr.io/oliviadb/oliviadb-mcp:0.6.1
+<span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_TENANT</span><span class="o">=</span>acme<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_PRINCIPAL</span><span class="o">=</span>agent-a<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_SCOPES</span><span class="o">=</span>read,write<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>ghcr.io/oliviadb/oliviadb-mcp:0.6.4
 </code></pre></div>
 <p>The tenant, the principal and the key scopes come from the three variables (defaults <code>demo</code>, <code>agent</code>,
 <code>read,write</code>); other arguments after the image name go to <code>oliviadb-mcp</code>. The image carries the
@@ -7559,6 +7831,8 @@ exactly as GitHub spells it, and compares names case-sensitively. The image path
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

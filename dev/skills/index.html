@@ -3496,6 +3496,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3584,6 +3600,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3696,6 +3908,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5081,6 +5321,8 @@
       
         
       
+        
+      
     
     
     
@@ -5434,6 +5676,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -5578,7 +5848,7 @@ typed client and a passing live-server test, see
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/blob/main/skills/oliviadb-migrate/SKILL.md"><code>oliviadb-migrate</code></a></td>
-<td>moving a relational schema and its data (modelling tables as aggregates, loading, rewriting queries) and IMS DL/I applications (DBDs and PSBs, unloads, COBOL programs in process or through a server, HDAM randomizers, multiple positioning, program isolation, the coverage check)</td>
+<td>moving a relational schema and its data (modelling tables as aggregates, loading, rewriting queries) and IMS DL/I applications (DBDs and PSBs, unloads, COBOL programs built and run with <code>oliviadb-cobc</code> and <code>oliviadb-dlirun</code> (<code>CALL 'CBLTDLI'</code> or <code>EXEC DLI</code>), in process or through a server, HDAM randomizers, multiple positioning, program isolation, copybook field names in HTTP, SQL and MCP, SQL writes as DL/I calls, the coverage check)</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/blob/main/skills/oliviadb-operate/SKILL.md"><code>oliviadb-operate</code></a></td>
@@ -5587,7 +5857,11 @@ typed client and a passing live-server test, see
 </tbody>
 </table>
 <p>Each is a <code>SKILL.md</code> file: a short description an agent uses to decide when it applies, then
-the instructions, commands and code it follows. They carry what the <a href="../get-started/">Get started</a>
+the instructions, commands and code it follows. They are kept short on purpose (about 300 lines for
+develop, 200 each for migrate and operate: decision rules, exact commands and pitfalls, with links
+to these pages for the rest) and are reviewed against every release's changelog; <code>tools/check_skills.py</code>
+fails a skill over its budget or one that names a command, flag, MCP tool, configuration key or
+variable that does not exist. They carry what the <a href="../get-started/">Get started</a>
 path and the <a href="../guide-bank/">guides</a> teach, in the form an agent works from.</p>
 <figure class="olv-diagram">
 <p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 290" role="img" aria-label="Skills: the SKILL.md files tell a coding agent how to work with OliviaDB; from one request it writes the schema and code, runs the oliviadb commands and tests against a server; you review what it produced"><title>Skills: the SKILL.md files tell a coding agent how to work with OliviaDB; from one request it writes the schema and code, runs the oliviadb commands and tests against a server; you review what it produced</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
@@ -5900,6 +6174,8 @@ mainframe's report), not with OliviaDB's own output.</p>
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

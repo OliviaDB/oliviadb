@@ -3400,6 +3400,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3488,6 +3504,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3600,6 +3812,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5164,6 +5404,8 @@
       
         
       
+        
+      
     
     
     
@@ -5517,6 +5759,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -5802,15 +6072,15 @@ with the <code>oliviadb-operate</code> skill, including how it must check its ow
 <code>no-new-privileges</code> remove privileges the server does not need; <code>OLIVIADB_NATIVE=1</code> turns the
 native protocol on; <code>OLIVIADB_DEMO=0</code> keeps the demo bank out; <code>-v oliviadb-data:/data</code> is the
 volume that holds the data, the certificate and the generated keys. Every variable:
-<a href="../../docker/#every-variable">the container image</a>. Pin the full version (<code>0.6.1</code>) in
+<a href="../../docker/#every-variable">the container image</a>. Pin the full version (<code>0.6.4</code>) in
 production: the tag <code>0.4</code> moves.</p>
 <p>For several keys, OAuth, an audit log or limits you need your own configuration file;
 the image then runs <code>oliviadb-server --config</code> directly (<a href="../../docker/#your-own-configuration">your own
 configuration</a>), with absolute paths into <code>/data</code>.</p>
 </div>
 <div class="tabbed-block">
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.1/oliviadb-v0.6.1-x86_64-unknown-linux-gnu.tar.gz
-tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.1-x86_64-unknown-linux-gnu.tar.gz
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.4/oliviadb-v0.6.4-x86_64-unknown-linux-gnu.tar.gz
+tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.4-x86_64-unknown-linux-gnu.tar.gz
 </code></pre></div>
 <p>Verify the archive against <code>SHA256SUMS</code> and its signature first (<a href="../../run/">Run the
 server</a>, "Release binaries"). Create a user that owns the data directory and
@@ -5822,7 +6092,7 @@ nothing else, and put <code>oliviadb-server</code> and <code>oliviadb</code> on 
 runs), or <code>docker logs oliviadb</code> shows <code>listening on</code> (the container does).</p>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
-<div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, install OliviaDB 0.6.1 on this machine as a container with the hardened run
+<div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, install OliviaDB 0.6.4 on this machine as a container with the hardened run
 line (read-only root, tmpfs /tmp, --cap-drop ALL, no-new-privileges, OLIVIADB_NATIVE=1, OLIVIADB_DEMO=0, a named
 volume for /data), or from the verified release archive if there is no container runtime. Pin the full version.
 Verify: docker logs shows "listening on", or oliviadb-server --hash-key test prints 64 hex digits.
@@ -6226,6 +6496,8 @@ oliviadb check --server-dir on it. Do not put a key in a command line or a log.
       
         <script src="../../assets/diagram-zoom.js"></script>
       
+        <script src="../../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

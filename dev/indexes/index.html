@@ -3586,6 +3586,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3674,6 +3690,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3786,6 +3998,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5171,6 +5411,8 @@
       
         
       
+        
+      
     
     
     
@@ -5511,6 +5753,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -5968,7 +6238,7 @@ profile support for service "support-ui" {
 <p>Querying:</p>
 <ul>
 <li><strong>Exact</strong>: <code>GET /v1/lookup/customer_by_region?key=EU</code> gives every customer of region <code>EU</code>; a
-  composite index takes the leading parts, separated by commas (<code>key=EU,Ada</code>).</li>
+  composite index takes the leading parts, separated by commas (<code>key=EU,Ada</code>). A comma that belongs to a part is written <code>%2C</code> in the part; the query then encodes the <code>%</code> again, so over HTTP it travels as <code>%252C</code> (<code>key=EU,Ada%252C%2520Jr</code>: the parts <code>EU</code> and <code>Ada, Jr</code>). The clients do both encodings.</li>
 <li><strong>Range</strong>: <code>from</code> and <code>to</code> (both inclusive) bound the parts after the ones fixed by <code>key</code>.</li>
 <li><strong>Prefix</strong>: <code>prefix=ad</code> means the next part is a string that starts with <code>ad</code>.</li>
 <li>Results come in index order, a page at a time; give the answer's <code>next</code> back as <code>after</code>. The
@@ -6446,6 +6716,7 @@ native index built from it skips the same records:</p>
 <!-- test: schema-indexes-sparse/10-export.out -->
 <div class="highlight"><pre><span></span><code>index XCOLOR on ITEMDB(COLOR) where COLOR != "        " ims {"dbd":"ITEMDB","extrtn":null,"index_dbd":"ITEMX","nullval":{"char":32},"segment":"ITEM","source":"ITEM","srch":["COLOR"],"subseq":[],"xdfld":"XCOLOR"}
 </code></pre></div>
+<p><code>NULLVAL</code> takes what the IMS DBDGEN XDFLD statement takes (IMS Version 13 System Utilities, "Database Description (DBD) Generation utility", XDFLD, NULLVAL=): <code>BLANK</code> (<code>C' '</code> or <code>X'40'</code>), <code>ZERO</code> (<code>X'00'</code> or 0, not <code>C'0'</code>), or a one-byte self-defining term: <code>C'N'</code>, <code>X'40'</code>, a decimal number (its value is the byte) or <code>B'00101101'</code>. A character value is exported as the condition (<code>where REGION != "N"</code>); a raw byte (<code>X'..'</code>, a number, <code>B'..'</code>, <code>ZERO</code>) stays in the <code>ims</code> member only. A value that is none of these (<code>X'ZZ'</code>, <code>256</code>, a bare letter) is refused with the DBD's line.</p>
 <p>A <code>NULLVAL</code> the condition cannot say (several search fields, <code>ZERO</code> or a hexadecimal value, a field
 that is not <code>TYPE=C</code>) and an <code>EXTRTN=</code> exit routine are not conditions. The DL/I engine still
 applies both (the exit must be registered). The library has the refusal of a native index built from such a
@@ -6655,6 +6926,8 @@ Do not add an index no question uses.
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

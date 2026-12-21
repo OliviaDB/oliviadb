@@ -3633,6 +3633,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3721,6 +3737,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3833,6 +4045,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5218,6 +5458,8 @@
       
         
       
+        
+      
     
     
     
@@ -5558,6 +5800,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6034,7 +6304,7 @@ words), replace it with a CrewAI provider's.</p>
 <li><strong>Stores:</strong> one document per memory record (content, scope, categories, importance, times and
   the embedding), one namespace per scope path, under <code>root</code> (default <code>["crewai", "memory"]</code>).</li>
 <li><strong>Limits:</strong> <code>save(records)</code> is not atomic: it writes the records one by one, and a record the server refuses
-  leaves the ones before it stored. OliviaDB takes vectors of any length, so the adapter keeps the first vector length
+  leaves the ones before it stored. A namespace takes vectors of one length (the server refuses another), and the adapter also keeps the first vector length
   written under a root and refuses a write or search with another one (<code>ValueError</code>): keep one
   embedding model per root. CrewAI's <code>Memory</code> needs a real LLM for consolidation (a <code>remember</code>
   that finds a similar record) and for <code>depth="deep"</code> recall; the adapter does not call one. The search is by CrewAI's embeddings, not OliviaDB's
@@ -6470,7 +6740,7 @@ thread and its messages.
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-langchain4j<span class="nt">&lt;/artifactId&gt;</span>
-<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.1<span class="nt">&lt;/version&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.4<span class="nt">&lt;/version&gt;</span>
 <span class="nt">&lt;/dependency&gt;</span>
 </code></pre></div>
 <p><code>OliviaDbChatMemoryStore</code> is LangChain4j's <code>ChatMemoryStore</code>: the messages of one memory id are
@@ -6529,7 +6799,7 @@ the earlier messages for the same memory id.
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-spring-ai<span class="nt">&lt;/artifactId&gt;</span>
-<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.1<span class="nt">&lt;/version&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.4<span class="nt">&lt;/version&gt;</span>
 <span class="nt">&lt;/dependency&gt;</span>
 </code></pre></div>
 <p><code>OliviaDbChatMemoryRepository</code> is Spring AI's <code>ChatMemoryRepository</code>; <code>OliviaDbVectorStore</code> is a
@@ -6688,7 +6958,7 @@ MCP gives the same agent the memory tools.</p>
 </tr>
 <tr>
 <td><code>401 https://olivia-db.com/problems/unauthorized: unknown API key</code> (Python: <code>OliviaDbError</code>, no subclass)</td>
-<td>The key is missing or wrong: check <code>OLIVIADB_KEY</code> (the file's content, no trailing text) and that the server has the hash of that key.</td>
+<td>The key is missing or wrong: check <code>OLIVIADB_KEY</code> (the file's content, no trailing text) and that the server has the hash of that key. The answer can take up to 5 s after earlier failures from the same address (the anti-guessing back-off; a success does not reset it): a test of a wrong key should not assert a short time.</td>
 </tr>
 <tr>
 <td>A second process, or another application, sees nothing the first saved</td>
@@ -6855,6 +7125,8 @@ and <a href="langchain/#langchain-history">the chat history</a> have a section e
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

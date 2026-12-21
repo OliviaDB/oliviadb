@@ -3400,6 +3400,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3488,6 +3504,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3600,6 +3812,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5253,6 +5493,8 @@
       
         
       
+        
+      
     
     
     
@@ -5593,6 +5835,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6235,7 +6505,7 @@ tree, one after the other, the server flushes the memtable, switches WAL retenti
 the table files (they never change) and copies the manifest and the live logs; writes to that tree
 wait for those few small copies, not for the data. Compaction after the call cannot remove what the
 baseline holds. The trees are taken at their own versions; the baseline's <code>version</code> is the newest of
-them, and it is the earliest moment a restore can name. A second call fails: retention is already
+them, and it is the earliest moment a restore can name. A second call is refused with 409 <code>conflict</code> (no path in the message): retention is already
 on (<code>pitr end</code> turns it off). The local file system must support hard links for the speed; without
 them the tables are copied.</p>
 <h3 id="a-running-dli-server">A running DL/I server<a class="headerlink" href="#a-running-dli-server" title="Permanent link">&para;</a></h3>
@@ -6352,7 +6622,7 @@ against Amazon S3 itself. Try a restore drill from your own store before you dep
 <span class="p">}</span>
 </code></pre></div>
 <p><code>baseline</code> is the directory <code>POST /v1/admin/pitr/begin</code> made; <code>out</code> is new, or the archive of that
-baseline (outside the data directory); <code>interval_secs</code> is 10 to 86400 (default 60); <code>s3</code> is optional,
+baseline (outside the data directory: the server refuses to start with <code>pitr_archive.baseline</code> or <code>pitr_archive.out</code> inside <code>dir</code>); <code>interval_secs</code> is 10 to 86400 (default 60); <code>s3</code> is optional,
 with credentials in <code>AWS_ACCESS_KEY_ID</code> and <code>AWS_SECRET_ACCESS_KEY</code> of the server's environment. The
 server refuses to start when the baseline holds no <code>BASE.json</code> or the credentials are missing. Each
 cycle does what <code>pitr ship --s3</code> does, on the three server trees; a cycle that fails is logged,
@@ -6378,8 +6648,12 @@ carries it:</p>
 <td>when that cycle ended (0: none yet)</td>
 </tr>
 <tr>
-<td><code>oliviadb_pitr_archive_version</code></td>
-<td>the cut it archived</td>
+<td><code>oliviadb_pitr_archive_info{version="V"}</code></td>
+<td>always 1; the label is the exact version of the cut it archived (use it as <code>--at</code> of a restore). A version has 64 bits and a metric sample only 53, so it is a label and not a value</td>
+</tr>
+<tr>
+<td><code>oliviadb_pitr_archive_version_timestamp_seconds</code></td>
+<td>the wall-clock time of that cut, in seconds; alert when it is older than you accept</td>
 </tr>
 <tr>
 <td><code>oliviadb_pitr_archive_runs_total{result="ok"\|"failed"}</code></td>
@@ -6637,6 +6911,8 @@ Time each step and report it. Never touch the live directory.
       
         <script src="../../assets/diagram-zoom.js"></script>
       
+        <script src="../../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

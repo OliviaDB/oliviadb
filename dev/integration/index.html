@@ -11,7 +11,7 @@
         <link rel="canonical" href="https://docs.olivia-db.com/latest/integration/">
       
       
-        <link rel="prev" href="../semantic-catalog/">
+        <link rel="prev" href="../dli-codegen-java/">
       
       
         <link rel="next" href="../dli-api-by-language/">
@@ -3402,6 +3402,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3493,6 +3509,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3605,6 +3817,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -4004,6 +4244,17 @@
     <span class="md-ellipsis">
       
         C ABI version 19: independent reads over distinct database PCBs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-abi-version-21-unit-tests-of-programs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 21: unit tests of programs
       
     </span>
   </a>
@@ -5396,6 +5647,8 @@
       
         
       
+        
+      
     
     
     
@@ -5736,6 +5989,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6136,6 +6417,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#c-abi-version-21-unit-tests-of-programs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C ABI version 21: unit tests of programs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#c-abi-version-20-replace-a-whole-database-in-one-call" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6472,7 +6764,12 @@ name its DBDs use, before the database is first used:</p>
   input reads DD1 and output rewrites DD2; an HSAM load writes DD2, other HSAM PCBs read DD1.
   Settings apply to programs scheduled afterwards.</li>
 <li><strong>Unload and reload.</strong> <code>oliviadb_export(sys, dbd, path)</code> and <code>oliviadb_import(sys, dbd, path,
-  runtime)</code> in the portable format of <code>spec/unload-format.md</code>.</li>
+  runtime)</code> in the portable format of <code>spec/unload-format.md</code>. A load takes the sorted bulk path
+  into an empty database; into a database whose segments were deleted it is refused with an error
+  that names the deleted keys (tombstones), since the deleted keys would hide the loaded segments.
+  Java: <code>OliviaDbSystem.exportDatabase</code>, <code>importDatabase</code> and <code>loadHdUnload</code> (JNI <code>exportDatabase</code>,
+  <code>importDatabase</code>, <code>loadHdUnload</code>); <code>loadHdUnload</code> fails with an error that names the call in a
+  library without the Enterprise extension.</li>
 </ul>
 <p>The Rust API has the same: <code>System::map_database</code>, <code>System::set_resolver</code>,
 <code>System::export_database</code> / <code>import_database</code>, <code>System::set_dd</code> / <code>clear_dds</code> /
@@ -7093,6 +7390,8 @@ clients can work on the same databases at once through one <code>oliviadb-server
 stores and runs the calls (<code>spec/dli-programs.md</code>; the server's side: <a href="../network-api/">the network
 API</a>, "DL/I programs"). The programs do not change: the library sends their
 calls to the server when told to.</p>
+<p>The <code>OLIVIADB_DLI_*</code> variables below fill every setting the connect options (the JSON object of
+<code>oliviadb_connect</code>, <code>Library.connect()</code> in Python) do not give; an option wins over its variable.</p>
 <table>
 <thead>
 <tr>
@@ -7306,6 +7605,13 @@ or JavaScript bindings.</p>
 there is application work between calls, or the program must make a commit point.
 The group API requires client mode and a server that negotiates the feature. Group sizes,
 response and connection-loss rules are in <a href="../spec/dli-programs/#37-ordered-database-call-groups">DL/I programs §3.7</a>.</p>
+<h2 id="c-abi-version-21-unit-tests-of-programs">C ABI version 21: unit tests of programs<a class="headerlink" href="#c-abi-version-21-unit-tests-of-programs" title="Permanent link">&para;</a></h2>
+<p><code>oliviadb_test_schedule(dir, library, psb, runtime)</code>, <code>oliviadb_test_reset()</code> and
+<code>oliviadb_test_end()</code> serve a test framework that runs the program under test in one process, case
+after case: schedule once on a store, back out between cases, close at the end. What each does and
+a COBOL Check run that uses them: <a href="../cobol-check/">Unit tests with COBOL Check</a>. They are plain
+C entries, so a <code>CALL</code> from COBOL reaches them like any other; they are not wrapped in the Python and
+Java bindings, whose own tests use the engine API.</p>
 <h2 id="c-abi-version-20-replace-a-whole-database-in-one-call">C ABI version 20: replace a whole database in one call<a class="headerlink" href="#c-abi-version-20-replace-a-whole-database-in-one-call" title="Permanent link">&para;</a></h2>
 <p><code>oliviadb_abi_version()</code> returns 20. A host that sets a database to a given content before a
 program runs (a test harness seeding it, a reorganisation reloading it) does not delete every
@@ -7426,7 +7732,7 @@ view. C ABI: <code>oliviadb_abend_code</code>, return values -2 and -3.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../semantic-catalog/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Semantic catalog from COBOL">
+          <a href="../dli-codegen-java/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Java records from DBD, PSB and copybooks">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -7436,7 +7742,7 @@ view. C ABI: <code>oliviadb_abend_code</code>, return values -2 and -3.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Semantic catalog from COBOL
+                Java records from DBD, PSB and copybooks
               </div>
             </div>
           </a>
@@ -7513,6 +7819,8 @@ view. C ABI: <code>oliviadb_abend_code</code>, return values -2 and -3.</p>
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

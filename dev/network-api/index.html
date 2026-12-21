@@ -3742,6 +3742,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3830,6 +3846,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3942,6 +4154,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5327,6 +5567,8 @@
       
         
       
+        
+      
     
     
     
@@ -5667,6 +5909,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6148,6 +6418,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-w<span class="w"> </spa
   read the record as it was then).</li>
 <li><code>curl -f</code> turns an HTTP error into a non-zero exit code; leave it out to see the error's JSON.</li>
 </ul>
+<p>Header conditions (<code>If-Match</code>, <code>If-None-Match</code>) are for node routes: <code>POST /v1/txn</code> answers 422 when it carries one (its guards are the <code>unchanged</code>, <code>check</code> and <code>if_version</code> operations), so a transaction is never applied under a condition it ignores.</p>
 <h3 id="read-look-up-search-and-follow-changes">Read, look up, search and follow changes<a class="headerlink" href="#read-look-up-search-and-follow-changes" title="Permanent link">&para;</a></h3>
 <p>With the same schema and variables, make a single transaction on the shelf above.
 Then read the new book three ways: directly by path, by its indexed ISBN, and by
@@ -6266,7 +6537,9 @@ carries them: decimals, dates and bytes as strings, enum members by name, a 64-b
 decimal string; an <code>optional</code> field may be <code>null</code>) and <code>&lt;Type&gt;Node</code>, and the operations of the type's path
 (<code>GET</code>, and <code>POST</code> or <code>PATCH</code> when the profile grants insert or update) with them. A <code>.</code> stands for the <code>/</code>
 of a type path in a name (<code>Shelf.BookFields</code>). A type, field or operation your profile does not grant is
-not in it, so two profiles get two documents.</p>
+not in it, so two profiles get two documents. A field the profile reads through a <code>mask</code> is in <code>&lt;Type&gt;Fields</code>
+as a string (the mask changes the value, not the member). <code>PATCH</code> takes the fields the update grant names,
+not every field of the type; an <code>optional</code> field is never <code>required</code> and accepts <code>null</code>, in both documents.</p>
 <p>Without a running server, <code>oliviadb codegen FILE --lang openapi --profile NAME --out DIR</code> writes the typed part for
 one profile of a schema file as <code>DIR/openapi.json</code>: the same <code>&lt;Type&gt;Fields</code> and <code>&lt;Type&gt;Node</code> schemas and the
 <code>GET</code>, <code>POST</code> and <code>PATCH</code> operations of each type path, built by the same code, as a standalone document (the
@@ -6362,7 +6635,7 @@ is not limited to agent memory. A key with only <code>read</code> reads.</p>
 <td>admin</td>
 </tr>
 <tr>
-<td><code>POST /v1/state/put</code>, <code>/update</code>, <code>/append</code>, <code>/delete</code>, <code>/get</code>, <code>/get_many</code>, <code>/list</code>, <code>/namespaces</code>, <code>/search</code></td>
+<td><code>POST /v1/state/put</code> (with <code>items</code>, up to 1,000 documents of one namespace in one transaction: all stored or none, an item without <code>key</code> appended under a fresh increasing key as <code>/append</code> does; answers <code>items</code>, one <code>{key, version}</code> per item in order; not with <code>key</code>, <code>value</code> or the other single-document arguments), <code>/update</code>, <code>/append</code>, <code>/delete</code>, <code>/get</code>, <code>/get_many</code>, <code>/list</code>, <code>/namespaces</code>, <code>/search</code></td>
 <td><a href="../agent-memory/#agent-state">agent state</a>: namespaced JSON documents (<code>state_*</code> tools; <code>/get_many</code> takes <code>namespace</code> and 1 to 100 <code>keys</code> and answers <code>items</code>, one entry per key in the order asked, <code>null</code> where there is none, each read on its own and not as one snapshot; <code>/search</code> takes <code>lexical</code> (BM25 only, no embedder), <code>min_score</code> and <code>only_matches</code>, see <a href="../mcp/#searching-agent-state">MCP</a>); a tenant-visible item is read under each caller's masks; only its creator deletes it, and only its creator changes it unless it is <code>"shared": true</code> and the change is conditional on its version (403 <code>forbidden</code> otherwise)</td>
 <td>memory (writes) / read</td>
 </tr>
@@ -6383,7 +6656,7 @@ is not limited to agent memory. A key with only <code>read</code> reads.</p>
 </tr>
 <tr>
 <td><code>GET /v1/changes?path=&amp;from=&amp;limit=</code></td>
-<td>the change stream (CDC) of layer 1, of native aggregates or of agent memory (<code>path=MEMORY</code>) under the paths: a JSON batch, or SSE with <code>Accept: text/event-stream</code> (<code>id:</code> position, resume with <code>Last-Event-ID</code>); see "Change stream"</td>
+<td>the change stream (CDC) of layer 1, of native aggregates or of agent memory (<code>path=MEMORY</code>) under the paths: a JSON batch, or SSE with <code>Accept: text/event-stream</code> (<code>id:</code> position, resume with <code>Last-Event-ID</code>); see "Change stream"; a parameter other than these and <code>traceparent</code> (<code>shape</code>, <code>credit</code>, a misspelling) is 400</td>
 <td>read</td>
 </tr>
 <tr>
@@ -6523,10 +6796,12 @@ confirmed) instead of writing the episode twice.</p>
 <p>Listings, <code>batchGet</code>, <code>lookup</code>, <code>find</code> and the memory <code>facts/list</code> name their collection <code>nodes</code>,
 <code>results</code> and <code>facts</code>. <code>?shape=v2</code> (or <code>Accept: application/vnd.oliviadb.v2+json</code>) answers the same
 data under one member, <code>items</code>, with <code>next</code> where the route pages; a lookup's <code>root</code> is <code>node</code>. The
-default is the old shape, with a <code>Deprecation: true</code> header. <code>shape</code> is accepted on those routes only;
+default is the old shape, with a <code>Deprecation: true</code> header. <code>shape</code> is accepted on those routes only (the <code>GET /v1/aggregates/{path}</code> route is one of them whatever
+the path ends with: on a node read, a tree or a count, which have no collection to name, it is read and
+changes nothing, as <code>Accept</code> does; <code>GET /v1/changes</code> refuses it as any other parameter);
 any value but <code>v1</code> and <code>v2</code> is 422. Over the native protocol the request parameter <code>shape</code> does the
-same for FIND, BATCH_GET and the facts request (an answer sent as JSON); the row form of GET and LOOKUP
-is not shaped. See <a href="../migration-0.6/">moving to 0.6</a>.</p>
+same for FIND, BATCH_GET and the facts request (an answer sent as JSON). A GET listing or a LOOKUP that
+gives <code>shape</code> is answered as JSON in the shape asked for, not in row form, as one that gives <code>count</code> is. See <a href="../migration-0.6/">moving to 0.6</a>.</p>
 <h2 id="authentication">Authentication<a class="headerlink" href="#authentication" title="Permanent link">&para;</a></h2>
 <ul>
 <li>OAuth 2.1 bearer JWTs: RS256, PS256, ES256, EdDSA against the issuer's JWKS (a file, or its
@@ -6544,7 +6819,10 @@ is not shaped. See <a href="../migration-0.6/">moving to 0.6</a>.</p>
 <li>TLS 1.3 only (rustls); plain HTTP is refused unless the listener is on loopback.</li>
 <li>A credential that does not authenticate is answered (401) after a back-off per client
   address: 100 ms, doubling per further failure up to 5 s, forgotten after 10 minutes
-  without one (shared with the native protocol's listener).</li>
+  without one (shared with the native protocol's listener). A successful authentication does not
+  reset the count, and clients behind one address (a NAT, a reverse proxy, Docker Desktop's port
+  publishing) share it, so a test suite that tries wrong keys can wait up to 5 s per 401 for 10
+  minutes. A request with a correct key is not delayed.</li>
 <li>Audit: one JSON line per request (identity, user, method, route, status,
   <code>traceparent</code>, which is echoed).</li>
 </ul>
@@ -6702,12 +6980,13 @@ stream is caught up; a full one means ask again from its <code>position</code>.<
 <p><strong>Start acknowledgement.</strong> An SSE stream opens with <code>event: started</code> and <code>data: {"position": ...}</code>
 (no <code>id:</code>): the position the stream starts after, with <code>now</code> resolved to the newest change. A write
 sent after <code>started</code> is on the stream; one committed before it is not (from <code>now</code>). On the native
-protocol the same is the STARTED frame, sent when HELLO offered <code>change_started=1</code> and READY repeated it.</p>
+protocol the same is the STARTED frame, sent when HELLO offered <code>change_started=1</code> and READY repeated it.
+On the native protocol <code>limit</code> is the size of one read of the log, as here, and does not end or bound the stream: it goes on until the client cancels (<code>credit</code> bounds the frames sent, CAUGHT_UP marks the end of the backlog; spec <code>native-protocol.md</code> 3).</p>
 <p><strong>Reading the backlog and stopping.</strong> On the native protocol, HELLO with <code>change_caught_up=1</code> (the server
 lists <code>watch.caught-up</code> in <code>GET /v1/capabilities</code>) makes a CHANGES stream send one CAUGHT_UP frame, with the
 position to resume from, once it has delivered every change up to the newest change at the time the stream
 opened. A client that wants a bounded read of the backlog closes the stream at CAUGHT_UP; changes made after
-the stream opened do not postpone it, and a stream that ended on <code>limit</code> or credit has none (spec
+the stream opened do not postpone it, and a stream that the client cancelled, or whose credit ran out first, has none (spec
 <code>native-protocol.md</code> 4, "A bounded read of the backlog"). Over HTTP a batch shorter than <code>limit</code> is the same signal.</p>
 <p>For a native aggregate, pass a path prefix or use <code>*</code> in a key position, for example
 <code>Customer/*</code> or <code>Customer/*/Account</code>. The recursive grant pattern <code>Customer/**</code> is not a
@@ -6855,7 +7134,7 @@ GET /v1/aggregates/Customer/K1/Note?limit=2&amp;after=~03
   limit), <code>after</code> (the <code>next</code> of the previous page, or the key of any node of the listing), <code>prefix</code> (the first key parts), <code>to</code>
   (through these first key parts: the listing ends before the first node whose first key
   parts sort after them in listing order, so <code>after</code> and <code>to</code> together read a key range, a
-  week of transactions for instance). <code>?as_of=&lt;version&gt;</code> reads as of a version when the profile says <code>as_of allowed</code>. A version is the commit time in milliseconds since 1970 shifted left by 16 bits, with a counter in the low bits (<code>(ms &lt;&lt; 16) | 0xFFFF</code> is the newest version at or before the millisecond <code>ms</code>): a version whose time has passed with no commit since is answered with the newest state (the state at that time), and only a version of a time still to come is 412 <code>not-yet-visible</code>; a version older than the history kept is 410. <strong><code>as_of</code> also takes an RFC 3339 time</strong> (<code>as_of=2026-11-30T23:59:59Z</code>, with an offset or <code>Z</code>; the same in <code>batchGet</code>'s <code>as_of</code>, in a listing and in SQL <code>AS OF TIMESTAMP</code>, which also takes a parameter <code>$1</code>): the server converts it to the newest version of its millisecond, so "as of 23:59:59" is what a reader saw then, and a time that has passed with no commit since is the newest state. A time still to come is 412 <code>not-yet-visible</code> with <code>retryable: true</code>, a problem type of its own (not <code>precondition-failed</code>): ask again once it has passed. Text that is neither digits nor a time is 400. The <code>version</code> of a <code>batchGet</code> answer is a string, as in every other answer.
+  week of transactions for instance). <code>?as_of=&lt;version&gt;</code> reads as of a version when the profile says <code>as_of allowed</code>. A version is the commit time in milliseconds since 1970 shifted left by 16 bits, with a counter in the low bits (<code>(ms &lt;&lt; 16) | 0xFFFF</code> is the newest version at or before the millisecond <code>ms</code>): a version whose time has passed with no commit since is answered with the newest state (the state at that time), and only a version of a time still to come is 412 <code>not-yet-visible</code>; a version older than the history kept is 410. <strong><code>as_of</code> also takes an RFC 3339 time</strong> (<code>as_of=2026-11-30T23:59:59Z</code>, with an offset or <code>Z</code>; the same in <code>batchGet</code>'s <code>as_of</code>, in a listing and in SQL <code>AS OF TIMESTAMP</code>, which also takes a parameter <code>$1</code>): the server converts it to the newest version of its millisecond, so "as of 23:59:59" is what a reader saw then, and a time that has passed with no commit since is the newest state. A time still to come is 412 <code>not-yet-visible</code> with <code>retryable: true</code>, a problem type of its own (not <code>precondition-failed</code>): ask again once it has passed. The server first waits for the moment to arrive on its own clock, at most one second, so a client's "now" a few milliseconds ahead of the server's clock gets the newest state on the native protocol as well as over HTTP. Text that is neither digits nor a time is 400. The <code>version</code> of a <code>batchGet</code> answer is a string, as in every other answer.
   <strong><code>next</code> is the text of the last key shown</strong>, in the form the path uses for that level
   (key parts separated by commas, percent-encoded; <code>~&lt;ordinal&gt;</code> for an ordered twin, such as
   <code>~04</code>; <code>&lt;key&gt;~&lt;ordinal&gt;</code> for a twin with a key), and <code>null</code> when the listing ended. It is a
@@ -6975,7 +7254,7 @@ GET /v1/aggregates/Customer/K1/Note?limit=2&amp;after=~03
   "Keys and times the server assigns"): the answer's <code>path</code> has the value; a refused transaction
   takes none, and a field declared <code>auto commit_time</code> is written with the server's time, one value
   for the whole transaction (422 when the request gives it).
-  <code>"idempotency_key"</code> in the body of <code>POST /v1/txn</code> (1 to 255 characters; the profile must say
+  <code>"idempotency_key"</code> in the body of <code>POST /v1/txn</code> (1 to 255 characters, counted as characters, not bytes of UTF-8; the profile must say
   <code>idempotency keep &lt;duration&gt;</code>, else 422) makes a repeat of the request within that time answer the
   stored <code>results</code> with <code>"replayed": true</code> and write nothing; the first answer has <code>"replayed": false</code>;
   the same key with another request is 409 <code>idempotency-conflict</code> (schema-language.md, "Idempotency
@@ -7242,7 +7521,10 @@ create<span class="o">()</span><span class="w"> </span><span class="o">{</span>
   (<a href="../agent-data/">agent data</a>, "Agent PSBs"). A principal without a view gets 403; a database
   no PCB names, a segment type no SENSEG names, and a segment outside the ROWS predicates are
   not found (404). Fields outside SENFLD are left out; MASK fields show their mask. PDATA is
-  refused at start.</li>
+  refused at start. With <code>mapping</code>, SENFLD and MASK name fields of the copybook (a card number
+  masked to its last four digits for an agent, <code>MASK ... FIELD=PA-CARD-NUM,HOW=(PARTIAL,4)</code>) on
+  HTTP, MCP (<code>dli_read</code>), the native protocol and SQL alike; DL/I programs keep the bytes their
+  own PSB grants (<a href="../agent-data/">agent data</a>, "Agent PSBs").</li>
 <li><code>randomizers</code> (optional): the installation's randomizing modules for HDAM and PHDAM
   databases, <code>{"MODULE": "lib/libmodule.so"}</code> with the module name of the DBD's <code>RMNAME=</code> (or
   <code>*</code> for every module not named) and a shared library that exports <code>oliviadb_randomizer</code>, or
@@ -7577,6 +7859,8 @@ client identities, gRPC.</p>
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

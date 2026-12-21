@@ -3479,6 +3479,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3567,6 +3583,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3679,6 +3891,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5064,6 +5304,8 @@
       
         
       
+        
+      
     
     
     
@@ -5417,6 +5659,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -5647,6 +5917,13 @@ the customer is allergic to peanuts
   bytes 0 and 1"; <code>oliviadb-langgraph</code> refuses it before any request). Metadata must be JSON (a <code>datetime</code> is a
   <code>TypeError</code>: convert it), and a NaN in a query vector is a 400 <code>malformed-json</code>. A metadata key that holds a dot
   (<code>"a.b"</code>) cannot be filtered on: the filter <code>{"a.b": 1}</code> reads the path <code>metadata.a.b</code> and finds nothing.</li>
+<li><strong>A batch is one transaction on a 0.6.4 server.</strong> <code>add_texts</code> / <code>add_documents</code> check every document against the
+  request limit (about 1 MiB with the vector; a <code>ValueError</code>, nothing stored) and send the batch as one <code>state_put</code>
+  with <code>items</code> (up to 1,000 documents): all are stored or none, a document of the call that replaces an id that was
+  stored stays as it was when the call fails. Against an earlier server, which answers 422 <code>unknown argument</code>, the
+  adapter writes the documents one by one and, when a write fails, deletes the documents of that call that did not
+  exist before; there a replaced document is not restored and a connection that drops during the cleanup can leave
+  some. More than 1,000 documents in one call is a 422 from the server: split the call.</li>
 <li><strong>Async clients are not closed.</strong> Each event loop gets its own <code>httpx.AsyncClient</code>, and the store has no
   <code>aclose()</code>: a script that ends an <code>asyncio.run(...)</code> of many concurrent calls prints <code>ResourceWarning: unclosed
   transport</code> lines at exit. They are warnings; nothing is lost.</li>
@@ -5654,7 +5931,13 @@ the customer is allergic to peanuts
 <h2 id="langchain-history">Chat history: <code>OliviaDBChatMessageHistory</code><a class="headerlink" href="#langchain-history" title="Permanent link">&para;</a></h2>
 <p><code>OliviaDBChatMessageHistory(client, session_id, root=("langchain", "history"))</code> keeps one document per message
 under <code>root + session_id</code>, under increasing keys, so a session reads back in the order it was written, from any
-process. <code>clear()</code> deletes the session. Use it as the <code>get_session_history</code> of <code>RunnableWithMessageHistory</code>. Both are deprecated by LangChain
+process. <code>clear()</code> deletes the session in one request (<code>state_delete</code> with <code>all</code>, 0.6.4 and later; one request
+per message on an earlier server). <code>add_messages</code> / <code>aadd_messages</code> check every message against the request limit
+first (a <code>ValueError</code>, nothing stored) and store the messages of one call in one transaction (<code>state_put</code> with
+<code>items</code>, 0.6.4 and later, up to 1,000 messages): all or none, in one run of keys, whatever other processes write at
+the same time. Against an earlier server the adapter appends them one after the other under a lock per session
+(two calls of one process do not interleave, a second process can add messages between them) and deletes the ones
+stored when a write fails. Use it as the <code>get_session_history</code> of <code>RunnableWithMessageHistory</code>. Both are deprecated by LangChain
 (<code>BaseChatMessageHistory</code> since langchain-core 1.6.4, removal in 2.0: <code>RunnableWithMessageHistory</code> warns "Use
 LangGraph's built-in persistence instead"); for new code use the <a href="../langgraph/#langgraph-checkpointer">LangGraph checkpointer</a>.
 A session id with NUL or U+0001 gets the server's 422.</p>
@@ -5847,6 +6130,8 @@ Show that a second process reads the same session.
       
         <script src="../../assets/diagram-zoom.js"></script>
       
+        <script src="../../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

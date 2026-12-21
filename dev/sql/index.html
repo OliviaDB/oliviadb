@@ -2804,6 +2804,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#columns-from-the-copybook" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Columns from the copybook
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#writes-as-dli-calls" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3669,6 +3680,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3757,6 +3784,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3869,6 +4092,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5254,6 +5505,8 @@
       
         
       
+        
+      
     
     
     
@@ -5607,6 +5860,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -5705,6 +5986,17 @@
     <span class="md-ellipsis">
       
         Beside DL/I programs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#columns-from-the-copybook" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Columns from the copybook
       
     </span>
   </a>
@@ -6432,6 +6724,27 @@ MASK), SCRAM verifiers made with oliviadb-sql-server --scram, and TLS. Show with
 a report sees what a batch program committed and nothing of a unit of work in progress.
 </code></pre></div>
 </div>
+<h2 id="columns-from-the-copybook">Columns from the copybook<a class="headerlink" href="#columns-from-the-copybook" title="Permanent link">&para;</a></h2>
+<p>A DBD usually declares only the keys of a segment. With the server's <code>dli.mapping</code> (the file
+<code>oliviadb codegen java --emit-json</code> writes from the DBD and the segments' COBOL copybooks, see
+<a href="../dli-codegen-java/">the mapping</a>), the tables of the users with a <code>psb</code> take their columns
+from it, the same fields the network API answers with:</p>
+<ul>
+<li>one column per elementary copybook field (<code>OCCURS</code> items one column per occurrence,
+  <code>SUM-FLAG(2)</code> is <code>sum_flag_2_</code>); a field over the key's bytes is the key column under the
+  copybook's name; the segment's REDEFINES variants are views as for any layout;</li>
+<li>the type follows the PICTURE: packed and zoned decimals are <code>numeric(p,s)</code> with the scale of the
+  implied decimal point (<code>PIC S9(7)V99 COMP-3</code> holding 12345.67 reads <code>12345.67</code>, not 1234567),
+  binary items are <code>numeric</code> of the digits their size holds (5 for two bytes, 10 for four, 20 for
+  eight) and their scale, text is <code>character(n)</code>, as for DBD fields;</li>
+<li><code>INSERT</code> and <code>UPDATE</code> encode with the same layout, so <code>UPDATE authdb.autsum SET sum_limit = 25000.00</code>
+  stores the packed digits 002500000 and the sign a COBOL program reads, and the bytes of the
+  fields the statement does not set are kept;</li>
+<li>a segment the mapping does not cover keeps the columns of the DBD's FIELD statements, and
+  without <code>dli.mapping</code> all of them do. A mapping that is out of date with the DBD is refused when the
+  server starts.</li>
+</ul>
+<p>The standalone <code>oliviadb-sql-server</code> has no mapping setting: it shows the DBD's FIELD statements.</p>
 <h2 id="writes-as-dli-calls">Writes as DL/I calls<a class="headerlink" href="#writes-as-dli-calls" title="Permanent link">&para;</a></h2>
 <p>The server that runs the DL/I programs can also take <code>INSERT</code>, <code>UPDATE</code> and <code>DELETE</code> on data
 described by a DBD/PSB. Each statement becomes the DL/I calls a program would issue, under the
@@ -6767,7 +7080,8 @@ code as for agents (<code>oliviadb_dli_view::agentpsb::AgentPsb::compile</code>)
   key (<code>key_file</code>): tokens equal those the agent API shows.</li>
 </ul>
 <p>Masks and predicates are applied by the engine to every row before anything else sees
-it (filters, joins, aggregates, results).</p>
+it (filters, joins, aggregates, results). With <code>dli.mapping</code>, SENFLD and MASK name the
+copybook's fields, which are the columns.</p>
 <h3 id="data-described-by-an-oliviadb-schema_1">Data described by an OliviaDB schema<a class="headerlink" href="#data-described-by-an-oliviadb-schema_1" title="Permanent link">&para;</a></h3>
 <p>Served by <code>oliviadb-server</code> with an <code>sql</code> section (<code>oliviadb_server::sql</code>), on the same engine
 (<code>oliviadb_sql</code>: statements, plans, limits, catalogs, protocol, SCRAM; the source of rows is
@@ -6805,7 +7119,7 @@ it (filters, joins, aggregates, results).</p>
 <ul>
 <li><strong>Types</strong>: <code>string(n)</code> <code>character varying(n)</code>; <code>decimal(p,s)</code> <code>numeric(p,s)</code>; <code>int8</code>, <code>int16</code>,
   <code>uint8</code> <code>smallint</code>; <code>int32</code>, <code>uint16</code> <code>integer</code>; <code>int64</code>, <code>uint32</code> <code>bigint</code>; <code>uint64</code>
-  <code>numeric(20,0)</code>; <code>date</code> <code>date</code> (compared with text as a date, see <a href="#sql">SQL</a>); <code>timestamp</code> <code>timestamp with time zone</code> (shown in UTC,
+  <code>numeric(20,0)</code>; <code>date</code> <code>date</code> (compared with text as a date, see <a href="#sql">SQL</a>); <code>timestamp</code> <code>timestamp with time zone</code> (shown in the session's time zone, UTC until <code>SET TIME ZONE</code>:
   <code>2026-03-01 10:00:00+00</code>); <code>bool</code> <code>boolean</code>; <code>float64</code> <code>double precision</code> (written as
   PostgreSQL 16 writes it: <code>1.2e-05</code>, <code>1e+15</code>); <code>bytes(n)</code> <code>bytea</code>; <code>enum</code> (the code the schema stores for the member, <code>open = "O"</code> shows <code>O</code>; a condition compares with the code, a member's name in <code>=</code>, <code>&lt;&gt;</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>IN</code> and <code>BETWEEN</code> against the column is taken for its code, and a text that is neither a code nor a name is refused with <code>22P02</code> instead of matching nothing; other places an enum column is used (a function, a <code>CASE</code>) compare the stored code as it is),
   <code>text</code>, <code>ref</code> <code>text</code>. A masked field is <code>text</code>. Variant fields are columns of the type's
@@ -6892,7 +7206,10 @@ transactions are refused with <code>25006</code>; with <a href="#writes-as-dli-c
   derived tables <code>(SELECT ...) alias</code>, <code>WHERE</code>, <code>GROUP BY</code>, <code>HAVING</code>, <code>ORDER BY</code> (columns,
   aliases, positions), <code>LIMIT</code>/<code>OFFSET</code>/<code>FETCH FIRST</code>, <code>AS OF</code>;</li>
 <li>expressions: arithmetic in exact decimals, <code>||</code>, comparisons, <code>AND OR NOT</code>, <code>IS NULL</code>,
-  <code>IN (list)</code>, <code>IN (SELECT ...)</code>, <code>EXISTS</code>, scalar subqueries (correlated), <code>LIKE</code>/<code>ILIKE</code>,
+  <code>IN (list)</code>, row values (<code>(a, b) = (?, ?)</code>, <code>&lt;&gt;</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code> and <code>(a, b) IN ((?, ?), ...)</code>, as Hibernate 6 writes the
+  id of a node with a composite key: read as the comparisons of the parts, so an equality on the key parts reads by key; PostgreSQL 16 documentation,
+  9.25.5; <code>(a, b) IN (SELECT ...)</code>, <code>= ANY</code>, <code>ROW(a, b)</code> and a row outside a comparison are refused),
+  <code>IN (SELECT ...)</code>, <code>EXISTS</code>, scalar subqueries (correlated), <code>LIKE</code>/<code>ILIKE</code>,
   <code>~</code> and <code>!~</code> regular expressions (literals, <code>.</code>, bracket classes with ranges and <code>^</code>, groups, <code>|</code>, <code>* + ?</code>,
   anchors, <code>\d</code>, and <code>\</code> before a punctuation character). PostgreSQL syntax outside that list is refused, never read
   as something else: back-references (<code>\1</code>), <code>[[:digit:]]</code>-style classes, <code>\y \m \A \Z</code>, <code>\t \x41 \w \s</code> and
@@ -6900,7 +7217,7 @@ transactions are refused with <code>25006</code>; with <a href="#writes-as-dli-c
   letter PostgreSQL has no escape for answers 2201B (PostgreSQL manual, 9.7.3 "POSIX Regular Expressions").
   <code>SIMILAR TO</code> is not supported (42601),
   <code>BETWEEN</code>, <code>CASE</code>, casts, <code>row_number() OVER (PARTITION BY ... ORDER BY ...)</code>;</li>
-<li>functions: <code>count sum min max avg string_agg bool_and bool_or</code>, <code>upper lower trim
+<li>functions: <code>count sum min max avg string_agg bool_and bool_or</code> (also with <code>FILTER (WHERE ...)</code> and, inside the call, <code>ORDER BY</code>: 4.2.7 "Aggregate Expressions"), <code>upper lower trim
   length substr concat coalesce nullif abs round</code>, <code>version() current_database()
   current_schema() current_user</code>, <code>oliviadb_version() oliviadb_role() oliviadb_position()</code>;</li>
 <li>dates and times: a text literal or an untyped parameter compared with a <code>date</code> or
@@ -6913,8 +7230,17 @@ transactions are refused with <code>25006</code>; with <a href="#writes-as-dli-c
   time zone argument), <code>extract(field FROM ts)</code> and <code>date_part('field', ts)</code> (<code>year</code>,
   <code>month</code>, <code>day</code>, <code>hour</code>, <code>minute</code>, <code>second</code>, <code>milliseconds</code>, <code>microseconds</code>, <code>quarter</code>,
   <code>decade</code>, <code>century</code>, <code>millennium</code>, <code>dow</code>, <code>isodow</code>, <code>doy</code>, <code>week</code>, <code>epoch</code>), <code>now()</code>,
-  <code>current_date</code>. Other input forms of PostgreSQL (<code>3/1/2026</code>, month names) are refused with
-  22007, and the time zone is UTC;</li>
+  <code>current_date</code>. Other input forms of PostgreSQL (<code>3/1/2026</code>, month names) are refused with</li>
+<li>The session's time zone (<code>SET TIME ZONE</code> with an IANA name in any case, a number of hours positive
+  east of UTC, or an <code>INTERVAL</code>; <code>SHOW TIME ZONE</code> answers the name, or <code>&lt;-07&gt;+07</code> for an offset; the default
+  is UTC) is applied where PostgreSQL applies it: a timestamp with time zone is shown in it
+  (<code>2026-03-02 00:00:00+01</code>), a text without an offset is read in it (a time that does not exist or is
+  ambiguous as in the documentation, B.2), and <code>date_trunc</code>, <code>extract</code> (not <code>epoch</code>), <code>::date</code> and a
+  cast to text use its wall clock. A zone the database does not know is 22023, as is an unknown <code>client_encoding</code>
+  (the names of the documentation's table of character sets, compared without case and without <code>-</code>, <code>_</code> and
+  blanks). POSIX-style zone strings other than the database's names (<code>PST8PDT</code> is one) are 22023. Time zone
+  arguments (<code>date_trunc(field, ts, zone)</code>, <code>AT TIME ZONE</code>) are not supported. Binary results are
+  instants and unchanged;</li>
 <li><code>interval</code>: <code>interval '1 month'</code>, <code>interval '3' day</code>, <code>'2 hours'::interval</code>, <code>CAST(x AS
   interval)</code>; the input forms of PostgreSQL's <code>postgres</code> style (<code>1 year 2 mons 3 days
   04:05:06</code>, <code>2 days ago</code>, <code>@ 1 day</code>, <code>P1Y2M3DT4H5M6S</code>, <code>01:02:03.5</code>; a number without a unit is
@@ -6925,22 +7251,28 @@ transactions are refused with <code>25006</code>; with <a href="#writes-as-dli-c
   <code>timestamp</code>), <code>interval ± interval</code>, <code>-interval</code>, <code>interval * n</code>, <code>n * interval</code>, <code>interval
   / n</code>, <code>timestamp - timestamp</code> (an interval of days and time, never months), <code>date - date</code>
   (days), <code>date ± integer</code>, and <code>=</code>, <code>&lt;&gt;</code>, <code>&lt;</code>, <code>&gt;</code>, <code>BETWEEN</code>, <code>IN</code> on intervals, and <code>ORDER BY</code>, <code>GROUP BY</code>, <code>DISTINCT</code>, <code>min</code>, <code>max</code> and <code>count(DISTINCT)</code> of an interval value (a month
-  counts as 30 days, a day 24 hours: <code>1 day</code> and <code>24:00:00</code> are one group). So <code>ts &gt;= now() - interval '1 month'</code> works. Not supported:
-  <code>extract(... FROM interval)</code>, <code>justify_*</code>, <code>age()</code>, <code>interval(p)</code> precision, the
-  <code>sql_standard</code> and <code>iso_8601</code> output styles, intervals as columns, a <code>$n</code>
-  parameter as an operand of <code>timestamp ± $n</code> without a cast (write <code>$1::interval</code>), and <code>sum</code> or <code>avg</code> of an
-  interval. What is not supported is not always refused with <code>0A000</code>; the answers a client sees are:
-  <code>extract(day FROM interval '3 days 04:00:00')</code> is 22007 (<code>invalid input syntax for type timestamp with time
-  zone</code>), <code>sum(t1 - t2)</code> over intervals is 22P02 (<code>invalid input syntax for type numeric</code>), and the field
-  qualifiers <code>interval '1-2' year to month</code>, <code>interval '1 2:03:04' day to second</code> and <code>interval(0) '1.7 seconds'</code> are
-  42601 (a syntax error at the qualifier). Read each of them as "not supported";</li>
+  counts as 30 days, a day 24 hours: <code>1 day</code> and <code>24:00:00</code> are one group). So <code>ts &gt;= now() - interval '1 month'</code> works. <code>extract(field FROM interval)</code> (9.9.1: the fields as
+  the interval output function shows them, so <code>extract(minutes FROM interval '80 minutes')</code> is 20; <code>year</code>, <code>month</code>,
+  <code>day</code>, <code>hour</code>, <code>minute</code>, <code>second</code>, <code>milliseconds</code>, <code>microseconds</code>, <code>decade</code>, <code>century</code>, <code>millennium</code>, and <code>epoch</code> of
+  an interval without months; <code>quarter</code>, the weekday fields and <code>epoch</code> of an interval with months answer <code>0A000</code>,
+  the page gives no rule for them) and <code>sum</code> of intervals (an interval) work. Not supported:
+  <code>justify_*</code>, <code>age()</code>, <code>interval(p)</code> precision, the
+  <code>sql_standard</code> and <code>iso_8601</code> output styles, intervals as columns, and <code>avg</code> of an
+  interval. A parameter of type <code>interval</code> (OID 1186) is accepted in text and in binary format (the
+  <code>interval_recv</code> layout: microseconds int64, days int32, months int32; psycopg 3 sends a <code>timedelta</code>
+  so), and a parameter with no type that is added to or subtracted from a <code>timestamp</code> or
+  <code>timestamptz</code> (<code>now() - $1</code>) is read as an interval, as PostgreSQL 16 does for an unknown-type
+  operand (documentation 10.2, "Operators"); <code>$1::interval</code> is still the form that works for any other
+  place. What is not supported is not always refused with <code>0A000</code>; the answers a client sees are:
+  <code>avg</code> of intervals is 22P02, and the field
+  range qualifiers <code>interval '1-2' year to month</code> and <code>interval '1 2:03:04' day to second</code> are 0A000 (an interval
+  field range is not supported); <code>interval(0) '1.7 seconds'</code> is 42601 (a syntax error at the qualifier). Read each of
+  them as "not supported";</li>
 <li>types of expressions follow PostgreSQL: <code>10/3</code> is <code>int4</code> (integer division), <code>10.0/3</code>
-  <code>numeric</code>, <code>1.5::float8</code> <code>float8</code>, an aggregate or scalar subquery over <code>count</code> <code>int8</code>. One
-  exception: <code>sum</code> of an integer column is <code>numeric</code> here, where PostgreSQL's is <code>bigint</code> (PostgreSQL 16
-  documentation, 9.21 "Aggregate Functions": <code>bigint</code> for <code>smallint</code> or <code>int</code> arguments). So the division
-  that follows it is not an integer division: <code>sum(score) * 100 / 7</code> gives <code>9485.7142857142857143</code> where
-  PostgreSQL gives <code>9485</code>, and <code>sum(CASE WHEN ... THEN 1 ELSE 0 END) * 100 / count(*)</code> gives
-  <code>25.0000000000000000</code> for PostgreSQL's <code>25</code>;
+  <code>numeric</code>, <code>1.5::float8</code> <code>float8</code>, an aggregate or scalar subquery over <code>count</code> <code>int8</code>. <code>sum</code> of a
+  <code>smallint</code> or <code>int</code> is <code>bigint</code> (PostgreSQL 16 documentation, 9.21 "Aggregate Functions"), so the division that
+  follows it is an integer division (<code>sum(score) * 100 / 7</code> is <code>9485</code>), and a total past the <code>bigint</code> range fails with
+  22003; <code>sum</code> of a <code>bigint</code> is <code>numeric</code>;
   integer arithmetic stays in its width and fails with 22003 past it (<code>integer out of range</code>,
   <code>bigint out of range</code>), also in the RowDescription of a Describe;</li>
 <li><code>SET</code>, <code>RESET</code>, <code>SHOW</code>, <code>BEGIN</code>/<code>COMMIT</code>/<code>ROLLBACK</code> (each statement reads the newest
@@ -6952,10 +7284,8 @@ is SQLSTATE 42703 whatever the rows are, also on an empty result, with a false <
 and in the columns a client's Describe asks for (PostgreSQL 16 documentation, Appendix A).</p>
 <p>Not supported (refused by name): <code>UNION</code>/<code>INTERSECT</code>/<code>EXCEPT</code>, <code>RIGHT</code>/<code>FULL</code> joins,
 a join group that is not left-deep (<code>FROM a JOIN (b JOIN c ON ...) ON ...</code>) and an alias on a group
-(<code>FROM (a JOIN b ON ...) AS j</code>), which answer 42601 (a left-deep group
-in parentheses, <code>((a JOIN b ON ..) JOIN c ON ..)</code>, is read), an <code>ORDER BY</code> inside an aggregate
-(<code>string_agg(x, ',' ORDER BY y)</code>, 42601), <code>count(*) FILTER (WHERE ...)</code> (42601),
-window functions other than <code>row_number</code>, floating-point literals, <code>COPY</code> (0A000, also
+(<code>FROM (a JOIN b ON ...) AS j</code>), which answer 0A000 naming the form (a left-deep group
+in parentheses, <code>((a JOIN b ON ..) JOIN c ON ..)</code>, is read), window functions other than <code>row_number</code>, floating-point literals, <code>COPY</code> (0A000, also
 <code>COPY (SELECT ...) TO STDOUT</code>), the function call protocol. Texts compare by code points (no collations).</p>
 <h3 id="catalogs">Catalogs<a class="headerlink" href="#catalogs" title="Permanent link">&para;</a></h3>
 <p><code>information_schema</code> (<code>schemata</code>, <code>tables</code>, <code>views</code>, <code>columns</code>, <code>table_constraints</code>,
@@ -6965,13 +7295,20 @@ window functions other than <code>row_number</code>, floating-point literals, <c
 <code>format_type</code>, <code>pg_get_indexdef</code>, <code>pg_get_constraintdef</code>, <code>::regclass</code>. All show only
 what the session's profile lets it see. A few client queries that use constructs outside
 the subset are answered from the projection's own catalogs (psql's publications and
-triggers of a table, pgJDBC's primary and foreign key metadata; <code>oliviadb_sql::pgcat</code>).</p>
+triggers of a table, pgJDBC's primary and foreign key metadata; <code>oliviadb_sql::pgcat</code>).
+<code>pg_type</code> has a row for every type the projection sends or accepts, so a driver finds the OID of
+a RowDescription column: the types of the columns, <code>timestamp</code>, <code>interval</code> and its array type
+<code>_interval</code>, <code>int2vector</code>, and <code>name</code> with <code>_name</code>.</p>
 <p>Also answered (PostgreSQL 16 documentation, "System Catalogs", chapter 53): <code>pg_database</code>
 (the served database: owner, UTF8, libc provider, <code>C</code> collation, no access list), <code>pg_roles</code>
 and <code>pg_user</code> (the catalogs' owner and the session's own role, which can log in; no other
 attribute), an empty <code>pg_proc</code> (the projection defines no functions), and
 <code>(array)[n]</code> subscripts, <code>current_schemas</code>, <code>array_to_string</code>, <code>pg_encoding_to_char</code>,
-<code>replace</code>, <code>(VALUES ...) alias(columns)</code> in FROM. pgJDBC's <code>getIndexInfo</code> is answered with
+<code>replace</code>, <code>(VALUES ...) alias(columns)</code> in FROM, <code>x op ALL (array)</code>, <code>pg_get_keywords()</code> in
+FROM (the key words of PostgreSQL 16, Appendix C: <code>word</code>, <code>catcode</code>, <code>barelabel</code>, <code>catdesc</code>, <code>baredesc</code>; the
+two description columns use the wording of Appendix C, which the function's page leaves open), and
+<code>information_schema.sequences</code> and <code>pg_catalog.pg_sequences</code> with their columns and no rows (the projection has no
+sequences; Hibernate's <code>ddl-auto=validate</code> reads them first). pgJDBC's <code>getIndexInfo</code> is answered with
 the primary key of each table, one row per key part (<code>TYPE</code> 3, <code>ASC_OR_DESC</code> <code>A</code>).
 A table has no other index.</p>
 <p>Tested clients (what was run; <code>x</code> = works, read-only):</p>
@@ -7001,13 +7338,13 @@ A table has no other index.</p>
 </tr>
 <tr>
 <td>pgJDBC 42.7.15</td>
-<td>statements, prepared statements with server-side preparation and binary transfer, <code>ResultSetMetaData</code>, <code>DatabaseMetaData.getSchemas</code>, <code>getTables</code>, <code>getColumns</code>, <code>getPrimaryKeys</code>, <code>getImportedKeys</code>, <code>getIndexInfo</code>, <code>getTypeInfo</code>, <code>getBestRowIdentifier</code> (the primary key columns, so a grid can be edited), <code>getFunctions</code>, <code>getProcedures</code> (no rows: the projection defines no functions), <code>getTablePrivileges</code>, <code>getColumnPrivileges</code> (no rows: the projection has no GRANT, so every access list is empty and access is by the profile)</td>
+<td>statements, prepared statements with server-side preparation and binary transfer, <code>ResultSetMetaData</code>, <code>DatabaseMetaData.getSchemas</code>, <code>getTables</code>, <code>getColumns</code>, <code>getPrimaryKeys</code>, <code>getImportedKeys</code>, <code>getIndexInfo</code>, <code>getTypeInfo</code>, <code>getBestRowIdentifier</code> (the primary key columns, so a grid can be edited), <code>getFunctions</code>, <code>getProcedures</code> (no rows: the projection defines no functions), <code>getTablePrivileges</code>, <code>getColumnPrivileges</code> (SELECT only: the projection is read-only, and access is by the profile)</td>
 <td>x</td>
 </tr>
 <tr>
-<td>pgJDBC 42.7.4</td>
-<td><code>getIndexInfo</code> (it writes the schema and table as literals); <code>getPrimaryKeys</code> is refused with 42601</td>
-<td>partly</td>
+<td>pgJDBC 42.7.3 to 42.7.14 (statements read from the driver's classes; the driver itself was not run in 0.6.1)</td>
+<td><code>getIndexInfo</code> (42.7.4 writes the schema and table as literals), <code>getPrimaryKeys</code> (it reads the key with <code>(information_schema._pg_expandarray(i.indkey)).n</code>, which the projection answers from its key view), the type lookup by name that <code>getTypeInfo</code>, <code>setObject</code> and <code>getObject</code> use (<code>generate_series</code> over <code>current_schemas</code>), <code>getSQLKeywords</code> (<code>pg_get_keywords()</code>)</td>
+<td>x (unit tests on the driver's statements; before 0.6.1 <code>getPrimaryKeys</code> was 42601 and the type lookup 0A000)</td>
 </tr>
 <tr>
 <td>psycopg 3.3.10 and psycopg2 2.9.13 (Python 3.14)</td>
@@ -7018,6 +7355,11 @@ A table has no other index.</p>
 <td>pgJDBC 42.7.15, <code>setTransactionIsolation</code> and <code>getTransactionIsolation</code></td>
 <td><code>SHOW TRANSACTION ISOLATION LEVEL</code>, <code>SET SESSION CHARACTERISTICS</code></td>
 <td>x (always read committed)</td>
+</tr>
+<tr>
+<td>psqlodbc 18.00.0009 (the statements of its <code>PGAPI_ForeignKeys_new</code>, read from the tag's source: it schema-qualifies <code>generate_series</code> and <code>array_lower</code>; the driver itself was run only as 18.00.0008, whose statements are those of 17)</td>
+<td><code>SQLForeignKeys</code> by parent table and by child table</td>
+<td>x (unit and catalog tests on the driver's statements; 0.6.0 answered 42703 for 18.00.0009)</td>
 </tr>
 <tr>
 <td>psqlodbc 17 through unixODBC 2.3 (macOS, <code>isql</code> and a C program calling the ODBC catalog functions; statements read from the driver's own <code>CommLog</code>)</td>
@@ -7040,22 +7382,29 @@ driver jar named by <code>OLIVIADB_PGJDBC_JAR</code>; <code>OLIVIADB_PSQL</code>
 Index metadata beyond the primary key, <code>pg_description</code> comments and privileges
 (<code>datacl</code>) are empty or absent. Where the catalogs differ from PostgreSQL's in a way a tool can see:</p>
 <ul>
-<li><code>pg_class.relacl</code> and <code>pg_attribute.attacl</code> are <code>'{}'</code> (an empty list), where PostgreSQL's are NULL for
-  the default privileges: pgJDBC reads NULL as the owner's default of every privilege, so an empty list is what
-  keeps it from showing the tables as writable. psql's <code>\dp</code> prints a <code>col:</code> line per column under "Column
-  privileges" where PostgreSQL prints an empty cell.</li>
-<li>The owner's privileges are what ODBC's <code>SQLTablePrivileges</code> and <code>SQLColumnPrivileges</code> (psqlodbc 17) report: INSERT,
-  UPDATE, DELETE and REFERENCES = YES on the read-only projection, while pgJDBC's <code>getTablePrivileges</code> and
-  <code>getColumnPrivileges</code> answer no rows for the same tables. A tool that takes the ODBC answer for the truth treats the
-  tables as writable; they are not (a write is <code>25006</code>).</li>
-<li>psql 16 <code>\dx</code> works (no extensions); psql 19's <code>\dx</code> fails with <code>the function pg_available_extensions() in FROM is
-  not supported</code>. The tested psql is 16.</li>
+<li><code>pg_class.relacl</code> and <code>pg_attribute.attacl</code> are <code>{oliviadb=r/oliviadb}</code>: the owner holds SELECT and no other
+  privilege (the projection is read-only; a write is <code>25006</code>), where PostgreSQL's are NULL for the default
+  privileges. NULL is not used because a driver reads it as the owner's default of every privilege and would show the
+  tables as writable. psql's <code>\dp</code> therefore prints <code>oliviadb=r/oliviadb</code> under "Access privileges" and a <code>col:</code>
+  line per column under "Column privileges", where PostgreSQL prints an empty cell.</li>
+<li>Hibernate 6 and Spring Data JPA read the projection with <code>@Immutable</code> entities and <code>ddl-auto=validate</code> or <code>none</code>
+  (reported against 0.6.0 by a user: Hibernate 6.6, Spring Boot 3.5, pgJDBC 42.7.11; the catalog reads that stopped it
+  are fixed in 0.6.1, the row-value comparisons of composite keys by the entry on <code>(a, b) = (?, ?)</code>, but we did not
+  run Hibernate ourselves). Nothing is written: with <code>ddl-auto=create</code>, <code>create-drop</code> or <code>update</code> Hibernate logs each
+  refused DDL (<code>cannot execute CREATE in a read-only transaction</code>) as a warning and starts anyway, so those settings
+  do not fail and do not create anything.</li>
+<li>ODBC's <code>SQLTablePrivileges</code> and <code>SQLColumnPrivileges</code> (psqlodbc 17) and pgJDBC's <code>getTablePrivileges</code> and
+  <code>getColumnPrivileges</code> report SELECT, and nothing else, for the tables of the projection (grantor and grantee
+  <code>oliviadb</code>, not grantable): <code>information_schema.column_privileges</code> and <code>table_privileges</code> list the one privilege.
+  Before 0.6.4 ODBC reported INSERT, UPDATE, DELETE and REFERENCES = YES, and pgJDBC no rows.</li>
+<li>psql 16 <code>\dx</code> works (no extensions); psql 19's <code>\dx</code> calls <code>pg_available_extensions()</code>, which answers no rows from 0.6.4 on (before it failed with <code>the function pg_available_extensions() in FROM is not supported</code>). The tested psql is 16.</li>
 <li><code>pg_tables</code> lists the tables of the projection only, not the <code>pg_catalog</code> and <code>information_schema</code> tables
-  PostgreSQL lists, and <code>information_schema.columns</code> has no rows for <code>pg_tables</code>; <code>pg_matviews</code> and
-  <code>information_schema.constraint_column_usage</code> do not exist (42P01).</li>
-<li><code>::regclass</code> gives the name as text, not an oid: <code>'customer.customer'::regclass</code> alone works, and
-  <code>WHERE a.attrelid = 'customer.customer'::regclass</code> (the usual client form) answers 42883 (<code>cannot compare
-  16384 with customer.customer</code>).</li>
+  PostgreSQL lists, and <code>information_schema.columns</code> has no rows for <code>pg_tables</code>; <code>pg_matviews</code> (no rows: no materialized
+  views) and <code>information_schema.constraint_column_usage</code> (the columns of the primary and foreign keys) exist from 0.6.4 on
+  (they were 42P01).</li>
+<li><code>::regclass</code> shows the relation's name, and compared with a number (<code>WHERE a.attrelid =
+  'customer.customer'::regclass</code>, the usual client form) it is the relation's oid; a name that is no relation of the
+  projection is 42P01 there.</li>
 </ul>
 <h3 id="etl-and-bi-tools">ETL and BI tools<a class="headerlink" href="#etl-and-bi-tools" title="Permanent link">&para;</a></h3>
 <p>What was run against the projection of a schema-described store (the <code>shop</code> schema above: two
@@ -7084,7 +7433,7 @@ the statements below; a tool that needs more fails with the errors listed here.<
 <tr>
 <td>Session setup</td>
 <td><code>SET extra_float_digits</code>, <code>SET application_name</code>, <code>SET client_encoding</code>, <code>SET DateStyle</code>, <code>SET statement_timeout</code>, <code>SET search_path</code>, <code>RESET ALL</code>, <code>DISCARD ALL</code>, <code>SET TIME ZONE 'UTC'</code>, <code>SET NAMES 'UTF8'</code>, <code>SHOW TRANSACTION ISOLATION LEVEL</code>, <code>SHOW TIME ZONE</code></td>
-<td>works. The last four forms were refused before 0.6.0 (pgJDBC's <code>getTransactionIsolation</code> failed with 42601). <code>SET TIME ZONE</code> is stored and shown but not applied: timestamps are always sent in UTC with their offset, so the instants are right and the client converts</td>
+<td>works. The last four forms were refused before 0.6.0 (pgJDBC's <code>getTransactionIsolation</code> failed with 42601). <code>SET TIME ZONE</code> is applied (see <a href="#sql">SQL</a>); <code>SET intervalstyle</code> to <code>sql_standard</code>, <code>iso_8601</code> or <code>postgres_verbose</code> is refused with 0A000 (the interval styles other than <code>postgres</code> are not written), <code>RESET TIME ZONE</code> and <code>RESET ALL</code> reset the zone</td>
 </tr>
 <tr>
 <td>Transaction mode</td>
@@ -7315,6 +7664,8 @@ ROWS absent, writes refused.</p>
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

@@ -3535,6 +3535,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3623,6 +3639,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3735,6 +3947,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5120,6 +5360,8 @@
       
         
       
+        
+      
     
     
     
@@ -5460,6 +5702,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -5997,7 +6267,7 @@ A value that would silently wrap is refused with an error naming it.</p>
 <tr>
 <td>Lock wait</td>
 <td>no timeout (waits are cooperative, deadlocks are detected)</td>
-<td><code>docs/status.md</code>, "What is open"</td>
+<td><code>docs/engineering-notes.md</code>, "What is open"</td>
 <td>a lock timeout (design: section on transactions)</td>
 </tr>
 <tr>
@@ -6228,15 +6498,21 @@ well). The programs keep their symbol names (stripping them would give 23.4 MB a
 panic backtrace would name no function); separate symbol files as release assets are not made: the
 programs carry no DWARF, so a symbol file would only repeat the names. The Spring Boot starter still
 depends on the DL/I library (its template, transaction manager and metrics use its classes): an
-aggregate-only starter is a change of the Java repository, open.</p>
+aggregate-only starter is a change of the Java repository, open. The same holds for <code>spring-data-oliviadb</code>:
+it depends on <code>oliviadb-dli-mapping</code> and through it on <code>oliviadb-dli</code> (11.15 MB jar with the four native
+libraries in 0.6.1), because its repositories, template and mapping are the DL/I ones; an application that
+uses only typed aggregates through Spring Data still receives the DL/I engine. Splitting the aggregate
+repositories from the DL/I ones into two modules is the open design (issue 274).</p>
 <p>The release builds without debug info (<code>debug = 0</code>, <code>strip = "debuginfo"</code> in the workspace
 <code>Cargo.toml</code>; the release workflow fails an ELF file that carries it or is over 60 MB). Measured on a
 macOS arm64 host with the release profile (thin LTO), <code>liboliviadb_dli_jni.dylib</code> is <strong>4.4 MB</strong> built
 alone and <strong>5.2 MB</strong> built with the other release packages in one <code>cargo build</code> (feature unification
 adds about 0.7 MB). The macOS libraries of a release are built on Linux with <code>cargo zigbuild</code>
-(<code>tools/macos/cross-build.sh</code>) and were measured at 17 to 19 MB (issue 274, 0.5.5): the extra size is
-not from the Rust profile or from the packages built together, so it comes from that cross
-link. <strong>Open:</strong> link the macOS JNI library on a macOS host or find what the zig link keeps
+(<code>tools/macos/cross-build.sh</code>). They were 17 to 19 MB in 0.5.5 (issue 274); since 0.5.5 the exports are only
+the C interface (133 symbols in the JNI library, 93 in <code>liboliviadb_dli.dylib</code>, against 11,635 and 1,786), and
+in 0.6.1 the JNI library is 7.6 MB (aarch64) and 8.9 MB (x86_64), still above the 4.4 MB of the same library
+built on a macOS host: the rest of the extra size is not from the Rust profile or from the packages built
+together, so it comes from that cross link. <strong>Open:</strong> link the macOS JNI library on a macOS host or find what the zig link keeps
 (<code>-Wl,-dead_strip</code> is passed); until then the size check of the release workflow (60 MB) does not catch it.</p>
 <h3 id="open-designs-the-audit-asks-for">Open: designs the audit asks for<a class="headerlink" href="#open-designs-the-audit-asks-for" title="Permanent link">&para;</a></h3>
 <ol>
@@ -6400,6 +6676,8 @@ each with the error a caller gets when it is exceeded.</p>
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

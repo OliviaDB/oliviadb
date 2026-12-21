@@ -3720,6 +3720,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3808,6 +3824,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3920,6 +4132,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5305,6 +5545,8 @@
       
         
       
+        
+      
     
     
     
@@ -5645,6 +5887,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6227,7 +6497,7 @@ a migration is weeks of work and one risky switch.</p>
 <li>the application is <strong>already well served</strong> by its database. The measured comparisons against
   PostgreSQL that exist are listed, with their conditions, on the <a href="../performance/">evidence page</a>;
   none is a claim about every workload, so measure your own;</li>
-<li>you need a feature that is not here yet. <a href="../status/#what-is-open">Gaps and plans</a> lists them.
+<li>you need a feature that is not here yet. <a href="../engineering-notes/#what-is-open">Gaps and plans</a> lists them.
   <code>oliviadb schema import-ddl</code> proposes a <code>.olv</code> file from SQL DDL
   (<a href="#convert-the-ddl-to-a-draft">convert the DDL</a>); it is a draft for review, and what it
   refuses is listed.</li>
@@ -7469,7 +7739,7 @@ fresh tenant per test so tests do not see each other's data: <a href="../testing
 <div class="highlight"><pre><span></span><code><span class="c1"># Python: needs Docker and an image of the server.</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.testing</span><span class="w"> </span><span class="kn">import</span> <span class="n">OliviaDbContainer</span>
 
-<span class="k">with</span> <span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s2">"ghcr.io/oliviadb/oliviadb:0.6.1"</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>   <span class="c1"># see testing.md for the calls</span>
+<span class="k">with</span> <span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s2">"ghcr.io/oliviadb/oliviadb:0.6.4"</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>   <span class="c1"># see testing.md for the calls</span>
     <span class="o">...</span>
 </code></pre></div>
 <p><strong>What 0.5.0 adds</strong> (the work of <a href="https://github.com/OliviaDB/oliviadb/issues/119">issue 119</a>; the
@@ -7795,6 +8065,8 @@ restored directory holds the trees.</p>
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

@@ -3400,6 +3400,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3488,6 +3504,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3600,6 +3812,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5123,6 +5363,8 @@
       
         
       
+        
+      
     
     
     
@@ -5463,6 +5705,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -5835,6 +6105,10 @@ request paths or caller identities.</p>
 <td>the active memtable, full memtables waiting for their flush, and the memory the tree holds</td>
 </tr>
 <tr>
+<td><code>oliviadb_memtable_used_bytes</code>, <code>oliviadb_memtable_budget_bytes</code></td>
+<td>the memtable bytes all trees of the process hold together and the budget they share (<code>memtable_mb</code>; the budget series is absent when none is set). A tree flushes early once the first passes the second; the same two numbers are <code>memtable.used_bytes</code> and <code>memtable.budget_bytes</code> of <code>GET /v1/admin/stats</code>, which also has <code>memtable_bytes</code> per tree</td>
+</tr>
+<tr>
 <td><code>oliviadb_tree_wal_bytes{tree}</code>, <code>oliviadb_tree_sst_bytes{tree}</code>, <code>oliviadb_tree_manifest_bytes{tree}</code></td>
 <td>the current log file (preallocated space included), table files, manifest</td>
 </tr>
@@ -5896,7 +6170,10 @@ limits and omits the rows. It takes work, unlike a SQL <code>EXPLAIN</code> with
 <p><code>stats.phase_ns</code> and <code>stats.phase_count</code> carry, per phase, the time and the number of sections
 timed. Besides <code>storage.lock_wait</code> there is <code>storage.lock_hold</code>: the time the request held a
 storage lock, which is what a queued writer waits behind (a long read guard blocks a writer
-even on a fast network, so read both). <code>storage.sync</code> is the time in a log sync the request ran
+even on a fast network, so read both). It is timed in agent memory's locks, in a native transaction
+(the tree's write lock while it commits, and the key locks of a pessimistic attempt), in a plain
+write of the tree, and in a DL/I call (the system lock while the call runs). The read guard of a
+plain tree read is not timed: only the wait for it is (<code>storage.lock_wait</code>). <code>storage.sync</code> is the time in a log sync the request ran
 itself; a write that joined another request's group commit shows <code>storage.group_commit_wait</code>
 instead. The <code>tree</code> label of the storage metrics is the tree's name (<code>durable</code>, <code>session</code>,
 <code>state</code>) and nothing else: no tenant, account number or key appears in a label.
@@ -6066,6 +6343,8 @@ on the host makes the measurements noisy.</p>
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

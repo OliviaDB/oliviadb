@@ -3673,6 +3673,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3761,6 +3777,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3873,6 +4085,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5258,6 +5498,8 @@
       
         
       
+        
+      
     
     
     
@@ -5598,6 +5840,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6697,6 +6967,12 @@ checkpoint take one child: a second run that continues from the same parent gets
 writes anything. <code>deleteThread(id)</code> removes every document of the thread. Not in the JavaScript package, because
 LangGraph.js's interfaces have no counterpart: transcripts, delete by run, copy, prune, a TTL per put (the store has one <code>defaultTtl</code> for all puts), and the
 client-side embedding function of the Python store (the server's search ranks a <code>query</code>).</p>
+<p><strong>A thread written by 0.6.0 or earlier cannot be forked.</strong> Those releases numbered channel versions with
+integers, so a fork from an older checkpoint (<code>updateState</code>) repeated the version numbers of the original branch's
+later steps and overwrote its values. From 0.6.1 new threads use strings that are their own on each fork; a thread
+that already has integer versions goes on with integers (the two kinds do not compare), and a <code>put</code> whose parent is
+not the thread's newest checkpoint is refused with <code>LegacyThreadForkError</code>. Reading and continuing such a thread work
+as before. To fork, start a new thread (copy the state into it with <code>getTuple</code> and <code>put</code>).</p>
 <h3 id="langgraph-js-store">Store<a class="headerlink" href="#langgraph-js-store" title="Permanent link">&para;</a></h3>
 <!-- test: adapters-js/3-store.ts -->
 <div class="highlight"><pre><span></span><code><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@olivia-db/client"</span><span class="p">;</span>
@@ -6727,6 +7003,17 @@ list is its JSON text as Python's <code>json.dumps</code> writes it). The values
 reads the type <code>json</code>; the default serde of the Python package writes <code>msgpack</code>, which LangGraph.js does not read.
 For threads that both languages use, give the Python checkpointer <code>JsonSerde</code>, which writes <code>json</code> (plain data:
 the message classes of the two languages serialize differently):</p>
+<p>A thread can be continued by the other language. Channel versions are strings in both (the integer part plus one
+and a random fraction); a thread whose versions are integers (written by <code>@olivia-db/langgraph</code> 0.6.0) goes on with
+integers in Python and in JavaScript, because the two kinds do not compare with each other. <code>JsonSerde</code> writes <code>None</code>
+as the type <code>json</code> (the text <code>null</code>; LangGraph.js does not read the type <code>null</code>, as <code>@olivia-db/langgraph</code> now does for
+data of Python's default serde), an <code>Interrupt</code> as LangChain's constructor envelope (<code>{"lc": 2, "type": "constructor",
+"id": ["langgraph", "types", "Interrupt"], "kwargs": {"value", "id"}}</code>: Python reads it back as an <code>Interrupt</code>, so a
+graph that calls <code>interrupt()</code> is resumed with <code>Command(resume=...)</code>; LangGraph.js reads plain data) and the exception
+of a failed node, the pending write <code>__error__</code>, as <code>{"error": class name, "message"}</code> (read back as a dict; the node
+runs again when the thread is continued). Other LangGraph objects (messages,
+dataclasses) are still a <code>TypeError</code> at the write. A thread written with Python's default serde is refused by
+JavaScript with a message that names <code>JsonSerde</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb_langgraph</span><span class="w"> </span><span class="kn">import</span> <span class="n">JsonSerde</span><span class="p">,</span> <span class="n">OliviaDBSaver</span>
 
 <span class="n">saver</span> <span class="o">=</span> <span class="n">OliviaDBSaver</span><span class="p">(</span><span class="n">client</span><span class="p">,</span> <span class="n">root</span><span class="o">=</span><span class="p">(</span><span class="s2">"langgraph"</span><span class="p">,</span> <span class="s2">"shared"</span><span class="p">),</span> <span class="n">serde</span><span class="o">=</span><span class="n">JsonSerde</span><span class="p">())</span>   <span class="c1"># Python</span>
@@ -6879,6 +7166,8 @@ for it. Then read the same thread from our Python service with JsonSerde.
       
         <script src="../../assets/diagram-zoom.js"></script>
       
+        <script src="../../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

@@ -3400,6 +3400,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3488,6 +3504,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3600,6 +3812,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -4987,6 +5227,8 @@
       
         
       
+        
+      
     
     
     
@@ -5471,6 +5713,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6082,7 +6352,7 @@ by a rule below the first; a one-word name is not matched by the lower rules; a 
 sharing a first word never join (as long as the threshold is a real one: a <code>match_threshold</code> of 0, which the server
 accepts, is reached by a score of 0, "no rule matched", and then any name joins the tenant's only entity). A deployment that would rather keep two entities and join them
 with <code>memory_add_alias</code> sets 1.0, or above, and loses the matches in the table.</p>
-<p>The 0 % holds for this set only. In a labelled set with transposed real names (<code>Elisa</code> and <code>Elias</code>, <code>Brian</code> and <code>Brain</code>) the 0.6.0 swap rule joined 13 of 43 different pairs at the default; since 0.6.1 the swap rule scores 0.80 and joins only below the default threshold. Known open: an apposition (<code>Cleo Park, the engineer</code> and <code>Cleo Park, the pianist</code>) is not a qualifier and a title that tells the sex of a person is not yet told apart.</p>
+<p>The 0 % holds for this set only. In a labelled set with transposed real names (<code>Elisa</code> and <code>Elias</code>, <code>Brian</code> and <code>Brain</code>) the 0.6.0 swap rule joined 13 of 43 different pairs at the default; since 0.6.1 the swap rule scores 0.80 and joins only below the default threshold. Known open: an apposition (<code>Cleo Park, the engineer</code> and <code>Cleo Park, the pianist</code>) is not a qualifier The titles Mr and Mrs, Ms, Miss are told apart since 0.6.4 (<code>Mr. John Smith</code> and <code>Mrs. John Smith</code> are two entities).</p>
 <p>The same-name rule is separate from the threshold: <code>Ada Fox (the pianist, not the engineer)</code> after
 <code>Ada Fox (the engineer)</code>, or a different <code>date_of_birth</code>, makes a second entity of the same name; a
 call that carries neither goes to the first one. That removes the 40 false merges of the set; the cost is that a person
@@ -6157,7 +6427,7 @@ entities, to be joined with <code>memory_add_alias</code>.</p>
 </table>
 <p>The value rule is the part of the missed duplicates that matching does not touch
 (<code>30 seconds</code> and <code>30s</code> stay two values, <code>Supersede</code> in the history). <code>dedupe_cos</code> acts when a pack
-is built, not when a fact is written, so it cannot merge or lose a stored fact; it is not
+is built, not when a fact is written, so it cannot merge or lose a stored fact (what a pack leaves out as a near-duplicate is counted in the recall answer as <code>deduped</code>, and texts that differ in a number, a date or an identifier are never dropped for each other); it is not
 measured here (a labelled set for it needs paraphrased episodes and an embedder).</p>
 <h2 id="to-rerun">To rerun<a class="headerlink" href="#to-rerun" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>tools/bench/dedup/run.sh<span class="w">                </span><span class="c1"># builds the harness, runs the 920 pairs, prints the table</span>
@@ -6296,6 +6566,8 @@ tools/bench/dedup/run.sh on it, and show me which of them are missed duplicates 
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

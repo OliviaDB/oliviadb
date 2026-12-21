@@ -3400,6 +3400,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3488,6 +3504,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3600,6 +3812,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5455,6 +5695,8 @@
       
         
       
+        
+      
     
     
     
@@ -5795,6 +6037,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6481,7 +6751,8 @@ writes: not frozen
 server, and answers the report of <code>oliviadb check</code> (<code>result</code>: <code>clean</code>, or the findings with
 their codes, listed in "Reference: integrity check" below). <code>GET /v1/admin/stats</code> gives per
 tree its commits, bytes logged, flushed and compacted, last version, block cache hits and
-misses, and <code>frozen</code>.</p>
+misses, and <code>frozen</code>. On a server with a <code>dli</code> section the check also reads every DL/I database (its <code>databases</code>
+member, with the record locality) and holds the DL/I system while it runs.</p>
 <p><strong>The server does not start</strong>: that is when a check matters most, and <code>GET /v1/admin/check</code>
 needs a running server. <code>oliviadb check --server-dir DIR</code> checks the data directory without it:
 every table of the three trees read in full (block checksums, entry order, the manifest's
@@ -6625,6 +6896,7 @@ tool such as <code>reorg</code> or <code>restore</code>, ran on it); run <code>o
 warning. An incomplete last record (<code>bytes_cut</code>) is reported whatever the marker says. The
 zero-filled space a preallocated log ends in (below) is not an incomplete record and is not
 counted in it.</p>
+<p>The recovery line also says when there is no marker: it was an unclean stop, or a server of an older version (0.5.x) started on the directory after the orderly stop and removed the marker, even if that start then failed. A start of an older version on a directory of a newer one therefore leaves the next start with no version to name: the recovery line is all it prints.</p>
 <p><strong>Preallocated write-ahead logs.</strong> The logs of agent memory, agent state and the DL/I stores
 keep 4 MiB of zero-filled space ahead of the data they hold, so that a log sync persists the
 data and not also a new file length: a sync point of a DL/I program (an <code>ISRT</code>, or a <code>GHU</code> and
@@ -7692,7 +7964,7 @@ volume stays one unparsable fragment and is not glued to the entry after it.</p>
 </tr>
 <tr>
 <td><code>native</code></td>
-<td>a request of the native binary protocol: its <code>method</code> and <code>path</code> as the HTTP routes name them; also the event lines of the native aggregate API (<code>event</code> <code>txn</code>, <code>proposal.submit</code>, <code>proposal.approve</code>, ...)</td>
+<td>a request of the native binary protocol: its <code>method</code> and <code>path</code> as the HTTP routes name them; also the event lines of the native aggregate API (<code>event</code> <code>txn</code>, <code>proposal.submit</code>, <code>proposal.approve</code>, ...) when the request came over the native protocol (the same events of a request that came over HTTP, <code>POST /v1/proposals</code> for one, say <code>http</code>)</td>
 </tr>
 <tr>
 <td><code>http</code> (event <code>memory.view</code>)</td>
@@ -7901,8 +8173,10 @@ open in process PID</code>; it does not wait. The lock goes with its process, a 
 a crash leaves no lock to clear. <code>check</code>, <code>extract</code> and <code>backup</code> with <code>--online</code> read a copy
 and run beside the store's opener; without <code>--online</code> they need the store free.</p>
 <p>Exit codes: 0 done (check: clean, or information only), 1 the check found warnings
-(<code>status</code>: the node is frozen), 2 the check found errors, 3 the command failed (usage,
-I/O, a refused request).</p>
+(<code>status</code>: the node is frozen), 2 the check found errors, or <code>oliviadb load</code> refused the data
+(a key already stored, a segment out of hierarchic sequence, a duplicate key, bad input text;
+the message names the first key already stored and points to <code>--replace</code>), 3 the command
+failed (usage, I/O, a refused request).</p>
 <h2 id="integrity-check-oliviadb-check">Reference: integrity check (<code>oliviadb check</code>)<a class="headerlink" href="#integrity-check-oliviadb-check" title="Permanent link">&para;</a></h2>
 <p>Read-only, at one version (an MVCC snapshot). <code>--online</code> first takes a snapshot of the
 live stores (the backup's copy, below, into a temporary directory) and checks it, so it
@@ -8099,7 +8373,7 @@ streams the loaded entries into a dedicated retained WAL generation in bounded-m
 before the manifest edit publishes the tables, so PITR recovers the load exactly without
 replaying it into memory on later opens. Limits: field values must fit their fields (an error
 names the field).</p>
-<p><strong>Replacing a database that holds data.</strong> <code>oliviadb load</code> refuses an extract whose keys overlap the keys the store already holds ("the tree already holds keys in its range", exit 3).
+<p><strong>Replacing a database that holds data.</strong> <code>oliviadb load</code> refuses an extract whose keys overlap the keys the store already holds (the message names the segment key already stored and points to <code>--replace</code>; exit 2, a refusal by the data).
 <code>oliviadb load --replace</code> (text format) puts the extract in place of the database's contents,
 all or nothing: the whole extract is read and checked with the database untouched, then the old
 segments, their index entries and the new ones are written as one commit, so a refused extract
@@ -8139,7 +8413,7 @@ loaded, the segments dropped as deleted and the control records skipped.</p>
 <tr>
 <td><code>hd</code></td>
 <td>an HD Reorganization Unload data set with its RDWs</td>
-<td>the HD Reorganization Unload record layout (status.md, "Replica")</td>
+<td>the HD Reorganization Unload record layout (engineering-notes.md, "Replica")</td>
 </tr>
 <tr>
 <td><code>hisam</code></td>
@@ -8430,7 +8704,10 @@ synonyms.</p>
   layout; <code>json</code> prints the canonical JSON.</li>
 <li><code>oliviadb schema export --lib DIR...</code> prints the schema of DBDGEN and PSBGEN libraries: a
   migrated IMS database in the new form (every attribute the IR has no field for is kept in
-  <code>ims</code> members, so nothing is lost).</li>
+  <code>ims</code> members, so nothing is lost). <code>--name NAME</code> is the name of the schema written (<code>schema NAME
+  version 1</code>, default <code>imported</code>); it does not choose a database: every DBD and PSB under <code>--lib</code> is
+  exported, so a library that holds two databases gives both (export one by giving <code>--lib</code> a directory
+  with its DBD and PSBs only).</li>
 <li><code>oliviadb schema plan NEW --against STORE|FILE</code> lists what the new version changes against
   the schema deployed in the store (or, before the first deployment, the store's DBD and
   PSB libraries given with <code>--lib</code>; or a schema file) and refuses breaking changes (exit
@@ -8572,6 +8849,8 @@ synonyms.</p>
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

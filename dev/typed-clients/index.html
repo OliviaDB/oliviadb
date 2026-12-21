@@ -3630,6 +3630,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3718,6 +3734,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3830,6 +4042,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5215,6 +5455,8 @@
       
         
       
+        
+      
     
     
     
@@ -5568,6 +5810,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -5899,14 +6169,17 @@ per node type, its paths, <code>Index</code>, and <code>BankDb</code>. Compile t
 <div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>codegen<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>ts<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>.
 </code></pre></div></p>
 <p>One module, <code>bank_app.ts</code>, on <code>@olivia-db/client</code>. Node.js 22.18 or later runs it as it
-is; <code>tsc --strict</code> checks it with your code.</p>
+is; <code>tsc --strict</code> checks it with your code. <code>--package NAME</code> names the module (<code>NAME.ts</code>).</p>
 </div>
 <div class="tabbed-block">
 <p><!-- test: typed-python/gen.sh -->
 <div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>codegen<span class="w"> </span>bank.olv<span class="w"> </span>--lang<span class="w"> </span>python<span class="w"> </span>--profile<span class="w"> </span>app<span class="w"> </span>--out<span class="w"> </span>.
 </code></pre></div></p>
 <p>A package <code>bank_app</code> (typed, with <code>py.typed</code>) on the <code>oliviadb</code> client. Run <code>mypy
---strict</code> on your code to have the profile checked before it runs.</p>
+--strict</code> on your code to have the profile checked before it runs. <code>--package NAME</code> names
+the package directory (with <code>--api 2</code>, the module <code>NAME.py</code>). For Rust, <code>--package NAME</code>
+is the crate name in <code>Cargo.toml</code>; two profiles of one schema need two names in one
+workspace. A name the language cannot use is refused.</p>
 </div>
 </div>
 </div>
@@ -6412,7 +6685,7 @@ java<span class="w"> </span>-Djavax.net.ssl.trustStore<span class="o">=</span>ol
   <code>each(n)</code> cut is <code>Children.page(account.entries())</code>, a <code>Page</code> whose <code>next()</code> goes to
   <code>afterNext</code>. <code>lookup</code> of a <code>unique</code> index gives <code>Optional&lt;LookupHit&lt;R&gt;&gt;</code>: the path of the node the
   index found (which entry, for an index on a child type), its record's path and the root. A
-  <code>ref</code> field is the target's key (<code>Ref.to(Customer.key("C1"))</code>, text <code>C1</code>, not <code>Customer/C1</code>; Rust, TypeScript and Python build one the same way from a typed node path, and <code>key_parts()</code> (<code>keyParts</code> in TypeScript and Java) gives its decoded key parts, so a key with a space, <code>,</code> or <code>/</code> needs no encoding by the caller; in Rust, TypeScript and Python <code>ref.key()</code> gives the target's typed key where the type has no parent and no twins (Rust <code>let k: MerchantKey = txn.merchant.key()?; db.get(k)</code>, TypeScript <code>const k: MerchantKey = txn.merchant.key(); await db.get(k)</code>, Python <code>k: MerchantKey = txn.merchant.key(); db.get(k)</code>; in TypeScript and Python <code>MerchantKey</code> is the typed path <code>Merchant.key("M1")</code>, and <code>key()</code> of a reference to a type with a parent or twins raises, in Python mypy refuses it); Java cannot derive the path class from <code>Ref&lt;T&gt;</code>, so there the typed key of a reference is <code>Merchant.of(ref)</code>, and <code>Ref</code> has no <code>Default</code>, so a model cannot hold an empty reference);
+  <code>ref</code> field is the target's key (<code>Ref.to(Customer.key("C1"))</code>, text <code>C1</code>, not <code>Customer/C1</code>; Rust, TypeScript and Python build one the same way from a typed node path, and <code>key_parts()</code> (<code>keyParts</code> in TypeScript and Java) gives its decoded key parts, so a key with a space, <code>,</code> or <code>/</code> needs no encoding by the caller; in Rust, TypeScript and Python <code>ref.key()</code> gives the target's typed key where the type has no parent and no twins (Rust <code>let k: MerchantKey = txn.merchant.key()?; db.get(k)</code>, TypeScript <code>const k: MerchantKey = txn.merchant.key(); await db.get(k)</code>, Python <code>k: MerchantKey = txn.merchant.key(); db.get(k)</code>; in TypeScript and Python <code>MerchantKey</code> is the typed path <code>Merchant.key("M1")</code>, and <code>key()</code> of a reference to a type with a parent or twins raises, in Python mypy refuses it); Java cannot derive the path class from <code>Ref&lt;T&gt;</code>, so there the typed key of a reference is <code>Merchant.of(ref)</code>, and <code>Ref</code> has no <code>Default</code>, so a model cannot hold an empty reference); <code>Ref.to(path)</code> writes every level of the path, which is right for a reference that starts at the root (<code>ref Merchant</code>) and wrong for a relative one (<code>ref ../Account</code> stores only the account's own key, <code>A1</code>, and the server refuses <code>C1/A1</code>); for each reference field of a type the generated code has, whose levels have unique keys, the generated model has a constructor of exactly the levels the field stores: Python <code>Card.account_ref("A1")</code> (a static method, typed <code>Ref[Account]</code>), TypeScript <code>Card.accountRef("A1")</code>, Rust <code>Card::account_ref("A1")</code>, Java <code>Card.accountRef("A1")</code>; an absolute reference to a child type takes the key parts of each level in order (a part name two levels share gets the type's name in front); API 2 code has none yet);
   <code>db.get(Customer.of(account.customer()))</code> follows it where the profile grants the read. A
   profile's <code>list ... limit N</code> is the default of that listing and <code>limit(n)</code> above it throws before
   sending. In Java every model keeps the path the answer named for it (<code>path()</code>, and <code>node()</code> for
@@ -6586,7 +6859,11 @@ java<span class="w"> </span>-Djavax.net.ssl.trustStore<span class="o">=</span>ol
   <code>watch_stream</code>). In Java the two are different classes, so the wrong one does not compile:
   <code>watch(..).send()</code> is a method of <code>BankHttpDb</code>, <code>watch(..).stream()</code> of <code>BankNativeDb</code> (both
   generated when the profile grants a watch); <code>BankDb</code> takes either transport and has no watch. Each change has its operation, path and the node before and after as models
-  of the types under the watched path.
+  of the types under the watched path. A position as <code>from</code> is <strong>exclusive</strong>: the stream starts after
+  the change at that position (a change's own <code>position</code> is where to resume after it), so a consumer
+  that stores the position of the last change it handled and resumes from it sees each change once
+  and never the last one again (spec <code>native-protocol.md</code> 4, "Starting a change stream"; test
+  <code>from_a_position_starts_after_the_change_at_that_position</code>, <code>oliviadb-server/tests/native_credit.rs</code>).
 * <strong>Untyped access</strong> stays for tools and dynamic paths: <code>get_untyped</code>, <code>list_untyped</code>
   (<code>getUntyped</code>, <code>listUntyped</code>) on a <code>Path</code>, with the fields as JSON.</p>
 <h2 id="concurrency-and-lifecycle">Concurrency and lifecycle<a class="headerlink" href="#concurrency-and-lifecycle" title="Permanent link">&para;</a></h2>
@@ -7000,7 +7277,8 @@ server chooses the index (<code>GET /v1/find/{type}</code>, see <a href="../quer
 synchronous index serves (422 <code>no-index</code>); a find never scans.</p>
 <p>A find is written for an index that is ordered, synchronous (not <code>async</code>), not partial, has no expression
 part, whose parts are text or integer fields (or key parts) the profile shows, and for which the profile
-has <code>lookup &lt;index&gt; -&gt; &lt;aggregate&gt;</code>; with <code>--admin</code> every such index of the schema. Two indexes with the
+has <code>lookup &lt;index&gt; -&gt; &lt;aggregate&gt;</code>; with <code>--admin</code> every such index of the schema. A grant <code>get X/{id}/**</code> shows the
+fields of <code>X</code> and of every type below it, as <code>get X/{id}</code> does, so it gives the same finds. Two indexes with the
 same parts give one find. The name is the node type and the fields: for <code>index card_by_pan on
 Customer/Card(pan)</code> it is <code>find_card_by_pan(pan)</code> in Rust and Python, <code>findCardByPan(pan)</code> in
 TypeScript and a static <code>findCardByPan(pan)</code> in the generated Java class. Each returns a <code>Find</code> of the
@@ -7272,6 +7550,8 @@ balance in one transaction, with a test against a local server.
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

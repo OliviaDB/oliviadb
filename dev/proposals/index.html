@@ -3593,6 +3593,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3681,6 +3697,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3793,6 +4005,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5178,6 +5418,8 @@
       
         
       
+        
+      
     
     
     
@@ -5518,6 +5760,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6089,11 +6359,14 @@ audit log keeps what it logged: do not put personal data in a reason.</p>
 <p>The audit log records a proposal's <code>reason</code>, and the <code>decision</code> of an approval or rejection,
 verbatim. A server that must keep free text out of it, as the text of SQL statements is kept
 out, sets <code>"audit_proposal_text": "redacted"</code> in its configuration: the lines then carry
-<code>reason_bytes</code> and <code>reason_sha256</code> (and the same for <code>decision</code> and <code>error</code>) instead of the
-text, and the digest lets you match a line with the proposal you hold. The digest is a plain SHA-256 of the
-text, with no secret in it: it keeps the text from being read in the log, not from being confirmed. A short or
-guessable <code>reason</code> (<code>ok</code>, <code>yes</code>, a customer number) can be found by hashing the likely values and comparing, so
-do not rely on <code>redacted</code> to hide such a text; it is meant for free text that cannot be guessed.</p>
+<code>reason_bytes</code> and <code>reason_hmac_sha256</code> (and the same for <code>decision</code> and <code>error</code>) instead of the
+text, and the digest lets you match a line with the proposal you hold. The digest is an HMAC-SHA-256 of the
+text under a key that only the server holds (derived from <code>master.key</code> in the data directory, so it is the same
+after a restart, and never written to the log): whoever reads the log cannot hash guessed values (<code>ok</code>, <code>yes</code>, a
+customer number) and compare, as they could with a plain hash. It keeps the text from being read or confirmed
+from the log alone; it does not hide the text from someone who also holds the master key, and equal texts give equal
+digests, so the log shows that two reasons are the same. Earlier releases wrote an unkeyed <code>reason_sha256</code>; a
+log that holds both forms was written by both.</p>
 <p>Erasing needs a confirmation, as <code>memory_erase_subject</code> does: the first call answers 202 with
 <code>input_required</code> (the URL where another principal with the admin profile confirms,
 <code>POST /v1/admin/confirmations/{nonce}</code>) and a <code>request_state</code>; the same request with that
@@ -6283,6 +6556,8 @@ do not rely on <code>redacted</code> to hide such a text; it is meant for free t
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

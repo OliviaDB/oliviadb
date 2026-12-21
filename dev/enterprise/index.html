@@ -3400,6 +3400,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3488,6 +3504,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3600,6 +3812,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -3878,6 +4118,17 @@
     <span class="md-ellipsis">
       
         What each edition has
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#support" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Support
       
     </span>
   </a>
@@ -5084,6 +5335,8 @@
       
         
       
+        
+      
     
     
     
@@ -5437,6 +5690,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -5509,6 +5790,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#support" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Support
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#pricing" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5562,7 +5854,7 @@
 
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- editions-reviewed: 0.6.1 -->
+<!-- editions-reviewed: 0.6.4 -->
 <h1 id="oliviadb-enterprise">OliviaDB Enterprise<a class="headerlink" href="#oliviadb-enterprise" title="Permanent link">&para;</a></h1>
 <p>OliviaDB Enterprise is the commercial edition of OliviaDB. It is the open core, unchanged, with
 a layer on top for what production systems with mainframe data and strict availability need:
@@ -5574,7 +5866,7 @@ programs.</p>
 <li>the database must keep serving when a machine fails, without losing an acknowledged write;</li>
 <li>your IMS applications use DEDBs, MSDBs or HALDB (PHDAM, PHIDAM) databases;</li>
 <li>you move IMS data by its unloads, or keep a replica current from IMS logs;</li>
-<li>agents should read the live IMS data through agent PSBs with row filters and masks.</li>
+<li>agents should search, watch and read as of a past time a replica of the IMS data, through agent PSBs with row filters and masks (reading the data live under a view PSB, with the same filters and masks, is in the open core).</li>
 </ul>
 <p>Everything else (the engine, agent memory, the network API and native protocol, MCP, the SQL
 projection, full-function DL/I with its C ABI and DL/I server, the client libraries) is in the
@@ -5699,7 +5991,12 @@ open core and the same in both editions.</p>
 <td>yes</td>
 </tr>
 <tr>
-<td>Agent data access: IMS databases under agent PSBs over MCP and HTTP (<a href="../agent-data/">agent data access</a>), the semantic catalog from COBOL (<a href="../semantic-catalog/">semantic catalog</a>)</td>
+<td>DBD/PSB-described data under a view PSB (SENSEG, SENFLD, ROWS with the caller's attributes, MASK), read live with the copybook's field names: MCP <code>dli_read</code>, <code>GET /v1/dli/...</code>, SQL users (<a href="../agent-data/#open-core-and-enterprise">agent data access</a>)</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Agent data access to a replica of IMS databases: <code>data_recall</code> search, <code>data_watch</code>, catalog and navigation tools, reads as of a past time, served by <code>oliviadb-agent-server</code> and <code>oliviadb-agent-mcp</code>; the semantic catalog built from COBOL programs, <code>oliviadb-catalog</code> (<a href="../agent-data/">agent data access</a>, <a href="../semantic-catalog/">semantic catalog</a>)</td>
 <td>no</td>
 <td>yes</td>
 </tr>
@@ -5712,11 +6009,68 @@ open core and the same in both editions.</p>
 </table>
 <p>What the open core refuses it refuses loudly: a DEDB or HALDB database, or an IMS unload
 format, gets an error naming the extension it needs, never a silent fallback.</p>
+<h2 id="support">Support<a class="headerlink" href="#support" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Open core</th>
+<th>Enterprise</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Support</td>
+<td>community: GitHub issues and discussions</td>
+<td>commercial support from the engineers who build OliviaDB, by e-mail and a support portal</td>
+</tr>
+<tr>
+<td>Response times</td>
+<td>best effort</td>
+<td>a service-level agreement with response times by severity; 24x7 for production-down incidents</td>
+</tr>
+<tr>
+<td>Ticket priority</td>
+<td>the public queue</td>
+<td>priority: your tickets are triaged and fixed first</td>
+</tr>
+<tr>
+<td>Fixes for the release you run</td>
+<td>in the next release</td>
+<td>hotfixes and backports to your supported release</td>
+</tr>
+<tr>
+<td>Security advisories</td>
+<td>published with the fix</td>
+<td>advance notice and patched builds before public disclosure</td>
+</tr>
+<tr>
+<td>Long-term support releases</td>
+<td>no</td>
+<td>yes, with a published support window per release</td>
+</tr>
+<tr>
+<td>Onboarding and reviews</td>
+<td>documentation, guides and agent skills</td>
+<td>a technical account manager, onboarding, architecture and IMS migration reviews</td>
+</tr>
+<tr>
+<td>Upgrades</td>
+<td>upgrade guides</td>
+<td>assisted upgrades, checked on your workload before you switch</td>
+</tr>
+<tr>
+<td>Licence</td>
+<td>Apache-2.0, as is</td>
+<td>commercial, by agreement, with warranty and IP indemnification</td>
+</tr>
+</tbody>
+</table>
 <h2 id="pricing">Pricing<a class="headerlink" href="#pricing" title="Permanent link">&para;</a></h2>
 <p>The open core is free under the Apache License 2.0. OliviaDB Enterprise is priced on request,
 per deployment: write to <strong>sales@olivia-db.com</strong> with what you run (databases, the HA pair or
-not, the IMS formats you load) and you get a quote and an evaluation. This page publishes no
-prices and no support terms; both are in the agreement.</p>
+not, the IMS formats you load, the support level you need) and you get a quote and an
+evaluation. The exact response times and support windows are in the agreement.</p>
 <h2 id="how-it-is-delivered">How it is delivered<a class="headerlink" href="#how-it-is-delivered" title="Permanent link">&para;</a></h2>
 <p>Enterprise is delivered to licensees, not through the public registries:</p>
 <ul>
@@ -5878,6 +6232,8 @@ refused and with what message.
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

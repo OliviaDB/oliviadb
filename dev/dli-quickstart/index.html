@@ -14,7 +14,7 @@
         <link rel="prev" href="../legacy/">
       
       
-        <link rel="next" href="../dli-coverage/">
+        <link rel="next" href="../dli-run/">
       
       
         
@@ -3402,6 +3402,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3709,6 +3725,202 @@
   
   
     <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../dli-coverage/" class="md-nav__link">
         
   
@@ -3801,6 +4013,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5186,6 +5426,8 @@
       
         
       
+        
+      
     
     
     
@@ -5539,6 +5781,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -5816,7 +6086,7 @@ when you would do this: <a href="../legacy/">Legacy &amp; DL/I</a>.</p>
   <code>oliviadb</code>, <code>oliviadb-server</code>, the library <code>liboliviadb_dli</code> (<code>.so</code> on Linux, <code>.dylib</code> on
   macOS) and its header <code>oliviadb_dli.h</code>, side by side. Point <code>OLIVIADB_HOME</code> at the directory
   you unpacked and put it on <code>PATH</code>:</p>
-<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="nv">$PWD</span>/oliviadb-v0.6.1-x86_64-unknown-linux-gnu
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="nv">$PWD</span>/oliviadb-v0.6.4-x86_64-unknown-linux-gnu
 <span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="nv">$OLIVIADB_HOME</span>:<span class="nv">$PATH</span>
 </code></pre></div>
 </li>
@@ -5915,6 +6185,16 @@ tell needs the count first in every call, the optional parmcount of IMS; see
 level returns GA ("IMS crossed a hierarchic boundary into a higher level"), the end of the
 database GB (IMS 15.5 Messages and Codes, Volume 4, Chapter 9 "DL/I status codes", GA
 p.157).</p>
+<p>The status is in the PCB, as in IMS: IMS's COBOL interface routine does not return it as a
+result (of the C routine <code>ctdli</code> the manual says: "Unlike the COBOL, PL/I, and Pascal interface
+routines, ctdli also returns the status code as its result"; IMS 15.1 Application Programming,
+chapter 11, C language example, note 8). GnuCOBOL stores the integer a called routine returns in
+<code>RETURN-CODE</code>, so a <code>CALL 'CBLTDLI'</code> from COBOL returns 0 for a status code, and <code>RETURN-CODE</code>
+is not changed into the two status characters as a number. What the manual leaves open is what
+the COBOL routine returns instead (register 15 is not described for it); only <code>CBLTDLI</code> is
+changed, <code>CEETDLI</code>, <code>ASMTDLI</code> and <code>AIBTDLI</code> keep returning the status. C callers get the status
+as the result, as <code>ctdli</code> does. Several units of work in one process (a call of a C function
+that runs <code>oliviadb_backout</code> between them) work with calls that carry no count.</p>
 <!-- test: guide-dli/PARTPGM.cbl -->
 <div class="highlight"><pre><span></span><code><span class="c">      </span><span class="w"> </span><span class="kr">IDENTIFICATION</span><span class="w"> </span><span class="kr">DIVISION</span><span class="p">.</span>
 <span class="c">      </span><span class="w"> </span><span class="kr">PROGRAM-ID</span><span class="p">.</span><span class="w"> </span><span class="nv">PARTPGM</span><span class="p">.</span>
@@ -6257,6 +6537,7 @@ pattern that starts with a GU, or has other steps, is answered with the cut run 
 ordinary read-ahead of a GU is the unqualified GNPs of the record walk, and the client gives a
 result only to the call of the step it belongs to (0.6.0 answered it with the record walk, and
 a qualified GNP was given the segments of other types).</p>
+<p>A variable fills every setting the connect options do not give (also when options are passed, as the Python <code>Library.connect()</code> always does); an option wins over its variable.</p>
 <table>
 <thead>
 <tr>
@@ -6452,6 +6733,11 @@ API</a>):</p>
 <td>the installation's randomizing modules: <code>{"MODULE": "lib.so"}</code> (the module name of the DBD's <code>RMNAME=</code>, or <code>*</code> for every module not named, to a shared library that exports <code>oliviadb_randomizer</code>), or <code>"OLVHASH1"</code> for OliviaDB's own; see <a href="../integration/#hdam-and-phdam-root-order-your-own-randomizing-routine">HDAM and PHDAM root order</a></td>
 </tr>
 <tr>
+<td><code>mapping</code></td>
+<td>none</td>
+<td>the segment mapping of <a href="../dli-codegen-java/#the-server-shows-every-field"><code>oliviadb codegen java --emit-json</code></a>: answers show every field of the copybooks, not only the DBD's <code>FIELD</code>s</td>
+</tr>
+<tr>
 <td><code>programs.grants</code></td>
 <td>required with <code>programs</code></td>
 <td><code>{"principal": ["PSB", ...]}</code>: who may schedule which PSB</td>
@@ -6556,6 +6842,10 @@ added: <a href="../integration/#c-abi-versions">embedding the DL/I layer</a>.</p
 <tr>
 <td>20</td>
 <td><code>oliviadb_replace_records</code> (a whole database's content in one atomic step, or only checked), <code>oliviadb_export_records</code> (its segments in hierarchic sequence)</td>
+</tr>
+<tr>
+<td>21</td>
+<td><code>oliviadb_test_schedule</code>, <code>oliviadb_test_reset</code>, <code>oliviadb_test_end</code> (unit tests of programs: <a href="../cobol-check/">COBOL Check</a>)</td>
 </tr>
 </tbody>
 </table>
@@ -6664,15 +6954,15 @@ prints.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;</span>
-<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.1<span class="nt">&lt;/version&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.4<span class="nt">&lt;/version&gt;</span>
 <span class="nt">&lt;/dependency&gt;</span>
 </code></pre></div>
 <p>That jar is about 23 MB because it holds all four platforms. To ship one platform, depend on the
 classes alone and on that platform's library, each its own classifier of the same artifact
 (<code>slim</code>; <code>linux-x86_64</code>, <code>linux-aarch64</code>, <code>macos-aarch64</code>, <code>macos-x86_64</code>); the loader finds the
 library on the class path whichever jar holds it:</p>
-<div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;&lt;version&gt;</span>0.6.1<span class="nt">&lt;/version&gt;&lt;classifier&gt;</span>slim<span class="nt">&lt;/classifier&gt;&lt;/dependency&gt;</span>
-<span class="nt">&lt;dependency&gt;&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;&lt;version&gt;</span>0.6.1<span class="nt">&lt;/version&gt;&lt;classifier&gt;</span>linux-x86_64<span class="nt">&lt;/classifier&gt;&lt;/dependency&gt;</span>
+<div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;&lt;version&gt;</span>0.6.4<span class="nt">&lt;/version&gt;&lt;classifier&gt;</span>slim<span class="nt">&lt;/classifier&gt;&lt;/dependency&gt;</span>
+<span class="nt">&lt;dependency&gt;&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;&lt;version&gt;</span>0.6.4<span class="nt">&lt;/version&gt;&lt;classifier&gt;</span>linux-x86_64<span class="nt">&lt;/classifier&gt;&lt;/dependency&gt;</span>
 </code></pre></div>
 <!-- test: dli-java/Main.java -->
 <div class="highlight"><pre><span></span><code><span class="c1">// usage: java Main.java &lt;database directory&gt; &lt;library directory&gt;</span>
@@ -6781,13 +7071,13 @@ what the C example prints.</p>
         
         
           
-          <a href="../dli-coverage/" class="md-footer__link md-footer__link--next" aria-label="Next: Status code coverage">
+          <a href="../dli-run/" class="md-footer__link md-footer__link--next" aria-label="Next: Run a DL/I program: dlirun and dlipp">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Status code coverage
+                Run a DL/I program: dlirun and dlipp
               </div>
             </div>
             <div class="md-footer__button md-icon">
@@ -6851,6 +7141,8 @@ what the C example prints.</p>
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

@@ -3400,6 +3400,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3488,6 +3504,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3600,6 +3812,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5357,6 +5597,8 @@
       
         
       
+        
+      
     
     
     
@@ -5697,6 +5939,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6355,8 +6625,13 @@ key for this (section 54.2.8). Here the stream id names the request.</p>
 <li>Authentication failures: after a failed AUTH the server waits before it answers, 100 ms
   doubling per further failure from the same address up to 5 s (the count drops after 10
   minutes without a failure), and closes the connection after the third failure on it.
-  The HTTP listener has no such back-off today. It gets the same one in the same change,
-  so the two front ends do not differ in what a guesser can try.</li>
+  The HTTP listener applies the same back-off and shares the count with this listener, so the
+  two front ends do not differ in what a guesser can try. A successful authentication does not
+  reset the count. Clients behind one address (a NAT, a reverse proxy, Docker Desktop's port
+  publishing) share it: after a few wrong keys, every later wrong key from that address waits
+  up to 5 s until 10 minutes pass without a failure; a request with a correct key is not
+  delayed. The answer to a failed AUTH is ERROR 401 with the problem type
+  <code>https://olivia-db.com/problems/unauthorized</code> (the type HTTP uses) and the code <code>P12</code>.</li>
 <li>A frame header that announces a length above <code>max_frame</code> is answered with ERROR 413 and
   the connection closes without reading the body.</li>
 </ul>
@@ -6378,6 +6653,12 @@ stream are limited by credit, as HTTP/2's WINDOW_UPDATE (RFC 9113, 5.2) and Reac
   stream is as before: frames are pushed as they are found and TCP's back-pressure is the only
   limit (a slow reader of the connection also slows every other stream of it).</li>
 <li>A frame is one CHANGE record, so a record's descriptor frames (DESCRIBE) are not counted.</li>
+<li><strong><code>limit</code></strong> (1 to 1000, default 100; another value or not a number is 422 <code>invalid-request</code> naming the
+  maximum, as over HTTP) is the size of one read of the change log, the batch of <code>GET /v1/changes</code>. It does
+  not end the stream and does not bound the number of CHANGE frames: a stream goes on until CANCEL, the
+  server's end or an error, whatever <code>limit</code> is (with <code>credit=3</code> and <code>limit=2</code> the stream sends three CHANGE
+  frames in two reads; without credit it sends every change after <code>from</code>, then waits for new ones). A client
+  that wants a bounded read uses CAUGHT_UP (section 4) or <code>credit</code>.</li>
 <li><strong>A paused stream costs no buffer.</strong> With no credit the server does not read the change log
   for that stream: it keeps the stream's position only, and reads from there when credit comes.
   It never holds more than one batch of records for a stream (at most <code>limit</code>, and at most the
@@ -6416,12 +6697,12 @@ byte for byte.</p>
 <tbody>
 <tr>
 <td><code>0x01 GET</code></td>
-<td><code>GET /v1/aggregates/{path}</code> (a node; <code>tree=true</code>, <code>each=N</code>, <code>as_of</code>; a listing: <code>limit</code>, <code>after</code>, <code>from</code>, <code>prefix</code>, <code>to</code>, <code>where</code>, <code>order</code>, <code>group_by</code>; <code>count</code>, <code>aggregate</code>: JSON, sections 4.6 and 4.7)</td>
+<td><code>GET /v1/aggregates/{path}</code> (a node; <code>tree=true</code>, <code>each=N</code>, <code>as_of</code>; a listing: <code>limit</code>, <code>after</code>, <code>from</code>, <code>prefix</code>, <code>to</code>, <code>where</code>, <code>order</code>, <code>group_by</code>; <code>count</code>, <code>aggregate</code>: JSON, sections 4.6 and 4.7; <code>shape</code>: JSON, <code>v1</code> or <code>v2</code> as over HTTP)</td>
 <td>ROWS</td>
 </tr>
 <tr>
 <td><code>0x02 LOOKUP</code></td>
-<td><code>GET /v1/lookup/{index}</code> (<code>key</code>, <code>from</code>, <code>to</code>, <code>prefix</code>, <code>after</code>, <code>limit</code>; <code>count</code>: JSON, section 4.5)</td>
+<td><code>GET /v1/lookup/{index}</code> (<code>key</code>, <code>from</code>, <code>to</code>, <code>prefix</code>, <code>after</code>, <code>limit</code>; <code>count</code>: JSON, section 4.5; <code>shape</code>: JSON)</td>
 <td>ROWS (section 6.1)</td>
 </tr>
 <tr>
@@ -7019,7 +7300,9 @@ including that millisecond. The server converts; a client may do the same arithm
   time; so does a version of such a time. The newest state is also the answer for a time inside the
   last millisecond that was committed.</li>
 <li><strong>A time still to come</strong> is 412 with the problem type <code>not-yet-visible</code> and <code>retryable</code> true: asking
-  again once the time has passed succeeds. It is a different problem type from <code>precondition-failed</code>
+  again once the time has passed succeeds. The server first waits for the moment to arrive on its own
+  clock, for at most one second, so a client's "now" that is a few milliseconds ahead of the server's
+  clock is answered with the newest state; a moment further ahead than that is the 412. It is a different problem type from <code>precondition-failed</code>
   (a failed <code>check</code>, <code>unchanged</code> or version condition), and a client maps the two to different
   errors by the type, not by the status.</li>
 <li>A time or version older than the history kept is 410; text that is neither a version nor a time
@@ -7047,8 +7330,8 @@ position <code>from=now</code> would give, when it opens the stream, and sends C
 delivered every change up to the head, or a read of the log finds nothing after its position. CAUGHT_UP comes
 after the CHANGE frames it covers and carries the position to resume from: a CHANGES request with
 <code>from</code> = that position receives exactly the changes after it. Changes committed after the head was fixed
-are delivered as before, before or after CAUGHT_UP, and do not postpone it. A stream whose <code>limit</code> or
-credit stopped the client early has no CAUGHT_UP: a client tells exhaustion from truncation by whether it
+are delivered as before, before or after CAUGHT_UP, and do not postpone it. A stream that the client
+cancelled, or whose credit ran out before the head, has no CAUGHT_UP: a client tells exhaustion from truncation by whether it
 received CAUGHT_UP. The server sends it once per stream; a consumer that needs another marker opens a
 new stream from the position. A server that was not offered <code>change_caught_up=1</code>, or that does not
 list <code>watch.caught-up</code> (4.12), sends none; a client that needs the marker checks the capability first and
@@ -7119,11 +7402,10 @@ node), <code>parent-missing</code> (its parent); 409 <code>exists</code>, <code>
 same: <code>features</code> (the names, comma separated) and <code>txn_max_records</code>, <code>txn_max_bytes</code>. <code>limits</code> has
 <code>txn_max_records</code>, <code>txn_max_bytes</code> (what one transaction may write: 413 <code>txn-too-large</code> over them) and
 <code>txn_default_records</code>. Names of this version: <code>txn.conditions</code> (<code>where</code>, <code>after</code>, operands, 4.11),
-<code>txn.aggregate-version</code> (<code>scope: aggregate</code>), <code>txn.returning</code>, <code>errors.provenance</code>
+<code>txn.idempotency</code> (<code>idempotency_key</code> in the body of a transaction, or the request parameter <code>idempotency-key</code>: a repeat of the same request answers the first answer, across HTTP and the native protocol and after a restart; another body under the key is 409), <code>txn.aggregate-version</code> (<code>scope: aggregate</code>), <code>txn.returning</code>, <code>errors.provenance</code>
 (<code>op_index</code>, <code>reason</code>), <code>versions.string</code> (4.10), <code>watch.start-ack</code> (STARTED, section 3), <code>watch.caught-up</code> (CAUGHT_UP, section 4), <code>list.from</code>,
 <code>list.desc</code> (4.6), <code>asof.time</code> (4.10), <code>limits</code>. A name that is not in the list is not offered; a client of
-a newer version ignores names it does not know. Not offered yet: idempotency of a transaction, a guard that
-names a field of another node.</p>
+a newer version ignores names it does not know. Not offered yet: a guard that names a field of another node.</p>
 <h2 id="5-type-descriptors">5. Type descriptors<a class="headerlink" href="#5-type-descriptors" title="Permanent link">&para;</a></h2>
 <p>A descriptor tells the client how to read nodes of one type that were written with one
 layout and are shown under one grant. The server numbers descriptors per connection, sends
@@ -7664,6 +7946,8 @@ running.</p>
       
         <script src="../../assets/diagram-zoom.js"></script>
       
+        <script src="../../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

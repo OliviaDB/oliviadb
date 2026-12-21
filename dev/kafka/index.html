@@ -3526,6 +3526,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3614,6 +3630,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3726,6 +3938,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5111,6 +5351,8 @@
       
         
       
+        
+      
     
     
     
@@ -5464,6 +5706,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -5627,7 +5897,7 @@ relational database, reference data.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-kafka-connect<span class="nt">&lt;/artifactId&gt;</span>
-<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.1<span class="nt">&lt;/version&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.4<span class="nt">&lt;/version&gt;</span>
 <span class="nt">&lt;/dependency&gt;</span>
 </code></pre></div>
 <p>A Connect worker loads a connector from a directory of its <code>plugin.path</code> that holds the connector
@@ -5718,6 +5988,13 @@ position begins. The sink's example is in the next section; add <code>"oliviadb.
 come from a mapping <code>total=value.amount,placed=value.created_at</code>, or are every top-level field of the
 value. The schema's field types take the text forms a JSON client sends: decimals and timestamps as
 text.</p>
+<p>A tombstone has no value, so its node can only be found by a template that uses <code>{key}</code>,
+<code>{key.a.b}</code> and <code>{topic}</code>, never <code>{value...}</code>, which is why the example below builds the path from a
+structured key. With <code>oliviadb.delete.on.null</code> true (the default) and a template that reads
+<code>{value...}</code> the connector logs a warning at start, and a tombstone fails the task (or, with a
+dead-letter queue, goes there and deletes nothing) with an error that names it. For a path built from
+the value, delete with a marker in the value: <code>oliviadb.delete.field</code> and <code>oliviadb.delete.value</code>
+(for example Debezium's <code>op</code> and <code>d</code>).</p>
 <!-- the connector's README lists every key -->
 
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
@@ -5725,11 +6002,13 @@ text.</p>
 <span class="w">  </span><span class="nt">"config"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
 <span class="w">    </span><span class="nt">"connector.class"</span><span class="p">:</span><span class="w"> </span><span class="s2">"com.oliviadb.kafka.connect.OliviaDbSinkConnector"</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">"topics"</span><span class="p">:</span><span class="w"> </span><span class="s2">"orders"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"key.converter"</span><span class="p">:</span><span class="w"> </span><span class="s2">"org.apache.kafka.connect.json.JsonConverter"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"key.converter.schemas.enable"</span><span class="p">:</span><span class="w"> </span><span class="s2">"false"</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">"value.converter"</span><span class="p">:</span><span class="w"> </span><span class="s2">"org.apache.kafka.connect.json.JsonConverter"</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">"value.converter.schemas.enable"</span><span class="p">:</span><span class="w"> </span><span class="s2">"false"</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">"oliviadb.url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://oliviadb:8443"</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">"oliviadb.api.key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"${file:/etc/oliviadb/secrets.properties:api-key}"</span><span class="p">,</span>
-<span class="w">    </span><span class="nt">"oliviadb.path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Customer/{value.customer}/Order/{value.no}"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"oliviadb.path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Customer/{key.customer}/Order/{key.no}"</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">"oliviadb.fields"</span><span class="p">:</span><span class="w"> </span><span class="s2">"total=value.amount,placed=value.created_at"</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">"errors.tolerance"</span><span class="p">:</span><span class="w"> </span><span class="s2">"all"</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">"errors.deadletterqueue.topic.name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"orders-dlq"</span>
@@ -5764,7 +6043,7 @@ converters (Avro, Protobuf), a Debezium source in front, exactly once.</p>
 <p class="admonition-title">Ask your agent</p>
 <div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, set up the OliviaDB Kafka Connect sink for our "orders" topic:
 a profile for the connector that may insert, update and delete Customer/{id}/Order, a connector
-configuration that maps the record's customer and number to the path and its amount and date to
+configuration that builds the path from the record's key (customer and number, so the tombstone can delete) and maps its amount and date to
 fields, and a script that produces five records (one update, one tombstone), redelivers the batch
 and shows the nodes are unchanged by the redelivery. Run it against a local Kafka and server.
 </code></pre></div>
@@ -5893,6 +6172,8 @@ and shows the nodes are unchanged by the redelivery. Run it against a local Kafk
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

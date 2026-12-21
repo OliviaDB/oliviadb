@@ -14,7 +14,7 @@
         <link rel="prev" href="../conformance-mutation/">
       
       
-        <link rel="next" href="../integration/">
+        <link rel="next" href="../dli-codegen-java/">
       
       
         
@@ -3402,6 +3402,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3493,6 +3509,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3726,6 +3938,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -5103,6 +5343,8 @@
       
         
       
+        
+      
     
     
     
@@ -5456,6 +5698,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -5656,7 +5926,9 @@ is encoded, what its values mean, and which programs read or change it.</p>
 </figure>
 <ol>
 <li>COPY members are expanded (reference format, REPLACING), and each program is parsed by a
-   parse service you provide (below).</li>
+   parse service you provide (below). Record layouts of copybooks alone (what <code>oliviadb codegen</code> and
+   <code>dli.mapping</code> need) do not use it: OliviaDB reads data description entries itself, see
+   <a href="../dli-codegen-java/#copybooks">Java from DBD, PSB and copybooks</a>.</li>
 <li>Every <code>CALL 'CBLTDLI'</code> whose last SSA names a segment binds that segment to the layout of
    the call's I/O area: field names, offsets, PICTURE and USAGE.</li>
 <li>88-level condition names become value labels; the conditions under which programs use a
@@ -5665,7 +5937,8 @@ is encoded, what its values mean, and which programs read or change it.</p>
    can be put in service for agents and SQL.</li>
 </ol>
 <h2 id="start">Start<a class="headerlink" href="#start" title="Permanent link">&para;</a></h2>
-<p>You need the programs, their copybooks, the DBDs, and a parse service: a command that
+<p>You need the programs, their copybooks, the DBDs, and, for the analysis of the programs'
+PROCEDURE DIVISION (which call binds which I/O area), a parse service: a command that
 reads COBOL text and answers with a syntax tree as JSON (protocol in
 <code>open/crates/oliviadb-dli-view/src/cobol/cst.rs</code>). OliviaDB is tested with one that runs the
 ANTLR4 grammar of the Eclipse Che4z COBOL language support (EPL-2.0); it is not part of
@@ -5683,7 +5956,7 @@ OliviaDB and is not distributed with it.</p>
 <tbody>
 <tr>
 <td><code>OLIVIADB_COBOL_PARSER</code></td>
-<td>the parse service's command line (required; without it the command stops and says so)</td>
+<td>the parse service's command line (required for this command; without it the command stops and says so. Not used by <code>oliviadb codegen</code>)</td>
 </tr>
 <tr>
 <td><code>--cobol DIR</code></td>
@@ -5744,9 +6017,11 @@ descriptions, labels, conditions and programs; values are decoded with scale and
 hide bytes, not names: a masked field's REDEFINES aliases and every overlapping field
 are redacted too, and a masked field's labels leave the catalog.</p>
 <h2 id="reference-parsing">Reference: parsing<a class="headerlink" href="#reference-parsing" title="Permanent link">&para;</a></h2>
-<p>OliviaDB does not contain a COBOL parser. It expands COPY members itself (reference format,
-REPLACING of words and pseudo-text) and sends the program text to the parse service, a
-separate process, which answers with a concrete syntax tree as JSON.</p>
+<p>OliviaDB reads copybooks (data description entries) with its own reader, for <code>oliviadb codegen</code>
+and <code>dli.mapping</code>; that needs no parse service. For the analysis of programs it does not contain a
+COBOL parser: it expands COPY members itself (reference format, REPLACING of words and
+pseudo-text) and sends the program text to the parse service, a separate process, which answers
+with a concrete syntax tree as JSON.</p>
 <h2 id="reference-evidence">Reference: evidence<a class="headerlink" href="#reference-evidence" title="Permanent link">&para;</a></h2>
 <ul>
 <li><code>oliviadb-dli-replay/tests/view_catalog.rs</code> (OliviaDB Enterprise; runs when a parse service is available, skipped otherwise):
@@ -5821,13 +6096,13 @@ separate process, which answers with a concrete syntax tree as JSON.</p>
         
         
           
-          <a href="../integration/" class="md-footer__link md-footer__link--next" aria-label="Next: Embedding the DL/I layer">
+          <a href="../dli-codegen-java/" class="md-footer__link md-footer__link--next" aria-label="Next: Java records from DBD, PSB and copybooks">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Embedding the DL/I layer
+                Java records from DBD, PSB and copybooks
               </div>
             </div>
             <div class="md-footer__button md-icon">
@@ -5891,6 +6166,8 @@ separate process, which answers with a concrete syntax tree as JSON.</p>
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

@@ -3620,6 +3620,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3708,6 +3724,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3820,6 +4032,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5205,6 +5445,8 @@
       
         
       
+        
+      
     
     
     
@@ -5545,6 +5787,34 @@
     
   
     Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
   
 
     
@@ -6053,7 +6323,7 @@ strings (or inline), replies in RESP2, or RESP3 after <code>HELLO 3</code>.</p>
 </table>
 <h3 id="differences-from-redis">Differences from Redis<a class="headerlink" href="#differences-from-redis" title="Permanent link">&para;</a></h3>
 <ul>
-<li><strong>Keys are typed paths.</strong> A key that is not a path of a served aggregate is an error (<code>GET</code>, <code>JSON.GET</code>, <code>EXISTS</code> and the hash reads answer <code>ERR</code> for an unknown type or a bare key, and for a path that names a listing such as <code>Shelf</code>; a well-formed path of an absent or hidden node answers nil or an empty hash);
+<li><strong>Keys are typed paths.</strong> A key that is not a path of a served aggregate is an error (<code>GET</code>, <code>JSON.GET</code>, <code>EXISTS</code>, the hash reads and <code>DEL</code>/<code>UNLINK</code> answer <code>ERR</code> (the same text for the same cause) for an unknown type or a bare key, and for a path that names a listing such as <code>Shelf</code>; a well-formed path of an absent or hidden node answers nil or an empty hash);
   there are no strings, lists, sets, sorted sets or streams, no expiry, no pub/sub.</li>
 <li><strong>Values are fields.</strong> <code>SET</code> takes and <code>GET</code> gives JSON; a hash's fields are the node
   type's fields, typed, and a write is checked as over HTTP (an insert needs every field,
@@ -6247,6 +6517,8 @@ TLS (RESP2 and <code>-3</code>), skipped with a note when Docker or the image is
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>

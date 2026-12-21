@@ -2382,6 +2382,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#a-store-that-is-not-closed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A store that is not closed
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3520,6 +3531,22 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3608,6 +3635,202 @@
     
   
     Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
   
 
     
@@ -3720,6 +3943,34 @@
     
   
     Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
   
 
     
@@ -5105,6 +5356,8 @@
       
         
       
+        
+      
     
     
     
@@ -5458,6 +5711,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -5573,6 +5854,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#a-store-that-is-not-closed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A store that is not closed
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -5663,7 +5955,7 @@ theirs), and a panic is caught at the boundary and returned as an error, never u
 </tr>
 <tr>
 <td><code>oliviadb_embedded_request(h, tenant, principal, method, path, body, &amp;status, &amp;out, &amp;len)</code></td>
-<td>One request of the network API's native routes as <code>principal</code> of <code>tenant</code>: the HTTP status (a refusal too) and the JSON answer or problem document. <code>-1</code> and a message when the call itself failed (a body that is not JSON, a panic).</td>
+<td>One request of the network API's native routes as <code>principal</code> of <code>tenant</code>: the HTTP status (a refusal too) and the JSON answer or problem document. <code>-1</code> and a message when the call itself failed (a body that is not JSON, text that is not UTF-8 (<code>the request body is not UTF-8</code>, likewise the tenant, principal, method and path), a panic).</td>
 </tr>
 <tr>
 <td><code>oliviadb_embedded_load_ndjson(h, tenant, principal, text, len, &amp;out, &amp;len)</code></td>
@@ -5683,11 +5975,10 @@ string, not refused as such: a request body of the bytes <code>ff fe</code> answ
 holds for the tenant, the principal and the path. Only the native aggregate routes are served (the handler
 <code>oliviadb_server::native::handle</code>): any other route (the change stream <code>GET /v1/changes</code>, <code>/v1/memory/*</code>,
 state, SQL, admin) answers <code>404 not-found</code> with <code>no native route METHOD PATH</code>; for those use the ephemeral
-server. Opening a store turns syncing off in the whole process that holds the library
-(<code>oliviadb_core::vfs::disable_sync</code>: nothing is synced from then on), which is what makes a test fast. The Java,
-JavaScript and C bindings each load their own copy of the library, so only the embedded library is affected; a
-Rust program that links <code>oliviadb-embedded</code> <strong>and</strong> opens a store it needs durable (DL/I in process, an embedded
-server) loses durability in that process. The store's directory is <code>oliviadb-embedded-&lt;pid&gt;-&lt;n&gt;</code> in the
+server. No file of an embedded store is synced (a commit reaches the operating system's cache only), which is what makes a
+test fast; the store is thrown away with the value. The setting belongs to that store alone (<code>Config::unsynced</code>,
+<code>oliviadb_core::vfs::UnsyncedOsVfs</code>): a Rust program that links <code>oliviadb-embedded</code> <strong>and</strong> opens a store it needs
+durable (DL/I in process, an embedded server) keeps full durability for that store. The store's directory is <code>oliviadb-embedded-&lt;pid&gt;-&lt;n&gt;</code> in the
 temporary directory, and <code>open</code> removes a directory of that name first: two processes that share one temporary
 directory and have the same process id (containers that run <code>node</code> as PID 1) must be given a <code>TMPDIR</code> each. The answer of a request is the server's: the
 same status, body and version as <code>POST /v1/txn</code> or <code>GET /v1/aggregates/...</code> over HTTP, produced by
@@ -5743,7 +6034,7 @@ and checked against <code>SHA256SUMS</code>.</p>
 </code></pre></div>
 <ul>
 <li><code>Embedded(schema)</code> loads the library (<code>OLIVIADB_EMBEDDED_LIB</code>, else <code>oliviadb/_native/</code>, else
-  <code>OLIVIADB_EMBEDDED_TARGET</code>) and opens a store; <code>close()</code> or leaving the <code>with</code> block removes its files.</li>
+  <code>OLIVIADB_EMBEDDED_TARGET</code>) and opens a store; <code>close()</code> or leaving the <code>with</code> block removes its files (see "A store that is not closed" below).</li>
 <li><code>client(tenant, principal)</code> and <code>fresh_tenant(principal)</code> give an <code>EmbeddedClient</code>. <code>Db</code> takes it where it
   takes an <code>OliviaDbClient</code>: it answers the same routes (<code>request</code>, <code>load_ndjson</code>).</li>
 <li>A refusal raises the same <code>OliviaDbError</code> subclass the HTTP client raises (status, problem document,
@@ -5763,9 +6054,10 @@ and checked against <code>SHA256SUMS</code>.</p>
 <span class="w">    </span><span class="n">Db</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Db</span><span class="p">(</span><span class="n">client</span><span class="p">);</span><span class="w">                           </span><span class="c1">// generated typed code runs unchanged</span>
 <span class="p">}</span>
 </code></pre></div>
-<p>Import <code>com.oliviadb.client.dsl.Db</code>. Generated typed <strong>paths and models</strong> run unchanged; the generated
-<code>&lt;Schema&gt;Db</code> class (<code>ShopDb</code>) does not: it has constructors for <code>OliviaDbClient</code> and <code>NativeTransport</code> only, so
-<code>new ShopDb(embeddedClient)</code> does not compile. Use the base <code>Db</code> as above, with the generated paths. On JDK 24 and
+<p>Import <code>com.oliviadb.client.dsl.Db</code>. Generated typed paths and models run unchanged. The generated <code>&lt;Schema&gt;Db</code>
+class (<code>ShopDb</code>) has a <code>JsonTransport</code> constructor from 0.6.4 on (code generated by 0.6.0 and 0.6.1 has only ones for
+<code>OliviaDbClient</code> and <code>NativeTransport</code>: regenerate, or use the base <code>Db</code> with the generated paths), so <code>new
+ShopDb(embeddedClient)</code> compiles. On JDK 24 and
 later the JVM warns about loading the native library unless it runs with <code>--enable-native-access=ALL-UNNAMED</code>
 (<a href="../spring/#java-24-and-later-native-access">Spring Boot</a> has the same note).
 * <code>Db</code> takes any <code>com.oliviadb.client.JsonTransport</code> (<code>OliviaDbClient</code> is one; <code>EmbeddedClient</code> is the in-process
@@ -5805,6 +6097,17 @@ later the JVM warns about loading the native library unless it runs with <code>-
    the server's on the same schema.</li>
 <li>A release smoke test that installs each SDK's published package and opens a store.</li>
 </ol>
+<h2 id="a-store-that-is-not-closed">A store that is not closed<a class="headerlink" href="#a-store-that-is-not-closed" title="Permanent link">&para;</a></h2>
+<p>A store is a directory <code>oliviadb-embedded-&lt;pid&gt;-&lt;n&gt;</code> in the temporary directory (<code>TMPDIR</code>); an empty one is already
+8 MB. <code>close()</code> removes it. A process that ends normally without <code>close()</code> (a test that failed before its cleanup, a
+forgotten close) has the library remove the directories of its open stores at exit (<code>atexit</code>; <code>remove_open_stores()</code>
+in the Rust crate does the same on request). A process that cannot run exit code (<code>kill -9</code>, a CI timeout, a crash)
+leaves its directory; the next <code>open</code> in any process removes the directories of stores whose owning process is gone
+(each store holds a lock on <code>&lt;dir&gt;/.owner</code>, which the system releases when the process dies; a directory without that
+file is removed only when it has been idle for ten minutes). A store in use by another process, also in another
+container that shares the temporary directory, is never removed. <code>remove_stale_stores(parent)</code> in the Rust crate runs
+the same sweep on a directory. The library directory that the Java SDK extracts is a different directory
+(see that SDK's page) and is not a store.</p>
 
 
 
@@ -5929,6 +6232,8 @@ later the JVM warns about loading the native library unless it runs with <code>-
       
         <script src="../assets/diagram-zoom.js"></script>
       
+        <script src="../assets/version-banner.js"></script>
+      
     
-  <script src="/dev/assets/version-banner.js"></script></body>
+  </body>
 </html>
