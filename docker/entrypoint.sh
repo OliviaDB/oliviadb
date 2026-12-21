@@ -16,6 +16,30 @@ set -eu
 umask 077
 D=/data
 
+# OLIVIADB_AUTH=external (docs/docker.md, "Credentials by reference"; the Helm chart's mode): the
+# container generates no key and no password and has no default credential. The identities
+# (API-key hashes, an OIDC issuer) come from a file the customer mounts (a Kubernetes Secret),
+# the TLS certificate and key from /data/tls, the SQL password verifier from a file. Plain
+# secret values in the environment are refused: a value in the environment is a credential
+# kept in the pod's specification.
+AUTH="${OLIVIADB_AUTH:-generated}"
+case "$AUTH" in
+  generated) ;;
+  external)
+    AUTH_FILE="${OLIVIADB_AUTH_FILE:-/etc/oliviadb/auth/auth.json}"
+    for _v in OLIVIADB_API_KEY OLIVIADB_ADMIN_KEY OLIVIADB_SQL_PASSWORD; do
+      eval "_x=\${$_v:-}"
+      if [ -n "$_x" ]; then
+        echo "$_v: not accepted with OLIVIADB_AUTH=external (no credential in the environment; use OLIVIADB_AUTH_FILE)" >&2
+        exit 2
+      fi
+    done
+    [ "${OLIVIADB_DEMO:-0}" = 0 ] || { echo "OLIVIADB_DEMO=1 needs generated credentials: not with OLIVIADB_AUTH=external" >&2; exit 2; }
+    OLIVIADB_DEMO=0
+    export OLIVIADB_DEMO ;;
+  *) echo "OLIVIADB_AUTH: expected generated or external" >&2; exit 2 ;;
+esac
+
 # Without the demo, do not fall back to its paths, even if an old volume still has them.
 # A complete set of custom paths opts in; an explicit but incomplete request is an error.
 SQLW="${OLIVIADB_SQL_WRITES:-0}"
@@ -48,6 +72,31 @@ if [ "${1:-}" = --health ]; then
 fi
 
 cd "$D"
+if [ "$AUTH" = external ]; then
+  # No credential until the customer supplies it: wait, and say so in the log. /readyz does not
+  # answer meanwhile, so the pod is not ready.
+  trap 'exit 0' TERM INT
+  SQLV_FILE="${OLIVIADB_SQL_VERIFIER_FILE:-}"
+  while :; do
+    MISSING=""
+    [ -s "$AUTH_FILE" ] || MISSING="$MISSING $AUTH_FILE"
+    { [ -s "$D/tls/server.pem" ] && [ -s "$D/tls/server.key" ]; } || MISSING="$MISSING $D/tls/server.pem+server.key"
+    if [ "$SQL" = 1 ]; then
+      [ -n "$SQLV_FILE" ] || { echo "SQL needs OLIVIADB_SQL_VERIFIER_FILE with OLIVIADB_AUTH=external (or OLIVIADB_SQL=0)" >&2; exit 2; }
+      [ -s "$SQLV_FILE" ] || MISSING="$MISSING $SQLV_FILE"
+    fi
+    [ -z "$MISSING" ] && break
+    echo "oliviadb: no credential configured, not serving; waiting for:$MISSING" >&2
+    sleep 10 &
+    wait $! || true
+  done
+  trap - TERM INT
+  FRAG=$(tr -d '\n\r' < "$AUTH_FILE" | sed 's/^[[:space:]]*{//; s/}[[:space:]]*$//')
+  case "$FRAG" in
+    *'"api_keys"'*|*'"jwt"'*) ;;
+    *) echo "$AUTH_FILE: expected a JSON object with api_keys (SHA-256 hashes) and/or jwt (an OIDC issuer)" >&2; exit 2 ;;
+  esac
+fi
 if [ "${OLIVIADB_DEMO:-1}" != "0" ] && [ ! -d "$D/demo/replica" ]; then
   oliviadb demo --out "$D/demo" --customers "${OLIVIADB_DEMO_CUSTOMERS:-200}" --days "${OLIVIADB_DEMO_DAYS:-60}" --seed "${OLIVIADB_DEMO_SEED:-1}"
 fi
@@ -62,8 +111,12 @@ secret() { # file: a value kept there, made once
   fi
   cat "$1"
 }
-KEY="${OLIVIADB_API_KEY:-$(secret "$D/api-key")}"
-DIGEST=$(printf %s "$KEY" | sha256sum | cut -d' ' -f1)
+KEY=""
+DIGEST=""
+if [ "$AUTH" = generated ]; then
+  KEY="${OLIVIADB_API_KEY:-$(secret "$D/api-key")}"
+  DIGEST=$(printf %s "$KEY" | sha256sum | cut -d' ' -f1)
+fi
 # The application's key has no admin profile: an operator key is a second key, opt in.
 # OLIVIADB_ADMIN_KEY=1 makes one in /data/admin-key; any other value is the key itself. Its
 # principal is OLIVIADB_ADMIN_PRINCIPAL (default admin), in the same tenant.
@@ -78,13 +131,15 @@ if [ -n "${ADMIN_KEY:-}" ]; then
   ADMIN_DIGEST=$(printf %s "$ADMIN_KEY" | sha256sum | cut -d' ' -f1)
   ADMIN=", {\"sha256\": \"$ADMIN_DIGEST\", \"tenant\": \"${OLIVIADB_TENANT:-demo}\", \"principal\": \"${OLIVIADB_ADMIN_PRINCIPAL:-admin}\", \"profiles\": [\"read\", \"admin\"]}"
 fi
-if [ "$SQL" = 1 ]; then
+if [ "$SQL" = 1 ] && [ "$AUTH" = external ]; then
+  VERIFIER=$(tr -d '\n\r' < "$SQLV_FILE")
+elif [ "$SQL" = 1 ]; then
   SQLPW="${OLIVIADB_SQL_PASSWORD:-$(secret "$D/sql-password")}"
   VERIFIER=$(printf '%s\n' "$SQLPW" | oliviadb-sql-server --scram)
 fi
 
 mkdir -p "$D/tls"
-if [ ! -s "$D/tls/server.pem" ] || [ ! -s "$D/tls/server.key" ]; then
+if [ "$AUTH" = generated ] && { [ ! -s "$D/tls/server.pem" ] || [ ! -s "$D/tls/server.key" ]; }; then
   # An end-entity certificate (CA:FALSE, for server authentication): OpenSSL's req -x509 makes
   # a CA certificate by default, which rustls-based clients refuse as a server's
   # (CaUsedAsEndEntity). Clients trust this file itself as the CA file.
@@ -246,10 +301,15 @@ if [ "$SQL" = 1 ] && [ "$SQLW" = 1 ]; then
  \"sql\": {\"listen\": \"0.0.0.0:5432\", \"writes\": true,
          \"users\": [{\"name\": \"${OLIVIADB_SQL_USER:-oliviadb}\", \"password\": \"$VERIFIER\", \"psb\": \"$PSB\"}]}"
 fi
+if [ "$AUTH" = external ]; then
+  IDENTITIES="$FRAG"
+else
+  IDENTITIES="\"api_keys\": [{\"sha256\": \"$DIGEST\", \"tenant\": \"${OLIVIADB_TENANT:-demo}\", \"principal\": \"${OLIVIADB_PRINCIPAL:-operator}\", \"profiles\": [\"read\", \"write\"]}$ADMIN]"
+fi
 cat > "$D/server.json" <<JSON
 {"listen": "0.0.0.0:8443", "dir": "state"$SCHEMA,
  "tls": {"cert": "tls/server.pem", "key": "tls/server.key"},
- "api_keys": [{"sha256": "$DIGEST", "tenant": "${OLIVIADB_TENANT:-demo}", "principal": "${OLIVIADB_PRINCIPAL:-operator}", "profiles": ["read", "write"]}$ADMIN]}
+ $IDENTITIES}
 JSON
 # In read-only mode SQL runs beside the network API (tini, PID 1, reaps both).
 if [ "$SQL" = 1 ] && [ "$SQLW" = 0 ]; then

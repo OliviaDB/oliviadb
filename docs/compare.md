@@ -479,7 +479,10 @@ RETURN c, a, collect(t)
 * you want rules per field and per path, the same for applications and AI agents, enforced
   by the server;
 * you keep IMS DL/I programs and want them off the mainframe, unchanged;
-* you want one store for the records, the memory of AI agents and a SQL view of both.
+* you want one store for the records, the memory of AI agents and a SQL view of both;
+* you run containers: one server per volume, a [Helm chart](kubernetes.md) for Kubernetes and
+  OpenShift, no operator and no separate cluster to run (a replicated cluster is not part of the
+  open edition).
 
 **Choose something else when**
 

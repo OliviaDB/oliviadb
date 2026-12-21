@@ -89,6 +89,13 @@ docker exec oliviadb cat /data/api-key > api-key        # the generated API key
 docker cp oliviadb:/data/tls/server.pem server.pem       # its certificate, to trust it
 ```
 
+On Kubernetes or OpenShift, with the Helm chart in this repository (a Secret holds the identities
+and the certificate; the [guide](docs/kubernetes.md) creates it):
+
+```sh
+helm install oliviadb ./deploy/helm/oliviadb --set auth.existingSecret=oliviadb-auth --set tls.existingSecret=oliviadb-tls
+```
+
 Without Docker, on macOS or Linux:
 
 ```sh

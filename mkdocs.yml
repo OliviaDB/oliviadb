@@ -178,8 +178,15 @@ nav:
   - Operate:
       - Overview: operate.md
       - OliviaDB Enterprise: enterprise.md
+      - Release support policy: support-policy.md
       - Licensing: licensing.md
       - The container image: docker.md
+      - Kubernetes and OpenShift:
+          - The Helm chart: kubernetes.md
+          - Google Kubernetes Engine: kubernetes-gke.md
+          - Amazon EKS: kubernetes-eks.md
+          - OpenShift: kubernetes-openshift.md
+      - Red Hat certification: openshift-certification.md
       - Operations: operations.md
       - Upgrading:
           - Upgrading to 0.6.0: upgrade-0.6.md

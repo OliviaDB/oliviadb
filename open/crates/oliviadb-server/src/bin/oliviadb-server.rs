@@ -335,7 +335,9 @@ fn main() {
         let after = args.iter().position(|a| a == "--health").map_or(0, |i| i + 1);
         let addr = args[after..].iter().find(|a| !a.starts_with("--") && Some(a.as_str()) != get("--tcp").as_deref()).cloned();
         let plain = args.iter().any(|a| a == "--plain");
-        if let Err(e) = oliviadb_server::health::probe(addr.as_deref().unwrap_or("127.0.0.1:8443"), plain, get("--tcp").as_deref()) {
+        if let Err(e) =
+            oliviadb_server::health::probe(addr.as_deref().unwrap_or("127.0.0.1:8443"), plain, get("--tcp").as_deref(), args.iter().any(|a| a == "--remote"))
+        {
             eprintln!("oliviadb-server: unhealthy: {e}");
             std::process::exit(1);
         }

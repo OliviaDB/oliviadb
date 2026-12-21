@@ -311,6 +311,12 @@ jobs:
           - {os: ubuntu-24.04-arm, platform: linux/arm64, key: core, image: oliviadb, file: docker/Dockerfile}
           - {os: ubuntu-24.04, platform: linux/amd64, key: mcp, image: oliviadb-mcp, file: docker/mcp.Dockerfile}
           - {os: ubuntu-24.04-arm, platform: linux/arm64, key: mcp, image: oliviadb-mcp, file: docker/mcp.Dockerfile}
+          # The minimal image (distroless base, credentials by reference; docs/docker.md).
+          - {os: ubuntu-24.04, platform: linux/amd64, key: minimal, image: oliviadb-minimal, file: docker/minimal.Dockerfile}
+          - {os: ubuntu-24.04-arm, platform: linux/arm64, key: minimal, image: oliviadb-minimal, file: docker/minimal.Dockerfile}
+          # The Red Hat UBI build (docs/openshift-certification.md).
+          - {os: ubuntu-24.04, platform: linux/amd64, key: ubi, image: oliviadb-ubi, file: docker/ubi.Dockerfile}
+          - {os: ubuntu-24.04-arm, platform: linux/arm64, key: ubi, image: oliviadb-ubi, file: docker/ubi.Dockerfile}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -358,6 +364,19 @@ jobs:
             OLIVIADB_SOURCE=${{ github.server_url }}/${{ github.repository }}
             OLIVIADB_CREATED=${{ steps.created.outputs.at }}
             OLIVIADB_README_URL=https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/README.md
+      # The vulnerability gate (docs/docker.md, "Vulnerability scan and VEX"): the image is only a
+      # digest here, and image-merge (the tags, the signature) needs this job, so a HIGH or
+      # CRITICAL finding without a VEX statement (security/vex/openvex.json) ends the release
+      # before any tag exists.
+      # Blocking for every image: a HIGH or CRITICAL finding that has a fixed version and no VEX
+      # statement. Findings no distribution has fixed yet are reported, not blocking.
+      - name: Scan the image (no HIGH or CRITICAL finding with a fix and without a VEX statement)
+        env:
+          NAMES: ${{ steps.names.outputs.names }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          first="${NAMES%%,*}"
+          OLIVIADB_SCAN_DOCKER_CONFIG="$HOME/.docker" sh tools/image-scan.sh "$first@$DIGEST"
       - name: Digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -376,6 +395,8 @@ jobs:
         include:
           - {key: core, image: oliviadb}
           - {key: mcp, image: oliviadb-mcp}
+          - {key: minimal, image: oliviadb-minimal}
+          - {key: ubi, image: oliviadb-ubi}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

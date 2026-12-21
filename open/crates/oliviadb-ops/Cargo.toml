@@ -12,13 +12,13 @@ name = "oliviadb"
 path = "src/bin/oliviadb.rs"
 
 [dependencies]
-oliviadb-core = { path = "../oliviadb-core", version = "=0.6.4" }
-oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.6.4" }
-oliviadb-dli-serve = { path = "../oliviadb-dli-serve", version = "=0.6.4" }
-oliviadb-dli-view = { path = "../oliviadb-dli-view", version = "=0.6.4" }
-oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.4" }
-oliviadb-shm = { path = "../oliviadb-shm", version = "=0.6.4" }
-oliviadb-memory = { path = "../oliviadb-memory", version = "=0.6.4" }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.6.5" }
+oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.6.5" }
+oliviadb-dli-serve = { path = "../oliviadb-dli-serve", version = "=0.6.5" }
+oliviadb-dli-view = { path = "../oliviadb-dli-view", version = "=0.6.5" }
+oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.5" }
+oliviadb-shm = { path = "../oliviadb-shm", version = "=0.6.5" }
+oliviadb-memory = { path = "../oliviadb-memory", version = "=0.6.5" }
 getrandom = "0.4.3"
 sha2 = "0.11.1"
 hmac = "0.13.0"
@@ -29,7 +29,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.128"
 csv = "1.4.0"
 parquet = { version = "60.2.0", default-features = false, features = ["snap", "zstd"] }
-oliviadb-backfill = { path = "../oliviadb-backfill", version = "=0.6.4" }
+oliviadb-backfill = { path = "../oliviadb-backfill", version = "=0.6.5" }
 
 # The local call path (peer credentials, file modes): Unix only.
 [target.'cfg(unix)'.dependencies]

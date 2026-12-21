@@ -40,6 +40,15 @@ against it unchanged.
 
     [:octicons-arrow-right-24: Features](features.md)
 
+-   :material-kubernetes:{ .lg } **Run it on Kubernetes or OpenShift**
+
+    ---
+
+    A Helm chart and three image variants (Debian, minimal, Red Hat UBI), with guides for GKE,
+    Amazon EKS and OpenShift.
+
+    [:octicons-arrow-right-24: Kubernetes and OpenShift](kubernetes.md)
+
 -   :material-robot-happy-outline:{ .lg } **Skills for coding agents**
 
     ---

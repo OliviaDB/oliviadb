@@ -1,0 +1,13 @@
+{{- if eq (include "oliviadb.authSource" .) "configmap" }}
+{{- $jwt := dict "issuer" .Values.oidc.issuer "audience" (required "oidc.audience is required with oidc.issuer" .Values.oidc.audience) "jwks_url" (required "oidc.jwksUrl is required with oidc.issuer" .Values.oidc.jwksUrl) }}
+{{- if .Values.oidc.tenantClaim }}{{- $_ := set $jwt "tenant_claim" .Values.oidc.tenantClaim }}{{- end }}
+{{- if .Values.oidc.defaultTenant }}{{- $_ := set $jwt "default_tenant" .Values.oidc.defaultTenant }}{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "oliviadb.fullname" . }}-auth
+  labels:
+    {{- include "oliviadb.labels" . | nindent 4 }}
+data:
+  auth.json: {{ dict "jwt" $jwt | toJson | quote }}
+{{- end }}

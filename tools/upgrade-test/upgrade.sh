@@ -158,7 +158,29 @@ run "old-backup" "$OLDDIR/oliviadb" backup --server-dir data --out backup-old
 FORMAT_OLD=$(cat data/memory/FORMAT 2>/dev/null || echo none)
 echo "format mark after $OLDV: $FORMAT_OLD"
 (cd data && find . -type f | sort | xargs shasum 2>/dev/null) > files-old.txt
+# The format level the build under test writes (the workspace's FORMAT) and the level the old directory
+# has. A release that already writes the same level (0.5.0 and later: level 2, docs/operations.md,
+# Upgrade a version) needs no upgrade step: the new build starts on its directory as it is, no backup is
+# asked for and none is made, and the old release is not refused (same level), so the way back is the
+# backup taken before, restored. A directory without a mark (0.4.0 and earlier) or at a lower level is
+# the upgrade the steps below test: refusal of a plain start, the backup, the mark, the old release's refusal.
+NEWLEVEL=$(sed -n 's/^pub const FORMAT: u64 = \([0-9]*\);.*/\1/p' "$HERE/../../open/crates/oliviadb-memory/src/format.rs")
+OLDLEVEL=$(printf '%s' "$FORMAT_OLD" | sed -n 's/.*"oliviadb_format": *\([0-9]*\).*/\1/p')
+SAME=0
+[ -n "$NEWLEVEL" ] && [ "$OLDLEVEL" = "$NEWLEVEL" ] && SAME=1
+echo "format level: old ${OLDLEVEL:-none}, new ${NEWLEVEL:-unknown}$([ "$SAME" = 1 ] && echo ' (same level: no upgrade step)')"
 
+if [ "$SAME" = 1 ]; then
+# 2. (same level) the new build starts on the old directory as it is: no upgrade keys, no backup.
+UPG=
+cfg
+if start new "$NEWDIR"; then ok "new $NEW starts on the directory of $OLDV without an upgrade step (same format level)"; checks new "$NEWDIR" verify
+  run "new-check-server-dir" "$NEWDIR/oliviadb" check --server-dir data --online
+else tail -8 logs/server-new.log; fail "new $NEW did not start on the directory of $OLDV"; fi
+stop
+[ ! -e pre-upgrade-backup ] && ok "no pre-upgrade backup was made (none is needed at the same level)" || fail "a pre-upgrade backup was made at the same format level"
+
+else
 # 2. the new build reads and writes. First a start whose backup cannot be made (its place is
 # taken) must fail and leave the directory exactly as the old release left it.
 # A plain start on the old directory must refuse, name the way to upgrade on purpose, and leave the
@@ -201,6 +223,8 @@ stop
 (cd pre-upgrade-backup && find . -type f | sort | xargs shasum 2>/dev/null) > backup-sums2.txt
 diff -q backup-sums.txt backup-sums2.txt >/dev/null && ok "the pre-upgrade backup is unchanged" || fail "the pre-upgrade backup changed"
 
+fi
+
 # 3. the format mark
 FORMAT_NEW=$(cat data/memory/FORMAT 2>/dev/null || echo none)
 echo "format mark after $NEW: $FORMAT_NEW"
@@ -215,7 +239,7 @@ else fail "the format mark is not upgraded: it should name written_by $NEW ($FOR
 (cd data && find . -type f -not -name 'LOCK' | sort | xargs shasum 2>/dev/null) > files-new.txt
 UPG= # the old release's configuration has no upgrade keys
 cfg
-if strings "$OLDDIR/oliviadb-server" | grep -q oliviadb_format; then
+if [ "$SAME" != 1 ] && strings "$OLDDIR/oliviadb-server" | grep -q oliviadb_format; then
   if start old2 "$OLDDIR"; then
     fail "old $OLDV started again on the directory $NEW has run on: it must refuse (docs/operations.md, Upgrade a version)"
     stop
@@ -226,9 +250,13 @@ if strings "$OLDDIR/oliviadb-server" | grep -q oliviadb_format; then
   (cd data && find . -type f -not -name 'LOCK' | sort | xargs shasum 2>/dev/null) > files-after-old2.txt
   if diff -q files-new.txt files-after-old2.txt >/dev/null; then ok "the refused start changed no file"; else fail "the refused start of $OLDV changed files of the directory"; diff files-new.txt files-after-old2.txt | head -5; fi
 else
-  echo "note $OLDV does not read the format mark (it is newer than that release): it cannot refuse the upgraded directory; checking the documented way back, the backup taken before the upgrade"
+  if [ "$SAME" = 1 ]; then BK=backup-old
+    echo "note $OLDV writes the same format level as $NEW: it is not refused; checking the documented way back, the backup taken with $OLDV before the new build ran"
+  else BK=pre-upgrade-backup
+    echo "note $OLDV does not read the format mark (it is newer than that release): it cannot refuse the upgraded directory; checking the documented way back, the backup taken before the upgrade"
+  fi
   rm -rf data-restored
-  run "old-restore-backup" "$OLDDIR/oliviadb" restore --backup pre-upgrade-backup --server-dir data-restored
+  run "old-restore-backup" "$OLDDIR/oliviadb" restore --backup "$BK" --server-dir data-restored
   sed -i.bak 's#"dir": "data"#"dir": "data-restored"#; s#"store": "dli"#"store": "dli-restored"#' config.json
   if start old2 "$OLDDIR"; then ok "old $OLDV starts on the restored backup"
     export OLIVIADB_URL=https://localhost:38443 OLIVIADB_CA_FILE=$WORK/server.pem KEYS=$WORK/keys

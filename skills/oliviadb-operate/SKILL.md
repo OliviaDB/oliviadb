@@ -26,11 +26,12 @@ docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
   -e OLIVIADB_NATIVE=1 -e OLIVIADB_DEMO=0 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
 ```
 
-Runs as uid 10001, writes only `/data`. Ports: 8443 HTTPS (API, `/console`, `/mcp`, health,
-`/metrics`), 7655 native, 5432 SQL (off with `OLIVIADB_DEMO=0` unless custom SQL paths are set).
-Your certificate: `server.pem` (chain) and `server.key` in `/data/tls`, else a self-signed one
-(`OLIVIADB_TLS_NAME`). A bad variable stops the container naming it (`docker logs`). Every
-variable: `docker/`. The ones to decide on:
+Runs as uid 10001, writes only `/data`. Kubernetes and OpenShift: Helm chart `deploy/helm/oliviadb` (`kubernetes/`,
+`kubernetes-gke/`, `kubernetes-eks/`, `kubernetes-openshift/`). Image variants Debian, `minimal` (distroless) and `ubi`
+(chart `image.variant`). `OLIVIADB_AUTH=external`: no generated keys or certificate, identities and TLS from mounted
+files. Support: `support-policy/`. Ports: 8443 HTTPS (API, `/console`, `/mcp`, health, `/metrics`), 7655 native, 5432 SQL
+(off with `OLIVIADB_DEMO=0`). Your certificate: `server.pem` (chain) and `server.key` in `/data/tls`, else self-signed
+(`OLIVIADB_TLS_NAME`). A bad variable stops the container naming it (`docker logs`). Every variable: `docker/`. To decide on:
 
 | Variable | Default | Note |
 |---|---|---|

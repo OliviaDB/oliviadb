@@ -1,0 +1,166 @@
+{{- $auth := include "oliviadb.authSource" . -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "oliviadb.fullname" . }}
+  labels:
+    {{- include "oliviadb.labels" . | nindent 4 }}
+spec:
+  # One node: the core server is not clustered. The pair is the Enterprise edition's.
+  replicas: 1
+  serviceName: {{ include "oliviadb.fullname" . }}
+  # Parallel: a pod that waits for its Secrets is replaced by the next revision (with OrderedReady a
+  # StatefulSet does not update a pod that is not ready; kubernetes/kubernetes#67250).
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "oliviadb.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "oliviadb.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "oliviadb.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+        {{- if ne .Values.platform "openshift" }}
+        fsGroup: 65532
+        {{- end }}
+        # Without this, the kubelet adds group read and write to every file on the volume at each
+        # mount (an OpenShift SCC sets the fsGroup itself), and the server refuses a master key that
+        # is group writable. With it only a volume whose top directory is wrong is changed
+        # (Kubernetes, "Configure volume permission and ownership change policy for Pods").
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: oliviadb
+          image: {{ include "oliviadb.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: OLIVIADB_AUTH
+              value: external
+            - name: OLIVIADB_NATIVE
+              value: {{ ternary "1" "0" .Values.native.enabled | quote }}
+            {{- range $k, $v := .Values.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          ports:
+            - name: https
+              containerPort: 8443
+            {{- if .Values.native.enabled }}
+            - name: native
+              containerPort: 7655
+            {{- end }}
+          # /readyz and /healthz are answered without a key. Until the Secrets exist the server is
+          # not running: readiness fails and the startup probe waits (probes.startupTimeoutSeconds)
+          # before the liveness probe starts, so a pod waiting for its Secrets is not restarted.
+          startupProbe:
+            httpGet: {path: /readyz, port: https, scheme: HTTPS}
+            periodSeconds: 10
+            failureThreshold: {{ div .Values.probes.startupTimeoutSeconds 10 }}
+          readinessProbe:
+            httpGet: {path: /readyz, port: https, scheme: HTTPS}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: https, scheme: HTTPS}
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: [sleep, {{ .Values.preStopSleepSeconds | quote }}]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            {{- if .Values.tls.existingSecret }}
+            - {name: tls, mountPath: /data/tls, readOnly: true}
+            {{- end }}
+            {{- if ne $auth "none" }}
+            - {name: auth, mountPath: /etc/oliviadb/auth, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.tls.existingSecret }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.tls.existingSecret }}
+            defaultMode: 0440
+            items:
+              - {key: tls.crt, path: server.pem}
+              - {key: tls.key, path: server.key}
+        {{- end }}
+        {{- if eq $auth "secret" }}
+        - name: auth
+          secret:
+            secretName: {{ .Values.auth.existingSecret }}
+            defaultMode: 0440
+            items:
+              - {key: {{ .Values.auth.secretKey }}, path: auth.json}
+        {{- else if eq $auth "configmap" }}
+        - name: auth
+          configMap:
+            name: {{ include "oliviadb.fullname" . }}-auth
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        {{- with .Values.persistence.annotations }}
+        annotations:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+      spec:
+        accessModes:
+          {{- toYaml .Values.persistence.accessModes | nindent 10 }}
+        {{- with .Values.persistence.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}

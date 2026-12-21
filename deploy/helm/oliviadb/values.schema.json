@@ -1,0 +1,178 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OliviaDB chart values",
+  "type": "object",
+  "properties": {
+    "platform": {
+      "type": "string",
+      "enum": [
+        "kubernetes",
+        "openshift"
+      ],
+      "description": "Where the chart runs: openshift sets no user id and no fsGroup."
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "registry": {
+          "type": "string",
+          "description": "Registry host of the image."
+        },
+        "repository": {
+          "type": "string",
+          "description": "Repository path of the image."
+        },
+        "tag": {
+          "type": "string",
+          "description": "Image tag; empty means the chart's appVersion."
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^(sha256:[a-f0-9]{64})?$",
+          "description": "Image digest; wins over the tag."
+        },
+        "pullPolicy": {
+          "type": "string",
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "description": "Names of Secrets only: no key, password or certificate is accepted as a value.",
+      "properties": {
+        "existingSecret": {
+          "type": "string",
+          "description": "Name of a Secret with the identities file (API-key hashes and/or a jwt block)."
+        },
+        "secretKey": {
+          "type": "string",
+          "description": "Key in that Secret that holds the JSON file."
+        }
+      },
+      "additionalProperties": false
+    },
+    "oidc": {
+      "type": "object",
+      "properties": {
+        "issuer": {
+          "type": "string",
+          "description": "Issuer URL of your OIDC provider."
+        },
+        "audience": {
+          "type": "string",
+          "description": "Audience the tokens must carry."
+        },
+        "jwksUrl": {
+          "type": "string",
+          "description": "https URL of the issuer's key set."
+        },
+        "tenantClaim": {
+          "type": "string",
+          "description": "Claim that names the tenant."
+        },
+        "defaultTenant": {
+          "type": "string",
+          "description": "Tenant of a token without the claim."
+        }
+      },
+      "additionalProperties": false
+    },
+    "tls": {
+      "type": "object",
+      "properties": {
+        "existingSecret": {
+          "type": "string",
+          "description": "Name of a kubernetes.io/tls Secret with the server certificate and key."
+        }
+      },
+      "additionalProperties": false
+    },
+    "native": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Serve the native protocol on port 7655."
+        }
+      }
+    },
+    "env": {
+      "type": "object",
+      "description": "Non-secret OLIVIADB_* settings. A name that looks like a credential is refused.",
+      "propertyNames": {
+        "pattern": "^OLIVIADB_[A-Z0-9_]+$",
+        "not": {
+          "pattern": "(KEY|PASSWORD|SECRET|TOKEN|VERIFIER|CERT)"
+        }
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "route": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Create an OpenShift Route (TLS passthrough)."
+        },
+        "host": {
+          "type": "string",
+          "description": "Host name of the Route; empty lets the router choose."
+        },
+        "insecureEdgeTerminationPolicy": {
+          "type": "string",
+          "enum": [
+            "None",
+            "Redirect"
+          ],
+          "description": "What the router does with plain HTTP."
+        }
+      }
+    },
+    "probes": {
+      "type": "object",
+      "properties": {
+        "startupTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 60,
+          "description": "How long a pod may wait for its Secrets before it is restarted."
+        }
+      }
+    },
+    "terminationGracePeriodSeconds": {
+      "type": "integer",
+      "minimum": 40,
+      "description": "Longer than the server's shutdown grace and linger (32 s by default) and the preStop sleep."
+    },
+    "preStopSleepSeconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 30,
+      "description": "Seconds to sleep before SIGTERM, so that the endpoint is removed first."
+    },
+    "googleMarketplace": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Create the Application resource of Google Cloud Marketplace."
+        },
+        "partnerId": {
+          "type": "string",
+          "description": "Partner id of the listing."
+        },
+        "productId": {
+          "type": "string",
+          "description": "Product id of the listing."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

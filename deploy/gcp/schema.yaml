@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+# The deployer's schema (https://github.com/GoogleCloudPlatform/marketplace-k8s-app-tools/blob/master/docs/building-deployer-helm.md).
+# Property names carry the chart's name as a prefix, as the guide shows for its example chart.
+# publishedVersion must be the tag of the deployer image; the images are in the staging
+# registry the tools/marketplace-push.sh run fills. Nothing here takes a secret: the Secrets
+# are named, and created by the user (docs/kubernetes.md).
+x-google-marketplace:
+  schemaVersion: v2
+  applicationApiVersion: v1beta1
+  publishedVersion: '0.6.5'
+  publishedVersionMetadata:
+    releaseNote: >-
+      OliviaDB 0.6.5 on Kubernetes: one node, credentials and TLS from Secrets.
+  images:
+    oliviadb:
+      properties:
+        oliviadb.image.registry:
+          type: REGISTRY
+        oliviadb.image.repository:
+          type: REPO_WITHOUT_REGISTRY
+        oliviadb.image.tag:
+          type: TAG
+properties:
+  name:
+    type: string
+    x-google-marketplace:
+      type: NAME
+  namespace:
+    type: string
+    x-google-marketplace:
+      type: NAMESPACE
+  oliviadb.tls.existingSecret:
+    type: string
+    title: TLS Secret
+    description: Name of a kubernetes.io/tls Secret in the namespace with the server certificate and key.
+  oliviadb.auth.existingSecret:
+    type: string
+    title: Identities Secret
+    description: Name of a Secret with the key auth.json (API-key hashes and/or a jwt block).
+  oliviadb.persistence.size:
+    type: string
+    title: Volume size
+    default: 20Gi
+  oliviadb.googleMarketplace.enabled:
+    type: boolean
+    default: true
+    description: Create the Application resource (leave on).
+required:
+  - name
+  - namespace
+  - oliviadb.tls.existingSecret
+  - oliviadb.auth.existingSecret

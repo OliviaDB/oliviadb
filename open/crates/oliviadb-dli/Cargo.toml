@@ -18,9 +18,9 @@ name = "oliviadb_dli"
 conformance-mutation = []
 
 [dependencies]
-oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.4" }
-oliviadb-core = { path = "../oliviadb-core", version = "=0.6.4" }
-oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.4" }
+oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.5" }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.6.5" }
+oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.5" }
 parking_lot = "0.13"
 
 [dev-dependencies]

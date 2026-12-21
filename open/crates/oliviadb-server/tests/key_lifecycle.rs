@@ -360,15 +360,15 @@ async fn the_health_probe_asks_readyz_over_tls_or_plain_and_only_on_loopback() {
     let (t, p) = (tls_addr.clone(), plain_addr.clone());
     let r = tokio::task::spawn_blocking(move || {
         // The self-signed certificate is accepted (loopback only); plain HTTP answers plain.
-        oliviadb_server::health::probe(&t, false, Some(&p)).unwrap();
-        oliviadb_server::health::probe(&p, true, None).unwrap();
+        oliviadb_server::health::probe(&t, false, Some(&p), false).unwrap();
+        oliviadb_server::health::probe(&p, true, None, false).unwrap();
         // A TLS probe of a plain listener, and a closed port, are unhealthy.
-        assert!(oliviadb_server::health::probe(&p, false, None).is_err());
+        assert!(oliviadb_server::health::probe(&p, false, None, false).is_err());
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
-        assert!(oliviadb_server::health::probe(&closed, false, None).is_err());
-        assert!(oliviadb_server::health::probe(&t, false, Some(&closed)).is_err());
+        assert!(oliviadb_server::health::probe(&closed, false, None, false).is_err());
+        assert!(oliviadb_server::health::probe(&t, false, Some(&closed), false).is_err());
         // Another host is not asked.
-        let e = oliviadb_server::health::probe("192.0.2.1:8443", false, None).unwrap_err();
+        let e = oliviadb_server::health::probe("192.0.2.1:8443", false, None, false).unwrap_err();
         assert!(e.contains("loopback"), "{e}");
     })
     .await;

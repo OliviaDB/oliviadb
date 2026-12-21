@@ -1,0 +1,32 @@
+# helm test: the Service reaches a ready pod (`oliviadb-server --health --remote` asks /readyz over
+# TLS). The image is the chart's own; the pod runs under the same restricted settings.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "oliviadb.fullname" . }}-test-connection
+  labels:
+    {{- include "oliviadb.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: test
+      image: {{ include "oliviadb.image" . | quote }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      command: [oliviadb-server, --health, --remote, {{ printf "%s:%v" (include "oliviadb.fullname" .) .Values.service.port | quote }}]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]

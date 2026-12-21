@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- editions-reviewed: 0.6.4 -->
+<!-- editions-reviewed: 0.6.5 -->
 # OliviaDB Enterprise
 
 OliviaDB Enterprise is the commercial edition of OliviaDB. It is the open core, unchanged, with
@@ -56,9 +56,9 @@ format, gets an error naming the extension it needs, never a silent fallback.
 | Support | community: GitHub issues and discussions | commercial support from the engineers who build OliviaDB, by e-mail and a support portal |
 | Response times | best effort | a service-level agreement with response times by severity; 24x7 for production-down incidents |
 | Ticket priority | the public queue | priority: your tickets are triaged and fixed first |
-| Fixes for the release you run | in the next release | hotfixes and backports to your supported release |
+| Fixes for the release you run | security and data-loss fixes backported to supported lines, the rest in the next release ([policy](support-policy.md)) | hotfixes and backports to your supported release |
 | Security advisories | published with the fix | advance notice and patched builds before public disclosure |
-| Long-term support releases | no | yes, with a published support window per release |
+| Long-term support releases | no | yes: one a year, supported for 2 years ([release support policy](support-policy.md)) |
 | Onboarding and reviews | documentation, guides and agent skills | a technical account manager, onboarding, architecture and IMS migration reviews |
 | Upgrades | upgrade guides | assisted upgrades, checked on your workload before you switch |
 | Licence | Apache-2.0, as is | commercial, by agreement, with warranty and IP indemnification |
@@ -77,7 +77,8 @@ Enterprise is delivered to licensees, not through the public registries:
 * **A container image**: one container with `oliviadb-agent-server` (the network API with
   agent memory and the replica's databases under agent PSBs), the console, MCP, the SQL
   projection and a demo database; one `/data` volume, non-root, hardened as the
-  [open image](docker.md#run-it-hardened).
+  [open image](docker.md#run-it-hardened). The open [Helm chart](kubernetes.md) deploys the
+  open image; a chart for the Enterprise image is not part of this release.
 * **Binaries**, per platform as the open release archives: `oliviadb-ha-node` (a node or the
   witness of an HA pair), `oliviadb-migrate` (`oliviadb` with the IMS unload readers),
   `oliviadb-agent-server` (the network API with agent data access), `oliviadb-agent-mcp` and

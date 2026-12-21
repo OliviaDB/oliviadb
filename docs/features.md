@@ -42,6 +42,7 @@ reaches the same store, under the caller's access profile.
 | Agent state and cursors | always on (`state_*`, `/v1/state/...`) | [Agents](#agents-memory-state-and-mcp) |
 | Transactions across records | `txn scope cross`; server `txn_limits`, `cross_txn` | [Transactions](#transactions-across-records) |
 | High availability pair, streamed snapshots (Enterprise) | `oliviadb-ha-node` / run one `oliviadb-server` | [HA](#high-availability-enterprise) |
+| Run on Kubernetes or OpenShift | the Helm chart `deploy/helm/oliviadb`; `image.variant` `debian`, `minimal` or `ubi`; `platform: openshift`, `route.enabled` | [Kubernetes and OpenShift](kubernetes.md) |
 | Backup, audit log, change-stream sinks, console, metrics, ephemeral | `oliviadb backup`, `audit_log`, `audit_fail`, `cdc_sinks`, `/console`, `/metrics`, `ephemeral` | [Operating](#operating-a-server) |
 
 How to read a switch: a **configuration key** is a member of the server's JSON
@@ -641,6 +642,7 @@ writes, and a read-only console.</figcaption>
 | Audit log | `"audit_log": "audit.jsonl"`; `"audit_fail": "closed"` (fail closed on write error); `"audit_proposal_text": "redacted"` | leave out `audit_log`; defaults `"audit_fail": "open"`, `"audit_proposal_text": "full"` | [Operations](operations.md#the-audit-log) |
 | Change stream | `GET /v1/changes` (JSON batches or SSE; native binary); file sink `"cdc_sinks": [{"tenant", "principal", "paths", "file", "from", "interval_ms"}]` | leave out the sink | [Network API](network-api.md#change-stream-cdc) |
 | Backup | `oliviadb backup --server-dir DIR --out DIR`, `oliviadb restore --backup DIR --server-dir NEWDIR` while the server writes | | [Operations](operations.md#back-up-and-restore) |
+| Kubernetes, OpenShift | the Helm chart (StatefulSet, volume on `/data`, probes, drain, optional Ingress or Route, NetworkPolicy); credentials by reference to Secrets | an install without a Secret waits and does not serve | [Kubernetes and OpenShift](kubernetes.md) |
 | Integrity check | `oliviadb check`; `GET /v1/admin/check` | | [Operations](operations.md#integrity-check-oliviadb-check) |
 | Console | `GET /console` (read-only; the key you type stays in the tab) | do not publish the port | [Container image](docker.md) |
 | Memory, cache and limits | `http_limits`, `native_limits`, `watch_limits`, `stream_limits`, `change_interval_ms`, `txn_limits`, `memory_query`, `cache_mb`, `memtable_mb`, `recall_index_mb`, `shutdown_grace_ms`, `shutdown_linger_ms` | defaults apply when left out | [Limits](limits.md) |

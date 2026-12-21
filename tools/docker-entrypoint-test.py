@@ -114,6 +114,91 @@ wait $S''')
         self.assertTrue((self.data / "server-stopped").exists() and (self.data / "sql-stopped").exists())
         self.assertNotIn("sql-server exited", err, "a stop is not a failure")
 
+    # OLIVIADB_AUTH=external (issue 700): no generated secret, no default credential; identities
+    # from a mounted file. Expected behaviour is the requirement of the AWS Marketplace container
+    # product policies (no password-based authentication, no hard-coded or generated secrets):
+    # https://docs.aws.amazon.com/marketplace/latest/userguide/container-product-policies.html
+    def external(self, *args, timeout=5, **config):
+        env = {k: v for k, v in self.env.items() if k not in ("OLIVIADB_API_KEY", "OLIVIADB_SQL_PASSWORD", "OLIVIADB_DEMO")}
+        env.update({"OLIVIADB_AUTH": "external", "OLIVIADB_AUTH_FILE": str(self.data / "auth.json"), "OLIVIADB_SQL": "0"})
+        env.update(config)
+        return subprocess.run(["sh", self.entrypoint, *args], env=env, capture_output=True, text=True, timeout=timeout)
+
+    def put_tls(self):
+        (self.data / "tls").mkdir(exist_ok=True)
+        (self.data / "tls" / "server.pem").write_text("pem")
+        (self.data / "tls" / "server.key").write_text("key")
+
+    AUTH = '{"api_keys": [{"sha256": "%s", "tenant": "acme", "principal": "app", "profiles": ["read", "write"]}]}' % ("ab" * 32)
+
+    def test_external_generates_nothing_and_takes_the_identities_from_the_file(self):
+        self.put_tls()
+        (self.data / "auth.json").write_text(self.AUTH.replace(", ", ",\n "))
+        result = self.external()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cfg = json.loads((self.data / "server.json").read_text())
+        self.assertEqual(cfg["api_keys"][0]["sha256"], "ab" * 32)
+        for name in ("api-key", "admin-key", "sql-password"):
+            self.assertFalse((self.data / name).exists(), name)
+        self.assertEqual(sorted(p.name for p in (self.data / "tls").iterdir()), ["server.key", "server.pem"])
+        self.assertEqual((self.data / "tls" / "server.key").read_text(), "key", "the mounted key is not replaced")
+
+    def test_external_with_an_oidc_issuer(self):
+        self.put_tls()
+        (self.data / "auth.json").write_text('{"jwt": {"issuer": "https://login.example", "audience": "oliviadb", "jwks_url": "https://login.example/jwks"}}')
+        result = self.external()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cfg = json.loads((self.data / "server.json").read_text())
+        self.assertEqual(cfg["jwt"]["issuer"], "https://login.example")
+        self.assertNotIn("api_keys", cfg)
+
+    def test_external_without_the_secret_waits_and_says_so(self):
+        self.put_tls()
+        with self.assertRaises(subprocess.TimeoutExpired) as t:
+            self.external(timeout=2)
+        self.assertIn("no credential configured", (t.exception.stderr or b"").decode())
+        self.assertFalse((self.data / "server.json").exists())
+        self.assertFalse((self.data / "api-key").exists())
+
+    def test_external_without_tls_waits_and_makes_no_certificate(self):
+        (self.data / "auth.json").write_text(self.AUTH)
+        with self.assertRaises(subprocess.TimeoutExpired) as t:
+            self.external(timeout=2)
+        self.assertIn("server.pem", (t.exception.stderr or b"").decode())
+        self.assertFalse((self.data / "tls" / "server.key").exists())
+
+    def test_external_refuses_credentials_in_the_environment(self):
+        self.put_tls()
+        (self.data / "auth.json").write_text(self.AUTH)
+        for var in ("OLIVIADB_API_KEY", "OLIVIADB_ADMIN_KEY", "OLIVIADB_SQL_PASSWORD"):
+            result = self.external(**{var: "x"})
+            self.assertEqual(result.returncode, 2, var)
+            self.assertIn(var, result.stderr)
+        self.assertEqual(self.external(OLIVIADB_DEMO="1").returncode, 2)
+        self.assertEqual(self.external(OLIVIADB_AUTH="shared").returncode, 2)
+
+    def test_external_file_without_identities_is_refused(self):
+        self.put_tls()
+        (self.data / "auth.json").write_text('{"listen": "0.0.0.0:1"}')
+        result = self.external()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("api_keys", result.stderr)
+
+    def test_external_sql_takes_the_verifier_from_a_file(self):
+        self.put_tls()
+        (self.data / "auth.json").write_text(self.AUTH)
+        (self.data / "verifier").write_text("SCRAM-SHA-256$4096:salt$stored:server\n")
+        result = self.external(OLIVIADB_SQL="1", OLIVIADB_REPLICA="a", OLIVIADB_LIBRARY="b", OLIVIADB_AGENT_PSB="c",
+                               OLIVIADB_SQL_VERIFIER_FILE=str(self.data / "verifier"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sql = json.loads((self.data / "sql.json").read_text())
+        self.assertEqual(sql["users"][0]["password"], "SCRAM-SHA-256$4096:salt$stored:server")
+        self.assertFalse((self.data / "scram").exists(), "no password hashed, none generated")
+        self.assertFalse((self.data / "sql-password").exists())
+        result = self.external(OLIVIADB_SQL="1", OLIVIADB_REPLICA="a", OLIVIADB_LIBRARY="b", OLIVIADB_AGENT_PSB="c")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("OLIVIADB_SQL_VERIFIER_FILE", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

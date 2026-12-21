@@ -1,0 +1,23 @@
+OliviaDB {{ .Chart.AppVersion }} is installed as {{ include "oliviadb.fullname" . }}.
+{{- if eq (include "oliviadb.authSource" .) "none" }}
+
+No credential is configured: the server does not start serving until a Secret with the
+identities exists. Create it and name it (auth.existingSecret), or set oidc.issuer.
+{{- end }}
+{{- if not .Values.tls.existingSecret }}
+
+No certificate is configured: the server does not start serving until a kubernetes.io/tls Secret
+exists and is named in tls.existingSecret.
+{{- end }}
+
+See why a pod is not ready:
+  kubectl logs statefulset/{{ include "oliviadb.fullname" . }} -n {{ .Release.Namespace }}
+
+Reach it from your workstation:
+  kubectl port-forward svc/{{ include "oliviadb.fullname" . }} 8443:{{ .Values.service.port }} -n {{ .Release.Namespace }}
+  curl --cacert ca.pem https://localhost:8443/readyz
+{{- if .Values.route.enabled }}
+
+OpenShift Route:
+  oc get route {{ include "oliviadb.fullname" . }} -n {{ .Release.Namespace }}
+{{- end }}

@@ -6,6 +6,10 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-21
+
+No change to the specifications; the compatibility row names 0.6.5. The clients stay at 0.6.4, which work with the 0.6.5 server.
+
 ## [0.6.4] - 2026-12-21
 
 ### Changed

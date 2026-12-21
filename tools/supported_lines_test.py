@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Tests of tools/supported_lines.py against the policy's own words (docs/support-policy.md):
+a line is supported until the next minor release plus 3 months."""
+import datetime
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import supported_lines as s  # noqa: E402
+
+LOG = """# Changelog
+## [Unreleased]
+## [0.6.1] - 2026-12-20
+## [0.6.0] - 2026-12-18
+## [0.5.5] - 2026-12-16
+## [0.5.0] - 2026-12-14
+## [0.4.0] - 2026-12-10
+"""
+D = datetime.date
+
+
+class Lines(unittest.TestCase):
+    def names(self, today, log=LOG):
+        return [(k, ".".join(map(str, v))) for k, v, _ in s.supported(log, D.fromisoformat(today))]
+
+    def test_floor_is_the_policy_first_line(self):
+        self.assertEqual(s.POLICY_FROM, (0, 6))
+        self.assertEqual(self.names("2026-12-20"), [((0, 6), "0.6.0")])
+
+    def test_a_line_is_kept_until_the_next_minor_plus_three_months(self):
+        log = LOG + "## [0.7.0] - 2027-01-10\n"
+        self.assertEqual(self.names("2027-04-10", log), [((0, 6), "0.6.0"), ((0, 7), "0.7.0")])
+        self.assertEqual(self.names("2027-04-11", log), [((0, 7), "0.7.0")])
+
+    def test_each_line_starts_from_its_oldest_release_not_its_latest(self):
+        self.assertEqual([v for _, v in self.names("2027-01-01")], ["0.6.0"])
+
+    def test_this_repository_changelog(self):
+        r = s.supported((s.ROOT / "CHANGELOG.md").read_text(), D(2026, 12, 20))
+        self.assertEqual([(k, ".".join(map(str, v))) for k, v, _ in r], [((0, 6), "0.6.0")])
+
+    def test_extra_entry_is_first_and_not_repeated(self):
+        import io, contextlib
+        for extra, want in ((["--extra", "0.5.0"], ["0.5.0", "0.6.0"]), (["--extra", "0.6.0"], ["0.6.0"])):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                s.main(["--today", "2026-12-20", *extra])
+            import json
+            self.assertEqual([e["from"] for e in json.loads(out.getvalue())["include"]], want)
+
+    def test_month_end_is_clamped(self):
+        self.assertEqual(s.add_months(D(2026, 11, 30), 3), D(2027, 2, 28))
+
+    def test_unreleased_is_not_a_release(self):
+        self.assertEqual(len(s.releases(LOG)), 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

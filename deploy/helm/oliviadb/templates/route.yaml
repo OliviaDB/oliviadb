@@ -1,0 +1,24 @@
+{{- if .Values.route.enabled }}
+# OpenShift Route (route.openshift.io/v1), TLS passthrough: the server's own certificate is
+# what the client sees (OpenShift Networking, "Secured routes", passthrough termination).
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "oliviadb.fullname" . }}
+  labels:
+    {{- include "oliviadb.labels" . | nindent 4 }}
+spec:
+  {{- with .Values.route.host }}
+  host: {{ . }}
+  {{- end }}
+  to:
+    kind: Service
+    name: {{ include "oliviadb.fullname" . }}
+    weight: 100
+  port:
+    targetPort: https
+  tls:
+    termination: passthrough
+    insecureEdgeTerminationPolicy: {{ .Values.route.insecureEdgeTerminationPolicy }}
+  wildcardPolicy: None
+{{- end }}

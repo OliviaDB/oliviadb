@@ -1,0 +1,8 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://olivia-db.com/vex/oliviadb",
+  "author": "The OliviaDB Authors",
+  "timestamp": "2026-12-20T00:00:00Z",
+  "version": 1,
+  "statements": []
+}

@@ -35,7 +35,10 @@ LABEL io.modelcontextprotocol.server.name="io.github.OliviaDB/oliviadb-mcp" \
       org.opencontainers.image.version="${OLIVIADB_VERSION}" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.base.name="docker.io/library/debian:trixie-slim"
-RUN useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin oliviadb \
+# `apt-get upgrade`: the security fixes Debian has published since the pinned base image was made
+# (the vulnerability gate, tools/image-scan.sh, fails on a finding that has a fixed version).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin oliviadb \
  && mkdir -p /data && chown oliviadb:oliviadb /data \
  && find / -xdev -type f -perm /6000 -exec chmod ug-s {} +
 COPY --from=build /out/oliviadb-mcp /usr/local/bin/oliviadb-mcp

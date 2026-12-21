@@ -1,0 +1,219 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# The Helm chart (deploy/helm/oliviadb, docs/kubernetes.md) from the outside.
+#
+#   tools/helm-test.sh lint     helm lint and helm template (Helm 3.19 or later), no image reference
+#                               outside values.yaml, no secret accepted as a value
+#   tools/helm-test.sh kind     install, function and uninstall on a kind cluster whose namespace
+#                               enforces the `restricted` Pod Security Standard; needs kind, kubectl,
+#                               curl and the minimal image (OLIVIADB_IMAGE, default oliviadb-minimal:test,
+#                               built by tools/docker-minimal-test.sh or docker/minimal.Dockerfile)
+#   tools/helm-test.sh existing install, function and uninstall on the cluster the current kubeconfig
+#                               points to, as OpenShift does it: platform=openshift, a Route (TLS
+#                               passthrough), the cluster's own SCC (restricted-v2), no extra privilege. Writes
+#                               and reads through the Route, replaces the pod, runs `helm test`,
+#                               uninstalls, deletes its namespace. Needs kubectl, helm, curl, openssl.
+#                               Variables: OLIVIADB_IMAGE (image reference as the cluster sees it,
+#                               default oliviadb-ubi:test; the image must already be in the cluster's
+#                               runtime, pull policy IfNotPresent), OLIVIADB_ROUTE_HOST (route host name;
+#                               default: the one the router assigns), OLIVIADB_ROUTE_ADDR and
+#                               OLIVIADB_ROUTE_PORT (where the router listens as seen from this
+#                               machine, default 127.0.0.1 and 443; curl --resolve is used, so the
+#                               host name needs no DNS), OLIVIADB_HELM_ARGS (more `helm install`
+#                               arguments, for example --set persistence.size=500Mi on a small disk). MicroShift in a Podman machine:
+#                               docs/kubernetes-openshift.md, "Test on MicroShift".
+#
+# Expected behaviour comes from the marketplaces' chart rules (AWS Marketplace container product
+# policies, "Helm chart structure requirements": https://docs.aws.amazon.com/marketplace/latest/userguide/container-product-policies.html)
+# and the Kubernetes Pod Security Standards "restricted" profile
+# (https://kubernetes.io/docs/concepts/security/pod-security-standards/).
+set -eu
+# The API key the test configures (a throwaway; only its hash goes into the chart values).
+TESTKEY="chart-test-$(printf key)"
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CHART="$ROOT/deploy/helm/oliviadb"
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { echo "ok   $*"; }
+
+lint() {
+  helm lint "$CHART" --set tls.existingSecret=t --set auth.existingSecret=a || fail "helm lint"
+  ok "helm lint"
+  helm template r "$CHART" --set tls.existingSecret=t --set auth.existingSecret=a >/dev/null || fail "helm template"
+  helm template r "$CHART" --set tls.existingSecret=t --set auth.existingSecret=a --set platform=openshift \
+    --set route.enabled=true --set native.enabled=true >/dev/null || fail "helm template for OpenShift"
+  helm template r "$CHART" --set tls.existingSecret=t --set oidc.issuer=https://i.example --set oidc.audience=a \
+    --set oidc.jwksUrl=https://i.example/jwks --set ingress.enabled=true --set 'ingress.hosts[0].host=db.example.com' >/dev/null ||
+    fail "helm template with OIDC and Ingress"
+  ok "helm template for plain Kubernetes, OpenShift (Route) and OIDC"
+  # Every image reference comes from values.yaml: with another registry, every image changes.
+  OUT=$(helm template r "$CHART" --set image.registry=registry.invalid --set image.repository=x/y --set image.tag=9.9.9)
+  [ "$(printf '%s\n' "$OUT" | grep -c '^ *image: ')" -ge 1 ] || fail "no image in the output"
+  printf '%s\n' "$OUT" | grep '^ *image: ' | grep -v '"registry.invalid/x/y:9.9.9"' && fail "an image reference does not come from values"
+  grep -rn 'ghcr.io\|docker.io\|oliviadb/oliviadb' "$CHART/templates" && fail "a registry or image name in a template"
+  ok "image references only in values.yaml"
+  # No credential, key or certificate as a value.
+  for V in OLIVIADB_API_KEY OLIVIADB_ADMIN_KEY OLIVIADB_SQL_PASSWORD OLIVIADB_TOKEN; do
+    helm template r "$CHART" --set "env.$V=x" >/dev/null 2>&1 && fail "the schema accepted env.$V"
+  done
+  helm template r "$CHART" --set auth.apiKey=x >/dev/null 2>&1 && fail "the schema accepted auth.apiKey"
+  helm template r "$CHART" --set tls.crt=x >/dev/null 2>&1 && fail "the schema accepted tls.crt"
+  helm template r "$CHART" --set auth.existingSecret=a --set oidc.issuer=https://i >/dev/null 2>&1 && fail "auth and oidc together"
+  ok "the schema takes Secret names only"
+  # The kubelet adds group write to every file of a volume at each mount unless the policy is
+  # OnRootMismatch; the server then refuses its master key (found on MicroShift, TopoLVM volume).
+  for PL in kubernetes openshift; do
+    helm template r "$CHART" --set tls.existingSecret=t --set auth.existingSecret=a --set platform=$PL | grep -q 'fsGroupChangePolicy: OnRootMismatch' ||
+      fail "fsGroupChangePolicy is not OnRootMismatch on $PL"
+  done
+  ok "fsGroupChangePolicy OnRootMismatch on both platforms"
+}
+
+kind_test() {
+  IMAGE="${OLIVIADB_IMAGE:-oliviadb-minimal:test}"
+  NAME="oliviadbchart$$"
+  W=$(mktemp -d)
+  KUBECONFIG="$W/kubeconfig"; export KUBECONFIG
+  PF=""
+  cleanup() {
+    [ -z "$PF" ] || kill "$PF" 2>/dev/null || true
+    kind delete cluster --name "$NAME" >/dev/null 2>&1 || true
+    rm -rf "$W"
+  }
+  trap cleanup EXIT INT TERM
+  kind create cluster --name "$NAME" --wait 180s >/dev/null 2>&1 || fail "kind create"
+  kind load docker-image "$IMAGE" --name "$NAME" >/dev/null 2>&1 || fail "kind load"
+  kubectl create ns odb >/dev/null
+  kubectl label ns odb pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=latest >/dev/null
+  REPO=${IMAGE%:*}; TAGV=${IMAGE##*:}
+  ARGS="--set image.registry= --set image.repository=$REPO --set image.tag=$TAGV --set image.pullPolicy=Never"
+  # A certificate and one API key (the Secret holds its hash).
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost \
+    -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -addext basicConstraints=critical,CA:FALSE \
+    -keyout "$W/tls.key" -out "$W/tls.crt" 2>/dev/null
+  HASH=$(printf %s "$TESTKEY" | openssl dgst -sha256 | sed 's/.*= //')
+  printf '{"api_keys":[{"sha256":"%s","tenant":"acme","principal":"app","profiles":["read","write"]}]}' "$HASH" > "$W/auth.json"
+
+  # 1. No Secret: the pod runs, is not ready, says why, and is not restarted.
+  # shellcheck disable=SC2086
+  helm install odb "$CHART" -n odb $ARGS >/dev/null
+  sleep 30
+  kubectl -n odb logs odb-oliviadb-0 2>&1 | grep -q "no credential configured, not serving" || fail "no waiting message in the log"
+  [ "$(kubectl -n odb get pod odb-oliviadb-0 -o jsonpath='{.status.containerStatuses[0].ready}')" = false ] || fail "ready without credentials"
+  [ "$(kubectl -n odb get pod odb-oliviadb-0 -o jsonpath='{.status.containerStatuses[0].restartCount}')" = 0 ] || fail "restarted while waiting"
+  ok "without Secrets: running, not ready, the log says why"
+
+  # 2. The Secrets exist: ready (restricted Pod Security admission passed).
+  kubectl -n odb create secret tls odb-tls --cert="$W/tls.crt" --key="$W/tls.key" >/dev/null
+  kubectl -n odb create secret generic odb-auth --from-file=auth.json="$W/auth.json" >/dev/null
+  # shellcheck disable=SC2086
+  helm upgrade odb "$CHART" -n odb $ARGS --set tls.existingSecret=odb-tls --set auth.existingSecret=odb-auth >/dev/null
+  kubectl -n odb rollout status sts/odb-oliviadb --timeout=240s >/dev/null || fail "not ready after the Secrets"
+  ok "ready with the Secrets, namespace enforcing the restricted Pod Security Standard"
+
+  # 3. A write and a read, and the data survives the pod.
+  kubectl -n odb port-forward svc/odb-oliviadb 18443:8443 >/dev/null 2>&1 &
+  PF=$!
+  sleep 3
+  call() { curl -sS --cacert "$W/tls.crt" -H "Authorization: Token $TESTKEY" -H 'Content-Type: application/json' "https://localhost:18443$1" -d "$2"; }
+  call /v1/memory/remember '{"step_id":"c1","thread":"t","text":"Ann Lee moved to Lyon.","entities":["Ann Lee"],"facts":[{"entity":"Ann Lee","attr":"city","value":"Lyon"}]}' | grep -q '"episode"' || fail "write"
+  call /v1/memory/recall '{"query":"where does Ann Lee live","thread":"t"}' | grep -q 'Lyon' || fail "read"
+  kill "$PF"; PF=""
+  kubectl -n odb delete pod odb-oliviadb-0 >/dev/null
+  sleep 5
+  kubectl -n odb rollout status sts/odb-oliviadb --timeout=240s >/dev/null || fail "not ready after the pod was deleted"
+  kubectl -n odb port-forward svc/odb-oliviadb 18443:8443 >/dev/null 2>&1 &
+  PF=$!
+  sleep 3
+  call /v1/memory/recall '{"query":"where does Ann Lee live","thread":"t"}' | grep -q 'Lyon' || fail "read after the pod was replaced"
+  [ "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$W/tls.crt" https://localhost:18443/v1/admin/stats)" = 401 ] || fail "a request without a key was not refused"
+  kill "$PF"; PF=""
+  ok "write, read, read after the pod was replaced, 401 without a key"
+
+  # 3b. The guides' backup, restore and resource change (docs/kubernetes-gke.md, -eks.md, -openshift.md).
+  kubectl -n odb exec odb-oliviadb-0 -- /usr/local/bin/oliviadb backup --server-dir /data/state --out /data/backups/b1 >/dev/null || fail "backup"
+  kubectl -n odb scale statefulset odb-oliviadb --replicas=0 >/dev/null
+  kubectl -n odb wait --for=delete pod/odb-oliviadb-0 --timeout=120s >/dev/null || fail "pod did not stop"
+  sed -e 's/@IMAGE@/'"$(printf %s "$IMAGE" | sed 's/[\/&]/\\&/g')"'/' -e 's/@PVC@/data-odb-oliviadb-0/' -e 's/@BACKUP@/b1/' \
+    "$ROOT/docs/assets/kubernetes-restore-pod.yaml" | sed 's/imagePullPolicy: IfNotPresent/imagePullPolicy: Never/' | kubectl -n odb apply -f - >/dev/null
+  kubectl -n odb wait --for=jsonpath='{.status.phase}'=Succeeded pod/oliviadb-restore --timeout=180s >/dev/null || { kubectl -n odb logs oliviadb-restore >&2; fail "restore pod"; }
+  kubectl -n odb delete pod oliviadb-restore >/dev/null
+  kubectl -n odb scale statefulset odb-oliviadb --replicas=1 >/dev/null
+  sleep 5
+  kubectl -n odb rollout status sts/odb-oliviadb --timeout=240s >/dev/null || fail "not ready after the restore"
+  # shellcheck disable=SC2086
+  helm upgrade odb "$CHART" -n odb $ARGS --set tls.existingSecret=odb-tls --set auth.existingSecret=odb-auth \
+    --set resources.requests.cpu=300m >/dev/null
+  sleep 5
+  kubectl -n odb rollout status sts/odb-oliviadb --timeout=240s >/dev/null || fail "not ready after the resources changed"
+  kubectl -n odb port-forward svc/odb-oliviadb 18443:8443 >/dev/null 2>&1 &
+  PF=$!
+  sleep 3
+  call /v1/memory/recall '{"query":"where does Ann Lee live","thread":"t"}' | grep -q 'Lyon' || fail "read after restore and resource change"
+  kill "$PF"; PF=""
+  ok "backup, restore into the volume, change of resources: the data is there"
+
+  helm test odb -n odb >/dev/null || fail "helm test"
+  ok "helm test: the Service reaches the ready pod"
+
+  # 4. Uninstall: everything the chart made is gone; the volume stays until deleted (a StatefulSet's rule).
+  helm uninstall odb -n odb >/dev/null
+  ! kubectl -n odb get sts,svc,pdb,networkpolicy,sa -o name | grep -v '^serviceaccount/default$' | grep -q . || fail "resources left after uninstall"
+  kubectl -n odb get pvc data-odb-oliviadb-0 >/dev/null || fail "the volume is gone"
+  ok "uninstall leaves no chart resource; the volume is kept"
+}
+
+existing_test() {
+  IMAGE="${OLIVIADB_IMAGE:-oliviadb-ubi:test}"
+  NS="${OLIVIADB_NAMESPACE:-odb-existing}"
+  W=$(mktemp -d)
+  cleanup() { kubectl delete ns "$NS" --wait=false >/dev/null 2>&1 || true; rm -rf "$W"; }
+  trap cleanup EXIT INT TERM
+  kubectl get ns "$NS" >/dev/null 2>&1 && fail "namespace $NS exists; set OLIVIADB_NAMESPACE"
+  kubectl create ns "$NS" >/dev/null
+  REPO=${IMAGE%:*}; TAGV=${IMAGE##*:}
+  HOST="${OLIVIADB_ROUTE_HOST:-odb-$NS.apps.example.test}"
+  ADDR="${OLIVIADB_ROUTE_ADDR:-127.0.0.1}"; PORT="${OLIVIADB_ROUTE_PORT:-443}"
+  ARGS="--set platform=openshift --set route.enabled=true --set route.host=$HOST --set image.registry= --set image.repository=$REPO --set image.tag=$TAGV --set image.pullPolicy=IfNotPresent ${OLIVIADB_HELM_ARGS:-}"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=$HOST" \
+    -addext "subjectAltName=DNS:$HOST" -addext basicConstraints=critical,CA:FALSE \
+    -keyout "$W/tls.key" -out "$W/tls.crt" 2>/dev/null
+  HASH=$(printf %s "$TESTKEY" | openssl dgst -sha256 | sed 's/.*= //')
+  printf '{"api_keys":[{"sha256":"%s","tenant":"acme","principal":"app","profiles":["read","write"]}]}' "$HASH" > "$W/auth.json"
+  kubectl -n "$NS" create secret tls odb-tls --cert="$W/tls.crt" --key="$W/tls.key" >/dev/null
+  kubectl -n "$NS" create secret generic odb-auth --from-file=auth.json="$W/auth.json" >/dev/null
+  # shellcheck disable=SC2086
+  helm install odb "$CHART" -n "$NS" $ARGS --set tls.existingSecret=odb-tls --set auth.existingSecret=odb-auth >/dev/null || fail "helm install"
+  kubectl -n "$NS" rollout status sts/odb-oliviadb --timeout=300s >/dev/null || { kubectl -n "$NS" describe pod odb-oliviadb-0 >&2; fail "not ready"; }
+  UID_=$(kubectl -n "$NS" get pod odb-oliviadb-0 -o jsonpath='{.spec.containers[0].securityContext.runAsUser}')
+  SCC=$(kubectl -n "$NS" get pod odb-oliviadb-0 -o jsonpath='{.metadata.annotations.openshift\.io/scc}')
+  ok "ready under the cluster's own rules (scc: ${SCC:-none}, runAsUser in the spec: ${UID_:-unset: the cluster assigns one})"
+  [ -n "$(kubectl -n "$NS" get route odb-oliviadb -o name 2>/dev/null)" ] || fail "no Route"
+  # The router loads a new Route or a new endpoint after a delay: a refused connection is retried for a minute.
+  call() {
+    N=0
+    until curl -sS --cacert "$W/tls.crt" --resolve "$HOST:$PORT:$ADDR" -H "Authorization: Token $TESTKEY" -H 'Content-Type: application/json' "https://$HOST:$PORT$1" -d "$2" 2>/dev/null; do
+      N=$((N + 1)); [ "$N" -lt 30 ] || return 1; sleep 2
+    done
+  }
+  call /v1/memory/remember '{"step_id":"c1","thread":"t","text":"Ann Lee moved to Lyon.","entities":["Ann Lee"],"facts":[{"entity":"Ann Lee","attr":"city","value":"Lyon"}]}' | grep -q '"episode"' || fail "write through the Route"
+  call /v1/memory/recall '{"query":"where does Ann Lee live","thread":"t"}' | grep -q 'Lyon' || fail "read through the Route"
+  ok "write and read through the Route"
+  kubectl -n "$NS" delete pod odb-oliviadb-0 >/dev/null
+  sleep 5
+  kubectl -n "$NS" rollout status sts/odb-oliviadb --timeout=300s >/dev/null || fail "not ready after the pod was deleted"
+  call /v1/memory/recall '{"query":"where does Ann Lee live","thread":"t"}' | grep -q 'Lyon' || fail "read after the pod was replaced"
+  [ "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$W/tls.crt" --resolve "$HOST:$PORT:$ADDR" "https://$HOST:$PORT/v1/admin/stats")" = 401 ] || fail "a request without a key was not refused"
+  ok "read after the pod was replaced, 401 without a key"
+  helm test odb -n "$NS" >/dev/null || fail "helm test"
+  ok "helm test"
+  helm uninstall odb -n "$NS" >/dev/null
+  ! kubectl -n "$NS" get sts,svc,pdb,networkpolicy,route -o name | grep -q . || fail "resources left after uninstall"
+  ok "uninstall leaves no chart resource"
+}
+
+case "${1:-}" in
+  lint) lint ;;
+  kind) kind_test ;;
+  existing) existing_test ;;
+  *) sed -n 3,25p "$0" >&2; exit 2 ;;
+esac

@@ -1,0 +1,34 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "oliviadb.fullname" . }}
+  labels:
+    {{- include "oliviadb.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "oliviadb.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: https
+          protocol: TCP
+        {{- if .Values.native.enabled }}
+        - port: native
+          protocol: TCP
+        {{- end }}
+      from:
+        {{- if .Values.networkPolicy.allowFrom }}
+        {{- toYaml .Values.networkPolicy.allowFrom | nindent 8 }}
+        {{- else }}
+        - podSelector: {}
+        {{- end }}
+        {{- if and (eq .Values.platform "openshift") (or .Values.route.enabled .Values.ingress.enabled) }}
+        # The OpenShift router runs in a namespace with this label (OpenShift Networking,
+        # "About network policy", allow from the default router).
+        - namespaceSelector:
+            matchLabels:
+              network.openshift.io/policy-group: ingress
+        {{- end }}
+{{- end }}

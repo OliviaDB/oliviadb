@@ -1,0 +1,26 @@
+{{- if .Values.googleMarketplace.enabled }}
+# The Application resource Google Cloud Marketplace requires (marketplace-k8s-app-tools,
+# "Building a deployer with Helm"); needs the Application CRD (sigs.k8s.io/application), so it is off by default.
+apiVersion: app.k8s.io/v1beta1
+kind: Application
+metadata:
+  name: {{ include "oliviadb.fullname" . }}
+  labels:
+    {{- include "oliviadb.labels" . | nindent 4 }}
+  annotations:
+    marketplace.cloud.google.com/deploy-info: '{partner_id: "{{ .Values.googleMarketplace.partnerId }}", product_id: "{{ .Values.googleMarketplace.productId }}", partner_name: "OliviaDB"}'
+spec:
+  descriptor:
+    type: OliviaDB
+    version: {{ .Chart.AppVersion | quote }}
+  selector:
+    matchLabels:
+      {{- include "oliviadb.selectorLabels" . | nindent 6 }}
+  componentKinds:
+    - group: apps
+      kind: StatefulSet
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: PersistentVolumeClaim
+{{- end }}

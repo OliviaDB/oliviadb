@@ -80,6 +80,7 @@ named in the release notes and in the server's refusal when it is skipped (for e
 |---|---|
 | Follow a procedure step by step (install, backup, recovery, monitoring, incidents, hardening, capacity) | [Runbooks](runbooks/index.md) |
 | Run the container image, with every variable and volume | [The container image](docker.md) |
+| Run on Kubernetes or OpenShift (Helm chart, GKE, EKS, OpenShift) | [Kubernetes and OpenShift](kubernetes.md) |
 | Back up, restore, check, rotate keys, monitor, upgrade | [Operations](operations.md) |
 | Keep serving when a machine fails | [High availability](ha.md) (Enterprise) |
 | Know the limits and how to change them | [Limits](limits.md) |

@@ -13,6 +13,8 @@ builds it there and it is not tested by CI; **–**: not provided.
 |---|---|---|---|---|---|---|
 | Server and command-line tools | tested | tested | built (static) | built | tested | from source, compiled in CI (no archive yet) |
 | Container image | `linux/amd64` | `linux/arm64` | – | through Docker's Linux VM | through Docker's Linux VM | through Docker's Linux VM |
+| Kubernetes (Helm chart `deploy/helm/oliviadb`) | `linux/amd64` | `linux/arm64` | – | – | – | – |
+| OpenShift (restricted-v2 SCC, `image.variant=ubi`) | `linux/amd64` | `linux/arm64` | – | – | – | – |
 | DL/I library `liboliviadb_dli` | in the archive | in the archive | – | in the archive | in the archive | – |
 | Python wheels with the DL/I library | manylinux | manylinux | – | yes | yes | – |
 
@@ -61,7 +63,9 @@ COBOL compilers were used.
   The macOS tests run in the optional `macos-test` workflow (weekly and by hand), which gates
   nothing.
 * **Container image** `ghcr.io/oliviadb/oliviadb` (also `docker.io/oliviadb/oliviadb`):
-  `linux/amd64` and `linux/arm64`, Debian trixie slim, non-root ([the container image](docker.md)).
+  `linux/amd64` and `linux/arm64`, Debian trixie slim, non-root ([the container image](docker.md)). Two more variants with the same platforms:
+  `oliviadb-minimal` (distroless) and `oliviadb-ubi` (Red Hat UBI 10, for OpenShift); the chart
+  selects one with `image.variant` ([Kubernetes and OpenShift](kubernetes.md)).
 * **Windows**: the workspace compiles (CI cross-compiles every crate and test for
   `x86_64-pc-windows-gnu` and lints it). The `test-windows` job runs the workspace tests
   with MSVC but remains non-gating until the first successful native run. The last run

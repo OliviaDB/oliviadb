@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- status-release: 0.6.4 -->
+<!-- status-release: 0.6.5 -->
 # Status
 
 <p align="center">
@@ -14,8 +14,8 @@ with every release; the progress of each coming release is its GitHub milestone.
 ## ![](assets/readme/icon-start.svg) Where we are
 
 <!-- status:now -->
-* **Latest release:** [0.6.4](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.4), 21 Dec 2026 ([release notes](release-notes.md))
-* **Next release:** [0.6.5](https://github.com/OliviaDB/oliviadb/milestone/29), **Marketplace readiness, open edition**: Helm chart for Kubernetes and OpenShift (restricted SCC, Routes), Kubernetes app deployer, minimal and UBI images with a vulnerability gate, marketplace-compliant authentication defaults, stable release and support policy, deployment guides for GKE, EKS and OpenShift. Listing not planned yet (Backlog #713); legal pack moved to 0.7.7.
+* **Latest release:** [0.6.5](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.5), 21 Dec 2026 ([release notes](release-notes.md))
+* **Next release:** [0.7.0](https://github.com/OliviaDB/oliviadb/milestone/3), **SDK v2, one API shape across languages**: typed transactions and results, conditions, idempotency, reads, as_of, typed errors, generated code, protocol; agent-tool marketplaces (Claude, Cursor, Copilot, Codex, Docker MCP catalog).
 <!-- /status:now -->
 
 ## ![](assets/readme/icon-why.svg) What you can use today
@@ -47,6 +47,7 @@ Edition by edition, feature by feature: [Open source and Enterprise](enterprise.
 <!-- status:releases -->
 | Version | Date | What it brought |
 | --- | --- | --- |
+| [0.6.5](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.5) | 21 Dec 2026 | **Marketplace readiness, open edition**: Helm chart for Kubernetes and OpenShift (restricted SCC, Routes), Kubernetes app deployer, minimal and UBI images with a vulnerability gate, marketplace-compliant authentication defaults, stable release and support policy, deployment guides for GKE, EKS and OpenShift. Listing not planned yet (Backlog #713); legal pack moved to 0.7.7. |
 | [0.6.4](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.4) | 21 Dec 2026 | **Mainframe programs as they are**: CardDemo's IMS module end to end (PSB runner, EXEC DLI built in one step), COBOL toolchains (GnuCOBOL, COBOL Check, opensource COBOL 4J, Cobrix, Java DL/I client, Spring Boot 3.5), SQL with copybook columns and writes as DL/I calls, field masks, the status page, and every fix planned for 0.6.2 and 0.6.3. |
 | [0.6.1](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.1) | 20 Dec 2026 | Engine and server performance (write sync, compaction, caches, MANIFEST, DL/I round trips), and the high-priority defects and regressions found in 0.6.0. |
 | [0.6.0](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.0) | 18 Dec 2026 | Integrations and migrations (Flyway, change data capture, IMS transfer, DDL importer), framework adapter and SDK fixes from the 0.5.x reviews, agent memory and state fixes, MCP, Redis and SQL fixes, docs that match the code. |
@@ -54,7 +55,6 @@ Edition by edition, feature by feature: [Open source and Enterprise](enterprise.
 | [0.5.2](https://github.com/OliviaDB/oliviadb/releases/tag/v0.5.2) | 15 Dec 2026 | **Patch release**: defects found after 0.5.1, and publishing oliviadb-embedded to crates.io |
 | [0.5.1](https://github.com/OliviaDB/oliviadb/releases/tag/v0.5.1) | 15 Dec 2026 | Fixes after 0.5.0 |
 | [0.5.0](https://github.com/OliviaDB/oliviadb/releases/tag/v0.5.0) | 14 Dec 2026 | Every open user issue fixed and tested; optional fields, code-first schemas, async clients, Liquibase, migrate, bulk, DL/I performance. |
-| [0.4.0](https://github.com/OliviaDB/oliviadb/releases/tag/v0.4.0) | 10 Dec 2026 | Release 0.4.0 adds proposals, vector indexes on aggregates, native operator routes and the closed-loop and swarm memory tools. |
 <!-- /status:releases -->
 
 Every change, release by release: [release notes](release-notes.md).
@@ -64,8 +64,7 @@ Every change, release by release: [release notes](release-notes.md).
 <!-- status:roadmap -->
 | Release | What it brings | Progress |
 | --- | --- | --- |
-| [0.6.5](https://github.com/OliviaDB/oliviadb/milestone/29) | **Marketplace readiness, open edition**: Helm chart for Kubernetes and OpenShift (restricted SCC, Routes), Kubernetes app deployer, minimal and UBI images with a vulnerability gate, marketplace-compliant authentication defaults, stable release and support policy, deployment guides for GKE, EKS and OpenShift. Listing not planned yet (Backlog #713); legal pack moved to 0.7.7. | `░░░░░░░░░░` 0 of 5 |
-| [0.7.0](https://github.com/OliviaDB/oliviadb/milestone/3) | **SDK v2, one API shape across languages**: typed transactions and results, conditions, idempotency, reads, as_of, typed errors, generated code, protocol; agent-tool marketplaces (Claude, Cursor, Copilot, Codex, Docker MCP catalog). | `░░░░░░░░░░` 1 of 55 |
+| [0.7.0](https://github.com/OliviaDB/oliviadb/milestone/3) | **SDK v2, one API shape across languages**: typed transactions and results, conditions, idempotency, reads, as_of, typed errors, generated code, protocol; agent-tool marketplaces (Claude, Cursor, Copilot, Codex, Docker MCP catalog). | `░░░░░░░░░░` 1 of 61 |
 | [0.7.1](https://github.com/OliviaDB/oliviadb/milestone/15) | **SDK v2 per language, and framework integrations**: Rust, Python, TypeScript, Java and Spring Data; Python agent frameworks, low-code builders, LangChain4j and Spring AI, agent-memory ecosystems, starter templates. | `░░░░░░░░░░` 0 of 23 |
 | [0.7.2](https://github.com/OliviaDB/oliviadb/milestone/16) | **Schema, data model and identity providers**: check rules, TTL, views, refs by unique index and as key parts, key changes with references, cycle protection, per-user identity; Okta, Entra ID, Auth0, Keycloak and other identity providers. | `░░░░░░░░░░` 0 of 25 |
 | [0.7.3](https://github.com/OliviaDB/oliviadb/milestone/17) | **SQL with writes, and the PostgreSQL tool ecosystem**: set operations and WITH, hash joins, UPDATE/DELETE on .olv data, the table mapping spec, passwordless authentication; PostgreSQL drivers, GUIs and BI tools, ORMs, replication tools, Liquibase and Flyway. | `░░░░░░░░░░` 0 of 11 |

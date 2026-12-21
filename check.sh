@@ -47,6 +47,7 @@ python3 tools/docs_snippets_test.py
 python3 tools/api_parity.py
 step "agent skills: budget, names that exist"
 python3 tools/check_skills_test.py
+python3 tools/supported_lines_test.py
 python3 tools/check_skills.py
 step "docs name the current release image"
 python3 tools/check_version_refs.py

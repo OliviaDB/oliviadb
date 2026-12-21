@@ -80,6 +80,9 @@ SUID=$(docker run --rm --entrypoint find "$IMAGE" / -xdev -type f -perm /6000 2>
 [ -z "$SUID" ] || fail "setuid/setgid files: $SUID"
 ok "no setuid or setgid files"
 
+# No private key and no generated secret in the image (issue 700).
+sh "$ROOT/tools/image-secret-scan.sh" "$IMAGE" || fail "the image holds a secret"
+
 # The image's packages: Debian packages only from the reviewed list.
 LIST=$(docker run --rm --entrypoint dpkg-query "$IMAGE" -W -f '${Package}\n' | sort)
 grep -v '^#' "$ROOT/docker/packages.txt" | awk 'NF {print $1}' | sort > "${TMPDIR:-/tmp}/$TAG.allowed"

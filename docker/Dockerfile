@@ -53,7 +53,11 @@ LABEL org.opencontainers.image.title="OliviaDB" \
 # start), tini (signals and zombies). No curl: the health check is `oliviadb-server --health`.
 # docker/packages.txt lists what the image may hold; tools/docker-test.sh checks it, and that
 # the image has no curl, wget, ssh or compiler.
+# `apt-get upgrade` takes the security fixes Debian has published since the pinned base image was
+# made, so that the image passes the vulnerability gate (tools/image-scan.sh: no HIGH or CRITICAL
+# finding that has a fixed version).
 RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends ca-certificates openssl tini \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin oliviadb \

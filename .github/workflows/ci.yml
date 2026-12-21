@@ -197,15 +197,39 @@ jobs:
       - name: CardDemo on OliviaDB
         run: bash tools/carddemo-ims/run.sh --from-checkout "$RUNNER_TEMP/carddemo"
 
-  # The upgrade test (tools/upgrade-test/upgrade.sh): the previous published release writes
-  # aggregates, agent memory, vectors, proposals and DL/I segments to a directory; the build here
-  # starts on it and reads and writes everything; the format mark and the way back (the refusal of
-  # a release that knows the mark, else the restored backup) are checked. UPGRADE_FROM is the
-  # release before the one in Cargo.toml: change it with the version.
-  upgrade:
+  # The release lines the support policy covers (docs/support-policy.md) and the oldest release of each,
+  # from the dates in CHANGELOG.md (tools/supported_lines.py): the matrix of the upgrade job. Nothing
+  # to change by hand with a release.
+  upgrade-lines:
     runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.lines.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: lines
+        run: |
+          python3 tools/supported_lines_test.py
+          # 0.5.0: pre-policy (the policy applies from 0.6), kept while 0.5 stores exist. Remove the
+          # --extra when the 0.7 line ships.
+          python3 tools/supported_lines.py --text --extra 0.5.0
+          echo "matrix=$(python3 tools/supported_lines.py --extra 0.5.0)" >> "$GITHUB_OUTPUT"
+
+  # The upgrade test (tools/upgrade-test/upgrade.sh), once per supported line: the oldest published
+  # release of the line (matrix.from) writes aggregates, agent memory, vectors, proposals and DL/I
+  # segments to a directory; the build here starts on it and reads and writes everything; the format
+  # mark and the way back (the refusal of a release that knows the mark, else the restored backup)
+  # are checked. A store written by any supported release must upgrade in place (the policy's storage
+  # promise).
+  upgrade:
+    needs: upgrade-lines
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.upgrade-lines.outputs.matrix) }}
     env:
-      UPGRADE_FROM: "0.4.0"
+      UPGRADE_FROM: ${{ matrix.from }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -213,7 +237,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build the server, the command line and the DL/I library
         run: cargo build --release --locked -p oliviadb-server -p oliviadb-ops -p oliviadb-dli-lib
-      - name: Upgrade from the last release
+      - name: Upgrade from the oldest release of the line
         run: |
           sh tools/upgrade-test/new-dir.sh target "$RUNNER_TEMP/new"
           # Before the version bump the tree still has the released number.
@@ -298,6 +322,19 @@ jobs:
         with:
           persist-credentials: false
       - run: sh tools/docker-test.sh
+
+  chart:
+    # The Helm chart (deploy/helm/oliviadb): lint and template, then install, function and uninstall
+    # on kind with the minimal image (tools/helm-test.sh). The runner has Helm, kind and kubectl.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh tools/helm-test.sh lint
+      - run: sh tools/docker-minimal-test.sh
+      - run: OLIVIADB_DOCKERFILE=docker/ubi.Dockerfile OLIVIADB_IMAGE=oliviadb-ubi:test sh tools/docker-minimal-test.sh
+      - run: sh tools/helm-test.sh kind
 
   native:
     # The native image the other repositories' CI copies from, built and tested from outside

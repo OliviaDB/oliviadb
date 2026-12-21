@@ -79,6 +79,15 @@ workflow is meant to run once the repository is public.
    add what an agent now needs to know, remove what stopped being true, and keep them inside their
    line budgets (`tools/check_skills.py`, in `check.sh`, also checks that every command, flag, MCP tool,
    configuration key and variable they name exists). Commit (`git commit -s`).
+   The upgrade test starts from the oldest release of every supported line (`docs/support-policy.md`):
+   CI's `upgrade-lines` job derives the lines from the dates in `CHANGELOG.md` (`tools/supported_lines.py`;
+   `python3 tools/supported_lines.py --text` lists them), so a new minor release adds its line and an old line
+   leaves three months after its successor's first release, with nothing to edit; the one exception is the
+   pre-policy `--extra 0.5.0` of the job, to remove when the 0.7 line ships. Before tagging, run each
+   one against the build (`sh tools/upgrade-test/new-dir.sh target DIR`, then
+   `bash tools/upgrade-test/upgrade.sh FROM DIR WORKDIR` for every `from` in `python3 tools/supported_lines.py`),
+   and when a release raises the format level (`FORMAT` in `open/crates/oliviadb-memory/src/format.rs`) the test
+   exercises the upgrade step from the lines below that level.
 4. `git tag -s vX.Y.Z -m "OliviaDB X.Y.Z"` and `git push origin vX.Y.Z`.
 5. Watch the workflow. Then check: the Release has every archive, `SHA256SUMS` and the SBOM;
    `docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:X.Y.Z` lists both platforms (and

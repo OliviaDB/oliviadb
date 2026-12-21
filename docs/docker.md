@@ -6,7 +6,7 @@ protocol, MCP for agents and the web console (`oliviadb-server`), and the SQL pr
 (`oliviadb-sql-server`), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd64` and
-`arm64`, tagged by release (`0.6`, `0.6.4`).
+`arm64`, tagged by release (`0.6`, `0.6.5`).
 
 <figure class="olv-diagram" markdown>
 
@@ -75,6 +75,7 @@ the container.
 
 | Variable | Default | Effect | Turn off |
 |---|---|---|---|
+| `OLIVIADB_AUTH` | `generated` | `external`: no generated key, password or certificate; identities from `OLIVIADB_AUTH_FILE`, TLS from `/data/tls`, SQL verifier from `OLIVIADB_SQL_VERIFIER_FILE`; waits, logging why, until they exist ([credentials by reference](#credentials-by-reference)) | |
 | `OLIVIADB_API_KEY` | generated into `/data/api-key` | the application's key (profiles `read`, `write`; no `admin`) | give your own configuration instead (below) |
 | `OLIVIADB_TENANT`, `OLIVIADB_PRINCIPAL` | `demo`, `operator` | that key's tenant and principal; the principal names its profile in a schema | |
 | `OLIVIADB_ADMIN_KEY` | none: no operator key | an operator key (profiles `read`, `admin`) beside the API key: `1` generates one into `/data/admin-key`, any other value is the key itself; it must differ from the API key | unset |
@@ -184,6 +185,144 @@ Two things the entrypoint does for you are yours to do now:
   entrypoint starts it. To have it, start a second container or process with
   `oliviadb-sql-server --config sql.json` (the file is described in
   [SQL](sql.md)), or use the entrypoint with variables.
+
+## Credentials by reference
+
+The quick start generates an API key into `/data` at the first start. That suits a laptop. The
+container policies of the cloud marketplaces forbid it: AWS Marketplace requires that a
+container holds no hard-coded secret ("passwords (even hashed) for system users and services,
+private keys, credentials") and that authentication inside the container does not use
+password-based authentication, "even if the password is generated, reset, or defined by the user
+at launch" ([container product policies, Security policies](https://docs.aws.amazon.com/marketplace/latest/userguide/container-product-policies.html)).
+`OLIVIADB_AUTH=external` is the mode for such an installation, and the one the
+[Helm chart](kubernetes.md) uses:
+
+```sh
+docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data \
+  -v "$PWD/tls:/data/tls:ro" -v "$PWD/auth.json:/etc/oliviadb/auth/auth.json:ro" \
+  -e OLIVIADB_AUTH=external ghcr.io/oliviadb/oliviadb:0.6
+```
+
+* **No generated secret and no default credential.** `/data/api-key`, `admin-key` and
+  `sql-password` are not made, the demo bank is off (it needs a generated SQL password), and no
+  self-signed certificate is made: the certificate and key come from `/data/tls`
+  (`server.pem`, `server.key`; a Kubernetes Secret of type `kubernetes.io/tls`).
+* **Identities from a file.** `auth.json` (`OLIVIADB_AUTH_FILE`, default
+  `/etc/oliviadb/auth/auth.json`) is a JSON object with the `jwt` block (your OIDC issuer,
+  [identity and access](identity-access.md)) and/or `api_keys` (SHA-256 hashes, never the keys).
+  Its members go into `server.json` as they are. Prefer `jwt`: a token from your identity
+  provider is not a password the container checks against a stored value.
+* **Until the Secret exists the container does not serve.** It logs
+  `oliviadb: no credential configured, not serving; waiting for: <files>` every 10 seconds, `/readyz`
+  does not answer (the pod is not ready), and it starts when the files appear.
+* **Nothing secret in the environment.** `OLIVIADB_API_KEY`, `OLIVIADB_ADMIN_KEY` and
+  `OLIVIADB_SQL_PASSWORD` stop the start with a message; `OLIVIADB_DEMO=1` too.
+* **SQL** is off unless you give `OLIVIADB_SQL=1`, the three store variables and
+  `OLIVIADB_SQL_VERIFIER_FILE`, a file with the SCRAM-SHA-256 verifier
+  (`oliviadb-sql-server --scram` makes one from a password you keep outside the container). A
+  SQL user is password-based; whether the marketplace's rule allows it is not settled (below).
+
+`tools/image-secret-scan.sh IMAGE` (run by `tools/docker-test.sh`) exports the image and fails on
+a private key block, a generated-secret file or a credential variable in the image.
+
+**Not available yet.** Mutual TLS as the way a client authenticates to the HTTP API or the native
+protocol: the server checks the client's token or key, not a client certificate
+(the SQL projection's client-certificate and trust authentication are issues 491 and 492; the pair's
+node-to-node TLS is mutual, [high availability](ha.md)). **Open, not asked**: the AWS rule on
+"password-based authentication" is worded for passwords; whether a bearer API key is one is a
+question for AWS Marketplace seller support. It has not been asked (no listing is planned); until
+it is, the chart is documented with OIDC (`jwt`) as the default and API-key hashes as the alternative.
+
+## Which image to choose
+
+| Image | Base | Choose it when |
+|---|---|---|
+| `oliviadb` (Debian) | `debian:trixie-slim` | you try OliviaDB, run it on Docker or a VM, or want a shell in the container |
+| `oliviadb-minimal` | distroless `cc-debian13` | you run on Kubernetes and want the smallest image with the fewest tools; the chart's default |
+| `oliviadb-ubi` | Red Hat UBI 10 | you run on OpenShift, or your policy asks for a Red Hat base ([certification](openshift-certification.md)) |
+
+The three run the same server. The minimal and UBI images start with no credential and wait for
+a mounted one ([credentials by reference](#credentials-by-reference)); the chart selects one with
+`image.variant` ([Kubernetes and OpenShift](kubernetes.md)).
+
+## The minimal image
+
+`oliviadb-minimal` (`ghcr.io/oliviadb/oliviadb-minimal`, `docker/minimal.Dockerfile`) is the same
+server on `gcr.io/distroless/cc-debian13:nonroot` (Debian 13: glibc, libgcc, CA certificates,
+no package manager) instead of `debian:trixie-slim`. It is the image of the
+[Kubernetes chart](kubernetes.md) and of the marketplace listings. What differs from the core image:
+
+* **It runs only in `OLIVIADB_AUTH=external`** ([credentials by reference](#credentials-by-reference)):
+  there is no `openssl`, so it never makes a certificate, and it has no demo bank. `OLIVIADB_AUTH`,
+  `OLIVIADB_DEMO=0` and `OLIVIADB_SQL=0` are its defaults.
+* **A shell, and why.** The entrypoint is a shell script, so the image holds `dash` and the
+  programs the script calls (`od`, `tr`, `sed`, `cut`, `sha256sum`, `head`, `cat`, `paste`,
+  `sleep`, `rm`, `mkdir`, `mv`, from Debian's coreutils and sed) and the static `tini`; nothing
+  else. There is no busybox, so no `wget`, `nc` or other network applet (an earlier build
+  used busybox and had them; `tools/docker-minimal-test.sh` now fails on them). Rewriting the
+  entrypoint as a program would remove the shell too; that is not done.
+* **Arbitrary user id.** It starts as user 65532 in group 0, and works under any other user id of
+  group 0 (OpenShift's `restricted-v2` assigns one): `/data` is mode 0775 of group 0, and the
+  server writes only there and to `/tmp`.
+* **Weighed**: the core image stays on Debian slim because its entrypoint makes a self-signed
+  certificate with `openssl` and the demo needs the SQL password tools. A Google Cloud Marketplace
+  listing asks for "certified base images"; whether distroless is accepted there is not
+  settled (open, issue 699).
+
+## The Red Hat UBI image
+
+`oliviadb-ubi` (`docker/ubi.Dockerfile`) is the build for Red Hat certification and OpenShift: Red Hat
+Universal Base Image 10 (`ubi10/ubi-minimal`), the server compiled on `ubi10/ubi` so that it needs only
+that image's glibc, `microdnf upgrade` at build time, user `65532:0`, the labels `name`, `maintainer`,
+`vendor`, `version`, `release`, `summary` and `description`, and the licence texts in `/licenses`
+([requirements](openshift-certification.md#container-images)). Like the minimal image it runs only in
+`OLIVIADB_AUTH=external`. UBI minimal keeps its package manager (`microdnf`) and `bash`; the
+image holds no `curl`, `wget`, `nc` or `openssl`. Select it in the chart with `--set image.variant=ubi`.
+`tools/docker-minimal-test.sh` runs the same checks on it (`OLIVIADB_DOCKERFILE=docker/ubi.Dockerfile`)
+plus the labels and `/licenses`, and the release gate scans it like the others.
+
+Measured on 2026-12-20 with Trivy 0.77.0: the 0.6.1 core image has 55 HIGH or CRITICAL findings in
+23 Debian packages (`util-linux`, `libsqlite3-0`, `ncurses`, `perl-base`, `passwd` and others), of which 5
+have a fixed version (`libc6`, `libzstd1`, `passwd`: a build that runs `apt-get upgrade`, as the core and MCP
+Dockerfiles now do, has none); the minimal image has 0 either way, and its `Cargo.lock` has 0. `tools/docker-minimal-test.sh`
+runs it as user 1000620000, group 0, with a read-only root file system and no capabilities: it
+waits and logs without credentials, serves HTTPS with a mounted certificate and identity file
+(401 without a key, 403 for the application's key on `/v1/admin`), holds no secret and passes the
+scan below.
+
+## Vulnerability scan and VEX
+
+AWS Marketplace requires that "container images must not contain any known vulnerabilities,
+malware or End-of-Life (EoL) software packages and operating systems"
+([container product policies](https://docs.aws.amazon.com/marketplace/latest/userguide/container-product-policies.html)).
+`tools/image-scan.sh IMAGE` is the gate: [Trivy](https://trivy.dev) (the scanner of record,
+version pinned in the script) scans the operating system packages of the image and the crates of
+`Cargo.lock`, and fails on any `HIGH` or `CRITICAL` finding **that has a fixed version** and is not
+covered by a statement in `security/vex/openvex.json` (Trivy `--ignore-unfixed`). Findings no distribution
+has fixed yet are printed in a last, non-blocking pass: they cannot be removed by an update, and
+the next build picks the fix up. The release workflow runs it on every image (core, MCP, minimal, UBI) by
+digest before `image-merge` makes a tag, so a release cannot publish an image with a fixable
+finding. The Debian based images run `apt-get upgrade` in their build to take the fixes published since
+the pinned base image was made.
+
+**Read the VEX file.** It is an [OpenVEX](https://openvex.dev) document. Each statement names a
+vulnerability (`CVE-...`), the product (the package URL Trivy prints for the package) and a
+status: `not_affected` with a `justification` (for instance `vulnerable_code_not_in_execute_path`
+with an `impact_statement` that says why), `fixed`, or `affected` (it does not suppress). An
+empty `statements` list means every finding fails the gate. Adding a statement is a decision of
+a person and goes through review like code; a finding is never suppressed by lowering the
+severity.
+
+## Marketplace registries
+
+`tools/marketplace-push.sh` copies a released multi-architecture image (amd64 and arm64) to
+Amazon ECR (a repository AWS Marketplace made for the listing, "Add repositories" in AWS
+Partner Central) or to Artifact Registry with
+`com.googleapis.cloudmarketplace.product.service.name=services/SERVICE_NAME` and the tags
+`MAJOR.MINOR` and `MAJOR.MINOR.PATCH`, checks that both architectures are there and signs the
+digest with cosign. Without `--push` it only prints the commands. Neither registry is set up and
+nothing has been pushed: that needs the owner's seller accounts. Google's page says apps run on x86
+nodes; the arm64 image is for EKS (AWS wants amd64 and arm64 for EKS add-ons).
 
 ## Run it hardened
 
@@ -330,7 +469,7 @@ checked December 2026).
 
 Images of releases before the repository was public have the attestations only, no signature.
 
-Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.6.4` in a
+Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.6.5` in a
 clone), and, to rebuild it yourself, check that commit out and build with
 `--build-arg OLIVIADB_REVISION=<commit>` (above).
 
@@ -360,7 +499,7 @@ clone), and, to rebuild it yourself, check that commit out and build with
 
 3. Check: `/readyz` answers, and `GET /v1/admin/check` reports `"result":"clean"`.
 
-A tag such as `0.6` moves to the newest 0.6 release; pin `0.6.4` to choose when you move.
+A tag such as `0.6` moves to the newest 0.6 release; pin `0.6.5` to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: `docker run --rm --entrypoint oliviadb-server -v

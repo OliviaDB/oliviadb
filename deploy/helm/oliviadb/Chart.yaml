@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: oliviadb
+description: OliviaDB server (network API, agent memory, native protocol) as a single StatefulSet node, credentials and TLS by Secret name
+type: application
+version: 0.6.5
+appVersion: "0.6.5"
+kubeVersion: ">=1.27.0-0"
+home: https://olivia-db.com
+sources:
+  - https://github.com/OliviaDB/oliviadb
+keywords: [database, agent-memory, mcp, dli]
+maintainers:
+  - name: The OliviaDB Authors
+    email: releases@olivia-db.com
+annotations:
+  category: Database
+  licenses: Apache-2.0
+  charts.openshift.io/name: OliviaDB

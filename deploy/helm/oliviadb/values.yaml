@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: Apache-2.0
+# Values of the OliviaDB chart (docs/kubernetes.md). No value takes a secret: credentials and the
+# certificate are Kubernetes Secrets you create, named here (AWS Marketplace container product
+# policies, Helm chart structure requirements: no password, API key or certificate in the
+# configuration, only Secret names). Every image reference is in the `image` block.
+
+# The image: registry, repository and tag are separate so that a marketplace or a mirror can
+# replace the registry. An empty tag means the chart's appVersion; a digest wins over the tag.
+image:
+  registry: ghcr.io
+  # Which build: `minimal` (distroless) or `ubi` (Red Hat Universal Base Image 10, the one for Red Hat
+  # certification). `repository`, when set, wins over the variant (for example the Enterprise image).
+  variant: minimal
+  variants:
+    minimal: oliviadb/oliviadb-minimal
+    ubi: oliviadb/oliviadb-ubi
+  repository: ""
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+# Secrets (type kubernetes.io/dockerconfigjson) for a private registry.
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# `kubernetes` or `openshift`. On OpenShift the chart sets no user id and no fsGroup: the
+# restricted-v2 SCC assigns them from the namespace's range.
+platform: kubernetes
+
+# Identities. Exactly one of:
+#  * auth.existingSecret: a Secret with the key auth.json, a JSON object with `api_keys` (SHA-256
+#    hashes of keys, never the keys) and/or `jwt` (docs/docker.md, "Credentials by reference");
+#  * oidc.issuer: the chart makes the `jwt` block from the values below (nothing secret in it).
+# With neither, the pod starts, logs "no credential configured, not serving" and is not ready until
+# the Secret exists.
+auth:
+  existingSecret: ""
+  secretKey: auth.json
+oidc:
+  issuer: ""
+  audience: ""
+  jwksUrl: ""
+  tenantClaim: ""
+  defaultTenant: ""
+
+# The server certificate and key: a Secret of type kubernetes.io/tls (tls.crt, tls.key), for
+# example made by cert-manager. Until it exists the pod is not ready.
+tls:
+  existingSecret: ""
+
+# The native protocol (port 7655, TLS with the same certificate).
+native:
+  enabled: false
+
+# Non-secret OLIVIADB_* settings (docs/docker.md, "Every variable"), for example
+# {OLIVIADB_CACHE_MB: "256"}. Names that look like credentials are refused by the schema.
+env: {}
+
+persistence:
+  size: 20Gi
+  storageClassName: ""
+  accessModes: [ReadWriteOnce]
+  # Keep the volume when the release is uninstalled (a StatefulSet never deletes its claims).
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 8443
+  nativePort: 7655
+  annotations: {}
+  # With type LoadBalancer: the client address ranges the balancer accepts (empty: all).
+  loadBalancerSourceRanges: []
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []        # [{host: db.example.com, path: /}]
+  tls: []          # [{secretName: db-tls, hosts: [db.example.com]}]
+
+# OpenShift: a Route that passes the server's own TLS through (the router never sees the data).
+route:
+  enabled: false
+  host: ""
+  insecureEdgeTerminationPolicy: Redirect   # None | Redirect (passthrough takes no other)
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 1Gi
+  limits:
+    memory: 2Gi
+
+# SIGTERM drains for up to shutdown_grace_ms (30 s) plus shutdown_linger_ms (2 s) (docs/operations.md);
+# the grace period must be longer than both and the preStop sleep.
+terminationGracePeriodSeconds: 60
+preStopSleepSeconds: 5
+
+# The pod is not killed while it waits for its Secrets: the startup probe allows this long.
+probes:
+  startupTimeoutSeconds: 1800
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+networkPolicy:
+  enabled: true
+  # Peers allowed to connect (a NetworkPolicy `from` list); empty: every pod of the namespace.
+  allowFrom: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+
+# Google Cloud Marketplace (deploy/gcp): the Application resource. Off elsewhere: it needs the
+# Application CRD.
+googleMarketplace:
+  enabled: false
+  partnerId: ""
+  productId: ""
