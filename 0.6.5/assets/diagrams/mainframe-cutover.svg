@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 270" role="img" aria-label="Cut-over: rehearse, freeze IMS and take the last unload, load and check, back up the loaded stores, switch the programs; if a check fails, roll back by unfreezing IMS, which was not changed"><title>Cut-over: rehearse, freeze IMS and take the last unload, load and check, back up the loaded stores, switch the programs; if a check fails, roll back by unfreezing IMS, which was not changed</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="160" height="64" rx="6"/>
+<text x="100.0" y="68.0" font-size="13" text-anchor="middle" font-weight="650">Rehearse</text>
+<text x="100.0" y="85.0" font-size="13" text-anchor="middle">load, parity, timing</text>
+</g>
+<g class="d-g"><rect x="196" y="40" width="160" height="64" rx="6"/>
+<text x="276.0" y="68.0" font-size="13" text-anchor="middle" font-weight="650">Freeze IMS</text>
+<text x="276.0" y="85.0" font-size="13" text-anchor="middle">stop updates, last unload</text>
+</g>
+<path class="d-l" d="M180,72 H194" marker-end="url(#a)"/>
+<g class="d-s"><rect x="372" y="40" width="160" height="64" rx="6"/>
+<text x="452.0" y="68.0" font-size="13" text-anchor="middle" font-weight="650">Final load</text>
+<text x="452.0" y="85.0" font-size="13" text-anchor="middle">load, counts, check</text>
+</g>
+<path class="d-l" d="M356,72 H370" marker-end="url(#a)"/>
+<g class="d-s"><rect x="548" y="40" width="160" height="64" rx="6"/>
+<text x="628.0" y="68.0" font-size="13" text-anchor="middle" font-weight="650">Back up</text>
+<text x="628.0" y="85.0" font-size="13" text-anchor="middle">the loaded stores</text>
+</g>
+<path class="d-l" d="M532,72 H546" marker-end="url(#a)"/>
+<g class="d-o"><rect x="724" y="40" width="160" height="64" rx="6"/>
+<text x="804.0" y="68.0" font-size="13" text-anchor="middle" font-weight="650">Switch</text>
+<text x="804.0" y="85.0" font-size="13" text-anchor="middle">programs point here</text>
+</g>
+<path class="d-l" d="M708,72 H722" marker-end="url(#a)"/>
+<g class="d-g"><rect x="372" y="190" width="340" height="56" rx="6"/>
+<text x="542.0" y="214.0" font-size="13" text-anchor="middle" font-weight="650">Rollback</text>
+<text x="542.0" y="231.0" font-size="13" text-anchor="middle">IMS was frozen, not changed: unfreeze it</text>
+</g>
+<path class="d-l d-dash" d="M800,104 V218 H714" marker-end="url(#a)"/>
+<text class="d-n" x="760" y="170" font-size="12" text-anchor="middle">a check fails</text>
+</svg>

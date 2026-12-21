@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 200" role="img" aria-label="A query reads a bounded page: the key range or index range, at most limit entries examined, the profile's rows, masks and the filter, then the matches and a next cursor"><title>A query reads a bounded page: the key range or index range, at most limit entries examined, the profile's rows, masks and the filter, then the matches and a next cursor</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="60" width="170" height="70" rx="6"/>
+<text x="105" y="90" font-size="14" text-anchor="middle" font-weight="650">key range or</text>
+<text x="105" y="108" font-size="14" text-anchor="middle">index range</text>
+</g>
+<g class="d-o"><rect x="250" y="60" width="190" height="70" rx="6"/>
+<text x="345" y="90" font-size="14" text-anchor="middle" font-weight="650">at most limit entries</text>
+<text x="345" y="108" font-size="14" text-anchor="middle">examined, in order</text>
+</g>
+<g class="d-s"><rect x="500" y="60" width="190" height="70" rx="6"/>
+<text x="595" y="90" font-size="14" text-anchor="middle" font-weight="650">rows, then where</text>
+<text x="595" y="108" font-size="14" text-anchor="middle">(masked fields: 403)</text>
+</g>
+<g class="d-g"><rect x="750" y="60" width="130" height="70" rx="6"/>
+<text x="815" y="90" font-size="14" text-anchor="middle" font-weight="650">matches or</text>
+<text x="815" y="108" font-size="14" text-anchor="middle">count, and next</text>
+</g>
+<path class="d-l" d="M190,95 H248" marker-end="url(#a)"/>
+<path class="d-l" d="M440,95 H498" marker-end="url(#a)"/>
+<path class="d-l" d="M690,95 H748" marker-end="url(#a)"/>
+<path class="d-l" d="M815,132 V170 H105 V132" marker-end="url(#a)"/>
+<text x="460" y="188" font-size="13" text-anchor="middle">next is the cursor for the following page</text>
+</svg>

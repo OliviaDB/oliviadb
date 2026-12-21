@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 270" role="img" aria-label="One customer as rows in tables, as one document, as a graph and as one tree of addressable records"><title>One customer as rows in tables, as one document, as a graph and as one tree of addressable records</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="10" y="22" font-size="13" text-anchor="start" font-weight="650">Rows in tables</text>
+<g class="d-g"><rect x="10" y="36" width="190" height="46" rx="6"/>
+<text x="105.0" y="57.0" font-size="13" text-anchor="middle" font-weight="650">customer</text><text x="105.0" y="73.0" font-size="12" text-anchor="middle">id, name</text>
+</g>
+<g class="d-g"><rect x="10" y="92" width="190" height="46" rx="6"/>
+<text x="105.0" y="113.0" font-size="13" text-anchor="middle" font-weight="650">account</text><text x="105.0" y="129.0" font-size="12" text-anchor="middle">customer_id, number</text>
+</g>
+<g class="d-g"><rect x="10" y="148" width="190" height="46" rx="6"/>
+<text x="105.0" y="169.0" font-size="13" text-anchor="middle" font-weight="650">txn</text><text x="105.0" y="185.0" font-size="12" text-anchor="middle">account_id, seq, amount</text>
+</g>
+<g class="d-g"><rect x="10" y="204" width="190" height="46" rx="6"/>
+<text x="105.0" y="225.0" font-size="13" text-anchor="middle" font-weight="650">card</text><text x="105.0" y="241.0" font-size="12" text-anchor="middle">customer_id, pan</text>
+</g>
+<text class="d-h" x="230" y="22" font-size="13" text-anchor="start" font-weight="650">One document</text>
+<g class="d-s"><rect x="230" y="36" width="190" height="210" rx="6"/>
+<text x="325.0" y="146.0" font-size="13" text-anchor="middle" font-weight="650"></text>
+</g>
+<text class="d-i" x="242" y="66" font-size="12" text-anchor="start">customer&#160;{</text>
+<text class="d-i" x="242" y="90" font-size="12" text-anchor="start">&#160;&#160;name,&#160;accounts:&#160;[</text>
+<text class="d-i" x="242" y="114" font-size="12" text-anchor="start">&#160;&#160;&#160;&#160;{&#160;number,&#160;txns:&#160;[&#160;...&#160;]&#160;}</text>
+<text class="d-i" x="242" y="138" font-size="12" text-anchor="start">&#160;&#160;],</text>
+<text class="d-i" x="242" y="162" font-size="12" text-anchor="start">&#160;&#160;cards:&#160;[&#160;...&#160;]</text>
+<text class="d-i" x="242" y="186" font-size="12" text-anchor="start">}</text>
+<text class="d-h" x="450" y="22" font-size="13" text-anchor="start" font-weight="650">A graph</text>
+<path class="d-l" d="M545,86 L490,134" marker-end="url(#a)"/>
+<path class="d-l" d="M545,86 L610,134" marker-end="url(#a)"/>
+<path class="d-l" d="M490,166 L490,209" marker-end="url(#a)"/>
+<g class="d-g"><rect x="500" y="54" width="90" height="32" rx="6"/>
+<text x="545.0" y="75.0" font-size="13" text-anchor="middle" font-weight="650">Customer</text>
+</g>
+<g class="d-g"><rect x="445" y="134" width="90" height="32" rx="6"/>
+<text x="490.0" y="155.0" font-size="13" text-anchor="middle" font-weight="650">Account</text>
+</g>
+<g class="d-g"><rect x="565" y="134" width="90" height="32" rx="6"/>
+<text x="610.0" y="155.0" font-size="13" text-anchor="middle" font-weight="650">Card</text>
+</g>
+<g class="d-g"><rect x="445" y="209" width="90" height="32" rx="6"/>
+<text x="490.0" y="230.0" font-size="13" text-anchor="middle" font-weight="650">Txn</text>
+</g>
+<text class="d-h" x="670" y="22" font-size="13" text-anchor="start" font-weight="650">One tree, one key range</text>
+<g class="d-s"><rect x="670" y="36" width="200" height="210" rx="6"/>
+<text x="770.0" y="146.0" font-size="13" text-anchor="middle" font-weight="650"></text>
+</g>
+<text class="d-i" x="682" y="58" font-size="13" text-anchor="start" font-weight="650">Customer/42</text>
+<g class="d-o"><rect x="685" y="78" width="170" height="30" rx="6"/>
+<text x="770.0" y="98.0" font-size="13" text-anchor="middle" font-weight="650">Account/1001</text>
+</g>
+<g class="d-o"><rect x="700" y="118" width="155" height="30" rx="6"/>
+<text x="777.5" y="138.0" font-size="13" text-anchor="middle" font-weight="650">Txn/...</text>
+</g>
+<g class="d-o"><rect x="685" y="158" width="170" height="30" rx="6"/>
+<text x="770.0" y="178.0" font-size="13" text-anchor="middle" font-weight="650">Account/2207</text>
+</g>
+<g class="d-o"><rect x="685" y="198" width="170" height="30" rx="6"/>
+<text x="770.0" y="218.0" font-size="13" text-anchor="middle" font-weight="650">Card/4417...</text>
+</g>
+</svg>
