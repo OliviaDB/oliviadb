@@ -57,6 +57,8 @@ python3 tools/check_editions_reviewed.py
 step "status page generated for this release"
 python3 tools/status_test.py
 python3 tools/status.py
+step "image scan platform"
+sh tools/image-scan-test.sh
 step "image entrypoint"
 python3 tools/docker-entrypoint-test.py
 step "CardDemo IMS demo scripts"

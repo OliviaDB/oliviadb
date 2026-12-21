@@ -15,12 +15,22 @@
 # a directory with config.json, when it is set).
 set -eu
 IMAGE=${1:?usage: image-scan.sh IMAGE}
+# The platform of the scan: a registry reference is an index (one entry per platform, plus
+# attestations) and Trivy takes linux/amd64 unless told, so on an arm64 runner it found no child
+# (0.6.5 release run). OLIVIADB_SCAN_ARCH overrides uname -m (tools/image-scan-test.sh).
+case "${OLIVIADB_SCAN_ARCH:-$(uname -m)}" in
+  x86_64 | amd64) PLATFORM=linux/amd64 ;;
+  aarch64 | arm64) PLATFORM=linux/arm64 ;;
+  *) echo "image-scan: no platform for architecture ${OLIVIADB_SCAN_ARCH:-$(uname -m)}" >&2; exit 2 ;;
+esac
+if [ "${OLIVIADB_SCAN_PRINT_PLATFORM:-}" = 1 ]; then echo "$PLATFORM"; exit 0; fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TRIVY="${OLIVIADB_TRIVY_IMAGE:-aquasec/trivy:0.77.0}"
 SEVERITY="${OLIVIADB_SCAN_SEVERITY:-HIGH,CRITICAL}"
 VEX="${OLIVIADB_VEX:-$ROOT/security/vex/openvex.json}"
 CACHE=${OLIVIADB_TRIVY_CACHE:-oliviadb-trivy-cache}
 COMMON="--severity $SEVERITY --quiet"
+IMAGE_COMMON="$COMMON --platform $PLATFORM"
 RUN="docker run --rm -v $CACHE:/root/.cache -v $VEX:/vex/openvex.json:ro"
 if [ -n "${OLIVIADB_SCAN_DOCKER_CONFIG:-}" ]; then
   RUN="$RUN -v $OLIVIADB_SCAN_DOCKER_CONFIG:/root/.docker:ro"
@@ -29,11 +39,11 @@ fi
 # mark not_affected or fixed. Reported only: findings no distribution has fixed yet.
 echo "== blocking: operating system packages of $IMAGE ($SEVERITY with a fix, VEX $VEX)"
 # shellcheck disable=SC2086
-$RUN -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --scanners vuln $COMMON --ignore-unfixed --exit-code 1 --vex /vex/openvex.json "$IMAGE"
+$RUN -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --scanners vuln $IMAGE_COMMON --ignore-unfixed --exit-code 1 --vex /vex/openvex.json "$IMAGE"
 echo "== blocking: crates of Cargo.lock"
 # shellcheck disable=SC2086
 $RUN -v "$ROOT/Cargo.lock:/src/Cargo.lock:ro" "$TRIVY" fs --scanners vuln $COMMON --ignore-unfixed --exit-code 1 --vex /vex/openvex.json /src/Cargo.lock
 echo "== reported, not blocking: findings without a fixed version"
 # shellcheck disable=SC2086
-$RUN -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --scanners vuln $COMMON --vex /vex/openvex.json "$IMAGE" || true
+$RUN -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --scanners vuln $IMAGE_COMMON --vex /vex/openvex.json "$IMAGE" || true
 echo "ok   $IMAGE: no $SEVERITY finding with a fix and without a VEX statement"
