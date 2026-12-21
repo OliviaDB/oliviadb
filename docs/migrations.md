@@ -437,7 +437,7 @@ step you review removes them. The rollback of a **merge** (the inverse of `from 
 row above) only makes the children that are missing: a person that has the child already keeps it as it is,
 and the values written to the person since are not copied back to it. A step that never finished is refused
 (finish it first). A rolled back step is **not run again**: `oliviadb migrate` with that step still in the
-directory is refused ("the step was rolled back; applying it again is a new step"), which is exit code 3, not a
+directory is refused ("V001_split: the step is in state rolled_back (`migrate --rollback` ran) and is not run again; to apply the change again, give it a new step name"), which is exit code 3, not a
 skip; to apply it again, write it as a new step with another name (a changed step is a new step too). A second
 `--rollback` reports `already rolled back`. A schema step is not rolled back
 (schema steps only add): deploy the earlier code, and drop what is unused with a new step.
@@ -523,6 +523,13 @@ the record of an earlier offline step or the one the server wrote when it starte
 newer version of the two (0.6.0 read only the first, so a store a server had deployed looked empty and a
 breaking step was applied). A deployed record that cannot be read is an error, not "nothing deployed". Each
 step is printed on standard error as it runs and again in the summary on standard output.
+
+`--store` is the server's data directory. On a directory that holds nothing yet, the first offline step
+makes the server's own tree there (`DIR/memory/state`), so the steps it records are the ones the server
+opens when it first starts on `DIR` and the next offline run finds them (0.6.1 made the tree at `DIR`
+itself on a directory with nothing in it; after a server had started there, the next run did not know
+the earlier steps, planned the first one again and stopped there). A directory that already holds a tree
+at its root, from an earlier offline step, keeps using it.
 
 Schema steps are **offline**. They are applied to the store directory with the server stopped, as
 `oliviadb schema apply` does; there is no call of the network API that deploys a schema. Data steps need

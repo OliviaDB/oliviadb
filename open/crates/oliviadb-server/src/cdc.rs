@@ -44,7 +44,17 @@ pub fn query(q: Option<&str>) -> Result<(Vec<String>, Option<String>, usize), Pr
             "path" => paths.push(v),
             "from" => from = Some(v),
             "limit" => limit = parse_limit(&v)?,
-            _ => {}
+            // As every other route (issue 597): a parameter the route does not take is refused by name, not
+            // ignored (`shape` is for collection answers, `credit` for the native stream).
+            "traceparent" => {}
+            _ => {
+                return Err(Problem::new(
+                    400,
+                    "invalid-request",
+                    format!("unknown query parameter {k:?} for GET /v1/changes (it takes: path, from, limit, traceparent)"),
+                )
+                .with("parameter", k));
+            }
         }
     }
     Ok((paths, from, limit))

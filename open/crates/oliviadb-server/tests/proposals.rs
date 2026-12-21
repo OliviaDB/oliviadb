@@ -157,6 +157,7 @@ async fn start_app(name: &str, proposals: bool) -> (Addr, Log, std::path::PathBu
     app.proposals = proposals;
     // A test named "...-redacted" runs with `audit_proposal_text: "redacted"`.
     app.audit_proposal_redacted = name.ends_with("-redacted");
+    app.audit_digest_key = [7; 32];
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a = l.local_addr().unwrap();
     let app = Arc::new(app);
@@ -318,14 +319,14 @@ async fn a_proposal_is_stored_and_changes_nothing_until_approved() {
         (&es[0]["principal"], &es[0]["proposal"], &es[0]["reason"], &es[0]["records"]),
         (&json!("advisor"), &json!(id), &json!("customer moved"), &json!([["Customer", "C1"]]))
     );
-    assert_eq!(es[0]["protocol"], json!("native"), "every audit line has a protocol (OliviaDB/oliviadb#290)");
+    assert_eq!(es[0]["protocol"], json!("http"), "a proposal sent over HTTP says http, every audit line has a protocol (OliviaDB/oliviadb#290, #598)");
     assert!(!log.lines().iter().any(|l| l.to_string().contains("\"US\"")), "values are not audited");
     cleanup(d);
 }
 
-/// OliviaDB/oliviadb#290: with `audit_proposal_text: "redacted"` the reason is not in the audit
-/// log; its length and SHA-256 are (the digest of "customer moved" below is computed outside:
-/// `printf %s 'customer moved' | shasum -a 256`).
+/// OliviaDB/oliviadb#290, #598: with `audit_proposal_text: "redacted"` the reason is not in the audit
+/// log; its length and a keyed digest are (HMAC-SHA-256 of "customer moved" under the key [7; 32],
+/// computed outside: `python3 -c "import hmac,hashlib;print(hmac.new(bytes([7]*32),b'customer moved',hashlib.sha256).hexdigest())"`).
 #[tokio::test(flavor = "multi_thread")]
 async fn redacted_audit_keeps_the_proposal_text_out_of_the_log() {
     let (a, log, d) = start("redact-redacted").await;
@@ -336,7 +337,8 @@ async fn redacted_audit_keeps_the_proposal_text_out_of_the_log() {
     assert_eq!(es.len(), 1, "{es:?}");
     assert!(es[0].get("reason").is_none(), "{:?}", es[0]);
     assert_eq!(es[0]["reason_bytes"], json!(14));
-    assert_eq!(es[0]["reason_sha256"], json!("63c4d68fd8a71223234fb12cba3927ca16ae20a6b7fa0229cb2a9b49ddc158bc"));
+    assert!(es[0].get("reason_sha256").is_none(), "an unkeyed hash can be reversed by guessing");
+    assert_eq!(es[0]["reason_hmac_sha256"], json!("2d3154f06ac6c06aae155cf3cade63c69e017f90ccac536947ee08455dd9768f"));
     assert!(!log.lines().iter().any(|l| l.to_string().contains("customer moved")));
     cleanup(d);
 }

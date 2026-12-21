@@ -58,6 +58,15 @@ against it unchanged.
 
     [:octicons-arrow-right-24: A banking application](guide-bank.md)
 
+-   :material-credit-card-outline:{ .lg } **CardDemo on OliviaDB**
+
+    ---
+
+    AWS's open source 1990s-style card application, its COBOL programs and IMS database, runs
+    on a laptop; repeat it step by step, then read the same data over HTTP.
+
+    [:octicons-arrow-right-24: CardDemo](carddemo-ims.md)
+
 -   :material-transit-connection-variant:{ .lg } **Platforms and protocols**
 
     ---

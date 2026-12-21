@@ -55,7 +55,11 @@ jobs:
       # The build first: the C ABI tests load liboliviadb_dli, which cargo test does not build
       # (a cdylib without an rlib), as check.sh does.
       - run: cargo build --release --workspace --locked
+      # Test binaries without thin LTO (see check.sh, step tests): the build above keeps the profile.
       - run: cargo test --release --workspace --locked
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
 
   # Windows (docs/platforms.md): every crate and test target compiled for Windows and linted,
   # cross from Linux with mingw-w64 (cheap enough for the private repository). What needs Unix
@@ -101,6 +105,9 @@ jobs:
           call "%VSDIR%\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 || exit /b 1
           rem Enable libtest's unstable timing flag on the pinned toolchain for this step only.
           set "RUSTC_BOOTSTRAP=1"
+          rem Test binaries without thin LTO (see check.sh, step tests).
+          set "CARGO_PROFILE_RELEASE_LTO=false"
+          set "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
           cargo test --release --workspace --exclude oliviadb-embedded-node --locked --no-fail-fast -- -Z unstable-options --report-time
 
   msrv:
@@ -170,6 +177,25 @@ jobs:
         run: cargo build --release --locked -p oliviadb-server -p oliviadb-ops -p oliviadb-sql -p oliviadb-dli-lib
       - name: Run the examples
         run: python3 tools/docs-snippets.py
+
+  # AWS CardDemo's IMS batch programs (docs/carddemo-ims.md): CardDemo fetched at the commit
+  # tools/carddemo-ims/run.sh pins, its programs built unmodified with oliviadb-cobc
+  # (GnuCOBOL with the EXEC DLI translation built in) and run with oliviadb-dlirun; their output files are checked against the data
+  # they were loaded from, and the database is read over HTTP from oliviadb-server.
+  carddemo-ims:
+    runs-on: ubuntu-24.04
+    # GnuCOBOL 3.2 or later is needed (cob_last_runtime_error, EXEC DLI translation); Ubuntu 24.04
+    # ships 3.1.2, Debian trixie 3.2. Rust's trixie image, pinned by digest.
+    container: rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: GnuCOBOL 3.2, psql and Python
+        run: apt-get update -q && apt-get install -yq gnucobol postgresql-client python3 curl
+      - name: CardDemo on OliviaDB
+        run: bash tools/carddemo-ims/run.sh --from-checkout "$RUNNER_TEMP/carddemo"
 
   # The upgrade test (tools/upgrade-test/upgrade.sh): the previous published release writes
   # aggregates, agent memory, vectors, proposals and DL/I segments to a directory; the build here

@@ -113,6 +113,19 @@ pub(crate) fn begin(app: &App, caller: &Caller, method: &str, body: &[u8]) -> Re
     if parent.starts_with(&server_dir) {
         return Err(Problem::new(400, "invalid-request", "the baseline must be outside the server directory"));
     }
+    // A second begin while WAL retention is on is an operator's mistake, not a server fault (issue 595):
+    // 409, with no file system path of the server.
+    let mut retained = false;
+    for (_, with) in &trees {
+        with(&mut |db| retained |= db.retains_wal());
+    }
+    if retained {
+        return Err(Problem::new(
+            409,
+            "conflict",
+            "WAL retention is already on (a baseline was taken); end it with `oliviadb pitr end` first, then take a new baseline",
+        ));
+    }
     let internal = |e: String| Problem::new(500, "internal", e);
     let id = oliviadb_ops::pitr::baseline_id().map_err(internal)?;
     std::fs::create_dir(out).map_err(|e| internal(format!("{}: {e}", out.display())))?;
@@ -161,6 +174,8 @@ pub struct ArchiveStatus {
     uploaded_bytes: AtomicU64,
     ok: AtomicU64,
     failed: AtomicU64,
+    /// Cycles that shipped nothing because nothing was committed since the last shipped cut.
+    skipped: AtomicU64,
     last_error: std::sync::Mutex<String>,
 }
 
@@ -177,10 +192,19 @@ impl ArchiveStatus {
             writeln!(t, "# TYPE oliviadb_pitr_archive_lag_seconds gauge\noliviadb_pitr_archive_lag_seconds {:.3}", now.saturating_sub(since) as f64 / 1000.0);
         let _ = writeln!(t, "# TYPE oliviadb_pitr_archive_last_success_timestamp_seconds gauge");
         let _ = writeln!(t, "oliviadb_pitr_archive_last_success_timestamp_seconds {}", self.last_ok_ms.load(Ordering::Relaxed) / 1000);
-        let _ = writeln!(t, "# TYPE oliviadb_pitr_archive_version gauge\noliviadb_pitr_archive_version {}", self.last_version.load(Ordering::Relaxed));
+        // A version is 64 bits (wall clock in ms shifted left 16, plus a counter): above 2^53, which a Prometheus
+        // sample (a float64) cannot hold. So the time is a gauge and the exact version a label (issue 596).
+        let version = self.last_version.load(Ordering::Relaxed);
+        let _ = writeln!(
+            t,
+            "# TYPE oliviadb_pitr_archive_version_timestamp_seconds gauge\noliviadb_pitr_archive_version_timestamp_seconds {}",
+            (version >> 16) / 1000
+        );
+        let _ = writeln!(t, "# TYPE oliviadb_pitr_archive_info gauge\noliviadb_pitr_archive_info{{version=\"{version}\"}} 1");
         let _ = writeln!(t, "# TYPE oliviadb_pitr_archive_runs_total counter");
         let _ = writeln!(t, "oliviadb_pitr_archive_runs_total{{result=\"ok\"}} {}", self.ok.load(Ordering::Relaxed));
         let _ = writeln!(t, "oliviadb_pitr_archive_runs_total{{result=\"failed\"}} {}", self.failed.load(Ordering::Relaxed));
+        let _ = writeln!(t, "oliviadb_pitr_archive_runs_total{{result=\"skipped\"}} {}", self.skipped.load(Ordering::Relaxed));
         let _ = writeln!(
             t,
             "# TYPE oliviadb_pitr_archive_shipped_bytes_total counter\noliviadb_pitr_archive_shipped_bytes_total {}",
@@ -202,6 +226,11 @@ impl ArchiveStatus {
         self.failed.load(Ordering::Relaxed)
     }
 
+    /// Cycles that shipped nothing because nothing had been committed since the last shipped cut (tests).
+    pub fn skipped(&self) -> u64 {
+        self.skipped.load(Ordering::Relaxed)
+    }
+
     /// Cycles that completed (tests).
     pub fn successes(&self) -> u64 {
         self.ok.load(Ordering::Relaxed)
@@ -217,6 +246,21 @@ pub struct ArchivePlan {
     pub interval: std::time::Duration,
     /// `s3://bucket/prefix`, its endpoint and region (credentials from `AWS_*` variables).
     pub s3: Option<(String, String, String)>,
+}
+
+/// Whether no tree has committed anything since the cut the last cycle shipped: a cut is the
+/// newest version of every tree afterwards (`seal_cut`), and a later commit is newer than it, so
+/// the newest version still being that cut means an idle server (OliviaDB/oliviadb#598).
+fn unchanged_since_last_cut(app: &App) -> bool {
+    let last = app.pitr_archive.last_version.load(Ordering::Relaxed);
+    if last == 0 {
+        return false;
+    }
+    let mut newest = 0;
+    for (_, with) in &trees(app) {
+        with(&mut |db| newest = newest.max(db.last_ts()));
+    }
+    newest <= last
 }
 
 /// One cycle. Returns the cut shipped.
@@ -252,9 +296,24 @@ pub fn spawn_archive(app: &Arc<App>, server_dir: std::path::PathBuf, plan: Archi
     std::thread::Builder::new()
         .name("oliviadb-pitr-archive".into())
         .spawn(move || {
+            let idle_logged = std::cell::Cell::new(false);
             loop {
                 std::thread::sleep(plan.interval);
                 let Some(app) = weak.upgrade() else { return };
+                if unchanged_since_last_cut(&app) {
+                    // An idle server: a new manifest and empty pieces every interval would only grow the
+                    // archive. The archive is current, so the lag gauge restarts.
+                    st.skipped.fetch_add(1, Ordering::Relaxed);
+                    if !idle_logged.replace(true) {
+                        crate::elog!(
+                            "pitr archive: nothing was committed since version {}; cycles are skipped until something is (oliviadb_pitr_archive_runs_total{{result=\"skipped\"}} counts them)",
+                            st.last_version.load(Ordering::Relaxed)
+                        );
+                    }
+                    st.last_ok_ms.store(SystemClock.now_millis(), Ordering::Relaxed);
+                    continue;
+                }
+                idle_logged.set(false);
                 match archive_once(&app, &server_dir, &plan, sink.as_ref().map(|s| s as &dyn oliviadb_ops::s3::Sink)) {
                     Ok(_) => {
                         st.ok.fetch_add(1, Ordering::Relaxed);

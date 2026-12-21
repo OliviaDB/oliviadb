@@ -92,6 +92,8 @@ impl Plan {
 struct Ctx<'a> {
     changes: Vec<Change>,
     old: &'a Schema,
+    /// Whether no node of a removed type (aggregate name, type path) is stored.
+    empty: &'a dyn Fn(&str, &str) -> bool,
 }
 
 impl Ctx<'_> {
@@ -464,7 +466,59 @@ fn assign_codes(cx: &mut Ctx, agg: &str, new: &mut NodeType, old: &BTreeMap<Stri
 /// The plan of deploying `new` where `old` is deployed (`old` empty for a first
 /// deployment).
 pub fn plan(old: &Schema, new: &Schema) -> Plan {
-    let mut cx = Ctx { changes: vec![], old };
+    plan_with(old, new, &|_, _| false)
+}
+
+/// A scan of the store's tree for [`vacant_removed_types`]: `(start, end)` gives the entries of `[start, end)`.
+pub type KeyScan<'a> = dyn FnMut(&[u8], Option<&[u8]>) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> + 'a;
+
+/// The node types `old` has and `new` drops, of which no node is stored, as (aggregate, type path), for
+/// [`plan_with`]. `scan(start, end)` reads the entries of `[start, end)` of the store's tree; `native` is
+/// the key prefix of the native aggregates. It looks at the data only when a type is dropped: one pass
+/// over the node keys, each read by the deployed schema's own key layout (the types keep their codes), so
+/// a stored node of a dropped type is found whatever its tenant and parent (OliviaDB/oliviadb#591). The
+/// server (at start) and `oliviadb schema plan|apply` and `migrate` (given a store) all use it.
+pub fn vacant_removed_types(old: &Schema, new: &Schema, native: &[u8], scan: &mut KeyScan<'_>) -> Result<std::collections::BTreeSet<(String, String)>, String> {
+    let mut vacant = std::collections::BTreeSet::new();
+    for oa in &old.aggregates {
+        let Some(na) = new.aggregate(&oa.name) else { continue };
+        if oa.root.key_format != 2 {
+            continue;
+        }
+        let (mut all, mut kept) = (vec![], vec![]);
+        oa.root.walk(&oa.name, &mut all);
+        na.root.walk(&na.name, &mut kept);
+        let gone: std::collections::BTreeSet<&str> = all.iter().map(|(t, _)| t.as_str()).filter(|t| !kept.iter().any(|(k, _)| k == t)).collect();
+        if gone.is_empty() {
+            continue;
+        }
+        let core = crate::core::core_schema(oa, 0).map_err(|e| e.to_string())?;
+        let mut used = std::collections::BTreeSet::new();
+        let mut comps = vec![];
+        for (k, _) in scan(native, oliviadb_core::pathkey::prefix_successor(native).as_deref())? {
+            let rest = &k[native.len()..];
+            let Some(t) = rest.iter().position(|b| *b == 0) else { continue };
+            let Some(a) = rest[t + 1..].iter().position(|b| *b == 0).map(|a| a + t + 1) else { continue };
+            if &rest[t + 1..a] != oa.name.as_bytes() {
+                continue;
+            }
+            if oliviadb_core::pathkey::split(&core, &rest[a + 1..], &mut comps).is_ok()
+                && let Some(c) = comps.last()
+                && let Some((tpath, _)) = all.get(c.ty)
+            {
+                used.insert(tpath.clone());
+            }
+        }
+        vacant.extend(gone.into_iter().filter(|t| !used.contains(*t)).map(|t| (oa.name.clone(), t.to_string())));
+    }
+    Ok(vacant)
+}
+
+/// [`plan`], told which removed node types have no stored node (`empty(aggregate, type path)`): removing
+/// such a type orphans nothing, so it is not a breaking change (OliviaDB/oliviadb#591). The caller has
+/// looked at the data; the plan alone, without it, refuses every removal.
+pub fn plan_with(old: &Schema, new: &Schema, empty: &dyn Fn(&str, &str) -> bool) -> Plan {
+    let mut cx = Ctx { changes: vec![], old, empty };
     let granted = granted_fields(cx.old);
     let mut deployed = new.clone();
     for oa in &old.aggregates {
@@ -520,6 +574,9 @@ pub fn plan(old: &Schema, new: &Schema) -> Plan {
         for (name, (op, ot, oc)) in &on {
             let tp = type_path_of(&on, &oa.name, name);
             match nn.get(name) {
+                None if (cx.empty)(&oa.name, &tp) => {
+                    cx.add(format!("node {tp}"), "removed (no node of it is stored)", false);
+                }
                 None => {
                     // A removed type and a new one of the same parent, key and numbered fields
                     // is most likely a renamed type, which a plan cannot carry over: the stored

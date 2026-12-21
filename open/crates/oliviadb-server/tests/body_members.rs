@@ -295,3 +295,51 @@ async fn lookup_and_find_rename_root_to_node_in_the_canonical_shape() {
     }
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// Issue 597: `network-api.md` says each unknown parameter is 400 and header conditions are for node routes.
+/// `GET /v1/changes` ignored `shape` and `credit`, and `POST /v1/txn` applied a write that carried `If-Match`.
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_refuses_unknown_parameters_and_txn_refuses_header_conditions() {
+    let (a, d) = start("issue597").await;
+    for q in ["shape=v2", "credit=5", "bogus=1"] {
+        let (st, _, r) = req(a, "GET", &format!("/v1/changes?path=Account&{q}"), &[], None).await;
+        assert_eq!(st, 400, "{q}: {r}");
+    }
+    let (st, _, r) = req(a, "GET", "/v1/changes?path=Account&limit=1", &[], None).await;
+    assert_ne!(st, 400, "{r}");
+    let acct: Value = serde_json::from_str(ACCOUNT).unwrap();
+    let body = json!({"ops": [{"op": "insert", "path": "Account/A9", "fields": acct["fields"]}]});
+    let (st, _, r) = req(a, "POST", "/v1/txn", &[("If-Match", "\"deadbeef\"")], Some(&body)).await;
+    assert_eq!(st, 422, "{r}");
+    let (st, _, _) = req(a, "GET", "/v1/aggregates/Account/A9", &[], None).await;
+    assert_eq!(st, 404, "the refused transaction wrote nothing");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// A `namespace` that is not a list of strings is refused with 422 and nothing is written,
+/// instead of being read as the root namespace (issue 688; the agent memory guide gives the
+/// namespace as a list of names).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_namespace_that_is_not_a_list_of_strings_is_refused() {
+    let (a, d) = start("bodymembers-ns").await;
+    for ns in [json!("tenant-a"), json!(42), json!({"x": 1}), json!(null), json!(["tenant-a", 7])] {
+        for (p, b) in [
+            ("/v1/state/put", json!({"namespace": ns, "key": "k", "value": {"o": 1}})),
+            ("/v1/state/get", json!({"namespace": ns, "key": "k"})),
+            ("/v1/state/list", json!({"namespace": ns})),
+            ("/v1/state/delete", json!({"namespace": ns, "key": "k"})),
+        ] {
+            let (st, r) = post(a, p, &b).await;
+            assert_eq!(st, 422, "{p} {ns}: {r}");
+            assert!(r["detail"].as_str().unwrap().contains("namespace must be a list of strings"), "{p} {ns}: {r}");
+        }
+    }
+    let (st, r) = post(a, "/v1/state/list", &json!({"namespace_prefix": "x"})).await;
+    assert_eq!(st, 422, "{r}");
+    // Nothing was written to the root namespace; a list of strings still works.
+    let (st, r) = post(a, "/v1/state/get", &json!({"namespace": [], "key": "k"})).await;
+    assert_eq!(st, 404, "{r}");
+    let (st, r) = post(a, "/v1/state/put", &json!({"namespace": ["tenant-a"], "key": "k", "value": {"o": 1}})).await;
+    assert_eq!(st, 200, "{r}");
+    let _ = std::fs::remove_dir_all(d);
+}

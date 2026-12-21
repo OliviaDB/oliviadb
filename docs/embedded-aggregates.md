@@ -33,7 +33,7 @@ theirs), and a panic is caught at the boundary and returned as an error, never u
 | `oliviadb_embedded_abi_version()` | The ABI version; a binding refuses a library whose version it does not know. |
 | `oliviadb_embedded_open(schema, len, &err, &err_len)` | Opens a store for the schema source; `NULL` and a message when the schema is refused. |
 | `oliviadb_embedded_fresh_tenant(h, &out, &len)` | The name of a tenant no request has used. |
-| `oliviadb_embedded_request(h, tenant, principal, method, path, body, &status, &out, &len)` | One request of the network API's native routes as `principal` of `tenant`: the HTTP status (a refusal too) and the JSON answer or problem document. `-1` and a message when the call itself failed (a body that is not JSON, a panic). |
+| `oliviadb_embedded_request(h, tenant, principal, method, path, body, &status, &out, &len)` | One request of the network API's native routes as `principal` of `tenant`: the HTTP status (a refusal too) and the JSON answer or problem document. `-1` and a message when the call itself failed (a body that is not JSON, text that is not UTF-8 (`the request body is not UTF-8`, likewise the tenant, principal, method and path), a panic). |
 | `oliviadb_embedded_load_ndjson(h, tenant, principal, text, len, &out, &len)` | Loads NDJSON operations as the fixture loader does; the count or `-1`. **Not all-or-nothing:** the lines are applied in transactions of at most 16, and a refused transaction leaves the ones before it written (40 inserts with a missing parent at line 38: 32 lines stay applied, and the message is `fixture lines from 33: 404 ...`, the first line of the transaction that was refused). Under `txn scope aggregate` a batch of several roots is sent again as one transaction per root. Malformed JSON is found before anything is written. |
 | `oliviadb_embedded_free(buf, len)`, `oliviadb_embedded_close(h)` | Free a returned buffer; close the store and remove its files. |
 
@@ -47,11 +47,10 @@ string, not refused as such: a request body of the bytes `ff fe` answers `400 ma
 holds for the tenant, the principal and the path. Only the native aggregate routes are served (the handler
 `oliviadb_server::native::handle`): any other route (the change stream `GET /v1/changes`, `/v1/memory/*`,
 state, SQL, admin) answers `404 not-found` with `no native route METHOD PATH`; for those use the ephemeral
-server. Opening a store turns syncing off in the whole process that holds the library
-(`oliviadb_core::vfs::disable_sync`: nothing is synced from then on), which is what makes a test fast. The Java,
-JavaScript and C bindings each load their own copy of the library, so only the embedded library is affected; a
-Rust program that links `oliviadb-embedded` **and** opens a store it needs durable (DL/I in process, an embedded
-server) loses durability in that process. The store's directory is `oliviadb-embedded-<pid>-<n>` in the
+server. No file of an embedded store is synced (a commit reaches the operating system's cache only), which is what makes a
+test fast; the store is thrown away with the value. The setting belongs to that store alone (`Config::unsynced`,
+`oliviadb_core::vfs::UnsyncedOsVfs`): a Rust program that links `oliviadb-embedded` **and** opens a store it needs
+durable (DL/I in process, an embedded server) keeps full durability for that store. The store's directory is `oliviadb-embedded-<pid>-<n>` in the
 temporary directory, and `open` removes a directory of that name first: two processes that share one temporary
 directory and have the same process id (containers that run `node` as PID 1) must be given a `TMPDIR` each. The answer of a request is the server's: the
 same status, body and version as `POST /v1/txn` or `GET /v1/aggregates/...` over HTTP, produced by
@@ -93,7 +92,7 @@ with Embedded(open("ledger.olv").read()) as store:
 ```
 
 * `Embedded(schema)` loads the library (`OLIVIADB_EMBEDDED_LIB`, else `oliviadb/_native/`, else
-  `OLIVIADB_EMBEDDED_TARGET`) and opens a store; `close()` or leaving the `with` block removes its files.
+  `OLIVIADB_EMBEDDED_TARGET`) and opens a store; `close()` or leaving the `with` block removes its files (see "A store that is not closed" below).
 * `client(tenant, principal)` and `fresh_tenant(principal)` give an `EmbeddedClient`. `Db` takes it where it
   takes an `OliviaDbClient`: it answers the same routes (`request`, `load_ndjson`).
 * A refusal raises the same `OliviaDbError` subclass the HTTP client raises (status, problem document,
@@ -116,9 +115,10 @@ try (Embedded store = Embedded.open(Files.readString(Path.of("ledger.olv")))) {
 }
 ```
 
-Import `com.oliviadb.client.dsl.Db`. Generated typed **paths and models** run unchanged; the generated
-`<Schema>Db` class (`ShopDb`) does not: it has constructors for `OliviaDbClient` and `NativeTransport` only, so
-`new ShopDb(embeddedClient)` does not compile. Use the base `Db` as above, with the generated paths. On JDK 24 and
+Import `com.oliviadb.client.dsl.Db`. Generated typed paths and models run unchanged. The generated `<Schema>Db`
+class (`ShopDb`) has a `JsonTransport` constructor from 0.6.4 on (code generated by 0.6.0 and 0.6.1 has only ones for
+`OliviaDbClient` and `NativeTransport`: regenerate, or use the base `Db` with the generated paths), so `new
+ShopDb(embeddedClient)` compiles. On JDK 24 and
 later the JVM warns about loading the native library unless it runs with `--enable-native-access=ALL-UNNAMED`
 ([Spring Boot](spring.md#java-24-and-later-native-access) has the same note).
 * `Db` takes any `com.oliviadb.client.JsonTransport` (`OliviaDbClient` is one; `EmbeddedClient` is the in-process
@@ -160,3 +160,16 @@ store.close();
 2. Each SDK's contract tests run once more against the embedded client and compare status, body and version with
    the server's on the same schema.
 3. A release smoke test that installs each SDK's published package and opens a store.
+
+## A store that is not closed
+
+A store is a directory `oliviadb-embedded-<pid>-<n>` in the temporary directory (`TMPDIR`); an empty one is already
+8 MB. `close()` removes it. A process that ends normally without `close()` (a test that failed before its cleanup, a
+forgotten close) has the library remove the directories of its open stores at exit (`atexit`; `remove_open_stores()`
+in the Rust crate does the same on request). A process that cannot run exit code (`kill -9`, a CI timeout, a crash)
+leaves its directory; the next `open` in any process removes the directories of stores whose owning process is gone
+(each store holds a lock on `<dir>/.owner`, which the system releases when the process dies; a directory without that
+file is removed only when it has been idle for ten minutes). A store in use by another process, also in another
+container that shares the temporary directory, is never removed. `remove_stale_stores(parent)` in the Rust crate runs
+the same sweep on a directory. The library directory that the Java SDK extracts is a different directory
+(see that SDK's page) and is not a store.

@@ -16,6 +16,21 @@ pub extern "C" fn oliviadb_embedded_abi_version() -> u32 {
     ABI_VERSION
 }
 
+extern "C" fn at_exit() {
+    // A store still open when the process ends (a forgotten `close()`, a test that failed before its cleanup) loses its directory.
+    let _ = catch_unwind(oliviadb_embedded::remove_open_stores);
+}
+
+/// Registers, once, the removal of the open stores' directories when the process exits normally (issue 622). A process that is
+/// killed cannot run it; the next `open` removes what it left.
+fn exit_cleanup() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: `at_exit` is an `extern "C" fn()` that does not unwind.
+        unsafe { libc::atexit(at_exit) };
+    });
+}
+
 fn give(bytes: Vec<u8>, out: *mut *mut u8, len: *mut usize) {
     let b = bytes.into_boxed_slice();
     let n = b.len();
@@ -28,12 +43,12 @@ fn give(bytes: Vec<u8>, out: *mut *mut u8, len: *mut usize) {
 
 /// # Safety
 /// `p` is valid for `n` bytes (or `n` is 0).
-unsafe fn text<'a>(p: *const u8, n: usize) -> &'a str {
+unsafe fn text<'a>(p: *const u8, n: usize, what: &str) -> Result<&'a str, String> {
     if p.is_null() || n == 0 {
-        return "";
+        return Ok("");
     }
     // SAFETY: by the contract above.
-    std::str::from_utf8(unsafe { std::slice::from_raw_parts(p, n) }).unwrap_or("")
+    std::str::from_utf8(unsafe { std::slice::from_raw_parts(p, n) }).map_err(|_| format!("{what} is not UTF-8"))
 }
 
 fn panic_text(e: Box<dyn std::any::Any + Send>) -> String {
@@ -46,7 +61,14 @@ fn panic_text(e: Box<dyn std::any::Any + Send>) -> String {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_embedded_open(schema: *const u8, schema_len: usize, err: *mut *mut u8, err_len: *mut usize) -> *mut Embedded {
     // SAFETY: the header's contract.
-    let src = unsafe { text(schema, schema_len) };
+    let src = match unsafe { text(schema, schema_len, "the schema") } {
+        Ok(t) => t,
+        Err(m) => {
+            give(m.into_bytes(), err, err_len);
+            return std::ptr::null_mut();
+        }
+    };
+    exit_cleanup();
     match catch_unwind(|| Embedded::open(src)) {
         Ok(Ok(e)) => Box::into_raw(Box::new(e)),
         Ok(Err(m)) => {
@@ -99,8 +121,28 @@ pub unsafe extern "C" fn oliviadb_embedded_request(
     out_len: *mut usize,
 ) -> i32 {
     // SAFETY: by the contract.
-    let (e, tenant, principal, method, path, body) =
-        unsafe { (&*h, text(tenant, tenant_len), text(principal, principal_len), text(method, method_len), text(path, path_len), text(body, body_len)) };
+    // Text that is not UTF-8 is refused by name (it used to become an empty string, and a body then
+    // answered "unexpected end", OliviaDB/oliviadb#623).
+    let args = unsafe {
+        (|| {
+            Ok::<_, String>((
+                text(tenant, tenant_len, "the tenant")?,
+                text(principal, principal_len, "the principal")?,
+                text(method, method_len, "the method")?,
+                text(path, path_len, "the path")?,
+                text(body, body_len, "the request body")?,
+            ))
+        })()
+    };
+    let (tenant, principal, method, path, body) = match args {
+        Ok(a) => a,
+        Err(m) => {
+            give(m.into_bytes(), out, out_len);
+            return -1;
+        }
+    };
+    // SAFETY: by the contract.
+    let e = unsafe { &*h };
     let r = catch_unwind(AssertUnwindSafe(|| {
         let v = if body.is_empty() { Ok(Value::Null) } else { serde_json::from_str::<Value>(body) };
         let v = v.map_err(|x| format!("the request body is not JSON: {x}"))?;
@@ -142,7 +184,24 @@ pub unsafe extern "C" fn oliviadb_embedded_load_ndjson(
     out_len: *mut usize,
 ) -> i64 {
     // SAFETY: by the contract.
-    let (e, tenant, principal, body) = unsafe { (&*h, text(tenant, tenant_len), text(principal, principal_len), text(body, body_len)) };
+    let args = unsafe {
+        (|| {
+            Ok::<_, String>((
+                text(tenant, tenant_len, "the tenant")?,
+                text(principal, principal_len, "the principal")?,
+                text(body, body_len, "the NDJSON text")?,
+            ))
+        })()
+    };
+    let (tenant, principal, body) = match args {
+        Ok(a) => a,
+        Err(m) => {
+            give(m.into_bytes(), out, out_len);
+            return -1;
+        }
+    };
+    // SAFETY: by the contract.
+    let e = unsafe { &*h };
     match catch_unwind(AssertUnwindSafe(|| e.session(tenant, principal).load_ndjson(body))) {
         Ok(Ok(n)) => n as i64,
         Ok(Err(m)) => {

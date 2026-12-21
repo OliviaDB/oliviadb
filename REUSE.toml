@@ -12,3 +12,10 @@ path = ["spec/schema/oliviadb-schema.schema.json", "tools/dli-citations-allow.tx
 precedence = "override"
 SPDX-FileCopyrightText = "The OliviaDB Authors"
 SPDX-License-Identifier = "Apache-2.0"
+
+# The samples are MIT licensed so that conversion tools and their users can copy them.
+[[annotations]]
+path = "samples/**"
+precedence = "override"
+SPDX-FileCopyrightText = "The OliviaDB Authors"
+SPDX-License-Identifier = "MIT"

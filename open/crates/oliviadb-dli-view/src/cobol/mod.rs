@@ -3,6 +3,7 @@
 //! format, COPY), a concrete syntax tree from an external parse service, data layouts,
 //! and what the PROCEDURE DIVISION does with the data (DL/I calls, conditions).
 
+pub mod copybook;
 pub mod cst;
 pub mod data;
 pub mod proc;

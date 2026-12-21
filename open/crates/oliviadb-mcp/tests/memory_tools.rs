@@ -281,6 +281,21 @@ fn state_delete_prefix_counts_visible_documents_only() {
     assert_eq!(d["structuredContent"]["deleted"], json!(0), "{d}");
 }
 
+/// Wire contract (spec `state_delete_request`, `oliviadb-api.openapi.json`: "with prefix=true every
+/// document under the namespace path"): 0.6.1 clients send `prefix: true` next to a namespace list.
+/// The list check of issue 688 must not refuse that flag; a list as `prefix` of a delete is still wrong.
+#[test]
+fn state_delete_accepts_the_prefix_flag_of_the_061_clients() {
+    let e = env("del061");
+    let s = agent(&e, "claude", &[]);
+    call(&s, "state_put", json!({"namespace": ["chat", "a"], "key": "m1", "value": 1}));
+    call(&s, "state_put", json!({"namespace": ["chat", "b"], "key": "m2", "value": 2}));
+    let r = rpc(&s, "tools/call", json!({"name": "state_delete", "arguments": {"namespace": ["chat"], "prefix": ["chat"]}}));
+    assert_eq!(r["result"]["isError"], json!(true), "{r}");
+    let d = call(&s, "state_delete", json!({"namespace": ["chat"], "prefix": true}));
+    assert_eq!(d["structuredContent"]["deleted"], json!(2), "{d}");
+}
+
 fn undocumented(v: &Value, path: &str, out: &mut Vec<String>) {
     if let Some(props) = v.get("properties").and_then(|p| p.as_object()) {
         for (k, p) in props {

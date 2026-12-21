@@ -675,6 +675,7 @@ async fn capabilities_are_listed_before_an_option_is_used() {
     let names: Vec<&str> = body["features"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
     for want in [
         "txn.conditions",
+        "txn.idempotency",
         "txn.returning",
         "txn.aggregate-version",
         "errors.provenance",

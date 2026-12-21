@@ -51,16 +51,16 @@ pub fn dev_profile(src: &str) -> Result<String, String> {
         grants(&a.name, &a.root, &mut g);
     }
     for a in &sc.aggregates {
-        g.push(format!("  watch  {}/*/**", a.name));
+        g.push(format!("  watch  {}/**", a.name));
     }
-    // A lookup grant names an ordered index and the aggregate it leads to; a search grant is per aggregate.
+    // A lookup grant names an ordered index and the aggregate it leads to; a search grant is per aggregate (text and vector indexes alike).
     for ix in sc.indexes.iter().filter(|i| i.ordered()) {
         if let Some(root) = ix.on.split('/').next() {
             g.push(format!("  lookup {} -> {root}", ix.name));
         }
     }
     let mut searched: Vec<&str> = vec![];
-    for ix in sc.indexes.iter().filter(|i| i.text.is_some()) {
+    for ix in sc.indexes.iter().filter(|i| i.text.is_some() || i.vector.is_some()) {
         if let Some(root) = ix.on.split('/').next().filter(|r| !searched.contains(r)) {
             searched.push(root);
             g.push(format!("  search {root} by text"));
@@ -134,11 +134,18 @@ pub struct Dev {
     pub first_type: String,
 }
 
+const REFUSED_PRODUCTION: &str = "refused: OLIVIADB_ENVIRONMENT is production, and this command starts a server with no TLS and a key that may do everything";
+
+/// Whether `OLIVIADB_ENVIRONMENT` says production, whatever the case (`Production` is refused too; issue 598).
+fn production() -> bool {
+    std::env::var("OLIVIADB_ENVIRONMENT").is_ok_and(|e| e.trim().eq_ignore_ascii_case("production"))
+}
+
 /// Write the directory: the schema, the key (kept when the directory has one) and the
 /// configuration. Nothing is started.
 pub fn prepare(schema: Option<&Path>, dir: &Path, port: u16) -> Result<Dev, String> {
-    if std::env::var("OLIVIADB_ENVIRONMENT").is_ok_and(|e| e == "production") {
-        return Err("refused: OLIVIADB_ENVIRONMENT is production, and this command starts a server with no TLS and a key that may do everything".into());
+    if production() {
+        return Err(REFUSED_PRODUCTION.into());
     }
     // No schema named: the directory's own `schema.olv` when it has one (a restart), else the starter.
     let src = match schema {
@@ -197,6 +204,11 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
             s if schema.is_none() => schema = Some(PathBuf::from(s)),
             s => return Err(format!("{s}: one schema file at most")),
         }
+    }
+    // A refusal, exit 2 (docs/operations.md), not a usage or I/O error.
+    if production() {
+        eprintln!("oliviadb dev: {REFUSED_PRODUCTION}");
+        return Ok(2);
     }
     let d = prepare(schema.as_deref(), &dir, port)?;
     let _ = writeln!(out, "oliviadb dev: {} (no TLS, this machine only)", d.url);
@@ -316,6 +328,55 @@ aggregate Customer {
         let verbs: Vec<String> = p.grants.iter().map(|g| format!("{:?}", g.verb)).collect();
         for v in ["Lookup", "Search", "Watch"] {
             assert!(verbs.iter().any(|x| x == v), "{v} in {verbs:?}");
+        }
+        // Issue 582: a watch of the whole type (`GET /v1/changes?path=Customer`, guard path
+        // `Customer/Customer`) is granted as `watch Customer/**` of a hand-written profile is.
+        let g = Guard::new(&sc, p.clone());
+        assert!(g.check("Customer/Customer", &oliviadb_schema::guard::Access::Watch).allowed);
+        // A refusal names the collection once.
+        let mut none = p.clone();
+        none.grants.retain(|g| format!("{:?}", g.verb) != "Watch");
+        let d = Guard::new(&sc, none).check("Customer/Customer", &oliviadb_schema::guard::Access::Watch);
+        assert!(!d.allowed && d.reason.ends_with("does not grant watch Customer"), "{}", d.reason);
+    }
+
+    /// Issue 661: the schema of the report (an enum and a date in an ordered index) gets a lookup grant
+    /// that the guard accepts, the banner example names a type of the schema, and a schema with
+    /// no `Note` type does not get `Note`.
+    #[test]
+    fn the_dev_profile_of_issue_661_allows_the_index_lookup() {
+        let src = "schema service version 1\naggregate WorkOrder {\n  key id: string(12)\n  1 status: enum { open = \"O\", done = \"D\" }\n  2 opened: date\n}\nindex orders_by_status on WorkOrder(status, opened)\n";
+        let full = dev_schema(src).unwrap();
+        let sc = oliviadb_schema::parse::parse(&full).unwrap();
+        let p = sc.profiles.iter().find(|p| p.id == PRINCIPAL).unwrap();
+        let g = Guard::new(&sc, p.clone());
+        let d = g.lookup("orders_by_status");
+        assert!(d.allowed, "{}", d.reason);
+        let dir = std::env::temp_dir().join(format!("olv-dev661-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let schema = dir.with_extension("olv");
+        std::fs::write(&schema, src).unwrap();
+        assert_eq!(prepare(Some(&schema), &dir, 18083).unwrap().first_type, "WorkOrder");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&schema);
+    }
+
+    /// Issue 661, same class: every verb the banner promises has a grant, for every kind of index (ordered, text,
+    /// vector). Vector search is checked by the same `search` grant as text search.
+    #[test]
+    fn the_dev_profile_walks_every_verb_for_every_index_kind() {
+        let src = format!("{TREE}\nindex by_name on Customer(name)\nindex by_vec vector on Customer(name) using lexical\n");
+        let full = dev_schema(&src).unwrap();
+        let sc = oliviadb_schema::parse::parse(&full).unwrap();
+        let p = sc.profiles.iter().find(|p| p.id == PRINCIPAL).unwrap();
+        let g = Guard::new(&sc, p.clone());
+        assert!(g.lookup("by_name").allowed);
+        assert!(g.check("Customer", &Access::Search { budget: None }).allowed, "search on a schema with a vector index only");
+        for v in oliviadb_schema::ir::Verb::ALL {
+            assert!(
+                p.grants.iter().any(|x| x.verb == v || (v == oliviadb_schema::ir::Verb::Range && x.verb == oliviadb_schema::ir::Verb::List)),
+                "no grant for {v:?}"
+            );
         }
     }
 }

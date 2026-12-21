@@ -35,7 +35,7 @@ use crate::policy::Policy;
 use crate::text::{Embedder, TokenCounter, VecIndex, cosine, normalize, words};
 use oliviadb_core::clock::{Clock, SystemClock};
 use oliviadb_core::sync::{MutexExt, RwLockExt};
-use oliviadb_core::vfs::OsVfs;
+use oliviadb_core::vfs::{OsVfs, UnsyncedOsVfs};
 use oliviadb_core::{Db, Options, Txn};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -130,6 +130,10 @@ pub type Result<T> = std::result::Result<T, MemError>;
 pub struct Config {
     /// Directory of the two trees.
     pub dir: PathBuf,
+    /// No file of this store's trees is ever synced (`oliviadb_core::vfs::UnsyncedOsVfs`):
+    /// for a store that is thrown away (the embedded test store). It concerns this store
+    /// only: another store of the process keeps its durability. Default `false`.
+    pub unsynced: bool,
     /// Key directory (outside the trees, excluded from backups).
     pub key_dir: PathBuf,
     pub master_key: [u8; 32],
@@ -252,6 +256,7 @@ impl Config {
         let dir = dir.into();
         Config {
             key_dir: dir.join("keys"),
+            unsynced: false,
             dir,
             master_key,
             embedder: Arc::new(crate::text::HashEmbedder { dims: 256 }),
@@ -306,6 +311,10 @@ struct Index {
     aliases: HashMap<(String, [u8; 32]), String>,
     /// (tenant, entity id) → display name.
     names: HashMap<(String, String), String>,
+    /// (tenant, entity id) → the other names the entity was joined under (a write-time match or
+    /// `add_alias`), as written; kept sealed with the alias, so that a name that conflicts with
+    /// one of them is not joined to the entity through an initial (#603).
+    also: HashMap<(String, String), Vec<String>>,
     /// (tenant, name key of `names::block_keys`) → entity ids filed under it.
     name_keys: HashMap<(String, String), Vec<String>>,
     /// (tenant, entity id) → what tells the entity from another of the same name (identity
@@ -325,6 +334,7 @@ impl Index {
         Index {
             aliases: HashMap::new(),
             names: HashMap::new(),
+            also: HashMap::new(),
             name_keys: HashMap::new(),
             ident: HashMap::new(),
             apart: HashSet::new(),
@@ -456,7 +466,7 @@ impl Memory {
     pub fn open(cfg: Config) -> Result<Memory> {
         std::fs::create_dir_all(&cfg.dir).map_err(|e| MemError::Invalid(e.to_string()))?;
         crate::format::open(&cfg.dir, cfg.allow_format_upgrade).map_err(MemError::Invalid)?;
-        let vfs = OsVfs::arc();
+        let vfs = if cfg.unsynced { UnsyncedOsVfs::arc() } else { OsVfs::arc() };
         let d = cfg.dir.to_string_lossy().to_string();
         let node = cfg.node.clone().or_else(|| cfg.cache_bytes.map(|n| oliviadb_core::node::Node::new(n, 1024, usize::MAX)));
         let opts = Options { sync: false, node: node.clone(), ..Options::point_reads() };
@@ -498,7 +508,13 @@ impl Memory {
         }
         let state = match state {
             Some(db) => crate::state::StateStore::open_with_db(db, Arc::new(skeys), cfg.embedder.clone(), cfg.clock.clone(), cfg.gate.clone()),
-            None => crate::state::StateStore::open(&format!("{d}/state"), Arc::new(skeys), cfg.embedder.clone(), cfg.clock.clone()),
+            None => crate::state::StateStore::open_on(
+                if cfg.unsynced { UnsyncedOsVfs::arc() } else { OsVfs::arc() },
+                &format!("{d}/state"),
+                Arc::new(skeys),
+                cfg.embedder.clone(),
+                cfg.clock.clone(),
+            ),
         }
         .map_err(|e| MemError::Invalid(format!("agent state: {e}")))?;
         let newest = oliviadb_core::clock::millis_of(durable.last_ts().max(session.last_ts()));
@@ -678,7 +694,14 @@ impl Memory {
                             }
                             b"A" if p.len() >= 4 => {
                                 if let Ok(h) = <[u8; 32]>::try_from(p[2].as_slice()) {
-                                    idx.aliases.insert((tenant.clone(), h), String::from_utf8_lossy(&p[3]).to_string());
+                                    let eid = String::from_utf8_lossy(&p[3]).to_string();
+                                    if !v.is_empty()
+                                        && let Ok(sealed) = uj::<Sealed>(&v)
+                                        && let Ok(n) = self.keys.open(&sealed, eid.as_bytes())
+                                    {
+                                        idx.also.entry((tenant.clone(), eid.clone())).or_default().push(String::from_utf8_lossy(&n).to_string());
+                                    }
+                                    idx.aliases.insert((tenant.clone(), h), eid);
                                 }
                             }
                             // `tenant|W|principal`. A record of the tenant as a whole (`tenant|W`),
@@ -987,6 +1010,12 @@ impl Memory {
         }
     }
 
+    /// The value of an alias row that is not the entity's own name: the name, sealed for the
+    /// entity's subject key (erased with it).
+    fn sealed_name(&self, tenant: &str, eid: &str, name: &str) -> Result<Vec<u8>> {
+        Ok(j(&self.keys.seal(&[Self::subject_kek(tenant, eid)], name.as_bytes(), eid.as_bytes())?))
+    }
+
     fn file_name(idx: &mut Index, tenant: &str, eid: &str, name: &str) {
         for k in crate::names::block_keys(name) {
             let v = idx.name_keys.entry((tenant.into(), k)).or_default();
@@ -997,13 +1026,22 @@ impl Memory {
     }
 
     /// The entity a write names (OliviaDB/oliviadb#424). Exactly the name's alias when there is
-    /// one; else the one entity of the tenant whose name matches by `names::name_match` with
+    /// one; else the one entity of the tenant whose name matches by `names::name_match_rule` with
     /// at least `Config::match_threshold` (the new form becomes an alias of it; two or more
     /// candidates, or none, make a new entity). `ident` says who the entity is beyond its name
     /// (identity attribute values, a qualifier of the text): an entity that has a different
     /// value of one of them is another entity of the same name, reached under the name and
     /// `ident` from now on; the first entity keeps the bare name.
-    fn entity_for_write(&self, db: &mut Db, idx: &mut Index, tenant: &str, name: &str, ident: &[(String, String)]) -> Result<String> {
+    #[allow(clippy::too_many_arguments)]
+    fn entity_for_write(
+        &self,
+        db: &mut Db,
+        idx: &mut Index,
+        tenant: &str,
+        name: &str,
+        ident: &[(String, String)],
+        joins: &mut Vec<NameJoin>,
+    ) -> Result<String> {
         let t = tenant.to_string();
         let qalias = |me: &Self| -> Result<[u8; 32]> {
             let mut s = format!("q\u{0}{}", normalize(name));
@@ -1020,6 +1058,7 @@ impl Memory {
         let a = self.alias(tenant, name)?;
         let mut found = idx.aliases.get(&(t.clone(), a)).cloned();
         let mut fuzzy = false;
+        let mut joined: Option<NameJoin> = None;
         if found.is_none() && self.cfg.match_threshold <= 1.0 {
             let mut cands: Vec<String> = vec![];
             for k in crate::names::lookup_keys(name) {
@@ -1029,12 +1068,29 @@ impl Memory {
                     }
                 }
             }
-            cands.retain(|e| {
-                !idx.apart.contains(&(t.clone(), a, e.clone()))
-                    && idx.names.get(&(t.clone(), e.clone())).is_some_and(|n| crate::names::name_match(name, n) >= self.cfg.match_threshold)
-            });
-            if cands.len() == 1 {
-                found = cands.pop();
+            let mut scored: Vec<(String, f32, &'static str)> = vec![];
+            for e in cands {
+                if idx.apart.contains(&(t.clone(), a, e.clone()))
+                    || idx.also.get(&(t.clone(), e.clone())).is_some_and(|v| v.iter().any(|o| crate::names::conflicts(name, o)))
+                {
+                    continue;
+                }
+                if let Some(n) = idx.names.get(&(t.clone(), e.clone())) {
+                    let (sc, rule) = crate::names::name_match_rule(name, n);
+                    if sc >= self.cfg.match_threshold {
+                        scored.push((e, sc, rule));
+                    }
+                }
+            }
+            if scored.len() == 1 {
+                let (e, sc, rule) = scored.remove(0);
+                joined = Some(NameJoin {
+                    name: name.to_string(),
+                    entity: idx.names.get(&(t.clone(), e.clone())).cloned().unwrap_or_default(),
+                    rule: rule.to_string(),
+                    score: sc,
+                });
+                found = Some(e);
                 fuzzy = true;
             }
         }
@@ -1053,10 +1109,12 @@ impl Memory {
         }
         if fuzzy {
             let mut tx = Txn::latest();
-            tx.put(&key(&[tenant.as_bytes(), b"A", &a, eid.as_bytes()]), b"");
+            tx.put(&key(&[tenant.as_bytes(), b"A", &a, eid.as_bytes()]), &self.sealed_name(tenant, &eid, name)?);
             tx.commit(db)?;
-            idx.aliases.insert((t, a), eid.clone());
+            idx.aliases.insert((t.clone(), a), eid.clone());
+            idx.also.entry((t, eid.clone())).or_default().push(name.to_string());
             Self::file_name(idx, tenant, &eid, name);
+            joins.extend(joined);
         }
         self.note_ident(db, idx, tenant, &eid, ident)?;
         Ok(eid)
@@ -1151,6 +1209,19 @@ impl Memory {
         let shown = |e: &String| idx.names.get(&(t.clone(), e.clone())).cloned().unwrap_or_else(|| e.clone());
         let names_of = |e: &String| idx.aliases.values().filter(|v| *v == e).count();
         let base = normalize(name);
+        let plural = |n: usize| if n == 1 { "1 name".to_string() } else { format!("{n} names") };
+        // `Name [value]`: one entity of several that share the name (#600).
+        if let Some((b, _)) = name.trim_end().strip_suffix(']').and_then(|n| n.rfind('[').map(|i| (&n[..i], &n[i + 1..])))
+            && !b.trim().is_empty()
+            && let Some(e) = eids.first()
+        {
+            let b = b.trim();
+            let same = idx.names.iter().filter(|((tt, _), n)| tt == &t && normalize(n) == normalize(b)).count();
+            return Ok(format!(
+                "{name} is one of {same} entities named {b}: this erases only that one ({} with its facts and episodes); the others stay.",
+                shown(e)
+            ));
+        }
         if eids.len() > 1 {
             let list: Vec<String> = eids.iter().map(|e| format!("{} ({e})", shown(e))).collect();
             return Ok(format!(
@@ -1163,12 +1234,12 @@ impl Memory {
         let display = shown(e);
         if normalize(&display) != base {
             return Ok(format!(
-                "{name} is another name of the entity {display}, which has {} names: this erases {display} with all its facts and episodes, not only what was written under {name}.",
-                names_of(e)
+                "{name} is another name of the entity {display}, which has {}: this erases {display} with all its facts and episodes, not only what was written under {name}.",
+                plural(names_of(e))
             ));
         }
         if names_of(e) > 1 {
-            return Ok(format!("The entity {display} has {} names; all of them go with it.", names_of(e)));
+            return Ok(format!("The entity {display} has {}; all of them go with it.", plural(names_of(e))));
         }
         Ok(String::new())
     }
@@ -1210,6 +1281,9 @@ impl Memory {
         tx.delete(&key(&[tenant.as_bytes(), b"A", &a, eid.as_bytes()]));
         tx.commit(&mut db)?;
         idx.aliases.remove(&(t.clone(), a));
+        if let Some(v) = idx.also.get_mut(&(t.clone(), eid.clone())) {
+            v.retain(|n| normalize(n) != normalize(alias));
+        }
         idx.apart.insert((t.clone(), a, eid.clone()));
         // The name's keys no longer lead to the entity, unless its own name has them too.
         let keep = crate::names::block_keys(&own);
@@ -1234,6 +1308,23 @@ impl Memory {
     fn add_alias_inner(&self, tenant: &str, entity: &str, alias: &str) -> Result<()> {
         let mut idx = crate::lockorder::write(&self.idx, crate::lockorder::INDEX);
         let mut db = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
+        // Names are text of at most CLAIM_MAX_NAME bytes, and the alias is not a name the entity
+        // has already (#604); nothing is created by a call that is refused.
+        for (what, v) in [("entity", entity), ("alias", alias)] {
+            if normalize(v).is_empty() {
+                return Err(MemError::Invalid(format!("{what} must not be empty")));
+            }
+            if v.len() > CLAIM_MAX_NAME {
+                return Err(MemError::Invalid(format!("{what} must be at most {CLAIM_MAX_NAME} bytes")));
+            }
+        }
+        let own: Vec<String> = match self.subject_eids(&idx, tenant, entity)?.first() {
+            Some(e) => idx.names.get(&(tenant.to_string(), e.clone())).cloned().into_iter().collect(),
+            None => vec![entity.to_string()],
+        };
+        if own.iter().any(|n| normalize(n) == normalize(alias)) || normalize(entity) == normalize(alias) {
+            return Err(MemError::Invalid(format!("{alias:?} is the name of the entity itself")));
+        }
         let eid = self.entity(&mut db, &mut idx, tenant, entity)?;
         let a = self.alias(tenant, alias)?;
         if let Some(other) = idx.aliases.get(&(tenant.to_string(), a))
@@ -1242,9 +1333,10 @@ impl Memory {
             return Err(MemError::Invalid(format!("{alias:?} already names another entity of this tenant; two entities are not merged by a name")));
         }
         let mut t = Txn::latest();
-        t.put(&key(&[tenant.as_bytes(), b"A", &a, eid.as_bytes()]), b"");
+        t.put(&key(&[tenant.as_bytes(), b"A", &a, eid.as_bytes()]), &self.sealed_name(tenant, &eid, alias)?);
         t.commit(&mut db)?;
         idx.aliases.insert((tenant.into(), a), eid.clone());
+        idx.also.entry((tenant.into(), eid.clone())).or_default().push(alias.to_string());
         Self::file_name(&mut idx, tenant, &eid, alias);
         Ok(())
     }
@@ -1316,7 +1408,7 @@ impl Memory {
                         let decisions =
                             self.keys.open(&st.decisions, &st.episode.to_be_bytes()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
                         seen_hash = st.req.clone();
-                        Some(RememberResult { episode: st.episode, wts: st.wts, decisions, replayed: false, flagged: false })
+                        Some(RememberResult { episode: st.episode, wts: st.wts, decisions, replayed: false, flagged: false, matched: vec![] })
                     }
                 }
                 None => match sdb.get(k, u64::MAX)?.map(|v| uj::<RememberResult>(&v)).transpose()? {
@@ -1367,9 +1459,10 @@ impl Memory {
             v.sort();
         }
         let none: Vec<(String, String)> = vec![];
+        let mut joined: Vec<NameJoin> = vec![];
         let mut eids = vec![];
         for n in &r.entities {
-            let e = self.entity_for_write(&mut ddb, &mut idx, &r.tenant, n, idents.get(&normalize(n)).unwrap_or(&none))?;
+            let e = self.entity_for_write(&mut ddb, &mut idx, &r.tenant, n, idents.get(&normalize(n)).unwrap_or(&none), &mut joined)?;
             if !eids.contains(&e) {
                 eids.push(e);
             }
@@ -1454,7 +1547,7 @@ impl Memory {
                 decisions.push(Decision::Rejected(format!("{}.{}: {why}", c.entity, c.attr)));
                 continue;
             }
-            let eid = self.entity_for_write(&mut ddb, &mut idx, &r.tenant, &c.entity, idents.get(&normalize(&c.entity)).unwrap_or(&none))?;
+            let eid = self.entity_for_write(&mut ddb, &mut idx, &r.tenant, &c.entity, idents.get(&normalize(&c.entity)).unwrap_or(&none), &mut joined)?;
             let input = ClaimWrite {
                 tenant: &r.tenant,
                 eid: &eid,
@@ -1485,7 +1578,14 @@ impl Memory {
         // sent again after a failover replays instead of writing the episode twice
         // (docs/ha.md, "Outcome unknown"; REMEMBER's 504 is retryable for this).
         let durable_writes = !(batch.claims.is_empty() && batch.episodes.is_empty());
-        let mut res = RememberResult { episode: id, wts, decisions, replayed: false, flagged: self.cfg.guard.as_ref().is_some_and(|g| g.risk(&r.text) >= 0.5) };
+        let mut res = RememberResult {
+            episode: id,
+            wts,
+            decisions,
+            replayed: false,
+            flagged: self.cfg.guard.as_ref().is_some_and(|g| g.risk(&r.text) >= 0.5),
+            matched: joined,
+        };
         if durable_writes {
             let decisions = self.keys.seal(&keks, &serde_json::to_vec(&res.decisions).map_err(|e| MemError::Invalid(e.to_string()))?, &id.to_be_bytes())?;
             batch.step = Some((ikey.clone(), StepRec { episode: id, wts: res.wts, decisions, req: req_hash.clone() }));
@@ -1548,6 +1648,15 @@ impl Memory {
         ]
     }
 
+    /// The memtable bytes all trees of this process hold together and the budget they share
+    /// (`memtable_mb`; `None` when there is none), as the node counts them (OliviaDB/oliviadb#598).
+    pub fn memtable_node(&self) -> (u64, Option<u64>) {
+        self.with_tree(true, |d| {
+            let n = d.node();
+            (n.mem_used() as u64, (n.mem_budget != usize::MAX).then_some(n.mem_budget as u64))
+        })
+    }
+
     /// Number of log syncs of the durable tree so far (group commit diagnostics).
     pub fn durable_syncs(&self) -> u64 {
         self.group.syncs()
@@ -1587,12 +1696,31 @@ impl Memory {
         expected_version: Option<u64>,
         visibility: Visibility,
     ) -> Result<(Decision, u64)> {
+        self.assert_fact_joined(tenant, principal, entity, attr, value, evidence, source, expected_version, visibility).map(|(d, ts, _)| (d, ts))
+    }
+
+    /// [`Memory::assert_fact_as`] that also says which entity the name was joined to when a
+    /// matching rule joined it (#605).
+    #[allow(clippy::too_many_arguments)]
+    pub fn assert_fact_joined(
+        &self,
+        tenant: &str,
+        principal: &str,
+        entity: &str,
+        attr: &str,
+        value: &str,
+        evidence: &str,
+        source: SourceKind,
+        expected_version: Option<u64>,
+        visibility: Visibility,
+    ) -> Result<(Decision, u64, Vec<NameJoin>)> {
         let _writing = self.admit_write()?;
         // The guard before any lock (a model-backed guard answers in its own time).
         let risk = self.fact_risk(entity, attr, value);
         let mut idx = crate::lockorder::write(&self.idx, crate::lockorder::INDEX);
         let mut ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
-        let eid = self.entity_for_write(&mut ddb, &mut idx, tenant, entity, &self.identity_of("", entity, attr, value))?;
+        let mut joined = vec![];
+        let eid = self.entity_for_write(&mut ddb, &mut idx, tenant, entity, &self.identity_of("", entity, attr, value), &mut joined)?;
         let input = ClaimWrite {
             tenant,
             eid: &eid,
@@ -1619,7 +1747,7 @@ impl Memory {
         drop(idx);
         drop(ddb);
         self.durable_sync()?;
-        Ok((d, ts))
+        Ok((d, ts, joined))
     }
 
     fn hkey(tenant: &str, eid: &str, attr: &str, scope: &str) -> Vec<u8> {
@@ -2193,6 +2321,12 @@ impl Memory {
             }
         }
         let mut budget = q.budget - tk.count(&t0);
+        // The heading of the memory section and, without an injection guard, the notice above the
+        // episodes are part of the pack: the heading comes off the budget before any item is
+        // chosen and the notice with the first episode, so that an item that fits the budget alone
+        // is not packed into a pack over it (#606).
+        budget = budget.saturating_sub(tk.count("## Memory\n"));
+        let notice_cost = if self.cfg.guard.is_none() { tk.count(UNCHECKED_NOTICE) + 1 } else { 0 };
         // The index's read lock, held for the call; each tree is locked for each read
         // (crate::lockorder). No commit that changes the index lands meanwhile (it holds the
         // index's write lock), so the call reads the latest state (spec memory-index.md,
@@ -2216,8 +2350,11 @@ impl Memory {
             n
         };
         let nd = |id: u64| -> Arc<Node> { get(id).expect("indexed document") };
-        let only_thread: Option<&str> =
-            if opts.thread_only { Some(q.thread.as_deref().ok_or_else(|| MemError::Invalid("thread_only needs a thread".into()))?) } else { None };
+        let only_thread: Option<&str> = if opts.thread_only {
+            Some(q.thread.as_deref().filter(|t| !t.is_empty()).ok_or_else(|| MemError::Invalid("thread_only needs a thread".into()))?)
+        } else {
+            None
+        };
         let keep = |id: u64| {
             get(id).is_some_and(|n| {
                 self.visible(&tr, &n, q, &restricted, row_ok, now)
@@ -2598,6 +2735,9 @@ impl Memory {
                     }
                 }
                 Kind::Episode => {
+                    // The notice above the episodes is paid by the first one.
+                    let notice = if items.iter().any(|i| i.kind == "episode") { 0 } else { notice_cost };
+                    let avail = budget.saturating_sub(notice);
                     let head = format!("{} {}: ", day(n.at_ms), n.author);
                     let body = if n.risk >= 0.5 {
                         format!(
@@ -2631,16 +2771,20 @@ impl Memory {
                     let fc = tk.count(&full) + 6;
                     let whole = match mode {
                         SummaryMode::FullText => true,
-                        SummaryMode::Hybrid => fc + q.budget * 2 / 5 <= budget,
-                        _ => fc <= budget / 8,
+                        SummaryMode::Hybrid => fc + q.budget * 2 / 5 <= avail,
+                        _ => fc <= avail / 8,
                     };
                     let (text, cost) = if whole || summary.len() >= full.len() { (full.clone(), fc) } else { (summary.clone(), tk.count(&summary) + 6) };
                     // Too large for what is left: its best-matching parts, when they are worth the room.
-                    // The pack's notice (no injection guard) and heading are counted in the budget too.
-                    let reserve = if self.cfg.guard.is_none() && items.is_empty() { tk.count(UNCHECKED_NOTICE) + 8 } else { 0 };
-                    let share = if items.is_empty() { budget.saturating_sub(reserve) } else { budget / 2 };
+                    // (The pack heading came off the budget at the start, the notice is in avail.)
+                    let share = if items.is_empty() { avail } else { avail / 2 };
                     let mut is_part = false;
-                    let (text, cost) = if cost > budget && self.cfg.split_large && n.risk < 0.5 && share >= SPLIT_MIN_TOKENS {
+                    // Too little room for a part: the budget at which one is shown (the part needs
+                    // `SPLIT_MIN_TOKENS` of room after the notice; the pack heading is already paid),
+                    // which `needs_budget` says instead of the cost of the whole episode (issue 609).
+                    let part_needs = (cost > avail && self.cfg.split_large && n.risk < 0.5 && items.is_empty() && share < SPLIT_MIN_TOKENS)
+                        .then(|| q.budget + (SPLIT_MIN_TOKENS + notice).saturating_sub(budget));
+                    let (text, cost) = if cost > avail && self.cfg.split_large && n.risk < 0.5 && share >= SPLIT_MIN_TOKENS {
                         let fixed = tk.count(&format!("{head}{PART_MARK}{note}")) + 6;
                         match relevant_parts(&body, &q.query, share.saturating_sub(fixed), tk) {
                             Some((part, shown, total)) => {
@@ -2654,8 +2798,8 @@ impl Memory {
                     } else {
                         (text, cost)
                     };
-                    if cost <= budget {
-                        budget -= cost;
+                    if cost <= avail {
+                        budget -= cost + notice;
                         used.insert(*id);
                         if text != full && !is_part {
                             let extra = tk.count(&full) + 6 - cost;
@@ -2675,7 +2819,7 @@ impl Memory {
                             withheld: n.risk >= 0.5,
                         });
                     } else if items.is_empty() {
-                        needs_budget = Some(cost);
+                        needs_budget = Some(part_needs.map_or(cost, |n| n.min(cost)));
                         break;
                     }
                 }
@@ -2694,6 +2838,10 @@ impl Memory {
         // 5. Post-processing only removes: near-duplicates and what the agent already has.
         let mut kept: Vec<PackItem> = vec![];
         let mut kept_vecs: Vec<Vec<f32>> = vec![];
+        // The numbers, dates and identifiers of each kept item's text: two texts that differ in
+        // one say something different, however alike their vectors are (#608).
+        let mut kept_nums: Vec<Vec<String>> = vec![];
+        let mut deduped = 0usize;
         for it in items {
             let v = match (it.kind.as_str(), if it.kind == "digest" { None } else { self.vector(&tr, &idx, it.node) }) {
                 ("digest", _) | (_, None) => {
@@ -2702,10 +2850,13 @@ impl Memory {
                 }
                 (_, Some(v)) => v,
             };
-            if kept_vecs.iter().any(|k| cosine(k, &v) > self.cfg.dedupe_cos) {
+            let nums = figures(&it);
+            if kept_vecs.iter().zip(&kept_nums).any(|(k, n)| cosine(k, &v) > self.cfg.dedupe_cos && *n == nums) {
+                deduped += 1;
                 continue;
             }
             kept_vecs.push(v);
+            kept_nums.push(nums);
             kept.push(it);
         }
         // 6. Canonical serialization: stable refs from node ids, order by score.
@@ -2757,6 +2908,7 @@ impl Memory {
             weights_version: w.version,
             ts: visible_ts,
             needs_budget,
+            deduped,
         };
         // The pack's composition is kept for feedback and audit (what the agent saw).
         let rec = (
@@ -3490,6 +3642,7 @@ impl Memory {
         idx.aliases.retain(|_, v| v != &eid);
         idx.apart.retain(|(_, _, e)| e != &eid);
         idx.names.remove(&(tenant.to_string(), eid.clone()));
+        idx.also.remove(&(tenant.to_string(), eid.clone()));
         idx.ident.remove(&(tenant.to_string(), eid.clone()));
         for v in idx.name_keys.values_mut() {
             v.retain(|e| e != &eid);
@@ -3589,7 +3742,14 @@ impl Memory {
         let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
         // `Name [value]` reaches the entity of that name told apart by the value (#600).
         let by_form = if entity.trim_end().ends_with(']') { self.subject_eids(&idx, &v.tenant, entity)?.into_iter().next() } else { None };
-        let Some(eid) = by_form.or_else(|| idx.aliases.get(&(v.tenant.clone(), a)).cloned()) else { return Ok(vec![]) };
+        let Some(eid) = by_form.or_else(|| idx.aliases.get(&(v.tenant.clone(), a)).cloned()) else {
+            // A value no entity of that name has is a wrong value, not an entity without facts
+            // (the subject routes answer 404 for an unknown subject; #600).
+            if entity.trim_end().ends_with(']') && entity.contains('[') {
+                return Err(MemError::NotFound(format!("no entity of that name is told apart by {entity}")));
+            }
+            return Ok(vec![]);
+        };
         let mut q = Self::viewer_query(v);
         q.alternatives = alternatives;
         if history {
@@ -4242,6 +4402,16 @@ impl Default for ClaimRec {
 /// Canonical attribute names: lower case, words joined by '_', a few synonyms folded.
 /// Largest entity name, attribute and value of a claim, in bytes.
 pub const CLAIM_MAX_NAME: usize = 512;
+
+/// The words of an item's text that hold a digit (numbers, dates, order numbers, codes), sorted:
+/// what tells two near-identical texts apart for near-duplicate suppression. An episode's text
+/// is taken after its "day author: " head, so the same text written on two days is one text.
+fn figures(it: &PackItem) -> Vec<String> {
+    let body = if it.kind == "episode" { it.text.split_once(": ").map_or(it.text.as_str(), |x| x.1) } else { it.text.as_str() };
+    let mut v: Vec<String> = crate::text::words(body).into_iter().filter(|w| w.chars().any(|c| c.is_ascii_digit())).collect();
+    v.sort();
+    v
+}
 pub const CLAIM_MAX_VALUE: usize = 65_536;
 
 /// Why a claim cannot be stored (the episode it came with is stored all the same).
@@ -4372,11 +4542,26 @@ fn relevant_parts(s: &str, query: &str, max: usize, tk: &dyn crate::text::TokenC
             left -= c;
             chosen.push(i);
         } else if chosen.is_empty() {
-            // The best piece alone is too long (a long line): its first characters that fit.
+            // The best piece alone is too long (a long line, or little room): its characters that fit,
+            // from the first line that holds the most terms of the query, so the line that answers is in
+            // it (issue 609: the start of the piece held no query word).
+            let piece = pieces[i];
+            let mut from = 0;
+            let mut best = 0;
+            let mut at = 0;
+            for line in piece.split_inclusive('\n') {
+                let hits = crate::text::terms(line).into_iter().filter(|t| qt.contains(t)).collect::<HashSet<_>>().len();
+                if hits > best {
+                    best = hits;
+                    from = at;
+                }
+                at += line.len();
+            }
+            let piece = &piece[from..];
             let mut n = 0;
-            for (at, ch) in pieces[i].char_indices() {
+            for (at, ch) in piece.char_indices() {
                 let e = at + ch.len_utf8();
-                if tk.count(&pieces[i][..e]) + 1 > left {
+                if tk.count(&piece[..e]) + 1 > left {
                     break;
                 }
                 n = e;
@@ -4384,7 +4569,8 @@ fn relevant_parts(s: &str, query: &str, max: usize, tk: &dyn crate::text::TokenC
             if n == 0 {
                 return None;
             }
-            return Some((format!("{}…", pieces[i][..n].trim_end()), 1, pieces.len()));
+            let cut = n < piece.trim_end().len() || from > 0;
+            return Some((format!("{}{}", piece[..n].trim_end(), if cut { "…" } else { "" }), 1, pieces.len()));
         }
     }
     chosen.sort_unstable();

@@ -60,6 +60,28 @@ public final class RecordsJ {
         // A replacement with no segments empties the database.
         check(Native.replaceRecords(sys, "RECDB", new String[0], new byte[0][], ASCII_BE, 0) == 0, "replace by nothing");
         check(Native.exportRecords(sys, "RECDB").length == 0, "empty");
+        // Unload file: export (oliviadb_export), empty, import (oliviadb_import).
+        check(Native.replaceRecords(sys, "RECDB", names, images, ASCII_BE, 0) == 4, "replace again");
+        String file = args[0] + ".unload";
+        check(Native.exportDatabase(sys, "RECDB", file) == 4, "export database");
+        // Into a second, empty store with the same DBD.
+        long sys2 = Native.open(args[0] + "-second", 1);
+        check(sys2 != 0, "open second");
+        check(Native.define(sys2, DBD) == 0, "define second");
+        check(Native.importDatabase(sys2, "RECDB", file, ASCII_BE) == 4, "import database");
+        Object[] back = Native.exportRecords(sys2, "RECDB");
+        check(back != null && show(back).equals(want), "import gives the exported content: " + (back == null ? null : show(back)));
+        Native.close(sys2);
+        // Import into a database that was emptied by a replacement is refused (it used to answer the count with nothing visible).
+        check(Native.replaceRecords(sys, "RECDB", new String[0], new byte[0][], ASCII_BE, 0) == 0, "empty again");
+        check(Native.importDatabase(sys, "RECDB", file, ASCII_BE) == -1, "import into the emptied database is refused");
+        check(Native.lastError().contains("tombstones"), "the error names the deleted keys: " + Native.lastError());
+        check(Native.exportRecords(sys, "RECDB").length == 0, "and leaves it empty");
+        check(Native.exportDatabase(sys, "NOSUCHDB", file) == -1, "export of an unknown database");
+        check(Native.importDatabase(sys, "RECDB", args[0] + ".missing", ASCII_BE) == -1, "import of a missing file");
+        // HD unload data sets need the Enterprise extension: without it the call fails and says so.
+        check(Native.loadHdUnload(sys, "RECDB", new byte[] {0, 4, 0, 0}, ASCII_BE) == -1, "no extension");
+        check(Native.lastError().contains("oliviadb_load_hd_unload"), "the error names the call: " + Native.lastError());
         Native.close(sys);
         System.out.println("ok");
     }

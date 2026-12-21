@@ -12,8 +12,9 @@ OliviaDB gives an AI agent two things, through one server and one set of keys:
   under its profile: only the granted types and fields, masked values (a tax id shown as its
   last four characters) and row rules (only the branch of the person it acts for). A change
   it wants is a `propose` grant: the agent proposes, a person or a service applies
-  ([Proposals](proposals.md), [schema language](schema-language.md)). Agent PSBs over IMS data are part of OliviaDB
-  Enterprise ([Agent data access](agent-data.md)).
+  ([Proposals](proposals.md), [schema language](schema-language.md)). Over IMS data, a view PSB with masks and row rules is
+  in the open core; search, watches and reads as of a past time over a replica are OliviaDB Enterprise
+  ([Agent data access](agent-data.md#open-core-and-enterprise)).
 
 The agent comes in through the **MCP server**, the way in for AI agents and the one to use
 first: Claude, ChatGPT, IDE agents and agent runtimes list its tools and call them, with the
@@ -50,7 +51,7 @@ a live server in CI:
 | Connect Claude, ChatGPT, an IDE agent or an agent runtime | [MCP server](mcp.md) |
 | Read the full agent memory reference (closed-loop search, swarms, operator view) | [Agent memory](agent-memory.md) |
 | Review every framework adapter and limit | [Framework adapters](framework-adapters.md) |
-| Serve replicated IMS DL/I data to agents (Enterprise) | [Agent data access](agent-data.md) |
+| Serve IMS DL/I data to agents under a view PSB (open core); serve a replica with search and watches (Enterprise) | [Agent data access](agent-data.md) |
 | Read the proposals reference | [Proposals](proposals.md) |
 | Configure built-in or external models in detail | [Models](models.md) |
 

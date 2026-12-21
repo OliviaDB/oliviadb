@@ -71,6 +71,9 @@ fn data_of(st: &Store, seg: usize, v: &[u8], big_endian: bool) -> Vec<u8> {
 fn fields_json(d: &SegDef, vals: &[Val]) -> Map<String, Value> {
     let mut fields = Map::new();
     for (f, v) in d.fields.iter().zip(vals) {
+        if f.lay.cond.is_some() && matches!(v, Val::Hidden) {
+            continue;
+        }
         match v {
             Val::Shown(j) => {
                 fields.insert(f.lay.name.clone(), sv(j));
@@ -635,7 +638,7 @@ impl Dli {
                 if g.field_limited.contains(&d.name) {
                     return Err(forbidden(format!("bulk load needs full segment visibility on {dbd_name}.{} (SENFLD or PROCOPT=K)", d.name)));
                 }
-                for f in &d.fields {
+                for f in d.fields.iter().filter(|f| f.lay.cond.is_none()) {
                     let attr = format!("{}.{}", d.name, f.lay.name);
                     if !g.policy.sees_attr(&attr) {
                         return Err(forbidden(format!("bulk load cannot write hidden field {dbd_name}.{attr}")));

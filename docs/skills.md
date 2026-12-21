@@ -10,11 +10,15 @@ OliviaDB ships three skills, in the repository's `skills/` directory:
 | Skill | For |
 |---|---|
 | [`oliviadb-develop`](https://github.com/OliviaDB/oliviadb/blob/main/skills/oliviadb-develop/SKILL.md) | running a server (container or binaries), connecting, databases and tenants, writing and changing `.olv` schemas and profiles, application code in Rust, Java, TypeScript and Python (tree reads, writes, transactions, lookups, idempotency, errors), Spring Boot applications, typed clients, agent memory, limits and the security defaults, SQL, the Redis and Mem0-compatible interfaces, editor support, tests against a live server |
-| [`oliviadb-migrate`](https://github.com/OliviaDB/oliviadb/blob/main/skills/oliviadb-migrate/SKILL.md) | moving a relational schema and its data (modelling tables as aggregates, loading, rewriting queries) and IMS DL/I applications (DBDs and PSBs, unloads, COBOL programs in process or through a server, HDAM randomizers, multiple positioning, program isolation, the coverage check) |
+| [`oliviadb-migrate`](https://github.com/OliviaDB/oliviadb/blob/main/skills/oliviadb-migrate/SKILL.md) | moving a relational schema and its data (modelling tables as aggregates, loading, rewriting queries) and IMS DL/I applications (DBDs and PSBs, unloads, COBOL programs built and run with `oliviadb-cobc` and `oliviadb-dlirun` (`CALL 'CBLTDLI'` or `EXEC DLI`), in process or through a server, HDAM randomizers, multiple positioning, program isolation, copybook field names in HTTP, SQL and MCP, SQL writes as DL/I calls, the coverage check) |
 | [`oliviadb-operate`](https://github.com/OliviaDB/oliviadb/blob/main/skills/oliviadb-operate/SKILL.md) | running it in production: the hardened image and every variable, backup and restore, upgrades, key and certificate rotation, monitoring and the audit log, write freeze, limits and sizing, the SQL projection server, the Enterprise HA pair |
 
 Each is a `SKILL.md` file: a short description an agent uses to decide when it applies, then
-the instructions, commands and code it follows. They carry what the [Get started](get-started.md)
+the instructions, commands and code it follows. They are kept short on purpose (about 300 lines for
+develop, 200 each for migrate and operate: decision rules, exact commands and pitfalls, with links
+to these pages for the rest) and are reviewed against every release's changelog; `tools/check_skills.py`
+fails a skill over its budget or one that names a command, flag, MCP tool, configuration key or
+variable that does not exist. They carry what the [Get started](get-started.md)
 path and the [guides](guide-bank.md) teach, in the form an agent works from.
 
 <figure class="olv-diagram" markdown>

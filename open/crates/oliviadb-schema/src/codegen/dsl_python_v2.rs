@@ -380,9 +380,10 @@ pub fn render(sc: &Schema, opts: &DslOptions) -> Result<Vec<(String, String)>, S
         ));
         w.line(&format!("    return v2.Find({}, {}, {}, {}.from_wire)", q(&f.type_path), tup(&by), tup(&keys), f.root));
     }
-    let file = match &m.profile {
-        Some(p) => format!("{}_{}_v2.py", snake(&m.schema), snake(p)),
-        None => format!("{}_admin_v2.py", snake(&m.schema)),
+    let file = match (opts.package.as_deref(), &m.profile) {
+        (Some(p), _) => format!("{p}.py"),
+        (None, Some(p)) => format!("{}_{}_v2.py", snake(&m.schema), snake(p)),
+        (None, None) => format!("{}_admin_v2.py", snake(&m.schema)),
     };
     Ok(vec![(file, w.out)])
 }

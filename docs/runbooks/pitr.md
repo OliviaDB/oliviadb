@@ -296,7 +296,7 @@ tree, one after the other, the server flushes the memtable, switches WAL retenti
 the table files (they never change) and copies the manifest and the live logs; writes to that tree
 wait for those few small copies, not for the data. Compaction after the call cannot remove what the
 baseline holds. The trees are taken at their own versions; the baseline's `version` is the newest of
-them, and it is the earliest moment a restore can name. A second call fails: retention is already
+them, and it is the earliest moment a restore can name. A second call is refused with 409 `conflict` (no path in the message): retention is already
 on (`pitr end` turns it off). The local file system must support hard links for the speed; without
 them the tables are copied.
 
@@ -439,7 +439,7 @@ Instead of your own timer, the server can seal, ship and upload by itself. In it
 ```
 
 `baseline` is the directory `POST /v1/admin/pitr/begin` made; `out` is new, or the archive of that
-baseline (outside the data directory); `interval_secs` is 10 to 86400 (default 60); `s3` is optional,
+baseline (outside the data directory: the server refuses to start with `pitr_archive.baseline` or `pitr_archive.out` inside `dir`); `interval_secs` is 10 to 86400 (default 60); `s3` is optional,
 with credentials in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` of the server's environment. The
 server refuses to start when the baseline holds no `BASE.json` or the credentials are missing. Each
 cycle does what `pitr ship --s3` does, on the three server trees; a cycle that fails is logged,
@@ -454,7 +454,8 @@ carries it:
 |---|---|
 | `oliviadb_pitr_archive_lag_seconds` | seconds since the last cycle that sealed, shipped and uploaded (since the server started, before the first one); alert when it exceeds twice `interval_secs` |
 | `oliviadb_pitr_archive_last_success_timestamp_seconds` | when that cycle ended (0: none yet) |
-| `oliviadb_pitr_archive_version` | the cut it archived |
+| `oliviadb_pitr_archive_info{version="V"}` | always 1; the label is the exact version of the cut it archived (use it as `--at` of a restore). A version has 64 bits and a metric sample only 53, so it is a label and not a value |
+| `oliviadb_pitr_archive_version_timestamp_seconds` | the wall-clock time of that cut, in seconds; alert when it is older than you accept |
 | `oliviadb_pitr_archive_runs_total{result="ok"\|"failed"}` | cycles by result; the reason of a failure is in the server's log |
 | `oliviadb_pitr_archive_shipped_bytes_total`, `oliviadb_pitr_archive_uploaded_bytes_total` | bytes copied to the archive directory and to the object store |
 

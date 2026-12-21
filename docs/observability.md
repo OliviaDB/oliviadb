@@ -122,6 +122,7 @@ request paths or caller identities.
 | `oliviadb_stream_polls_total` | event-stream polls, including native CHANGES |
 | `oliviadb_tree_l0_tables{tree}`, `oliviadb_tree_compaction_debt_bytes{tree}` | level 0 tables of a storage tree and the bytes compaction owes (all of level 0 once it holds its trigger, plus each deeper level's bytes above its target). The growth rate of the debt is the difference of two scrapes |
 | `oliviadb_tree_memtable_bytes{tree}`, `oliviadb_tree_immutable_memtables{tree}`, `oliviadb_tree_memory_bytes{tree}` | the active memtable, full memtables waiting for their flush, and the memory the tree holds |
+| `oliviadb_memtable_used_bytes`, `oliviadb_memtable_budget_bytes` | the memtable bytes all trees of the process hold together and the budget they share (`memtable_mb`; the budget series is absent when none is set). A tree flushes early once the first passes the second; the same two numbers are `memtable.used_bytes` and `memtable.budget_bytes` of `GET /v1/admin/stats`, which also has `memtable_bytes` per tree |
 | `oliviadb_tree_wal_bytes{tree}`, `oliviadb_tree_sst_bytes{tree}`, `oliviadb_tree_manifest_bytes{tree}` | the current log file (preallocated space included), table files, manifest |
 | `oliviadb_tree_stalls_total{tree}`, `oliviadb_tree_stall_microseconds_total{tree}`, `oliviadb_tree_flushes_total{tree}`, `oliviadb_tree_compactions_total{tree}`, `oliviadb_tree_bytes_logged_total{tree}` | commits stalled at a flush or compaction limit and for how long, flushes, compactions, log bytes |
 | `oliviadb_tree_cache_hits_total{tree}`, `oliviadb_tree_cache_misses_total{tree}` | block cache hits and misses of the node the tree runs on (trees on one `cache_mb` share the counts) |
@@ -172,7 +173,10 @@ limits and omits the rows. It takes work, unlike a SQL `EXPLAIN` without `ANALYZ
 `stats.phase_ns` and `stats.phase_count` carry, per phase, the time and the number of sections
 timed. Besides `storage.lock_wait` there is `storage.lock_hold`: the time the request held a
 storage lock, which is what a queued writer waits behind (a long read guard blocks a writer
-even on a fast network, so read both). `storage.sync` is the time in a log sync the request ran
+even on a fast network, so read both). It is timed in agent memory's locks, in a native transaction
+(the tree's write lock while it commits, and the key locks of a pessimistic attempt), in a plain
+write of the tree, and in a DL/I call (the system lock while the call runs). The read guard of a
+plain tree read is not timed: only the wait for it is (`storage.lock_wait`). `storage.sync` is the time in a log sync the request ran
 itself; a write that joined another request's group commit shows `storage.group_commit_wait`
 instead. The `tree` label of the storage metrics is the tree's name (`durable`, `session`,
 `state`) and nothing else: no tenant, account number or key appears in a label.

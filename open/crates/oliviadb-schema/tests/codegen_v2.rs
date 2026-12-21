@@ -162,3 +162,28 @@ fn api2_typed_find_is_for_granted_synchronous_indexes() {
         assert!(!kyc.contains("ByPan") && !kyc.contains("by_pan"), "{lang:?}: no lookup grant, no find");
     }
 }
+
+// OliviaDB/oliviadb#575: `--package` names the crate (Rust), the package directory (Python, API 1)
+// or module (API 2), the TypeScript module and the Java package, in both APIs.
+#[test]
+fn package_names_the_generated_unit_in_every_language() {
+    let with = |lang, api: u8| {
+        let o = DslOptions { profile: Some("teller".into()), api, package: Some("mine".into()), ..Default::default() };
+        generate(&bank(), lang, &o).unwrap()
+    };
+    for api in [1u8, 2] {
+        let rs = with(Lang::Rust, api);
+        let toml = &rs.iter().find(|f| f.0 == "Cargo.toml").unwrap().1;
+        assert!(toml.contains("name = \"mine\""), "api {api}: {toml}");
+        let py = with(Lang::Python, api);
+        let want = if api == 1 { "mine/__init__.py" } else { "mine.py" };
+        assert!(py.iter().any(|f| f.0 == want), "api {api}: {:?}", py.iter().map(|f| &f.0).collect::<Vec<_>>());
+        assert!(with(Lang::Ts, api).iter().any(|f| f.0 == "mine.ts"));
+        assert!(with(Lang::Java, api).iter().all(|f| f.0.starts_with("mine/")), "api {api}");
+    }
+    // A name the language cannot use is refused, not written.
+    let bad =
+        |lang, p: &str| generate(&bank(), lang, &DslOptions { profile: Some("teller".into()), package: Some(p.into()), ..Default::default() }).unwrap_err();
+    assert!(bad(Lang::Python, "my-pkg").contains("--package my-pkg"));
+    assert!(bad(Lang::Rust, "9x").contains("--package"));
+}

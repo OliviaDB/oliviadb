@@ -4,6 +4,8 @@
 //! length. What is counted is the length of the log files: a log written without the option is
 //! as long as its records (core `tests/log_prealloc.rs` shows both), with it a multiple of the
 //! step. Recovery over a stale zero tail is tested in core.
+// Preallocation is a Unix feature: on other systems the file has nothing to test.
+#![cfg(unix)]
 
 use oliviadb_memory::*;
 use std::path::Path;

@@ -451,7 +451,10 @@ impl<'a> Runner<'a> {
                 return Err(format!("{}: the step was changed after it was recorded (hash {}); a change is a new step", s.name, v["hash"]));
             }
             if v["status"] == "rolled_back" {
-                return Err(format!("{}: the step was rolled back; applying it again is a new step", s.name));
+                return Err(format!(
+                    "{}: the step is in state rolled_back (`migrate --rollback` ran) and is not run again; to apply the change again, give it a new step name",
+                    s.name
+                ));
             }
             if v["status"] == "done" {
                 rep.status = "already applied".into();

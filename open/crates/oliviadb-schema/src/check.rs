@@ -200,8 +200,9 @@ pub fn check(sc: &Schema, only: Option<&str>) -> Vec<PathPlan> {
 }
 
 /// The lines of the profiles' scope and approval declarations, which have no path to plan but
-/// which a reviewer of a profile needs to see (issue 129): `scope P: txn scope cross ...` and
-/// `approve P: approve proposals of ...`.
+/// which a reviewer of a profile needs to see (issue 129): `profile P: txn scope cross ...` and
+/// `profile P: approve proposals of ...` (`scope` and `approve` were the labels before 0.6.4, which read as the
+/// profile's name being a scope: OliviaDB/oliviadb#598).
 pub fn declaration_lines(sc: &Schema, only: Option<&str>) -> String {
     let mut s = String::new();
     for p in sc.profiles.iter().filter(|p| only.is_none_or(|o| o == p.name)) {
@@ -209,10 +210,10 @@ pub fn declaration_lines(sc: &Schema, only: Option<&str>) -> String {
             let on = if p.txn_on.is_empty() { String::new() } else { format!(" on ({})", p.txn_on.join(", ")) };
             let max = p.txn_max_records.map(|n| format!(" max {n} records")).unwrap_or_default();
             let how = if p.txn_inferred { " (inferred from the write grants; say txn scope aggregate to keep one aggregate)" } else { "" };
-            s.push_str(&format!("scope {}: txn scope cross{on}{max}{how}\n", p.name));
+            s.push_str(&format!("profile {}: txn scope cross{on}{max}{how}\n", p.name));
         }
         if !p.approves.is_empty() {
-            s.push_str(&format!("approve {}: approve proposals of {}\n", p.name, p.approves.join(", ")));
+            s.push_str(&format!("profile {}: approve proposals of {}\n", p.name, p.approves.join(", ")));
         }
     }
     s

@@ -471,6 +471,12 @@ fn a_key_that_is_not_a_node_path_is_an_error() {
     }
     assert_eq!(c.cmd(&["GET", "Merchant/absent"]), Reply::Nil);
     assert_eq!(c.cmd(&["HGETALL", "Merchant/absent"]), Reply::Array(vec![]));
+    // Issue 553: DEL answers the same text for the same cause as the reads; an absent node is 0.
+    let get = c.cmd(&["GET", "foo"]);
+    assert_eq!(c.cmd(&["DEL", "foo"]), get);
+    assert_eq!(c.cmd(&["UNLINK", "foo"]), get);
+    err_starts(&c.cmd(&["DEL", "Merchant/absent", "Nope/x"]), "ERR \"Nope/x\" is not a path of a served aggregate");
+    assert_eq!(c.cmd(&["DEL", "Merchant/absent"]), Reply::Int(0));
 }
 
 /// Issue 419: `COUNT` is a hint and `KEYS` pages, so both work under a `list ... limit`.

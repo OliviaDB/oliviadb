@@ -125,6 +125,7 @@ impl Server {
             runtime: oliviadb_dli::Runtime::ASCII_BE,
             views: vec![],
             randomizers: vec![],
+            mapping: None,
             programs: Some(oliviadb_server::dli_programs::ProgramsConfig {
                 unix: None,
                 lock_timeout: None,

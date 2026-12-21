@@ -379,7 +379,15 @@ pub fn completion(text: &str, parsed: Option<&Schema>, line: usize, character: u
     } else {
         let st = blocks(text, off);
         let words: &[&str] = match st.last().map(String::as_str) {
-            None => TOP,
+            // The schema line is declared once (a second one is an error in `schema check`).
+            None => {
+                let has_schema =
+                    text.lines().enumerate().any(|(i, l)| i != line && l.split_whitespace().next() == Some("schema") && !l.starts_with([' ', '\t']));
+                for w in TOP.iter().filter(|w| !(has_schema && **w == "schema")) {
+                    kw(w, &mut items);
+                }
+                &[]
+            }
             Some("profile" | "psb") => PROFILE,
             Some("aggregate" | "database" | "child") => NODE,
             Some(_) => &[],

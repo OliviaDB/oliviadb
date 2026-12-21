@@ -1183,3 +1183,42 @@ async fn find_takes_shape_v2_over_the_native_protocol() {
     assert_eq!(f.op, op::ERROR, "{v}");
     assert!(v["detail"].as_str().unwrap().contains("GET /v1/find/<type>"), "{v}");
 }
+
+/// Issue 586 (the rest): the row forms of LOOKUP and of a GET listing take `shape` too. With `shape=v2` the
+/// answer is JSON under `items` (docs/network-api.md; spec/native-protocol.md: a request that asks for a
+/// JSON form is answered as JSON, as `count` is); without it the answer stays rows. A bad value is 422.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lookup_and_get_listing_take_shape_v2_in_row_form() {
+    let schema = SCHEMA
+        .replace("index doc_vec", "index doc_by_title on Doc(title)\nindex doc_vec")
+        .replace("  watch Person/**\n}", "  watch Person/**\n  lookup doc_by_title -> Doc\n}");
+    let app = app_with("lookup-shape", &schema);
+    let a = start(app, Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    let txn = json!({"ops": [{"op": "insert", "path": "Doc/D1", "fields": {"title": "t1"}}]}).to_string();
+    c.json_request(route::TXN, "", txn.as_bytes(), 200).await;
+    let ask = |r: u8, path: &str, q: Vec<(&str, &str)>| {
+        let mut b = vec![r];
+        wire::put_lp(&mut b, path.as_bytes());
+        wire::put_map(&mut b, &q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect());
+        wire::put_lp(&mut b, b"");
+        b
+    };
+    for (id, r, path, q) in [(7u32, route::LOOKUP, "doc_by_title", vec![("key", "t1"), ("shape", "v2")]), (9, route::GET, "Doc", vec![("shape", "v2")])] {
+        c.send(op::REQUEST, id, &ask(r, path, q)).await;
+        let f = c.recv().await.unwrap();
+        let (st, b) = answer(&f);
+        let v: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!((f.op, st), (op::JSON, 200), "{path}: {v}");
+        assert!(v["items"].is_array(), "{path}: {v}");
+        assert!(v.get("results").is_none() && v.get("nodes").is_none(), "{path}: {v}");
+    }
+    c.send(op::REQUEST, 11, &ask(route::LOOKUP, "doc_by_title", vec![("key", "t1"), ("shape", "v3")])).await;
+    let f = c.recv().await.unwrap();
+    assert_eq!(f.op, op::ERROR);
+    assert_eq!(answer(&f).0, 422);
+    // without shape the answer is rows
+    c.send(op::REQUEST, 13, &ask(route::LOOKUP, "doc_by_title", vec![("key", "t1")])).await;
+    let f = c.recv().await.unwrap();
+    assert_ne!(f.op, op::JSON);
+}

@@ -232,6 +232,7 @@ fn setup_store_with(dir: &Path, seed: bool, own_store: bool) -> DliConfig {
             ("branch_rw".into(), dir.join("branch_rw.psb")),
         ],
         randomizers: vec![],
+        mapping: None,
         programs: None,
     }
 }
@@ -335,6 +336,32 @@ impl Client {
         assert_eq!(st, want, "{v}");
         v
     }
+}
+
+/// OliviaDB/oliviadb#436: `GET /v1/admin/check` (native `ADMIN_CHECK`) of a server with a `dli`
+/// section reports the DL/I database with its record locality, beside the server's own trees.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_admin_check_reports_the_dli_databases() {
+    let dir = tmp("admin-check");
+    let app = build_app(&dir, true);
+    let addr = start_native(app.clone()).await;
+    let mut c = Client::ready_as(addr, "k-full").await;
+    let mut b = vec![route::ADMIN_CHECK];
+    wire::put_lp(&mut b, b"");
+    wire::put_map(&mut b, &BTreeMap::new());
+    wire::put_lp(&mut b, b"");
+    c.s.write_all(&wire::frame(op::REQUEST, 1, &b)).await.unwrap();
+    let (st, raw) = answer(&c.recv().await.unwrap());
+    let v: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(st, 200, "{v}");
+    let dbs = v["databases"].as_array().unwrap();
+    assert_eq!(dbs.len(), 1, "{v}");
+    assert_eq!(dbs[0]["name"], "PARTDB");
+    assert_eq!(dbs[0]["segments"], 10);
+    assert!(dbs[0]["locality"]["records"].as_u64().unwrap() > 0, "{v}");
+    // The server's three trees and the DL/I store are listed together.
+    assert!(v["stores"].as_array().unwrap().len() >= 4, "{v}");
+    assert_eq!(v["result"], "clean", "{v}");
 }
 
 async fn export_all(c: &mut Client, path: &str, limit: usize) -> (Vec<Value>, String) {

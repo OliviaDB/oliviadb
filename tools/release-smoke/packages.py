@@ -62,6 +62,10 @@ def maven(repo, ref):
     for line in flat.splitlines():
         if not re.match(r"\s*mvn\b", line) or not re.search(r"\bdeploy\b", line):
             continue
+        # The workflow's manual single-module job deploys `-f "$MODULE/pom.xml"`: the module is a
+        # run-time input, not a fixed artifact of the release; skip it.
+        if re.search(r"-f\s+\"?\$", line):
+            continue
         f = re.search(r"-f\s+(\S+)/pom\.xml", line)
         if not f:
             sys.exit(f"packages: a deploy command without -f DIR/pom.xml: {line.strip()}")

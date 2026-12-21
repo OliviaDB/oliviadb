@@ -134,3 +134,16 @@ fn as_of_takes_a_time() {
         assert_eq!(t.run("GET", &format!("/v1/aggregates/Acct/A1?as_of={bad}"), Value::Null).unwrap_err().status, 400, "{bad}");
     }
 }
+
+/// Refs OliviaDB/oliviadb#568: a read as of a moment a little ahead of the server's clock (the client's
+/// "now" when the two clocks differ by milliseconds) waits for it and answers the newest state, as
+/// the HTTP clients' retry did; a moment far ahead is 412 after the bounded wait.
+#[test]
+fn as_of_a_moment_a_few_milliseconds_ahead_is_waited_for() {
+    let t = setup("tc-asof-wait");
+    let latest = t.ok("GET", "/v1/aggregates/Acct/A1", Value::Null)["version"].clone();
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let soon = ((now_ms + 300) << 16) | 0xFFFF;
+    let r = t.ok("GET", &format!("/v1/aggregates/Acct/A1?as_of={soon}"), Value::Null);
+    assert_eq!(r["version"], latest, "{r}");
+}

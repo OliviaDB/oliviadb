@@ -205,6 +205,21 @@ pub struct RememberResult {
     /// so) until a reader expands it on purpose. Set by the call that wrote the episode; a
     /// replay of the step does not repeat it (false).
     pub flagged: bool,
+    /// The names of this write that were filed under an existing entity because a matching rule
+    /// joined them (a nickname, an initial, a title ...): the name the caller sent, the entity's
+    /// own name, the rule and its score. Empty for names that were new or already aliases. Not
+    /// kept with the step: a replay of it answers empty.
+    #[serde(default)]
+    pub matched: Vec<NameJoin>,
+}
+
+/// A name a write sent that matching joined to an existing entity ([`RememberResult::matched`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NameJoin {
+    pub name: String,
+    pub entity: String,
+    pub rule: String,
+    pub score: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -306,6 +321,9 @@ pub struct ContextPack {
     /// in its smallest form (a less relevant item that fits is not taken instead): the
     /// tokens that item needs.
     pub needs_budget: Option<usize>,
+    /// Items left out because their text says the same as a better-ranked item's (near-duplicate
+    /// suppression, `Config::dedupe_cos`): raise `dedupe_cos` to keep more (#608).
+    pub deduped: usize,
 }
 
 #[derive(Debug, Clone)]

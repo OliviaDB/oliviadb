@@ -170,6 +170,7 @@ fn config(dir: &Path) -> DliConfig {
         runtime: Runtime::EBCDIC,
         views: vec![("full".into(), dir.join("full.psb")), ("teller".into(), dir.join("teller.psb"))],
         randomizers: vec![],
+        mapping: None,
         programs: None,
     }
 }
@@ -632,6 +633,33 @@ async fn route_0x07_over_the_native_protocol() {
         }
         let got = decode::answer(&frames, &mut held, path.split('/').count().is_multiple_of(2));
         assert_eq!(got, http(&app, &caller("full", &[]), path, &q).unwrap(), "{path}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A view reads through a PSB that gives the segment a read: G, R, D and A (R and D include G), GO.
+/// I alone, and O or P alone, give none: the answer is 403 naming the missing read option, as a
+/// DL/I program of that PSB gets AM for a get.
+#[test]
+fn a_views_read_follows_the_processing_options() {
+    let d = tmp("procopt");
+    load(&d, &sample());
+    let letters = ["G", "R", "D", "A", "GO", "GP", "I", "O", "P"];
+    let mut cfg = config(&d);
+    for l in letters {
+        let src = FULL.replace("PROCOPT=G", &format!("PROCOPT={l}")).replace("FULLVIEW", &format!("V{l}"));
+        std::fs::write(d.join(format!("v{l}.psb")), src).unwrap();
+        cfg.views.push((format!("v{l}"), d.join(format!("v{l}.psb"))));
+    }
+    let app = app(&d, Dli::open(&cfg).unwrap());
+    for l in letters {
+        let r = http(&app, &caller(&format!("v{l}"), &[]), "PARTDB/PART", &[]);
+        if matches!(l, "G" | "R" | "D" | "A" | "GO" | "GP") {
+            assert_eq!(r.unwrap()["nodes"].as_array().unwrap().len(), 3, "PROCOPT={l}");
+        } else {
+            let (s, m) = r.unwrap_err();
+            assert!(s == 403 && m.contains("no read PROCOPT"), "PROCOPT={l}: {s} {m}");
+        }
     }
     let _ = std::fs::remove_dir_all(&d);
 }

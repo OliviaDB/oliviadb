@@ -142,3 +142,66 @@ fn replace_text_replaces_a_database_that_holds_data_all_or_nothing() {
     assert_eq!((dbd.as_str(), n), ("BANKDB", 20 * 7));
     assert_eq!(contents(&mut dst), want);
 }
+
+/// OliviaDB/oliviadb#612: a segment image whose length differs from the DBD's BYTES is refused
+/// before anything is written (the check `oliviadb check` makes, `bad-length`), naming the line
+/// and both lengths; a replace leaves the old contents.
+#[test]
+fn a_segment_image_of_the_wrong_length_is_refused_before_anything_is_written() {
+    let mut src = open(12);
+    src.import_database("BANKDB", &mut unload(3, |i| i).as_slice(), Runtime::EBCDIC).unwrap();
+    let mut text = vec![];
+    src.extract_text("BANKDB", u64::MAX, &mut text).unwrap();
+    let hex = |s: &str| s.bytes().map(|b| format!("{b:02X}")).collect::<String>();
+    let line = |data: &str| format!("{{\"data\":\"x:{}\",\"dbd\":\"BANKDB\",\"layout\":null,\"segment\":\"CUST\"}}\n", hex(data));
+    let lines = text.iter().filter(|b| **b == b'\n').count();
+
+    let mut dst = open(13);
+    dst.import_database("BANKDB", &mut unload(2, |i| 100 + i).as_slice(), Runtime::EBCDIC).unwrap();
+    let before = contents(&mut dst);
+    for (data, len) in [("0000000900000009EXTRA", 21), ("000000090", 9)] {
+        let mut bad = text.clone();
+        bad.extend_from_slice(line(data).as_bytes());
+        let e = dst.replace_text(bad.as_slice(), Runtime::EBCDIC).unwrap_err().to_string();
+        assert!(e.contains(&format!("text extract line {}: segment CUST holds {len} bytes, the DBD says 16", lines + 1)), "{e}");
+        assert_eq!(contents(&mut dst), before, "a refused replace leaves the database as it was");
+    }
+    // A plain load into an empty store refuses it too.
+    let mut empty = open(14);
+    let mut bad = text.clone();
+    bad.extend_from_slice(line("00000009").as_bytes());
+    assert!(empty.load_text(bad.as_slice(), Runtime::EBCDIC).unwrap_err().to_string().contains("holds 8 bytes"));
+    assert!(contents(&mut empty).is_empty());
+}
+
+/// A database emptied by `clear_database` (deletes) and loaded again: the ordinary load shows the
+/// loaded segments; a sorted load (explicit or the default) is refused with an error that names
+/// the deleted keys, and leaves the database empty. It used to answer the segment count while
+/// the tombstones hid the loaded segments (found through the Java `importDatabase` binding).
+#[test]
+fn a_load_into_a_cleared_database_is_visible_or_refused() {
+    // Few segments: they are all in memory (no table of the tree yet); many: they are in tables.
+    for customers in [1u32, 50] {
+        let u = unload(customers, |i| i);
+        for sorted in [Some(false), None, Some(true)] {
+            let mut sys = open(7);
+            let all = LoadOptions { chunk: 100, sorted: Some(false) };
+            sys.import_database_with("BANKDB", &mut u.as_slice(), Runtime::EBCDIC, &all).unwrap();
+            let want = contents(&mut sys);
+            assert!(!want.is_empty());
+            let st = sys.store("BANKDB").unwrap();
+            sys.clear_database(&st).unwrap();
+            assert!(contents(&mut sys).is_empty());
+            let r = sys.import_database_with("BANKDB", &mut u.as_slice(), Runtime::EBCDIC, &LoadOptions { chunk: 100, sorted });
+            let what = format!("{customers} customers, sorted = {sorted:?}");
+            if sorted == Some(false) {
+                assert_eq!(r.unwrap().0, 7 * u64::from(customers), "{what}");
+                assert_eq!(contents(&mut sys), want, "{what}");
+            } else {
+                let e = r.expect_err(&what).to_string();
+                assert!(e.contains("disjoint bulk load"), "{what}: {e}");
+                assert!(contents(&mut sys).is_empty(), "{what}: the database is left empty");
+            }
+        }
+    }
+}

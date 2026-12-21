@@ -133,6 +133,7 @@ fn server(dir: &Path) -> (tokio::runtime::Runtime, Arc<oliviadb_server::App>, Pa
         runtime: oliviadb_dli::Runtime::ASCII_BE,
         views: vec![],
         randomizers: vec![],
+        mapping: None,
         programs: Some(oliviadb_server::dli_programs::ProgramsConfig { unix: None, lock_timeout: None, grants, ..Default::default() }),
     };
     let dli = oliviadb_server::dli::Dli::open(&cfg).unwrap();

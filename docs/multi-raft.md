@@ -66,7 +66,7 @@ the section its rule comes from. Linearizability is checked by a history checker
 ## Steps
 
 Each step is a branch, `check.sh` green, the simulator seeds in the test suite, and an
-entry in `docs/status.md`.
+entry in `docs/engineering-notes.md`.
 
 1. This page.
 2. `oliviadb-raft`: election, replication, commit, pre-vote, check-quorum, ReadIndex and

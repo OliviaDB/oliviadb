@@ -9,7 +9,7 @@ workspace, which has its own lock file), the registry checksums of `Cargo.lock`,
 SHA-256 and SHA-1 of every file inside each archive. It does not scan the source tree
 (OliviaDB/oliviadb#281).
 
-  python3 tools/release-sbom.py --dist dist --tag v0.6.1 --output dist/oliviadb-v0.6.1.spdx.json
+  python3 tools/release-sbom.py --dist dist --tag v0.6.4 --output dist/oliviadb-v0.6.4.spdx.json
       # one entry per oliviadb-<tag>-<target>.tar.gz in dist
   python3 tools/release-sbom.py --check
       # no archives: the graph of this host's target, and the invariants of the document
@@ -21,12 +21,13 @@ import argparse, datetime, hashlib, json, pathlib, re, subprocess, sys, tarfile,
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # The packages each archive is built from (.github/workflows/release.yml, Build).
-BASE = ["oliviadb-ops", "oliviadb-server", "oliviadb-sql", "oliviadb-lsp", "oliviadb-mcp"]
-DLI = ["oliviadb-dli-lib", "oliviadb-dli-jni", "oliviadb-embedded-ffi", "oliviadb-embedded-jni", "oliviadb-embedded-node"]
+BASE = ["oliviadb-ops", "oliviadb-server", "oliviadb-sql", "oliviadb-lsp", "oliviadb-mcp", "oliviadb-dlipp"]
+DLI = ["oliviadb-dlirun", "oliviadb-dli-lib", "oliviadb-dli-jni", "oliviadb-embedded-ffi", "oliviadb-embedded-jni", "oliviadb-embedded-node"]
 # The package each shipped file is built from.
 FILE_PKG = {
     "oliviadb": "oliviadb-ops", "oliviadb-server": "oliviadb-server", "oliviadb-sql-server": "oliviadb-sql",
     "oliviadb-lsp": "oliviadb-lsp", "oliviadb-mcp": "oliviadb-mcp",
+    "oliviadb-dlipp": "oliviadb-dlipp", "oliviadb-cobc": "oliviadb-dlipp", "oliviadb-dlirun": "oliviadb-dlirun",
     "liboliviadb_dli": "oliviadb-dli-lib", "liboliviadb_dli_jni": "oliviadb-dli-jni",
     "liboliviadb_embedded_ffi": "oliviadb-embedded-ffi", "liboliviadb_embedded_jni": "oliviadb-embedded-jni",
     "liboliviadb_embedded_node": "oliviadb-embedded-node",

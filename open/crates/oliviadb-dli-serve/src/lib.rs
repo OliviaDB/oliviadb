@@ -608,6 +608,8 @@ impl Engine {
         let ssa_refs: Vec<&[u8]> = ssa_copy.iter().map(|v| v.as_slice()).collect();
         let result = loop {
             let t = self.changed.ticket();
+            // The hold of the system lock while the call runs (`profile=stats`, `storage.lock_hold`).
+            let hold = oliviadb_observe::timed(oliviadb_observe::Phase::LockHold);
             let r = self.attempt(
                 &mut sys,
                 s,
@@ -626,6 +628,7 @@ impl Engine {
                 &ssa_refs,
                 Some(&t),
             );
+            drop(hold);
             match r {
                 Ok(None) if s.cancelled.load(Ordering::Acquire) => break Err(Refusal::new("the program's client went away while its call waited for a lock")),
                 // The caller waits elsewhere ([`Engine::call_now`]): the attempt's lock-table

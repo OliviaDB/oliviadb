@@ -453,6 +453,15 @@ pub fn readable_paths(why: &str) -> String {
             let (body, tail) = tok.split_at(end);
             // Only the native aggregates' form (`Agg/Agg=key/...`: the root type repeats the
             // aggregate); a DL/I path (`ORG/DEPT=D1`) is already a path as its callers write it.
+            // The listing of an aggregate's roots is `Agg/Agg` here (the aggregate, then the root type
+            // listed) and `Agg` in a grant: `does not grant watch Pay`, not `Pay/Pay` (OliviaDB/oliviadb#597).
+            if let Some((a, b)) = body.split_once('/')
+                && a == b
+                && !a.is_empty()
+                && !a.contains(['=', '/'])
+            {
+                return format!("{a}{tail}");
+            }
             let mut segs = body.split('/');
             let native = matches!((segs.next(), segs.next().and_then(|x| x.split_once('='))), (Some(a), Some((t, _))) if a == t);
             if !native {
@@ -483,6 +492,14 @@ mod readable_tests {
 
     /// The reason a proposal's hidden operation gives its author is the guard's text with the
     /// path as a request writes it (issue 130): not `Customer/Customer=C9`.
+    #[test]
+    fn the_listing_of_roots_is_named_as_a_grant_names_it() {
+        assert_eq!(readable_paths("profile teller does not grant watch Pay/Pay"), "profile teller does not grant watch Pay");
+        assert_eq!(readable_paths("profile t does not grant list Pay/Pay."), "profile t does not grant list Pay.");
+        // A path with a key, or another type below, is left to the rules below.
+        assert_eq!(readable_paths("does not grant get Pay/Pay=P1/Line"), "does not grant get Pay/P1/Line");
+    }
+
     #[test]
     fn a_proposal_reason_names_the_path_as_requests_write_it() {
         assert_eq!(

@@ -180,7 +180,7 @@ impl W<'_> {
         }
         if twins {
             self.line("  /** The ordinal of a twin (`~` in paths), when the server named one. */");
-            self.line("  readonly ordinal?: string;");
+            self.line("  readonly ordinal?: string | undefined;");
         }
         self.line("}");
         self.line(&format!("export const {kname} = {{"));
@@ -382,9 +382,10 @@ pub fn render(sc: &Schema, opts: &DslOptions) -> Result<Vec<(String, String)>, S
         w.line(&format!("  return new Find({}, [{}], [{}], (n) => {}.fromWire(n));", q(&f.type_path), by.join(", "), keys.join(", "), f.root));
         w.line("}");
     }
-    let file = match &m.profile {
-        Some(p) => format!("{}_{}_v2.ts", m.schema, p),
-        None => format!("{}_admin_v2.ts", m.schema),
+    let file = match (opts.package.as_deref(), &m.profile) {
+        (Some(p), _) => format!("{p}.ts"),
+        (None, Some(p)) => format!("{}_{}_v2.ts", m.schema, p),
+        (None, None) => format!("{}_admin_v2.ts", m.schema),
     };
     Ok(vec![(file, w.out)])
 }

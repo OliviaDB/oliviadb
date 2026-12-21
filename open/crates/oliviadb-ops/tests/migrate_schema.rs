@@ -34,7 +34,8 @@ fn put(d: &Path, name: &str, text: &str) {
 }
 
 fn deployed_version(d: &Path) -> Option<i64> {
-    let sys = oliviadb_dli::System::open(oliviadb_core::vfs::OsVfs::arc(), d.join("store").to_str().unwrap(), oliviadb_core::Options::default()).unwrap();
+    let tree = oliviadb_ops::schema_cmd::step_tree(&d.join("store"));
+    let sys = oliviadb_dli::System::open(oliviadb_core::vfs::OsVfs::arc(), tree.to_str().unwrap(), oliviadb_core::Options::default()).unwrap();
     sys.deployed_schema(u64::MAX).unwrap().map(|j| oliviadb_schema::canon::parse_json(&j).unwrap().version)
 }
 
@@ -288,4 +289,44 @@ fn a_schema_the_server_deployed_is_the_one_steps_are_planned_against() {
     assert_eq!(deployed_version(&d), Some(2));
     let (code, text) = go(&["schema", "plan", d.join("v2.olv").to_str().unwrap(), "--against", store.to_str().unwrap()]);
     assert_eq!(code, 0, "{text}");
+}
+
+// Issue 591 (docs/schema-language.md, "Renaming a type": remove the old type in a later version): a step
+// that drops a node type of which the store holds no node is applied, as the server accepts it at start.
+// (A store with nodes of the dropped type is the case of oliviadb-server/tests/native.rs.)
+#[test]
+fn a_step_that_drops_a_node_type_with_no_stored_node_is_applied() {
+    let d = tmp("drop-empty-type");
+    let with_child = "schema bank version 1\naggregate Account {\n  key id: string(6)\n  1 balance: decimal(9,2)\n  child Link [lid: string(8)] unique { 1 note: string(10) }\n}\n";
+    let without = "schema bank version 2\naggregate Account {\n  key id: string(6)\n  1 balance: decimal(9,2)\n}\n";
+    put(&d, "V001.olv", with_child);
+    put(&d, "V002.olv", without);
+    let (l, end) = step(&d, None, false, false).unwrap();
+    assert_eq!(l, pairs(&[("V001", "applied"), ("V002", "applied")]));
+    assert!(matches!(end, End::Done), "{end:?}");
+    assert_eq!(deployed_version(&d), Some(2));
+}
+
+/// 0.6.1 smoke (migrate-v2-dry-run): a first offline step on a directory that is not a store yet must make the
+/// server's tree, `<dir>/memory/state` (`--store` is the server's data directory, docs/migrations.md). Made at
+/// the directory's root it was a second tree beside the one a server creates on its first start there, and a
+/// later offline run, which opens the server's tree, did not know the step: it planned V001 again and stopped
+/// the dry run there instead of at V002. Failed before: the tree was at `store/` and `store/memory` absent.
+#[test]
+fn a_first_step_on_a_new_directory_makes_the_servers_tree() {
+    let d = tmp("fresh");
+    put(&d, "V001.olv", V1);
+    let (_, end) = step(&d, None, false, false).unwrap();
+    assert!(matches!(end, End::Done));
+    let store = d.join("store");
+    assert!(store.join("memory").join("state").is_dir(), "the step did not make the server's tree");
+    assert!(!store.join("CURRENT").exists(), "a tree was made at the directory's root");
+    // The server opens the memory directory with the format check: a directory with data and no mark is
+    // refused ("no mark (0.4.0 or earlier)"), so the step leaves the mark.
+    oliviadb_memory::format::open(&store.join("memory"), false).unwrap();
+    // What a server's first start on the directory opens is that tree: the next run finds V001 in it.
+    put(&d, "V002.olv", V2);
+    let (lines, _) = step(&d, None, false, true).unwrap();
+    assert_eq!(lines[0], ("V001".into(), "already applied".into()));
+    assert_eq!(deployed_version(&d), Some(1));
 }

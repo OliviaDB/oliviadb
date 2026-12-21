@@ -61,7 +61,7 @@ aggregate unless a profile says `txn scope cross` ([transactions](concepts.md#tr
 **An access rule.** Grants on tables and columns, and row-level security policies, in the
 databases that have them. OliviaDB's profiles are written against paths of the aggregate (`get
 Customer/{id}/**`, `update Customer/{id}/Account/{n} fields(status)`) and cover applications
-and AI agents alike ([access profiles](features.md#4-access-profiles-and-masking)).
+and AI agents alike ([access profiles](features.md#access-profiles-and-masking)).
 
 **Where it is the better choice.**
 
@@ -139,7 +139,7 @@ OliviaDB is a tree with references. A record has one parent. If a question start
 are these two connected", use a graph database.
 
 **With OliviaDB.** Keep the business records in OliviaDB and feed the relationships you need
-to walk into a graph database from the [change stream](features.md#2-stored-data-indexes-and-what-eventually-means)
+to walk into a graph database from the [change stream](features.md#stored-data-indexes-and-what-eventually-means)
 that follows every commit. Each store keeps what it is good at.
 
 ## Key-value and wide-column stores

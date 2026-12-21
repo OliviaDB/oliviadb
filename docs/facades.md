@@ -190,7 +190,7 @@ strings (or inline), replies in RESP2, or RESP3 after `HELLO 3`.
 
 ### Differences from Redis
 
-* **Keys are typed paths.** A key that is not a path of a served aggregate is an error (`GET`, `JSON.GET`, `EXISTS` and the hash reads answer `ERR` for an unknown type or a bare key, and for a path that names a listing such as `Shelf`; a well-formed path of an absent or hidden node answers nil or an empty hash);
+* **Keys are typed paths.** A key that is not a path of a served aggregate is an error (`GET`, `JSON.GET`, `EXISTS`, the hash reads and `DEL`/`UNLINK` answer `ERR` (the same text for the same cause) for an unknown type or a bare key, and for a path that names a listing such as `Shelf`; a well-formed path of an absent or hidden node answers nil or an empty hash);
   there are no strings, lists, sets, sorted sets or streams, no expiry, no pub/sub.
 * **Values are fields.** `SET` takes and `GET` gives JSON; a hash's fields are the node
   type's fields, typed, and a write is checked as over HTTP (an insert needs every field,

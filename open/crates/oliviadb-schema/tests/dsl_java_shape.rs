@@ -464,4 +464,17 @@ profile app for service "app" {
     assert!(cfg.contains("AggregateMapping.refuseChildren(\"Shelf/Book/Page\", c1.pages());"), "{cfg}");
     // Tag has no insert grant.
     assert!(cfg.contains("AggregateMapping.refuseChildren(\"Shelf/Tag\", m.tags());"), "{cfg}");
+    // OliviaDB/oliviadb#574: `get Shelf/{id}/**` is the tree read; `findById(id, Fetch.tree())` needs it bound.
+    assert!(cfg.contains(".withTree(Shelf::key)"), "{cfg}");
+    // Without the subtree grant the mapping is bound without it.
+    let plain = schema.replace("get    Shelf/{id}/**", "get    Shelf/{id}");
+    let m: BTreeMap<String, String> = dsl::generate(
+        &oliviadb_schema::load(&plain).unwrap(),
+        Lang::Java,
+        &dsl::DslOptions { profile: Some("app".into()), package: Some("gen.shop".into()), spring: true, ..Default::default() },
+    )
+    .unwrap()
+    .into_iter()
+    .collect();
+    assert!(!file(&m, "ShopRepositories").contains("withTree"));
 }

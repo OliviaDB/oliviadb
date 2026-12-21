@@ -319,11 +319,14 @@ audit log keeps what it logged: do not put personal data in a reason.
 The audit log records a proposal's `reason`, and the `decision` of an approval or rejection,
 verbatim. A server that must keep free text out of it, as the text of SQL statements is kept
 out, sets `"audit_proposal_text": "redacted"` in its configuration: the lines then carry
-`reason_bytes` and `reason_sha256` (and the same for `decision` and `error`) instead of the
-text, and the digest lets you match a line with the proposal you hold. The digest is a plain SHA-256 of the
-text, with no secret in it: it keeps the text from being read in the log, not from being confirmed. A short or
-guessable `reason` (`ok`, `yes`, a customer number) can be found by hashing the likely values and comparing, so
-do not rely on `redacted` to hide such a text; it is meant for free text that cannot be guessed.
+`reason_bytes` and `reason_hmac_sha256` (and the same for `decision` and `error`) instead of the
+text, and the digest lets you match a line with the proposal you hold. The digest is an HMAC-SHA-256 of the
+text under a key that only the server holds (derived from `master.key` in the data directory, so it is the same
+after a restart, and never written to the log): whoever reads the log cannot hash guessed values (`ok`, `yes`, a
+customer number) and compare, as they could with a plain hash. It keeps the text from being read or confirmed
+from the log alone; it does not hide the text from someone who also holds the master key, and equal texts give equal
+digests, so the log shows that two reasons are the same. Earlier releases wrote an unkeyed `reason_sha256`; a
+log that holds both forms was written by both.
 
 Erasing needs a confirmation, as `memory_erase_subject` does: the first call answers 202 with
 `input_required` (the URL where another principal with the admin profile confirms,

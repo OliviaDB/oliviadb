@@ -19,6 +19,7 @@ mod bulk_cmd;
 pub mod bulk_format;
 pub mod cli;
 pub mod client;
+pub mod codegen_dli;
 pub mod demo;
 pub mod dev;
 mod layouts_cmd;

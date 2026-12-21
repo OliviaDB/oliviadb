@@ -81,6 +81,9 @@ pub struct DliConfig {
     pub randomizers: Vec<(String, PathBuf)>,
     /// DL/I programs run through the server ([`crate::dli_programs`]), when configured.
     pub programs: Option<crate::dli_programs::ProgramsConfig>,
+    /// The segment mapping (`oliviadb codegen java --emit-json`): with it the replica shows every
+    /// field of the mapped segments, not only the DBD's FIELD statements.
+    pub mapping: Option<PathBuf>,
 }
 
 impl DliConfig {
@@ -131,6 +134,11 @@ impl DliConfig {
             views,
             randomizers,
             programs,
+            mapping: match &v["mapping"] {
+                Value::Null => None,
+                Value::String(p) => Some(rel(p)),
+                _ => return Err("dli.mapping: the path of a mapping file".into()),
+            },
         })
     }
 }
@@ -175,7 +183,9 @@ struct Grant {
 
 impl Grant {
     fn can_read(&self, seg: &str) -> bool {
-        self.segs.get(seg).is_some_and(|o| o.chars().any(|c| matches!(c, 'G' | 'O' | 'P' | 'A')))
+        // As the DL/I engine reads PROCOPT: G, and R, D and A that include it. O (with G: GO) and
+        // P (path calls) grant no read of their own.
+        self.segs.get(seg).is_some_and(|o| o.chars().any(|c| matches!(c, 'G' | 'R' | 'D' | 'A')))
     }
 
     fn can_insert(&self, seg: &str) -> bool {
@@ -196,6 +206,8 @@ pub struct Dli {
     /// Principal to database to grant.
     views: HashMap<String, HashMap<String, Grant>>,
     rt: Runtime,
+    /// `dli.mapping`: the columns of the SQL projection of the segments it covers.
+    mapping: Option<oliviadb_dli_view::mapping::Mapping>,
     /// Last twin position per `(db_ix, key_prefix)` carried across bulk load batches,
     /// invalidated per store whenever `db.last_ts()` changes outside `bulk_load`.
     bulk_twins: Mutex<bulk::BulkTwinCache>,
@@ -215,16 +227,34 @@ fn typing(t: u8, n: usize) -> (Enc, Type) {
     }
 }
 
-fn seg_def(dbd: &Dbd, i: usize) -> Result<SegDef, String> {
+/// The type of a field of the mapping (`oliviadb codegen java --emit-json`) in the layout of
+/// the schema language.
+fn mapped_type(dbd: &str, seg: &str, f: &FieldLayout) -> Result<Type, String> {
+    let digits = |n: usize| -> Result<u8, String> {
+        u8::try_from(n)
+            .ok()
+            .filter(|&d| (1..=38).contains(&d))
+            .ok_or_else(|| format!("dli.mapping: {dbd}.{seg}.{}: {n} digits are more than the 38 a decimal holds", f.name))
+    };
+    Ok(match f.enc {
+        Enc::Char => Type::String { len: f.len as u32, collation: None },
+        Enc::Hex => Type::Bytes(f.len as u32),
+        Enc::Packed { scale, .. } => Type::Decimal { precision: digits(2 * f.len - 1)?, scale },
+        Enc::Zoned { scale, .. } => Type::Decimal { precision: digits(f.len)?, scale },
+        Enc::Binary { scale: 0, signed } if matches!(f.len, 2 | 4 | 8) && (signed || f.len < 8) => Type::Int { bits: (f.len * 8) as u8, signed },
+        Enc::Binary { scale, .. } => Type::Decimal { precision: digits(if f.len >= 8 { 19 + usize::from(f.len > 8) } else { f.len * 2 + 1 })?, scale },
+    })
+}
+
+fn seg_def(dbd: &Dbd, i: usize, mapped: Option<&oliviadb_dli_view::mapping::SegMap>) -> Result<SegDef, String> {
     let s = &dbd.segments[i];
     let mut fields = vec![];
     let mut nt = NodeType::new(&s.name);
-    for f in s.fields.iter().filter(|f| !f.name.starts_with('/')) {
-        let (enc, ty) = typing(f.ftype, f.len);
+    let mut push = |fields: &mut Vec<FieldDef>, lay: FieldLayout, ty: Type| {
         let number = fields.len() as u32 + 1;
         nt.fields.push(Field {
             number,
-            name: f.name.clone(),
+            name: lay.name.clone(),
             ty: ty.clone(),
             optional: false,
             backfill: None,
@@ -234,11 +264,27 @@ fn seg_def(dbd: &Dbd, i: usize) -> Result<SegDef, String> {
             description: None,
             ims: None,
         });
-        fields.push(FieldDef {
-            number,
-            lay: FieldLayout { name: f.name.clone(), offset: f.start, len: f.len, enc, description: None, labels: vec![], cond: None },
-            ty,
-        });
+        fields.push(FieldDef { number, lay, ty });
+    };
+    match mapped {
+        Some(m) => {
+            if m.bytes != s.bytes {
+                return Err(format!(
+                    "dli.mapping: {}.{} is {} bytes in the mapping and BYTES={} in the DBD: the mapping is out of date",
+                    dbd.name, s.name, m.bytes, s.bytes
+                ));
+            }
+            for lay in oliviadb_dli_view::mapping::seg_layout_with_variants(m).fields {
+                let ty = mapped_type(&dbd.name, &s.name, &lay)?;
+                push(&mut fields, lay, ty);
+            }
+        }
+        None => {
+            for f in s.fields.iter().filter(|f| !f.name.starts_with('/')) {
+                let (enc, ty) = typing(f.ftype, f.len);
+                push(&mut fields, FieldLayout { name: f.name.clone(), offset: f.start, len: f.len, enc, description: None, labels: vec![], cond: None }, ty);
+            }
+        }
     }
     let codec = Codec::of(&nt).map_err(|e| format!("{}.{}: {e}", dbd.name, s.name))?;
     let tpath = dbd.path(i).iter().map(|&j| dbd.segments[j].name.clone()).collect::<Vec<_>>().join("/");
@@ -259,6 +305,11 @@ fn seg_def(dbd: &Dbd, i: usize) -> Result<SegDef, String> {
 /// The layout the replica reads a segment with: the FIELD statements as [`typing`] reads them.
 fn seg_layout(d: &SegDef) -> SegLayout {
     SegLayout { fields: d.fields.iter().map(|f| f.lay.clone()).collect(), derived: vec![], description: None }
+}
+
+/// [`seg_layout`] without the fields of REDEFINES variants: what the replica reads.
+fn replica_layout(d: &SegDef) -> SegLayout {
+    SegLayout { fields: d.fields.iter().filter(|f| f.lay.cond.is_none()).map(|f| f.lay.clone()).collect(), derived: vec![], description: None }
 }
 
 /// The ordinal of twin `n` (from 1) in bijective base-255 digits 0x01..=0xFF.
@@ -340,6 +391,8 @@ struct Out {
     key: Map<String, Value>,
     comp: Vec<u8>,
     vals: Vec<Val>,
+    /// Variant discriminators whose value no rule selects ([`Dli::unmatched`]).
+    unmatched: Vec<(String, Option<String>)>,
     /// The granted child listings (tree reads of a type with children).
     lists: Option<Vec<usize>>,
 }
@@ -426,20 +479,32 @@ impl Dli {
             }
             psbs.push((principal.clone(), psb));
         }
+        let mapping = match &cfg.mapping {
+            Some(p) => Some(
+                std::fs::read_to_string(p)
+                    .map_err(|e| format!("dli.mapping: {}: {e}", p.display()))
+                    .and_then(|t| oliviadb_dli_view::mapping::Mapping::from_json(&t).map_err(|e| format!("dli.mapping: {}: {e}", p.display())))?,
+            ),
+            None => None,
+        };
         let mut dbds = HashMap::new();
         let mut layouts = HashMap::new();
+        let mut replica_layouts = HashMap::new();
         for d in &served {
             let dbd = engine.with_system(|sys| sys.need_dbd(d)).map_err(|e| format!("dli: database {d}: {e}"))?;
-            let segs = (0..dbd.segments.len()).map(|i| seg_def(&dbd, i)).collect::<Result<Vec<_>, _>>()?;
+            let segs = (0..dbd.segments.len())
+                .map(|i| seg_def(&dbd, i, mapping.as_ref().and_then(|m| m.segment(d, &dbd.segments[i].name))))
+                .collect::<Result<Vec<_>, _>>()?;
             for s in &segs {
                 layouts.insert((d.clone(), s.name.clone()), seg_layout(s));
+                replica_layouts.insert((d.clone(), s.name.clone()), replica_layout(s));
             }
             dbds.insert(d.clone(), DbdDef { segs });
         }
         let sys = engine.system().clone();
         let names: Vec<&str> = served.iter().map(String::as_str).collect();
         // Opens every served database's store now: the hold starts at start-up.
-        let src = ReplicaSource::new(sys.clone(), &names, cfg.runtime).map_err(|e| format!("dli: {e}"))?.with_layouts(layouts.clone(), HashMap::new());
+        let src = ReplicaSource::new(sys.clone(), &names, cfg.runtime).map_err(|e| format!("dli: {e}"))?.with_layouts(replica_layouts, HashMap::new());
         let mut views = HashMap::new();
         for (principal, psb) in psbs {
             let dbd_of = |n: &str| sys.lock().unwrap().need_dbd(n).ok();
@@ -474,6 +539,7 @@ impl Dli {
             dbds,
             views,
             rt: cfg.runtime,
+            mapping,
             bulk_twins: Mutex::new(bulk::BulkTwinCache::default()),
             bulk_twin_scans: AtomicU64::new(0),
         })
@@ -489,6 +555,11 @@ impl Dli {
         &self.engine
     }
 
+    /// The character set of the databases' text (NULLVAL of a secondary index, the check).
+    pub fn charset(&self) -> oliviadb_dli::ebcdic::Charset {
+        self.rt.charset
+    }
+
     /// The store's name for DL/I clients (`dli.store` as configured).
     pub fn store_name(&self) -> &str {
         &self.store_name
@@ -500,7 +571,22 @@ impl Dli {
     /// statement at one committed version, so it never sees a unit of work that has not
     /// reached its sync point and never waits for a program's locks.
     pub fn sql_source(&self, dbds: &[&str]) -> Result<ReplicaSource, String> {
-        ReplicaSource::new(self.engine.system().clone(), dbds, self.rt)
+        // With `dli.mapping` the columns are the copybook's fields (docs/sql.md, "Columns from
+        // the copybook"), typed by the PICTURE as the network API types them; reads and the
+        // writes of the SQL session use the same layout.
+        let mut layouts = HashMap::new();
+        if let Some(m) = &self.mapping {
+            let mut sys = self.engine.system().lock().unwrap();
+            for d in dbds {
+                let dbd = sys.need_dbd(d).map_err(|e| format!("dli: database {d}: {e}"))?;
+                for (i, s) in dbd.segments.iter().enumerate() {
+                    if let Some(sm) = m.segment(d, &s.name) {
+                        layouts.insert((d.to_string(), s.name.clone()), seg_layout(&seg_def(&dbd, i, Some(sm))?));
+                    }
+                }
+            }
+        }
+        Ok(ReplicaSource::new(self.engine.system().clone(), dbds, self.rt)?.with_layouts(layouts, HashMap::new()))
     }
 
     pub fn databases(&self) -> Vec<String> {
@@ -562,6 +648,14 @@ impl Dli {
         let mut attrs = vec![];
         for f in &d.fields {
             let attr = format!("{}.{}", d.name, f.lay.name);
+            // A REDEFINES variant's field is shown only for records its rule selects.
+            if let Some(c) = &f.lay.cond
+                && !self.selects(d, c, data)
+            {
+                vals.push(Val::Hidden);
+                attrs.push((attr, String::new()));
+                continue;
+            }
             let v = typed(f, data, self.rt);
             let text = match &v {
                 Ok(j) => crate::native::text_of(j),
@@ -580,6 +674,37 @@ impl Dli {
             });
         }
         (vals, attrs)
+    }
+
+    /// The text of discriminator field `name` in `data`, as the mapping's rules give values.
+    fn discriminator(&self, d: &SegDef, name: &str, data: &[u8]) -> Option<String> {
+        let f = d.fields.iter().find(|f| f.lay.name == name && f.lay.cond.is_none())?;
+        let v = typed(f, data, self.rt).ok()?;
+        Some(crate::native::text_of(&v).trim().to_string())
+    }
+
+    /// Whether the rule `c` of a variant selects the record `data`.
+    fn selects(&self, d: &SegDef, c: &oliviadb_dli_view::layout::Cond, data: &[u8]) -> bool {
+        self.discriminator(d, &c.field, data).is_some_and(|t| c.values.iter().any(|v| v.trim() == t))
+    }
+
+    /// The discriminators of the segment's REDEFINES variants whose value in `data` no rule
+    /// selects, with the value (None when the view does not show the discriminator).
+    fn unmatched(&self, d: &SegDef, g: &Grant, data: &[u8]) -> Vec<(String, Option<String>)> {
+        let mut out: Vec<(String, Option<String>)> = vec![];
+        for f in &d.fields {
+            let Some(c) = &f.lay.cond else { continue };
+            if out.iter().any(|(n, _)| *n == c.field) {
+                continue;
+            }
+            let any = d.fields.iter().filter_map(|x| x.lay.cond.as_ref()).filter(|x| x.field == c.field).any(|x| self.selects(d, x, data));
+            if !any {
+                let attr = format!("{}.{}", d.name, c.field);
+                let shown = g.policy.sees_attr(&attr) && g.policy.mask_of(&attr).is_none();
+                out.push((c.field.clone(), if shown { self.discriminator(d, &c.field, data) } else { None }));
+            }
+        }
+        out
     }
 
     fn grant<'a>(&'a self, caller: &Caller, dbd: &str) -> Result<(&'a DbdDef, &'a Grant), Problem> {
@@ -666,7 +791,7 @@ impl Dli {
                 let d = &dd.segs[n.seg];
                 if !tree {
                     let (text, key, comp) = self.text_of(d, n.path.last().unwrap());
-                    out.push(Out { depth: 0, seg: n.seg, text, key, comp, vals, lists: None });
+                    out.push(Out { depth: 0, seg: n.seg, text, key, comp, vals, unmatched: self.unmatched(d, g, &n.data), lists: None });
                 } else {
                     let all = self.src.subtree_raw(&req.dbd, &elems, at).map_err(internal)?;
                     visited += all.len();
@@ -704,7 +829,7 @@ impl Dli {
                             break 'pages;
                         }
                         let (text, key, comp) = self.text_of(d, n.path.last().unwrap());
-                        out.push(Out { depth: 0, seg: n.seg, text, key, comp, vals, lists: None });
+                        out.push(Out { depth: 0, seg: n.seg, text, key, comp, vals, unmatched: self.unmatched(d, g, &n.data), lists: None });
                     }
                     if !full {
                         break;
@@ -790,7 +915,7 @@ impl Dli {
             let (text, key, comp) = self.text_of(d, n.path.last().unwrap());
             let lists = (!d.children.is_empty())
                 .then(|| d.children.iter().copied().filter(|&c| g.segs.contains_key(&dd.segs[c].name) && g.can_read(&dd.segs[c].name)).collect());
-            out.push(Out { depth: level - top, seg: n.seg, text, key, comp, vals, lists });
+            out.push(Out { depth: level - top, seg: n.seg, text, key, comp, vals, unmatched: self.unmatched(d, g, &n.data), lists });
         }
         Ok(())
     }
@@ -849,7 +974,11 @@ impl Dli {
             for (f, v) in d.fields.iter().zip(&o.vals) {
                 match v {
                     Val::Shown(j) => {
-                        fields.insert(f.lay.name.clone(), sv(&decode_value(&f.ty, 0, &encode_one(f, j)?).map_err(internal)?));
+                        fields.insert(
+                            f.lay.name.clone(),
+                            sv(&decode_value(&f.ty, if let Type::Decimal { scale, .. } = &f.ty { u32::from(*scale) } else { 0 }, &encode_one(f, j)?)
+                                .map_err(internal)?),
+                        );
                     }
                     Val::Text(t) => {
                         fields.insert(f.lay.name.clone(), json!(t));
@@ -863,6 +992,13 @@ impl Dli {
             m.insert("key".into(), Value::Object(o.key.clone()));
             m.insert("fields".into(), Value::Object(fields));
             m.insert("layout".into(), json!(d.codec.id));
+            if !o.unmatched.is_empty() {
+                // No rule of the copybook map selects this record's variant: say so, show none.
+                m.insert(
+                    "unmatched_variant".into(),
+                    Value::Object(o.unmatched.iter().map(|(n, v)| (n.clone(), v.as_ref().map_or(Value::Null, |v| json!(v)))).collect()),
+                );
+            }
             if let Some(l) = o.lists.as_ref().filter(|l| !l.is_empty()) {
                 m.insert("children".into(), Value::Object(l.iter().map(|&c| (dd.segs[c].name.clone(), json!([]))).collect()));
             }
@@ -895,6 +1031,16 @@ impl Dli {
                 return Ok(());
             }
             let d = &dd.segs[o.seg];
+            if let Some((n, _)) = o.unmatched.first() {
+                return Err(Problem::new(
+                    422,
+                    "unmatched-variant",
+                    format!(
+                        "{}.{}: the value of {n} is selected by no rule of the copybook map; the native form cannot say so beside the row, read it over HTTP",
+                        a.dbd, d.name
+                    ),
+                ));
+            }
             let shown: Vec<u8> = o
                 .vals
                 .iter()

@@ -1,35 +1,58 @@
-<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 330" role="img" aria-label="Protocols in the recommended order: the native binary protocol and MCP first, then DL/I, then SQL and HTTP, then the Redis and Mem0 facades, all into one server under the caller&#x27;s access profile"><title>Protocols in the recommended order: the native binary protocol and MCP first, then DL/I, then SQL and HTTP, then the Redis and Mem0 facades, all into one server under the caller&#x27;s access profile</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
-<g class="d-s"><rect x="10" y="10" width="250" height="52" rx="6"/>
-<text x="135.0" y="32.5" font-size="13" text-anchor="middle" font-weight="650">1  Native binary protocol</text>
-<text x="135.0" y="48.5" font-size="13" text-anchor="middle">services, typed clients</text>
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 390" role="img" aria-label="Seven protocols in four groups, from the first choice to the compatibility facades: the native binary protocol and MCP; DL/I for IMS programs; SQL and HTTP for SQL tools and any language; the Redis protocol and Mem0-compatible routes. All reach one server under the caller&#x27;s access profile"><title>Seven protocols in four groups, from the first choice to the compatibility facades, all into one server under the caller&#x27;s access profile</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-s"><rect x="170" y="10" width="200" height="40" rx="6"/>
+<text x="270.0" y="27" font-size="13" text-anchor="middle" font-weight="650">Native binary protocol</text>
+<text x="270.0" y="43" font-size="13" text-anchor="middle">services, typed clients</text>
 </g>
-<g class="d-s"><rect x="10" y="72" width="250" height="52" rx="6"/>
-<text x="135.0" y="94.5" font-size="13" text-anchor="middle" font-weight="650">1  MCP</text>
-<text x="135.0" y="110.5" font-size="13" text-anchor="middle">AI agents, tools</text>
+<g class="d-s"><rect x="170" y="58" width="200" height="40" rx="6"/>
+<text x="270.0" y="75" font-size="13" text-anchor="middle" font-weight="650">MCP</text>
+<text x="270.0" y="91" font-size="13" text-anchor="middle">AI agents, tools</text>
 </g>
-<g class="d-g"><rect x="10" y="134" width="250" height="52" rx="6"/>
-<text x="135.0" y="156.5" font-size="13" text-anchor="middle" font-weight="650">2  DL/I</text>
-<text x="135.0" y="172.5" font-size="13" text-anchor="middle">IMS programs, in process or server</text>
+<text class="d-h" x="10" y="50.0" font-size="13" text-anchor="start" font-weight="650">First choice</text>
+<text class="d-n" x="10" y="67.0" font-size="12" text-anchor="start">recommended</text>
+<path class="d-l" d="M158,10 L158,98"/>
+<g class="d-g"><rect x="170" y="120" width="200" height="40" rx="6"/>
+<text x="270.0" y="137" font-size="13" text-anchor="middle" font-weight="650">DL/I</text>
+<text x="270.0" y="153" font-size="13" text-anchor="middle">CBLTDLI and siblings</text>
 </g>
-<g class="d-g"><rect x="10" y="196" width="250" height="52" rx="6"/>
-<text x="135.0" y="218.5" font-size="13" text-anchor="middle" font-weight="650">3  SQL and HTTP</text>
-<text x="135.0" y="234.5" font-size="13" text-anchor="middle">psql, BI tools; any language</text>
+<text class="d-h" x="10" y="144.0" font-size="13" text-anchor="start" font-weight="650">For IMS programs</text>
+<path class="d-l" d="M158,120 L158,160"/>
+<g class="d-g"><rect x="170" y="182" width="200" height="40" rx="6"/>
+<text x="270.0" y="199" font-size="13" text-anchor="middle" font-weight="650">SQL (PostgreSQL wire)</text>
+<text x="270.0" y="215" font-size="13" text-anchor="middle">psql, JDBC, BI tools</text>
 </g>
-<g class="d-g"><rect x="10" y="258" width="250" height="52" rx="6"/>
-<text x="135.0" y="280.5" font-size="13" text-anchor="middle" font-weight="650">4  Redis and Mem0 facades</text>
-<text x="135.0" y="296.5" font-size="13" text-anchor="middle">clients written for them</text>
+<g class="d-g"><rect x="170" y="230" width="200" height="40" rx="6"/>
+<text x="270.0" y="247" font-size="13" text-anchor="middle" font-weight="650">HTTP and JSON</text>
+<text x="270.0" y="263" font-size="13" text-anchor="middle">scripts, any language</text>
 </g>
-<g class="d-o"><rect x="340" y="10" width="210" height="300" rx="6"/>
-<text x="445.0" y="124.5" font-size="13" text-anchor="middle" font-weight="650">OliviaDB server</text>
-<text x="445.0" y="140.5" font-size="13" text-anchor="middle">one engine, one store</text>
-<text x="445.0" y="156.5" font-size="13" text-anchor="middle"></text>
-<text x="445.0" y="172.5" font-size="13" text-anchor="middle">access profile on every call:</text>
-<text x="445.0" y="188.5" font-size="13" text-anchor="middle">grants, fields, rows,</text>
-<text x="445.0" y="204.5" font-size="13" text-anchor="middle">masks, quotas, audit</text>
+<text class="d-h" x="10" y="222.0" font-size="13" text-anchor="start" font-weight="650">For SQL tools and</text>
+<text class="d-n" x="10" y="239.0" font-size="12" text-anchor="start">any language</text>
+<path class="d-l" d="M158,182 L158,270"/>
+<g class="d-g"><rect x="170" y="292" width="200" height="40" rx="6" class="d-dash"/>
+<text x="270.0" y="309" font-size="13" text-anchor="middle" font-weight="650">Redis protocol</text>
+<text x="270.0" y="325" font-size="13" text-anchor="middle">clients written for Redis</text>
 </g>
-<path class="d-l" d="M260,36 L340,36" marker-end="url(#a)"/>
-<path class="d-l" d="M260,98 L340,98" marker-end="url(#a)"/>
-<path class="d-l" d="M260,160 L340,160" marker-end="url(#a)"/>
-<path class="d-l" d="M260,222 L340,222" marker-end="url(#a)"/>
-<path class="d-l" d="M260,284 L340,284" marker-end="url(#a)"/>
+<g class="d-g"><rect x="170" y="340" width="200" height="40" rx="6" class="d-dash"/>
+<text x="270.0" y="357" font-size="13" text-anchor="middle" font-weight="650">Mem0-compatible routes</text>
+<text x="270.0" y="373" font-size="13" text-anchor="middle">frameworks written for Mem0</text>
+</g>
+<text class="d-h" x="10" y="332.0" font-size="13" text-anchor="start" font-weight="650">Compatibility</text>
+<text class="d-n" x="10" y="349.0" font-size="12" text-anchor="start">facades</text>
+<path class="d-l" d="M158,292 L158,380"/>
+<g class="d-o"><rect x="430" y="10" width="120" height="370" rx="6"/>
+<text x="490" y="155.0" font-size="13" text-anchor="middle" font-weight="650">OliviaDB server</text>
+<text x="490" y="171.0" font-size="13" text-anchor="middle">one engine,</text>
+<text x="490" y="187.0" font-size="13" text-anchor="middle">one store</text>
+<text x="490" y="219.0" font-size="13" text-anchor="middle">access profile</text>
+<text x="490" y="235.0" font-size="13" text-anchor="middle">on every call:</text>
+<text x="490" y="251.0" font-size="13" text-anchor="middle">grants, fields,</text>
+<text x="490" y="267.0" font-size="13" text-anchor="middle">rows, masks,</text>
+<text x="490" y="283.0" font-size="13" text-anchor="middle">quotas, audit</text>
+</g>
+<path class="d-l" d="M370,30.0 L430,30.0" marker-end="url(#a)"/>
+<path class="d-l" d="M370,78.0 L430,78.0" marker-end="url(#a)"/>
+<path class="d-l" d="M370,140.0 L430,140.0" marker-end="url(#a)"/>
+<path class="d-l" d="M370,202.0 L430,202.0" marker-end="url(#a)"/>
+<path class="d-l" d="M370,250.0 L430,250.0" marker-end="url(#a)"/>
+<path class="d-l" d="M370,312.0 L430,312.0" marker-end="url(#a)"/>
+<path class="d-l" d="M370,360.0 L430,360.0" marker-end="url(#a)"/>
 </svg>

@@ -102,3 +102,33 @@ fn an_index_without_nullval_has_no_condition_and_is_not_refused() {
     let ix = sc.indexes.iter().find(|i| i.name == "XC").unwrap();
     assert!(ix.cond.is_none() && native_index_refusal(ix).is_ok());
 }
+
+// OliviaDB/oliviadb#611. IMS Version 13 System Utilities (SC19-3662), DBDGEN, XDFLD, NULLVAL=: a
+// 1-byte self-defining term (X'10', C'Z', 5, B'00101101') or BLANK (C' ' or X'40') or ZERO (X'00' or
+// 0, not C'0'). The tokenizer removes quotes, so the old parser read C'N' as `C` and X'40' as `X`.
+#[test]
+fn nullval_self_defining_terms_are_read_as_the_manual_defines_them() {
+    use oliviadb_dli::dbd::NullVal;
+    let nv = |v: &str| -> Option<NullVal> {
+        Dbd::parse(&format!("         DBD   NAME=PDB,ACCESS=(HIDAM,VSAM)\n         SEGM  NAME=PART,PARENT=0,BYTES=20\n         FIELD NAME=(PNO,SEQ,U),BYTES=4,START=1\n         FIELD NAME=COLOR,BYTES=1,START=5\n         LCHILD NAME=(XSEG,PXDB),PTR=INDX\n         XDFLD NAME=XC,SRCH=COLOR,SUBSEQ=PNO,NULLVAL={v}\n")).unwrap().segments[0].xdflds[0].nullval
+    };
+    assert_eq!(nv("C'N'"), Some(NullVal::Char(b'N')));
+    assert_eq!(nv("C'n'"), Some(NullVal::Char(b'n')));
+    assert_eq!(nv("X'40'"), Some(NullVal::Byte(0x40)));
+    assert_eq!(nv("x'9f'"), Some(NullVal::Byte(0x9F)));
+    assert_eq!(nv("64"), Some(NullVal::Byte(64)));
+    assert_eq!(nv("5"), Some(NullVal::Byte(5)));
+    assert_eq!(nv("B'00101101'"), Some(NullVal::Byte(0b00101101)));
+    assert_eq!(nv("BLANK"), Some(NullVal::Char(b' ')));
+    assert_eq!(nv("ZERO"), Some(NullVal::Byte(0)));
+    // A malformed value is refused with the statement's line.
+    for bad in ["X'ZZ'", "X'1'", "C'NN'", "256", "B'102'", "N"] {
+        let e = Dbd::parse(&format!("         DBD   NAME=PDB,ACCESS=(HIDAM,VSAM)\n         SEGM  NAME=PART,PARENT=0,BYTES=20\n         FIELD NAME=(PNO,SEQ,U),BYTES=4,START=1\n         FIELD NAME=COLOR,BYTES=1,START=5\n         LCHILD NAME=(XSEG,PXDB),PTR=INDX\n         XDFLD NAME=XC,SRCH=COLOR,SUBSEQ=PNO,NULLVAL={bad}\n")).unwrap_err().to_string();
+        assert!(e.contains("line 6") && e.contains("NULLVAL"), "{bad}: {e}");
+    }
+    // The export says the character it suppresses; a raw byte stays in the `ims` member only.
+    let sc = first_index(dbd("SRCH=COLOR,SUBSEQ=PNO,NULLVAL=C'N'", COLOR));
+    assert_eq!(sc.indexes.iter().find(|i| i.name == "XC").unwrap().cond.as_ref().unwrap().values, vec!["NNNNNN".to_string()]);
+    let sc = first_index(dbd("SRCH=COLOR,SUBSEQ=PNO,NULLVAL=X'40'", COLOR));
+    assert!(sc.indexes.iter().find(|i| i.name == "XC").unwrap().cond.is_none());
+}

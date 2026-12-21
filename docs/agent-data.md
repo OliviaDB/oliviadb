@@ -1,9 +1,13 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Agent data access
 
-!!! note "Enterprise"
-    Agent data access is part of OliviaDB Enterprise (`oliviadb-agent`, proprietary). The open
-    part it builds on, the agent view with its policies, is in `oliviadb-memory`.
+!!! note "Open core and Enterprise"
+    **In the open core**: an agent, a service or a SQL user reads the IMS databases an
+    `oliviadb-server` serves, live, under a **view PSB** (SENSEG, SENFLD, ROWS, MASK), with the
+    copybook's field names ([open server](#open-core-and-enterprise)). **In Enterprise**
+    (`oliviadb-agent`, proprietary): agent data access to a **replica** kept current from IMS
+    logs, with search, watches, catalog navigation and reads as of a past time. The agent view
+    and its policies both build on are in `oliviadb-memory` and `oliviadb-dli-view`.
 
 **Agent data access** lets AI agents read a bank's or insurer's IMS databases safely. The
 databases are replicated into OliviaDB from the mainframe; an agent reads the replica through
@@ -62,13 +66,32 @@ oliviadb-agent-mcp --replica DIR --library DIR --agent-psb FILE --dir DIR --tena
 Over the network, `oliviadb-agent-server` serves the same tools at `POST /mcp` with the user's
 attributes taken from the exchanged OAuth token.
 
-**Without a replica** (open `oliviadb-server`): DL/I databases the server serves read only
-under view PSBs (the `dli` section's `views`, with `ROWS` and `MASK`) are read over MCP with
+**Without a replica** (open `oliviadb-server`, see
+[Open core and Enterprise](#open-core-and-enterprise)): DL/I databases the server serves read only
+under view PSBs (the `dli` section's `views`, with `SENFLD`, `ROWS` and `MASK`) are read over MCP with
 the tool `dli_read`, and the data an OliviaDB schema describes with `aggregate_read`,
 `aggregate_lookup`, `aggregate_search` and `aggregate_txn` under the caller's access profile:
 the same answers as `GET /v1/dli/...` and the native routes give that caller ([MCP server,
 "Data of the server"](mcp.md#data-of-the-server)). `"mcp_data": false` in the server's
 configuration turns these tools off; the routes stay.
+
+## Open core and Enterprise
+
+Both read IMS data through the same PSB statements and the same policies. They differ in where
+the data is and in what the agent can do with it.
+
+| | Open core (`oliviadb-server`) | Enterprise (`oliviadb-agent-server`, `oliviadb-agent-mcp`) |
+|---|---|---|
+| Data read | the DL/I databases the server holds and serves to programs | a replica: an IMS unload loaded, then kept current from the source's data capture log |
+| The agent's definition | a view PSB per principal in `dli.views`: `SENSEG`, `SENFLD`, `ROWS` (a fixed value, or `$USER.<attribute>` from the caller's key or token), `MASK` (`REDACT`, `TOKEN`, `PARTIAL`) | the same statements; the agent PSB is chosen by the caller's principal and the user attributes come from the exchanged OAuth token |
+| Field names | the copybook's, from `dli.mapping` (`oliviadb codegen --emit-json`), also in HTTP, MCP and SQL; a mask or a `SENFLD` names a copybook field | the same, and the semantic catalog (`oliviadb-catalog`: meanings, 88-level values, the programs that touch a segment) |
+| MCP tools | `dli_read` (a path, `tree`, `limit`, `after`), with `GET /v1/dli/...` as its route | `memory_browse` (catalog and navigation), `data_recall` (search), `data_watch` (changes), reads `?as_of=` |
+| Other protocols | HTTP and SQL (PostgreSQL protocol) under the same view PSBs; `PDATA` is refused at start-up on the HTTP/MCP views | the agent server's network API, with the tools above at `POST /mcp` |
+| Writes | none over MCP and HTTP; SQL users under a PSB with `PROCOPT=I`, `R`, `D` or `A` write as DL/I calls | none |
+
+The [CardDemo example](carddemo-ims.md) uses only the left column: a read-only key with a view PSB,
+a `MASK` of one copybook field, `dli_read`. What is out of the left column is the replica and
+what is built on it.
 
 !!! agent "Ask your agent"
     ```text
@@ -135,6 +158,17 @@ An agent PSB is PSBGEN source plus three OliviaDB statements in the same format:
 * **MASK**: `REDACT`, `TOKEN` (a keyed pseudonym: equal values, equal tokens),
   `(PARTIAL,n)` (the last n characters). In IMS, SENFLD only includes or excludes a field;
   masking is OliviaDB's extension.
+* **Fields of a copybook mapping.** Where the server has a `dli.mapping`
+  ([network API](network-api.md), `dli`), SENFLD and MASK may name any field of the
+  copybook, not only the DBD's FIELD statements (`SENFLD NAME=PA-AUTH-ORIG-DATE,START=...`,
+  `MASK ... FIELD=PA-CARD-NUM,HOW=(PARTIAL,4)`; START= is read as a PSB statement needs it,
+  the field is found by name). The same bytes under another name (a REDEFINES, an overlapping
+  field) are masked too, as `REDACT`. A mask or grant of the view changes what that view
+  principal's HTTP, MCP, native and SQL reads show; a DL/I program on the same store runs
+  under its own PSB and reads the stored bytes. A MASK statement is longer than column 71
+  of a card: end the first line with a comma, put a character in column 72 and continue in
+  column 16 (a long statement fails with `expected ',' or ')' in list`). A masked numeric
+  field is `text`; a mask shows the field's value as text (`000000042` of a PIC 9(9) is `42`).
 * **PDATA**: character fields pass through the personal-data masker the host gives the
   view (`oliviadb_memory::text::TextMasker`); refused without one (the `oliviadb-agent-mcp` binary
   has none yet).

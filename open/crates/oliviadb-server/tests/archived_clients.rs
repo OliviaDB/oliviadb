@@ -10,6 +10,14 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// A directory symlink (Windows: `symlink_dir`, which needs developer mode or the privilege the CI runner has).
+fn symlink_dir(src: &Path, dst: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(src, dst).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(src, dst).unwrap();
+}
+
 fn archived() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/archived/0.5.5")
 }
@@ -163,8 +171,8 @@ fn archived_typescript_checks_and_loads() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("archived-ts");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("node_modules/@olivia-db")).unwrap();
-    std::os::unix::fs::symlink(&sdk, dir.join("node_modules/@olivia-db/client")).unwrap();
-    std::os::unix::fs::symlink(sdk.join("../node_modules/@types"), dir.join("node_modules/@types")).unwrap();
+    symlink_dir(&sdk, &dir.join("node_modules/@olivia-db/client"));
+    symlink_dir(&sdk.join("../node_modules/@types"), &dir.join("node_modules/@types"));
     std::fs::write(dir.join("package.json"), "{\"type\": \"module\", \"private\": true}\n").unwrap();
     copy_tree(&archived().join("ts"), &dir);
     std::fs::write(

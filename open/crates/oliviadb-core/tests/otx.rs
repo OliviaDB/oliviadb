@@ -425,3 +425,23 @@ fn a_commit_between_the_reads_and_the_commit_is_a_conflict() {
         assert_eq!(db.lock().unwrap().get(b"seen", u64::MAX).unwrap(), Some(b"2".to_vec()), "range {range}");
     }
 }
+
+/// Issue 474: a transaction and a plain write time the hold of the storage lock where they
+/// waited for it (`profile=stats` shows `storage.lock_hold` beside `storage.lock_wait`).
+#[test]
+fn transactions_and_plain_writes_time_the_lock_hold() {
+    use oliviadb_observe::Phase;
+    let db = txdb(474);
+    let (_, st) = oliviadb_observe::profile(|| {
+        db.transact(TxPolicy::default(), |tx| {
+            tx.put(b"k", b"1");
+            Ok(())
+        })
+        .unwrap()
+    });
+    assert!(st.count(Phase::LockWait) > 0);
+    assert!(st.count(Phase::LockHold) > 0, "hold sections of a transaction: {}", st.count(Phase::LockHold));
+    let (_, st) = oliviadb_observe::profile(|| db.write(&[(b"j".to_vec(), Some(b"2".to_vec()))], Duration::from_secs(5)).unwrap());
+    assert!(st.count(Phase::LockWait) > 0);
+    assert!(st.count(Phase::LockHold) > 0, "hold sections of a plain write: {}", st.count(Phase::LockHold));
+}

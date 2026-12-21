@@ -225,7 +225,8 @@ fn a_rolled_back_split_brings_the_new_values_back_to_the_old_fields() {
     let r = Runner::new(&mut a, o.clone(), &mut sink).rollback(&step).unwrap();
     assert_eq!(r.status, "already rolled back");
     let e = Runner::new(&mut a, o.clone(), &mut sink).run(std::slice::from_ref(&step)).unwrap_err();
-    assert!(e.contains("rolled back"), "{e}");
+    // The refusal names the recorded state and the way forward (#598).
+    assert!(e.contains("state rolled_back") && e.contains("new step name"), "{e}");
     // A step that never ran, and a fill step, are refused with their reason.
     let never = parse_step("V009_never", MERGE).unwrap();
     assert!(Runner::new(&mut a, o.clone(), &mut sink).rollback(&never).unwrap_err().contains("never run"));
