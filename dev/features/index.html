@@ -4254,6 +4254,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -4362,6 +4368,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../support-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release support policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../licensing/" class="md-nav__link">
         
   
@@ -4398,6 +4432,216 @@
     
   
     The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_6" id="__nav_9_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kubernetes and OpenShift
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Kubernetes and OpenShift
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Helm chart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-gke/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Google Kubernetes Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-eks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Amazon EKS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenShift
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openshift-certification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red Hat certification
   
 
     
@@ -4465,10 +4709,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_6" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_9" >
         
           
-          <label class="md-nav__link" for="__nav_9_6" id="__nav_9_6_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_9_9" id="__nav_9_9_label" tabindex="0">
             
   
   
@@ -4486,8 +4730,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_6_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9_6">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -6343,6 +6587,11 @@ availability, Fast Path and HALDB, and agent data access over IMS replicas
 <td><a href="#high-availability-enterprise">HA</a></td>
 </tr>
 <tr>
+<td>Run on Kubernetes or OpenShift</td>
+<td>the Helm chart <code>deploy/helm/oliviadb</code>; <code>image.variant</code> <code>debian</code>, <code>minimal</code> or <code>ubi</code>; <code>platform: openshift</code>, <code>route.enabled</code></td>
+<td><a href="../kubernetes/">Kubernetes and OpenShift</a></td>
+</tr>
+<tr>
 <td>Backup, audit log, change-stream sinks, console, metrics, ephemeral</td>
 <td><code>oliviadb backup</code>, <code>audit_log</code>, <code>audit_fail</code>, <code>cdc_sinks</code>, <code>/console</code>, <code>/metrics</code>, <code>ephemeral</code></td>
 <td><a href="#operating-a-server">Operating</a></td>
@@ -7696,6 +7945,12 @@ writes, and a read-only console.</figcaption>
 <td><code>oliviadb backup --server-dir DIR --out DIR</code>, <code>oliviadb restore --backup DIR --server-dir NEWDIR</code> while the server writes</td>
 <td></td>
 <td><a href="../operations/#back-up-and-restore">Operations</a></td>
+</tr>
+<tr>
+<td>Kubernetes, OpenShift</td>
+<td>the Helm chart (StatefulSet, volume on <code>/data</code>, probes, drain, optional Ingress or Route, NetworkPolicy); credentials by reference to Secrets</td>
+<td>an install without a Secret waits and does not serve</td>
+<td><a href="../kubernetes/">Kubernetes and OpenShift</a></td>
 </tr>
 <tr>
 <td>Integrity check</td>

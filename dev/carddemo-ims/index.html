@@ -4175,6 +4175,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -4283,6 +4289,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../support-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release support policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../licensing/" class="md-nav__link">
         
   
@@ -4319,6 +4353,216 @@
     
   
     The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_6" id="__nav_9_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kubernetes and OpenShift
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Kubernetes and OpenShift
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Helm chart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-gke/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Google Kubernetes Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-eks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Amazon EKS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenShift
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openshift-certification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red Hat certification
   
 
     
@@ -4386,10 +4630,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_6" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_9" >
         
           
-          <label class="md-nav__link" for="__nav_9_6" id="__nav_9_6_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_9_9" id="__nav_9_9_label" tabindex="0">
             
   
   
@@ -4407,8 +4651,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_6_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9_6">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -6138,9 +6382,9 @@ its own authorizations, so one read returns a tree with siblings at every level:
 </ul>
 <div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>carddemo-demo<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>carddemo-demo
 <span class="nv">T</span><span class="o">=</span>x86_64-unknown-linux-gnu<span class="w">      </span><span class="c1"># or aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin</span>
-curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.4/oliviadb-v0.6.4-<span class="nv">$T</span>.tar.gz
-tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.4-<span class="nv">$T</span>.tar.gz
-<span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/oliviadb-v0.6.4-</span><span class="nv">$T</span><span class="s2">"</span>
+curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.5/oliviadb-v0.6.5-<span class="nv">$T</span>.tar.gz
+tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.5-<span class="nv">$T</span>.tar.gz
+<span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/oliviadb-v0.6.5-</span><span class="nv">$T</span><span class="s2">"</span>
 <span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$OLIVIADB_HOME</span><span class="s2">:</span><span class="nv">$PATH</span><span class="s2">"</span>
 </code></pre></div>
 <h2 id="2-fetch-carddemo-at-a-pinned-commit">2. Fetch CardDemo at a pinned commit<a class="headerlink" href="#2-fetch-carddemo-at-a-pinned-commit" title="Permanent link">&para;</a></h2>
@@ -6192,7 +6436,7 @@ oliviadb<span class="w"> </span>codegen<span class="w"> </span>java<span class="
 credit and cash limits, balances, and a run of authorizations at everyday merchants (some declined, with the
 reason codes CardDemo's authorization screen decodes), 202 in all. Dates are relative to the day you run it, and the same day gives
 the same bytes. Account 1 is the one the examples below use:</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.4/tools/carddemo-ims/gen_data.py
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.5/tools/carddemo-ims/gen_data.py
 python3<span class="w"> </span>-I<span class="w"> </span>gen_data.py<span class="w"> </span>gen<span class="w"> </span>out<span class="w"> </span><span class="k">$(</span>date<span class="w"> </span>+%y%j<span class="k">)</span>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>PAUTSUM0 22

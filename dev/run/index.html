@@ -4060,6 +4060,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -4168,6 +4174,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../support-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release support policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../licensing/" class="md-nav__link">
         
   
@@ -4204,6 +4238,216 @@
     
   
     The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_6" id="__nav_9_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kubernetes and OpenShift
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Kubernetes and OpenShift
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Helm chart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-gke/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Google Kubernetes Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-eks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Amazon EKS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenShift
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openshift-certification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red Hat certification
   
 
     
@@ -4271,10 +4515,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_6" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_9" >
         
           
-          <label class="md-nav__link" for="__nav_9_6" id="__nav_9_6_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_9_9" id="__nav_9_9_label" tabindex="0">
             
   
   
@@ -4292,8 +4536,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_6_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9_6">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -5885,39 +6129,40 @@ docker<span class="w"> </span>cp<span class="w"> </span>oliviadb:/data/tls/serve
 <p>Port 8443 is HTTPS, 7655 the native protocol (<code>OLIVIADB_NATIVE=1</code>). <code>OLIVIADB_PRINCIPAL</code>
 and <code>OLIVIADB_TENANT</code> name the identity the key belongs to (defaults <code>operator</code> and
 <code>demo</code>); step 4 gives that principal a profile. Every variable and what <code>/data</code> holds:
-<a href="../docker/">the container image</a>.</p>
+<a href="../docker/">the container image</a>. On Kubernetes or OpenShift use the
+<a href="../kubernetes/">Helm chart</a> instead of <code>docker run</code>.</p>
 </div>
 <div class="tabbed-block">
 <p>Each <a href="https://github.com/OliviaDB/oliviadb/releases">release</a> has one archive per
-platform (<a href="../platforms/">platforms</a>): <code>oliviadb-v0.6.4-&lt;target&gt;.tar.gz</code> for
+platform (<a href="../platforms/">platforms</a>): <code>oliviadb-v0.6.5-&lt;target&gt;.tar.gz</code> for
 <code>x86_64-unknown-linux-gnu</code>, <code>aarch64-unknown-linux-gnu</code>, <code>x86_64-unknown-linux-musl</code>,
 <code>aarch64-unknown-linux-musl</code>, <code>aarch64-apple-darwin</code> and <code>x86_64-apple-darwin</code>, with
-<code>SHA256SUMS</code> and an SPDX SBOM (<code>oliviadb-v0.6.4.spdx.json</code>: for each archive the crates its binaries
+<code>SHA256SUMS</code> and an SPDX SBOM (<code>oliviadb-v0.6.5.spdx.json</code>: for each archive the crates its binaries
 are built from, with their registry checksums, and the SHA-256 of each binary; test crates and the
 fuzzing workspace are not in it).</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.4/oliviadb-v0.6.4-x86_64-unknown-linux-gnu.tar.gz
-tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.4-x86_64-unknown-linux-gnu.tar.gz
-<span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/oliviadb-v0.6.4-x86_64-unknown-linux-gnu:</span><span class="nv">$PATH</span><span class="s2">"</span>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.5/oliviadb-v0.6.5-x86_64-unknown-linux-gnu.tar.gz
+tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.5-x86_64-unknown-linux-gnu.tar.gz
+<span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/oliviadb-v0.6.5-x86_64-unknown-linux-gnu:</span><span class="nv">$PATH</span><span class="s2">"</span>
 </code></pre></div>
 <p>To check what you downloaded: the archive against <code>SHA256SUMS</code>, and <code>SHA256SUMS</code> against its
 keyless signature, made by the release workflow of <code>OliviaDB/oliviadb</code> for the tag
 (<a href="https://docs.sigstore.dev/cosign/system_config/installation/">cosign</a> 2.4 or later); the
 archives also carry GitHub build provenance (<code>gh attestation verify</code>):</p>
-<div class="highlight"><pre><span></span><code><span class="nv">B</span><span class="o">=</span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.4
+<div class="highlight"><pre><span></span><code><span class="nv">B</span><span class="o">=</span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.5
 curl<span class="w"> </span>-fsSLO<span class="w"> </span><span class="nv">$B</span>/SHA256SUMS<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>curl<span class="w"> </span>-fsSLO<span class="w"> </span><span class="nv">$B</span>/SHA256SUMS.sigstore.json
 sha256sum<span class="w"> </span>--ignore-missing<span class="w"> </span>-c<span class="w"> </span>SHA256SUMS<span class="w">            </span><span class="c1"># macOS: shasum -a 256 --ignore-missing -c SHA256SUMS</span>
 cosign<span class="w"> </span>verify-blob<span class="w"> </span>--bundle<span class="w"> </span>SHA256SUMS.sigstore.json<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--certificate-identity<span class="w"> </span>https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.6.4<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--certificate-identity<span class="w"> </span>https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.6.5<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--certificate-oidc-issuer<span class="w"> </span>https://token.actions.githubusercontent.com<span class="w"> </span>SHA256SUMS
-gh<span class="w"> </span>attestation<span class="w"> </span>verify<span class="w"> </span>oliviadb-v0.6.4-x86_64-unknown-linux-gnu.tar.gz<span class="w"> </span>--repo<span class="w"> </span>OliviaDB/oliviadb
+gh<span class="w"> </span>attestation<span class="w"> </span>verify<span class="w"> </span>oliviadb-v0.6.5-x86_64-unknown-linux-gnu.tar.gz<span class="w"> </span>--repo<span class="w"> </span>OliviaDB/oliviadb
 </code></pre></div>
 <p>The release also carries SLSA Build Level 3 provenance, <code>oliviadb-&lt;tag&gt;.intoto.jsonl</code>, made by
 the SLSA generic generator over the archives, the SBOM and <code>SHA256SUMS</code>. Check an archive
 against it with <a href="https://github.com/slsa-framework/slsa-verifier">slsa-verifier</a> (2.6 or later):</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span><span class="nv">$B</span>/oliviadb-v0.6.4.intoto.jsonl
-slsa-verifier<span class="w"> </span>verify-artifact<span class="w"> </span>oliviadb-v0.6.4-x86_64-unknown-linux-gnu.tar.gz<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--provenance-path<span class="w"> </span>oliviadb-v0.6.4.intoto.jsonl<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--source-uri<span class="w"> </span>github.com/OliviaDB/oliviadb<span class="w"> </span>--source-tag<span class="w"> </span>v0.6.4
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span><span class="nv">$B</span>/oliviadb-v0.6.5.intoto.jsonl
+slsa-verifier<span class="w"> </span>verify-artifact<span class="w"> </span>oliviadb-v0.6.5-x86_64-unknown-linux-gnu.tar.gz<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--provenance-path<span class="w"> </span>oliviadb-v0.6.5.intoto.jsonl<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--source-uri<span class="w"> </span>github.com/OliviaDB/oliviadb<span class="w"> </span>--source-tag<span class="w"> </span>v0.6.5
 </code></pre></div>
 <p>Then write a configuration and start the server, as below.</p>
 </div>

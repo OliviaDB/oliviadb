@@ -241,6 +241,22 @@
          <lastmod>2026-12-21</lastmod>
     </url>
     <url>
+         <loc>https://docs.olivia-db.com/latest/kubernetes-eks/</loc>
+         <lastmod>2026-12-21</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.olivia-db.com/latest/kubernetes-gke/</loc>
+         <lastmod>2026-12-21</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.olivia-db.com/latest/kubernetes-openshift/</loc>
+         <lastmod>2026-12-21</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.olivia-db.com/latest/kubernetes/</loc>
+         <lastmod>2026-12-21</lastmod>
+    </url>
+    <url>
          <loc>https://docs.olivia-db.com/latest/layouts/</loc>
          <lastmod>2026-12-21</lastmod>
     </url>
@@ -298,6 +314,10 @@
     </url>
     <url>
          <loc>https://docs.olivia-db.com/latest/observability/</loc>
+         <lastmod>2026-12-21</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.olivia-db.com/latest/openshift-certification/</loc>
          <lastmod>2026-12-21</lastmod>
     </url>
     <url>
@@ -382,6 +402,10 @@
     </url>
     <url>
          <loc>https://docs.olivia-db.com/latest/storing-trees/</loc>
+         <lastmod>2026-12-21</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.olivia-db.com/latest/support-policy/</loc>
          <lastmod>2026-12-21</lastmod>
     </url>
     <url>

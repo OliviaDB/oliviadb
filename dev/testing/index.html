@@ -4155,6 +4155,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -4263,6 +4269,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../support-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release support policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../licensing/" class="md-nav__link">
         
   
@@ -4299,6 +4333,216 @@
     
   
     The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_6" id="__nav_9_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kubernetes and OpenShift
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Kubernetes and OpenShift
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Helm chart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-gke/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Google Kubernetes Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-eks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Amazon EKS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenShift
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openshift-certification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red Hat certification
   
 
     
@@ -4366,10 +4610,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_6" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_9" >
         
           
-          <label class="md-nav__link" for="__nav_9_6" id="__nav_9_6_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_9_9" id="__nav_9_9_label" tabindex="0">
             
   
   
@@ -4387,8 +4631,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_6_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9_6">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -6076,7 +6320,7 @@ run the <code>oliviadb</code> command in the same container, and remove everythi
 everything else that runs in a container, and the in-process mode for a service's own tests in Rust, Java or JavaScript. The same
 ephemeral server also runs without Docker: see <a href="#an-ephemeral-server">An ephemeral server</a>.</p>
 <h2 id="what-you-need">What you need<a class="headerlink" href="#what-you-need" title="Permanent link">&para;</a></h2>
-<p>Docker (or a compatible daemon) and an image of the server, <code>ghcr.io/oliviadb/oliviadb:0.6.4</code>
+<p>Docker (or a compatible daemon) and an image of the server, <code>ghcr.io/oliviadb/oliviadb:0.6.5</code>
 or one you built (<a href="../docker/">Docker</a>). The libraries below run the image's <code>oliviadb-server</code>
 with a configuration of their own, so the image's start variables (<code>OLIVIADB_*</code>) do not apply.</p>
 <table>
@@ -6114,7 +6358,7 @@ with a configuration of their own, so the image's start variables (<code>OLIVIAD
 a client of each protocol per principal, <code>restartWith(schema)</code>, <code>cli(...)</code> and <code>stop</code>.</p>
 <h2 id="java">Java<a class="headerlink" href="#java" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="nd">@Container</span>
-<span class="kd">static</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s">"ghcr.io/oliviadb/oliviadb:0.6.4"</span><span class="p">)</span>
+<span class="kd">static</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s">"ghcr.io/oliviadb/oliviadb:0.6.5"</span><span class="p">)</span>
 <span class="w">        </span><span class="p">.</span><span class="na">withSchema</span><span class="p">(</span><span class="n">Path</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="s">"src/main/resources/ledger.olv"</span><span class="p">))</span>
 <span class="w">        </span><span class="p">.</span><span class="na">withKey</span><span class="p">(</span><span class="s">"teller"</span><span class="p">,</span><span class="w"> </span><span class="n">Map</span><span class="p">.</span><span class="na">of</span><span class="p">())</span><span class="w">                       </span><span class="c1">// principal, attributes</span>
 <span class="w">        </span><span class="p">.</span><span class="na">withKey</span><span class="p">(</span><span class="s">"support"</span><span class="p">,</span><span class="w"> </span><span class="n">Map</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="s">"branch"</span><span class="p">,</span><span class="w"> </span><span class="s">"B1"</span><span class="p">));</span>
@@ -6185,7 +6429,7 @@ a client of each protocol per principal, <code>restartWith(schema)</code>, <code
 <span class="k">class</span><span class="w"> </span><span class="nc">LedgerTest</span><span class="p">(</span><span class="n">unittest</span><span class="o">.</span><span class="n">TestCase</span><span class="p">):</span>
     <span class="nd">@classmethod</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">setUpClass</span><span class="p">(</span><span class="bp">cls</span><span class="p">):</span>
-        <span class="bp">cls</span><span class="o">.</span><span class="n">db</span> <span class="o">=</span> <span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s2">"ghcr.io/oliviadb/oliviadb:0.6.4"</span><span class="p">,</span> <span class="n">schema</span><span class="o">=</span><span class="s2">"ledger.olv"</span><span class="p">,</span>
+        <span class="bp">cls</span><span class="o">.</span><span class="n">db</span> <span class="o">=</span> <span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s2">"ghcr.io/oliviadb/oliviadb:0.6.5"</span><span class="p">,</span> <span class="n">schema</span><span class="o">=</span><span class="s2">"ledger.olv"</span><span class="p">,</span>
                                    <span class="n">keys</span><span class="o">=</span><span class="p">{</span><span class="s2">"teller"</span><span class="p">:</span> <span class="p">{},</span> <span class="s2">"support"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"branch"</span><span class="p">:</span> <span class="s2">"B1"</span><span class="p">}})</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
 
     <span class="nd">@classmethod</span>
@@ -6229,7 +6473,7 @@ name:</p>
 <h2 id="javascript">JavaScript<a class="headerlink" href="#javascript" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">OliviaDbContainer</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@olivia-db/client/testing"</span><span class="p">;</span>
 
-<span class="kd">const</span><span class="w"> </span><span class="nx">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDbContainer</span><span class="p">(</span><span class="s2">"ghcr.io/oliviadb/oliviadb:0.6.4"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">schema</span><span class="o">:</span><span class="w"> </span><span class="s2">"ledger.olv"</span><span class="w"> </span><span class="p">});</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">OliviaDbContainer</span><span class="p">(</span><span class="s2">"ghcr.io/oliviadb/oliviadb:0.6.5"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">schema</span><span class="o">:</span><span class="w"> </span><span class="s2">"ledger.olv"</span><span class="w"> </span><span class="p">});</span>
 <span class="nx">db</span><span class="p">.</span><span class="nx">addKey</span><span class="p">(</span><span class="s2">"teller"</span><span class="p">);</span>
 <span class="nx">db</span><span class="p">.</span><span class="nx">addKey</span><span class="p">(</span><span class="s2">"support"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">attrs</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">branch</span><span class="o">:</span><span class="w"> </span><span class="s2">"B1"</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span>
 <span class="k">await</span><span class="w"> </span><span class="nx">db</span><span class="p">.</span><span class="nx">start</span><span class="p">();</span>
@@ -6263,7 +6507,7 @@ usable where only <code>fetch</code> exists.</p>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code><span class="k">use</span><span class="w"> </span><span class="n">oliviadb</span><span class="p">::</span><span class="n">testing</span><span class="p">::</span><span class="n">OliviaDbContainer</span><span class="p">;</span>
 
-<span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="s">"ghcr.io/oliviadb/oliviadb:0.6.4"</span><span class="p">).</span><span class="n">schema</span><span class="p">(</span><span class="s">"ledger.olv"</span><span class="p">);</span>
+<span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="s">"ghcr.io/oliviadb/oliviadb:0.6.5"</span><span class="p">).</span><span class="n">schema</span><span class="p">(</span><span class="s">"ledger.olv"</span><span class="p">);</span>
 <span class="n">db</span><span class="p">.</span><span class="n">add_key</span><span class="p">(</span><span class="s">"teller"</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
 <span class="n">db</span><span class="p">.</span><span class="n">add_key_with</span><span class="p">(</span><span class="s">"support"</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="p">[(</span><span class="s">"branch"</span><span class="p">,</span><span class="w"> </span><span class="s">"B1"</span><span class="p">)],</span><span class="w"> </span><span class="o">&amp;</span><span class="p">[</span><span class="s">"read"</span><span class="p">,</span><span class="w"> </span><span class="s">"memory"</span><span class="p">])</span><span class="o">?</span><span class="p">;</span>
 <span class="n">db</span><span class="p">.</span><span class="n">start</span><span class="p">()</span><span class="o">?</span><span class="p">;</span><span class="w">                       </span><span class="c1">// keys are configuration: give them before start</span>
